@@ -640,7 +640,7 @@ export interface HeadroomSummary {
 }
 
 export function classifyHeadroom(
-  byTaskMatrix: Array<{ task: string } & Record<string, { solves: number; trials: number }>>,
+  byTaskMatrix: ReadonlyArray<Record<string, unknown> & { task: string }>,
   cellIds: readonly string[],
   plainCellId: string,
 ): HeadroomSummary {
@@ -651,10 +651,10 @@ export function classifyHeadroom(
   let plainBothPass = 0;
   for (const row of byTaskMatrix) {
     const task = row.task;
-    const plainCell = row[plainCellId]!;
+    const plainCell = row[plainCellId] as { solves: number; trials: number };
     if (plainCell.solves === plainCell.trials) plainBothPass += 1;
-    const solves = cellIds.map((cid) => row[cid]!.solves);
-    const maxSolves = cellIds.reduce((s, cid) => s + row[cid]!.trials, 0);
+    const solves = cellIds.map((cid) => (row[cid] as { solves: number; trials: number }).solves);
+    const maxSolves = cellIds.reduce((s, cid) => s + (row[cid] as { solves: number; trials: number }).trials, 0);
     const sum = solves.reduce((a, b) => a + b, 0);
     if (sum === maxSolves) {
       allPassTasks.push(task);
@@ -858,7 +858,7 @@ export function runAnalysis(args: {
   for (const m of MODEL_SPECS) {
     const cellIds = ARM_ORDER.map((arm) => `${m.prefix}-${arm}`);
     headroom[m.id] = classifyHeadroom(
-      byTaskMatrix as Array<{ task: string } & Record<string, { solves: number; trials: number }>>,
+      byTaskMatrix as Array<Record<string, unknown> & { task: string }>,
       cellIds,
       `${m.prefix}-plain`,
     );
