@@ -35,7 +35,8 @@
       "tasks": 18,
       "all_pass": 8,
       "all_fail": 2,
-      "discriminating": 8,
+      "uniform_mixed": 1,
+      "discriminating": 7,
       "plain_both_pass": 10,
       "all_pass_tasks": [
         "install-windows-3.11",
@@ -51,6 +52,9 @@
         "dna-insert",
         "feal-linear-cryptanalysis"
       ],
+      "uniform_mixed_tasks": [
+        "train-fasttext"
+      ],
       "discriminating_tasks": [
         "extract-moves-from-video",
         "feal-differential-cryptanalysis",
@@ -58,7 +62,6 @@
         "make-doom-for-mips",
         "model-extraction-relu-logits",
         "torch-pipeline-parallelism",
-        "train-fasttext",
         "winning-avg-corewars"
       ]
     },
@@ -66,6 +69,7 @@
       "tasks": 18,
       "all_pass": 7,
       "all_fail": 3,
+      "uniform_mixed": 0,
       "discriminating": 8,
       "plain_both_pass": 10,
       "all_pass_tasks": [
@@ -82,6 +86,7 @@
         "sanitize-git-repo",
         "train-fasttext"
       ],
+      "uniform_mixed_tasks": [],
       "discriminating_tasks": [
         "extract-moves-from-video",
         "feal-differential-cryptanalysis",
