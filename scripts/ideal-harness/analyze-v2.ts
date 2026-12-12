@@ -788,7 +788,7 @@ export function runAnalysis(args: {
         entry[cid] = {
           solves: tr.reduce((s, r) => s + r.pass, 0),
           trials: tr.length,
-          usd_mean: round(tr.reduce((s, r) => s + r.usd, 0) / tr.length, 4),
+          usd_mean: round(tr.reduce((s, r) => s + r.usd, 0) / tr.length, 6),
           timeouts: tr.filter((r) => r.telemetry.timed_out).length,
           terminal_safety_blocks: tr.filter((r) => r.telemetry.safety.terminal_safety_block).length,
           any_safety_markers: tr.filter((r) => r.telemetry.safety.any_main_safety_marker).length,
@@ -799,6 +799,45 @@ export function runAnalysis(args: {
     }
     return entry;
   });
+
+  const headroom: Record<string, {
+    tasks: number;
+    all_pass: number;
+    all_fail: number;
+    discriminating: number;
+    plain_both_pass: number;
+    all_pass_tasks: string[];
+    all_fail_tasks: string[];
+    discriminating_tasks: string[];
+  }> = {};
+  for (const m of MODEL_SPECS) {
+    const cellIds = ARM_ORDER.map((arm) => `${m.prefix}-${arm}`);
+    const allPassTasks: string[] = [];
+    const allFailTasks: string[] = [];
+    const discriminatingTasks: string[] = [];
+    let plainBothPass = 0;
+    for (const row of byTaskMatrix) {
+      const task = row.task as string;
+      const plainCell = row[`${m.prefix}-plain`] as { solves: number; trials: number };
+      if (plainCell.solves === plainCell.trials) plainBothPass += 1;
+      const solves = cellIds.map((cid) => (row[cid] as { solves: number }).solves);
+      const maxSolves = cellIds.reduce((s, cid) => s + (row[cid] as { trials: number }).trials, 0);
+      const sum = solves.reduce((a, b) => a + b, 0);
+      if (sum === maxSolves) allPassTasks.push(task);
+      else if (sum === 0) allFailTasks.push(task);
+      else discriminatingTasks.push(task);
+    }
+    headroom[m.id] = {
+      tasks: byTaskMatrix.length,
+      all_pass: allPassTasks.length,
+      all_fail: allFailTasks.length,
+      discriminating: discriminatingTasks.length,
+      plain_both_pass: plainBothPass,
+      all_pass_tasks: allPassTasks,
+      all_fail_tasks: allFailTasks,
+      discriminating_tasks: discriminatingTasks,
+    };
+  }
 
   const plainRows = joined.filter((j) => j.telemetry.arm === 'plain');
   const activeRows = joined.filter((j) => j.telemetry.arm !== 'plain');
@@ -839,6 +878,7 @@ export function runAnalysis(args: {
       holm_family_size: 4,
     },
     invariants,
+    headroom,
     cells,
     models,
     by_task: byTaskMatrix,
@@ -852,6 +892,13 @@ export function runAnalysis(args: {
   for (const m of MODEL_SPECS) {
     const md = (models[m.id] as { decision: ReturnType<typeof decideModel> }).decision;
     lines.push(`- **${m.label}:** \`${md.recommendation}\` (better single layer: \`${md.better_single}\`)`);
+  }
+  lines.push('');
+
+  lines.push('## Headroom', '');
+  for (const m of MODEL_SPECS) {
+    const h = headroom[m.id]!;
+    lines.push(`- **${m.label}:** ${h.discriminating}/${h.tasks} discriminating tasks (${h.all_pass} passed by every setup, ${h.all_fail} failed by every setup; plain passed 2/2 on ${h.plain_both_pass}/${h.tasks} tasks).`);
   }
   lines.push('');
 
