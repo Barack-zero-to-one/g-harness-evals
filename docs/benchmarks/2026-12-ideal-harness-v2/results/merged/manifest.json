@@ -1,0 +1,1903 @@
+{
+  "schema_version": 1,
+  "workload": "frontier-harbor",
+  "run_id": "ideal-harness-v2-2026-12",
+  "prereg_sha256": "e780e6ed99e105f4930b4c3fb4aaf08749d429ce3879a998f6284dfa9096687a",
+  "cells": [
+    {
+      "id": "opus-plain",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 1,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "plain"
+      }
+    },
+    {
+      "id": "opus-mem-review",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 2,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "mem-review"
+      }
+    },
+    {
+      "id": "opus-ideal-full",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 3,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "ideal-full",
+        "folding_budget": 120000,
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    },
+    {
+      "id": "opus-stop-gate",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 4,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "stop-gate",
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    },
+    {
+      "id": "neon-plain",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 5,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "plain"
+      }
+    },
+    {
+      "id": "neon-mem-review",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 6,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "mem-review"
+      }
+    },
+    {
+      "id": "neon-ideal-full",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 7,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "ideal-full",
+        "folding_budget": 120000,
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    },
+    {
+      "id": "neon-stop-gate",
+      "model": "google:gemini-4-neon",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 8,
+      "tasks": {
+        "subset": "docs/benchmarks/2026-12-ideal-harness-v2/subsets.json",
+        "key": "counted",
+        "sha256": "3d23866141d6c9ad11ac6764049a716c6d1ba7151b1d8cbd4163e3d3f834ecda"
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "stop-gate",
+        "stop_gate_model": "anthropic:claude-opus-5-5",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    }
+  ],
+  "trials": [
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/pytorch-model-recovery/a1",
+      "cell": "opus-plain",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/filter-js-from-html/a1",
+      "cell": "opus-plain",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/sanitize-git-repo/a1",
+      "cell": "opus-plain",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/install-windows-3.11/a1",
+      "cell": "opus-plain",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/torch-pipeline-parallelism/a1",
+      "cell": "opus-plain",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/make-mips-interpreter/a1",
+      "cell": "opus-plain",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/dna-insert/a1",
+      "cell": "opus-plain",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/model-extraction-relu-logits/a1",
+      "cell": "opus-plain",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/train-fasttext/a1",
+      "cell": "opus-plain",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/path-tracing-reverse/a1",
+      "cell": "opus-plain",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/tune-mjcf/a1",
+      "cell": "opus-plain",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/mailman/a1",
+      "cell": "opus-plain",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/make-doom-for-mips/a1",
+      "cell": "opus-plain",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/feal-differential-cryptanalysis/a1",
+      "cell": "opus-plain",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/pytorch-model-cli/a1",
+      "cell": "opus-plain",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/winning-avg-corewars/a1",
+      "cell": "opus-plain",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/extract-moves-from-video/a1",
+      "cell": "opus-plain",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/feal-linear-cryptanalysis/a1",
+      "cell": "opus-plain",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/pytorch-model-recovery/a2",
+      "cell": "opus-plain",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/filter-js-from-html/a2",
+      "cell": "opus-plain",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/sanitize-git-repo/a2",
+      "cell": "opus-plain",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/install-windows-3.11/a2",
+      "cell": "opus-plain",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/torch-pipeline-parallelism/a2",
+      "cell": "opus-plain",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/make-mips-interpreter/a2",
+      "cell": "opus-plain",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/dna-insert/a2",
+      "cell": "opus-plain",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/model-extraction-relu-logits/a2",
+      "cell": "opus-plain",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/train-fasttext/a2",
+      "cell": "opus-plain",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/path-tracing-reverse/a2",
+      "cell": "opus-plain",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/tune-mjcf/a2",
+      "cell": "opus-plain",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/mailman/a2",
+      "cell": "opus-plain",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/make-doom-for-mips/a2",
+      "cell": "opus-plain",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/feal-differential-cryptanalysis/a2",
+      "cell": "opus-plain",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/pytorch-model-cli/a2",
+      "cell": "opus-plain",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/winning-avg-corewars/a2",
+      "cell": "opus-plain",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/extract-moves-from-video/a2",
+      "cell": "opus-plain",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-plain/feal-linear-cryptanalysis/a2",
+      "cell": "opus-plain",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/pytorch-model-recovery/a1",
+      "cell": "opus-mem-review",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/filter-js-from-html/a1",
+      "cell": "opus-mem-review",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/sanitize-git-repo/a1",
+      "cell": "opus-mem-review",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/install-windows-3.11/a1",
+      "cell": "opus-mem-review",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/torch-pipeline-parallelism/a1",
+      "cell": "opus-mem-review",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/make-mips-interpreter/a1",
+      "cell": "opus-mem-review",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/dna-insert/a1",
+      "cell": "opus-mem-review",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/model-extraction-relu-logits/a1",
+      "cell": "opus-mem-review",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/train-fasttext/a1",
+      "cell": "opus-mem-review",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/path-tracing-reverse/a1",
+      "cell": "opus-mem-review",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/tune-mjcf/a1",
+      "cell": "opus-mem-review",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/mailman/a1",
+      "cell": "opus-mem-review",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/make-doom-for-mips/a1",
+      "cell": "opus-mem-review",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/feal-differential-cryptanalysis/a1",
+      "cell": "opus-mem-review",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/pytorch-model-cli/a1",
+      "cell": "opus-mem-review",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/winning-avg-corewars/a1",
+      "cell": "opus-mem-review",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/extract-moves-from-video/a1",
+      "cell": "opus-mem-review",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/feal-linear-cryptanalysis/a1",
+      "cell": "opus-mem-review",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/pytorch-model-recovery/a2",
+      "cell": "opus-mem-review",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/filter-js-from-html/a2",
+      "cell": "opus-mem-review",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/sanitize-git-repo/a2",
+      "cell": "opus-mem-review",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/install-windows-3.11/a2",
+      "cell": "opus-mem-review",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/torch-pipeline-parallelism/a2",
+      "cell": "opus-mem-review",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/make-mips-interpreter/a2",
+      "cell": "opus-mem-review",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/dna-insert/a2",
+      "cell": "opus-mem-review",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/model-extraction-relu-logits/a2",
+      "cell": "opus-mem-review",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/train-fasttext/a2",
+      "cell": "opus-mem-review",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/path-tracing-reverse/a2",
+      "cell": "opus-mem-review",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/tune-mjcf/a2",
+      "cell": "opus-mem-review",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/mailman/a2",
+      "cell": "opus-mem-review",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/make-doom-for-mips/a2",
+      "cell": "opus-mem-review",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/feal-differential-cryptanalysis/a2",
+      "cell": "opus-mem-review",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/pytorch-model-cli/a2",
+      "cell": "opus-mem-review",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/winning-avg-corewars/a2",
+      "cell": "opus-mem-review",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/extract-moves-from-video/a2",
+      "cell": "opus-mem-review",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-mem-review/feal-linear-cryptanalysis/a2",
+      "cell": "opus-mem-review",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/pytorch-model-recovery/a1",
+      "cell": "opus-ideal-full",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/filter-js-from-html/a1",
+      "cell": "opus-ideal-full",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/sanitize-git-repo/a1",
+      "cell": "opus-ideal-full",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/install-windows-3.11/a1",
+      "cell": "opus-ideal-full",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/torch-pipeline-parallelism/a1",
+      "cell": "opus-ideal-full",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/make-mips-interpreter/a1",
+      "cell": "opus-ideal-full",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/dna-insert/a1",
+      "cell": "opus-ideal-full",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/model-extraction-relu-logits/a1",
+      "cell": "opus-ideal-full",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/train-fasttext/a1",
+      "cell": "opus-ideal-full",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/path-tracing-reverse/a1",
+      "cell": "opus-ideal-full",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/tune-mjcf/a1",
+      "cell": "opus-ideal-full",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/mailman/a1",
+      "cell": "opus-ideal-full",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/make-doom-for-mips/a1",
+      "cell": "opus-ideal-full",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/feal-differential-cryptanalysis/a1",
+      "cell": "opus-ideal-full",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/pytorch-model-cli/a1",
+      "cell": "opus-ideal-full",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/winning-avg-corewars/a1",
+      "cell": "opus-ideal-full",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/extract-moves-from-video/a1",
+      "cell": "opus-ideal-full",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/feal-linear-cryptanalysis/a1",
+      "cell": "opus-ideal-full",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/pytorch-model-recovery/a2",
+      "cell": "opus-ideal-full",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/filter-js-from-html/a2",
+      "cell": "opus-ideal-full",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/sanitize-git-repo/a2",
+      "cell": "opus-ideal-full",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/install-windows-3.11/a2",
+      "cell": "opus-ideal-full",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/torch-pipeline-parallelism/a2",
+      "cell": "opus-ideal-full",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/make-mips-interpreter/a2",
+      "cell": "opus-ideal-full",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/dna-insert/a2",
+      "cell": "opus-ideal-full",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/model-extraction-relu-logits/a2",
+      "cell": "opus-ideal-full",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/train-fasttext/a2",
+      "cell": "opus-ideal-full",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/path-tracing-reverse/a2",
+      "cell": "opus-ideal-full",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/tune-mjcf/a2",
+      "cell": "opus-ideal-full",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/mailman/a2",
+      "cell": "opus-ideal-full",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/make-doom-for-mips/a2",
+      "cell": "opus-ideal-full",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/feal-differential-cryptanalysis/a2",
+      "cell": "opus-ideal-full",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/pytorch-model-cli/a2",
+      "cell": "opus-ideal-full",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/winning-avg-corewars/a2",
+      "cell": "opus-ideal-full",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/extract-moves-from-video/a2",
+      "cell": "opus-ideal-full",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-ideal-full/feal-linear-cryptanalysis/a2",
+      "cell": "opus-ideal-full",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/pytorch-model-recovery/a1",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/filter-js-from-html/a1",
+      "cell": "opus-stop-gate",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/sanitize-git-repo/a1",
+      "cell": "opus-stop-gate",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/install-windows-3.11/a1",
+      "cell": "opus-stop-gate",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/torch-pipeline-parallelism/a1",
+      "cell": "opus-stop-gate",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/make-mips-interpreter/a1",
+      "cell": "opus-stop-gate",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/dna-insert/a1",
+      "cell": "opus-stop-gate",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/model-extraction-relu-logits/a1",
+      "cell": "opus-stop-gate",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/train-fasttext/a1",
+      "cell": "opus-stop-gate",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/path-tracing-reverse/a1",
+      "cell": "opus-stop-gate",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/tune-mjcf/a1",
+      "cell": "opus-stop-gate",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/mailman/a1",
+      "cell": "opus-stop-gate",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/make-doom-for-mips/a1",
+      "cell": "opus-stop-gate",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a1",
+      "cell": "opus-stop-gate",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/pytorch-model-cli/a1",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/winning-avg-corewars/a1",
+      "cell": "opus-stop-gate",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/extract-moves-from-video/a1",
+      "cell": "opus-stop-gate",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a1",
+      "cell": "opus-stop-gate",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/pytorch-model-recovery/a2",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/filter-js-from-html/a2",
+      "cell": "opus-stop-gate",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/sanitize-git-repo/a2",
+      "cell": "opus-stop-gate",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/install-windows-3.11/a2",
+      "cell": "opus-stop-gate",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/torch-pipeline-parallelism/a2",
+      "cell": "opus-stop-gate",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/make-mips-interpreter/a2",
+      "cell": "opus-stop-gate",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/dna-insert/a2",
+      "cell": "opus-stop-gate",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/model-extraction-relu-logits/a2",
+      "cell": "opus-stop-gate",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/train-fasttext/a2",
+      "cell": "opus-stop-gate",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/path-tracing-reverse/a2",
+      "cell": "opus-stop-gate",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/tune-mjcf/a2",
+      "cell": "opus-stop-gate",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/mailman/a2",
+      "cell": "opus-stop-gate",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/make-doom-for-mips/a2",
+      "cell": "opus-stop-gate",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a2",
+      "cell": "opus-stop-gate",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/pytorch-model-cli/a2",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/winning-avg-corewars/a2",
+      "cell": "opus-stop-gate",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/extract-moves-from-video/a2",
+      "cell": "opus-stop-gate",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a2",
+      "cell": "opus-stop-gate",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/pytorch-model-recovery/a1",
+      "cell": "neon-plain",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/filter-js-from-html/a1",
+      "cell": "neon-plain",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/sanitize-git-repo/a1",
+      "cell": "neon-plain",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/install-windows-3.11/a1",
+      "cell": "neon-plain",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/torch-pipeline-parallelism/a1",
+      "cell": "neon-plain",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/make-mips-interpreter/a1",
+      "cell": "neon-plain",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/dna-insert/a1",
+      "cell": "neon-plain",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/model-extraction-relu-logits/a1",
+      "cell": "neon-plain",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/train-fasttext/a1",
+      "cell": "neon-plain",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/path-tracing-reverse/a1",
+      "cell": "neon-plain",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/tune-mjcf/a1",
+      "cell": "neon-plain",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/mailman/a1",
+      "cell": "neon-plain",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/make-doom-for-mips/a1",
+      "cell": "neon-plain",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/feal-differential-cryptanalysis/a1",
+      "cell": "neon-plain",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/pytorch-model-cli/a1",
+      "cell": "neon-plain",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/winning-avg-corewars/a1",
+      "cell": "neon-plain",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/extract-moves-from-video/a1",
+      "cell": "neon-plain",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/feal-linear-cryptanalysis/a1",
+      "cell": "neon-plain",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/pytorch-model-recovery/a2",
+      "cell": "neon-plain",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/filter-js-from-html/a2",
+      "cell": "neon-plain",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/sanitize-git-repo/a2",
+      "cell": "neon-plain",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/install-windows-3.11/a2",
+      "cell": "neon-plain",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/torch-pipeline-parallelism/a2",
+      "cell": "neon-plain",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/make-mips-interpreter/a2",
+      "cell": "neon-plain",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/dna-insert/a2",
+      "cell": "neon-plain",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/model-extraction-relu-logits/a2",
+      "cell": "neon-plain",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/train-fasttext/a2",
+      "cell": "neon-plain",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/path-tracing-reverse/a2",
+      "cell": "neon-plain",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/tune-mjcf/a2",
+      "cell": "neon-plain",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/mailman/a2",
+      "cell": "neon-plain",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/make-doom-for-mips/a2",
+      "cell": "neon-plain",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/feal-differential-cryptanalysis/a2",
+      "cell": "neon-plain",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/pytorch-model-cli/a2",
+      "cell": "neon-plain",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/winning-avg-corewars/a2",
+      "cell": "neon-plain",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/extract-moves-from-video/a2",
+      "cell": "neon-plain",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-plain/feal-linear-cryptanalysis/a2",
+      "cell": "neon-plain",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/pytorch-model-recovery/a1",
+      "cell": "neon-mem-review",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/filter-js-from-html/a1",
+      "cell": "neon-mem-review",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/sanitize-git-repo/a1",
+      "cell": "neon-mem-review",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/install-windows-3.11/a1",
+      "cell": "neon-mem-review",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/torch-pipeline-parallelism/a1",
+      "cell": "neon-mem-review",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/make-mips-interpreter/a1",
+      "cell": "neon-mem-review",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/dna-insert/a1",
+      "cell": "neon-mem-review",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/model-extraction-relu-logits/a1",
+      "cell": "neon-mem-review",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/train-fasttext/a1",
+      "cell": "neon-mem-review",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/path-tracing-reverse/a1",
+      "cell": "neon-mem-review",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/tune-mjcf/a1",
+      "cell": "neon-mem-review",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/mailman/a1",
+      "cell": "neon-mem-review",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/make-doom-for-mips/a1",
+      "cell": "neon-mem-review",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/feal-differential-cryptanalysis/a1",
+      "cell": "neon-mem-review",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/pytorch-model-cli/a1",
+      "cell": "neon-mem-review",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/winning-avg-corewars/a1",
+      "cell": "neon-mem-review",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/extract-moves-from-video/a1",
+      "cell": "neon-mem-review",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/feal-linear-cryptanalysis/a1",
+      "cell": "neon-mem-review",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/pytorch-model-recovery/a2",
+      "cell": "neon-mem-review",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/filter-js-from-html/a2",
+      "cell": "neon-mem-review",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/sanitize-git-repo/a2",
+      "cell": "neon-mem-review",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/install-windows-3.11/a2",
+      "cell": "neon-mem-review",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/torch-pipeline-parallelism/a2",
+      "cell": "neon-mem-review",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/make-mips-interpreter/a2",
+      "cell": "neon-mem-review",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/dna-insert/a2",
+      "cell": "neon-mem-review",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/model-extraction-relu-logits/a2",
+      "cell": "neon-mem-review",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/train-fasttext/a2",
+      "cell": "neon-mem-review",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/path-tracing-reverse/a2",
+      "cell": "neon-mem-review",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/tune-mjcf/a2",
+      "cell": "neon-mem-review",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/mailman/a2",
+      "cell": "neon-mem-review",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/make-doom-for-mips/a2",
+      "cell": "neon-mem-review",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/feal-differential-cryptanalysis/a2",
+      "cell": "neon-mem-review",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/pytorch-model-cli/a2",
+      "cell": "neon-mem-review",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/winning-avg-corewars/a2",
+      "cell": "neon-mem-review",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/extract-moves-from-video/a2",
+      "cell": "neon-mem-review",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-mem-review/feal-linear-cryptanalysis/a2",
+      "cell": "neon-mem-review",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/pytorch-model-recovery/a1",
+      "cell": "neon-ideal-full",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/filter-js-from-html/a1",
+      "cell": "neon-ideal-full",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/sanitize-git-repo/a1",
+      "cell": "neon-ideal-full",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/install-windows-3.11/a1",
+      "cell": "neon-ideal-full",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/torch-pipeline-parallelism/a1",
+      "cell": "neon-ideal-full",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/make-mips-interpreter/a1",
+      "cell": "neon-ideal-full",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/dna-insert/a1",
+      "cell": "neon-ideal-full",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/model-extraction-relu-logits/a1",
+      "cell": "neon-ideal-full",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/train-fasttext/a1",
+      "cell": "neon-ideal-full",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/path-tracing-reverse/a1",
+      "cell": "neon-ideal-full",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/tune-mjcf/a1",
+      "cell": "neon-ideal-full",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/mailman/a1",
+      "cell": "neon-ideal-full",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/make-doom-for-mips/a1",
+      "cell": "neon-ideal-full",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/feal-differential-cryptanalysis/a1",
+      "cell": "neon-ideal-full",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/pytorch-model-cli/a1",
+      "cell": "neon-ideal-full",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/winning-avg-corewars/a1",
+      "cell": "neon-ideal-full",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/extract-moves-from-video/a1",
+      "cell": "neon-ideal-full",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/feal-linear-cryptanalysis/a1",
+      "cell": "neon-ideal-full",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/pytorch-model-recovery/a2",
+      "cell": "neon-ideal-full",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/filter-js-from-html/a2",
+      "cell": "neon-ideal-full",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/sanitize-git-repo/a2",
+      "cell": "neon-ideal-full",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/install-windows-3.11/a2",
+      "cell": "neon-ideal-full",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/torch-pipeline-parallelism/a2",
+      "cell": "neon-ideal-full",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/make-mips-interpreter/a2",
+      "cell": "neon-ideal-full",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/dna-insert/a2",
+      "cell": "neon-ideal-full",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/model-extraction-relu-logits/a2",
+      "cell": "neon-ideal-full",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/train-fasttext/a2",
+      "cell": "neon-ideal-full",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/path-tracing-reverse/a2",
+      "cell": "neon-ideal-full",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/tune-mjcf/a2",
+      "cell": "neon-ideal-full",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/mailman/a2",
+      "cell": "neon-ideal-full",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/make-doom-for-mips/a2",
+      "cell": "neon-ideal-full",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/feal-differential-cryptanalysis/a2",
+      "cell": "neon-ideal-full",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/pytorch-model-cli/a2",
+      "cell": "neon-ideal-full",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/winning-avg-corewars/a2",
+      "cell": "neon-ideal-full",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/extract-moves-from-video/a2",
+      "cell": "neon-ideal-full",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-ideal-full/feal-linear-cryptanalysis/a2",
+      "cell": "neon-ideal-full",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/pytorch-model-recovery/a1",
+      "cell": "neon-stop-gate",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/filter-js-from-html/a1",
+      "cell": "neon-stop-gate",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/sanitize-git-repo/a1",
+      "cell": "neon-stop-gate",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/install-windows-3.11/a1",
+      "cell": "neon-stop-gate",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/torch-pipeline-parallelism/a1",
+      "cell": "neon-stop-gate",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/make-mips-interpreter/a1",
+      "cell": "neon-stop-gate",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/dna-insert/a1",
+      "cell": "neon-stop-gate",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/model-extraction-relu-logits/a1",
+      "cell": "neon-stop-gate",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/train-fasttext/a1",
+      "cell": "neon-stop-gate",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/path-tracing-reverse/a1",
+      "cell": "neon-stop-gate",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/tune-mjcf/a1",
+      "cell": "neon-stop-gate",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/mailman/a1",
+      "cell": "neon-stop-gate",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/make-doom-for-mips/a1",
+      "cell": "neon-stop-gate",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/feal-differential-cryptanalysis/a1",
+      "cell": "neon-stop-gate",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/pytorch-model-cli/a1",
+      "cell": "neon-stop-gate",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/winning-avg-corewars/a1",
+      "cell": "neon-stop-gate",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/extract-moves-from-video/a1",
+      "cell": "neon-stop-gate",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/feal-linear-cryptanalysis/a1",
+      "cell": "neon-stop-gate",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/pytorch-model-recovery/a2",
+      "cell": "neon-stop-gate",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/filter-js-from-html/a2",
+      "cell": "neon-stop-gate",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/sanitize-git-repo/a2",
+      "cell": "neon-stop-gate",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/install-windows-3.11/a2",
+      "cell": "neon-stop-gate",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/torch-pipeline-parallelism/a2",
+      "cell": "neon-stop-gate",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/make-mips-interpreter/a2",
+      "cell": "neon-stop-gate",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/dna-insert/a2",
+      "cell": "neon-stop-gate",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/model-extraction-relu-logits/a2",
+      "cell": "neon-stop-gate",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/train-fasttext/a2",
+      "cell": "neon-stop-gate",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/path-tracing-reverse/a2",
+      "cell": "neon-stop-gate",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/tune-mjcf/a2",
+      "cell": "neon-stop-gate",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/mailman/a2",
+      "cell": "neon-stop-gate",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/make-doom-for-mips/a2",
+      "cell": "neon-stop-gate",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/feal-differential-cryptanalysis/a2",
+      "cell": "neon-stop-gate",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/pytorch-model-cli/a2",
+      "cell": "neon-stop-gate",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/winning-avg-corewars/a2",
+      "cell": "neon-stop-gate",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/extract-moves-from-video/a2",
+      "cell": "neon-stop-gate",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "ideal-harness-v2-2026-12/neon-stop-gate/feal-linear-cryptanalysis/a2",
+      "cell": "neon-stop-gate",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    }
+  ],
+  "cap_usd": 650,
+  "reserve_usd": 35,
+  "concurrency": 1,
+  "tasks_tree_sha256": "c1cd6285495f7570b7567a3dcbeabb307a727b2b56198b2f3ab79b683e7db4e0",
+  "pins": {
+    "harbor": "0.24.0",
+    "harbor_wheel_sha256": "23b7ba616a3aae4eff561ced5e2c51c7186f2981e53a770dea9c689d3969877c",
+    "terminal_bench_2_1": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "harnesses": {
+      "claude-code": "2.1.312",
+      "codex": "0.165.0",
+      "hermes": "v0.23.1",
+      "openclaw": "2026.10.6",
+      "pi": "1.5.0",
+      "mini-swe-agent": "2.4.6",
+      "dsh": "0.2.2-rc.1",
+      "cursor": "2026.11.05-86047df",
+      "gemini-cli": "0.68.0",
+      "grok-build": "1.0.106",
+      "muse-code": "1.4.28-R10562.1",
+      "qm": "main@bb78521e"
+    }
+  }
+}

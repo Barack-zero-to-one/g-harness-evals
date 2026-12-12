@@ -1,0 +1,80 @@
+{
+  "run_id": "ideal-harness-v2-2026-12",
+  "shard": "s02-neon-a",
+  "cells": [
+    "neon-plain",
+    "neon-mem-review"
+  ],
+  "finished_at": "2026-12-12T16:16:00.819Z",
+  "preregistration_attestation": {
+    "preregistration": "docs/benchmarks/2026-12-ideal-harness-v2/prereg-harbor.json",
+    "preregistration_commit": "b34c4f885cd74ef86e689e0bcd08f55615f98d3e",
+    "runner_commit": "b34c4f885cd74ef86e689e0bcd08f55615f98d3e",
+    "worktree_clean_for_preregistration": true,
+    "on_origin": true,
+    "attested_at": "2026-12-12T09:20:06.586Z"
+  },
+  "trials_planned": 72,
+  "trials_recorded": 36,
+  "harbor_trials": 36,
+  "cap_stop": false,
+  "by_cell": {
+    "neon-plain": {
+      "planned": 36,
+      "recorded": 18,
+      "pass": 11,
+      "infra": {
+        "unfinished": 0,
+        "lease_refused": 0,
+        "agent_timeout": 1,
+        "rate_limited": 0,
+        "setup_failed": 0,
+        "no_model_response": 0,
+        "effort_mismatch": 0,
+        "verifier_unavailable": 0,
+        "served_elsewhere": 0,
+        "openrouter_limit": 0,
+        "model_mismatch": 0,
+        "gstack_exposure_mismatch": 0,
+        "gstack_install_failed": 0,
+        "gstack_contaminated": 0,
+        "workspace_git": 0,
+        "web_tool_offered": 0
+      }
+    },
+    "neon-mem-review": {
+      "planned": 36,
+      "recorded": 18,
+      "pass": 11,
+      "infra": {
+        "unfinished": 0,
+        "lease_refused": 0,
+        "agent_timeout": 1,
+        "rate_limited": 1,
+        "setup_failed": 0,
+        "no_model_response": 0,
+        "effort_mismatch": 0,
+        "verifier_unavailable": 0,
+        "served_elsewhere": 0,
+        "openrouter_limit": 0,
+        "model_mismatch": 0,
+        "gstack_exposure_mismatch": 0,
+        "gstack_install_failed": 0,
+        "gstack_contaminated": 0,
+        "workspace_git": 0,
+        "web_tool_offered": 0
+      }
+    }
+  },
+  "spend": {
+    "authoritative": "our metering proxy and ledger.sqlite",
+    "ledger_committed_usd": 36.960433349999974,
+    "lease_usd": 175,
+    "proxy_usage_usd": 36.959929,
+    "accounting": {
+      "complete": true,
+      "finalize_ok": true,
+      "undrained_requests": 0
+    }
+  }
+}

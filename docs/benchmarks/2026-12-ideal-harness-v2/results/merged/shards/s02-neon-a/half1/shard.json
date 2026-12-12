@@ -1,0 +1,7 @@
+{
+ "name": "s02-neon-a",
+ "machine": "vmaz8jf7",
+ "commit": "b34c4f885cd74ef86e689e0bcd08f55615f98d3e",
+ "images": null,
+ "workload": "frontier-harbor"
+}

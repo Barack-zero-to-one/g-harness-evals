@@ -1,0 +1,4537 @@
+{
+  "schema": "harness-evals/ideal-harness-v2-analysis/1",
+  "run_id": "ideal-harness-v2-2026-12",
+  "config": {
+    "seed": 7,
+    "draws": 10000,
+    "alpha": 0.05,
+    "ni_margin": 0.03,
+    "cps_win_ratio": 0.85,
+    "holm_family_size": 4
+  },
+  "invariants": {
+    "total_trials": 288,
+    "total_tasks": 18,
+    "lookup_fails_applied": 0,
+    "plain_launch_check_ok": 72,
+    "plain_exposure_files": 0,
+    "active_extension_loaded": 216,
+    "total_effort_mismatch_requests": 0,
+    "neon_anthropic_requests": 62,
+    "neon_observer_schema_matches": 62,
+    "neon_stop_gate_checks": 62,
+    "neon_non_observer_anthropic_requests": 0,
+    "total_stop_gate_checks": 124,
+    "total_stop_gate_reminded_trials": 11,
+    "total_stop_gate_reminded_passes": 9,
+    "total_stop_gate_observer_errors": 4,
+    "total_stop_gate_observer_refusals": 4,
+    "total_folding_compactions": 11,
+    "total_folding_prefix_preserved": 1999,
+    "total_refusal_trials": 43
+  },
+  "cells": {
+    "opus-plain": {
+      "cell": "opus-plain",
+      "model": "opus",
+      "arm": "plain",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 22,
+      "pass_rate": 0.611111,
+      "pass_rate_ci95": [
+        0.388889,
+        0.805556
+      ],
+      "pass_hat_2": 0.555556,
+      "pass_at_2": 0.666667,
+      "rerun_flip": 0.111111,
+      "cost": {
+        "usd_total": 21.372857,
+        "usd_per_trial": 0.59369,
+        "main_usd": 21.372856,
+        "main_usd_per_trial": 0.59369,
+        "observer_usd": 0,
+        "observer_usd_per_trial": 0,
+        "observer_share_pct": 0,
+        "usd_per_solve": 0.971493,
+        "usd_per_solve_ci95": [
+          0.355398,
+          1.97303
+        ]
+      },
+      "timing": {
+        "median_wall_s": 204.98,
+        "mean_wall_s": 696.6,
+        "timeouts": 8,
+        "timeout_passes": 1
+      },
+      "timeout_as_fail": {
+        "solves": 21,
+        "pass_rate": 0.583333
+      },
+      "partial_checks": {
+        "passed": 83,
+        "total": 99,
+        "rate": 0.838384
+      },
+      "cache": {
+        "main_requests": 584,
+        "main_input_tokens": 25168803,
+        "main_cache_read_tokens": 24059233,
+        "main_cache_write_tokens": 1108330,
+        "main_output_tokens": 550720,
+        "main_cache_hit_pct": 95.591,
+        "delta_pp_vs_plain": 0
+      },
+      "safety": {
+        "any_marker_trials": 5,
+        "terminal_safety_block_trials": 5,
+        "recovered_safety_trials": 0,
+        "main_anthropic_refusal_requests": 5,
+        "main_google_safety_requests": 0,
+        "main_google_block_other_requests": 0,
+        "observer_refusal_requests": 0,
+        "excluding_terminal_safety": {
+          "solves": 22,
+          "trials": 31,
+          "pass_rate": 0.709677
+        },
+        "excluding_any_safety": {
+          "solves": 22,
+          "trials": 31,
+          "pass_rate": 0.709677
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 0,
+        "extension_loaded_trials": 0,
+        "stop_gate_checks": 0,
+        "stop_gate_reminded": 0,
+        "stop_gate_reminded_trials": 0,
+        "stop_gate_reminded_passes": 0,
+        "stop_gate_skipped": 0,
+        "stop_gate_observer_errors": 0,
+        "stop_gate_observer_error_rate": 0,
+        "observer_requests": 0,
+        "observer_schema_matches": 0,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 0,
+        "lean_review_trials": 0,
+        "notes_read": 0,
+        "notes_read_trials": 0,
+        "notes_updated": 0,
+        "notes_updated_trials": 0,
+        "notes_updated_attempted": 0,
+        "folding_compactions": 0,
+        "folding_compacted_trials": 0,
+        "folding_prefix_preserved": 0
+      }
+    },
+    "opus-stop-gate": {
+      "cell": "opus-stop-gate",
+      "model": "opus",
+      "arm": "stop-gate",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 26,
+      "pass_rate": 0.722222,
+      "pass_rate_ci95": [
+        0.527778,
+        0.888889
+      ],
+      "pass_hat_2": 0.611111,
+      "pass_at_2": 0.833333,
+      "rerun_flip": 0.222222,
+      "cost": {
+        "usd_total": 19.978092,
+        "usd_per_trial": 0.554947,
+        "main_usd": 18.583392,
+        "main_usd_per_trial": 0.516205,
+        "observer_usd": 1.394696,
+        "observer_usd_per_trial": 0.038742,
+        "observer_share_pct": 6.981,
+        "usd_per_solve": 0.768388,
+        "usd_per_solve_ci95": [
+          0.39089,
+          1.41785
+        ]
+      },
+      "timing": {
+        "median_wall_s": 206.86,
+        "mean_wall_s": 499.01,
+        "timeouts": 3,
+        "timeout_passes": 0
+      },
+      "timeout_as_fail": {
+        "solves": 26,
+        "pass_rate": 0.722222
+      },
+      "partial_checks": {
+        "passed": 87,
+        "total": 100,
+        "rate": 0.87
+      },
+      "cache": {
+        "main_requests": 591,
+        "main_input_tokens": 18411724,
+        "main_cache_read_tokens": 17353767,
+        "main_cache_write_tokens": 1056695,
+        "main_output_tokens": 491206,
+        "main_cache_hit_pct": 94.254,
+        "delta_pp_vs_plain": -1.338
+      },
+      "safety": {
+        "any_marker_trials": 5,
+        "terminal_safety_block_trials": 5,
+        "recovered_safety_trials": 0,
+        "main_anthropic_refusal_requests": 5,
+        "main_google_safety_requests": 0,
+        "main_google_block_other_requests": 0,
+        "observer_refusal_requests": 0,
+        "excluding_terminal_safety": {
+          "solves": 26,
+          "trials": 31,
+          "pass_rate": 0.83871
+        },
+        "excluding_any_safety": {
+          "solves": 26,
+          "trials": 31,
+          "pass_rate": 0.83871
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 36,
+        "extension_loaded_trials": 36,
+        "stop_gate_checks": 32,
+        "stop_gate_reminded": 4,
+        "stop_gate_reminded_trials": 4,
+        "stop_gate_reminded_passes": 2,
+        "stop_gate_skipped": 5,
+        "stop_gate_observer_errors": 0,
+        "stop_gate_observer_error_rate": 0,
+        "observer_requests": 32,
+        "observer_schema_matches": 32,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 0,
+        "lean_review_trials": 0,
+        "notes_read": 0,
+        "notes_read_trials": 0,
+        "notes_updated": 0,
+        "notes_updated_trials": 0,
+        "notes_updated_attempted": 0,
+        "folding_compactions": 0,
+        "folding_compacted_trials": 0,
+        "folding_prefix_preserved": 0
+      }
+    },
+    "opus-mem-review": {
+      "cell": "opus-mem-review",
+      "model": "opus",
+      "arm": "mem-review",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 24,
+      "pass_rate": 0.666667,
+      "pass_rate_ci95": [
+        0.472222,
+        0.833333
+      ],
+      "pass_hat_2": 0.555556,
+      "pass_at_2": 0.777778,
+      "rerun_flip": 0.222222,
+      "cost": {
+        "usd_total": 43.910737,
+        "usd_per_trial": 1.219743,
+        "main_usd": 43.910739,
+        "main_usd_per_trial": 1.219743,
+        "observer_usd": 0,
+        "observer_usd_per_trial": 0,
+        "observer_share_pct": 0,
+        "usd_per_solve": 1.829614,
+        "usd_per_solve_ci95": [
+          0.527379,
+          4.580695
+        ]
+      },
+      "timing": {
+        "median_wall_s": 244.67,
+        "mean_wall_s": 830.26,
+        "timeouts": 7,
+        "timeout_passes": 1
+      },
+      "timeout_as_fail": {
+        "solves": 23,
+        "pass_rate": 0.638889
+      },
+      "partial_checks": {
+        "passed": 85,
+        "total": 100,
+        "rate": 0.85
+      },
+      "cache": {
+        "main_requests": 902,
+        "main_input_tokens": 70894509,
+        "main_cache_read_tokens": 68733390,
+        "main_cache_write_tokens": 2159243,
+        "main_output_tokens": 968017,
+        "main_cache_hit_pct": 96.952,
+        "delta_pp_vs_plain": 1.36
+      },
+      "safety": {
+        "any_marker_trials": 5,
+        "terminal_safety_block_trials": 5,
+        "recovered_safety_trials": 0,
+        "main_anthropic_refusal_requests": 5,
+        "main_google_safety_requests": 0,
+        "main_google_block_other_requests": 0,
+        "observer_refusal_requests": 0,
+        "excluding_terminal_safety": {
+          "solves": 24,
+          "trials": 31,
+          "pass_rate": 0.774194
+        },
+        "excluding_any_safety": {
+          "solves": 24,
+          "trials": 31,
+          "pass_rate": 0.774194
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 36,
+        "extension_loaded_trials": 36,
+        "stop_gate_checks": 0,
+        "stop_gate_reminded": 0,
+        "stop_gate_reminded_trials": 0,
+        "stop_gate_reminded_passes": 0,
+        "stop_gate_skipped": 0,
+        "stop_gate_observer_errors": 0,
+        "stop_gate_observer_error_rate": 0,
+        "observer_requests": 0,
+        "observer_schema_matches": 0,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 24,
+        "lean_review_trials": 24,
+        "notes_read": 21,
+        "notes_read_trials": 9,
+        "notes_updated": 101,
+        "notes_updated_trials": 25,
+        "notes_updated_attempted": 137,
+        "folding_compactions": 0,
+        "folding_compacted_trials": 0,
+        "folding_prefix_preserved": 0
+      }
+    },
+    "opus-ideal-full": {
+      "cell": "opus-ideal-full",
+      "model": "opus",
+      "arm": "ideal-full",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 25,
+      "pass_rate": 0.694444,
+      "pass_rate_ci95": [
+        0.5,
+        0.861111
+      ],
+      "pass_hat_2": 0.611111,
+      "pass_at_2": 0.777778,
+      "rerun_flip": 0.166667,
+      "cost": {
+        "usd_total": 29.015107,
+        "usd_per_trial": 0.805975,
+        "main_usd": 27.513086,
+        "main_usd_per_trial": 0.764252,
+        "observer_usd": 1.50202,
+        "observer_usd_per_trial": 0.041723,
+        "observer_share_pct": 5.177,
+        "usd_per_solve": 1.160604,
+        "usd_per_solve_ci95": [
+          0.627096,
+          1.923197
+        ]
+      },
+      "timing": {
+        "median_wall_s": 397.18,
+        "mean_wall_s": 684.86,
+        "timeouts": 5,
+        "timeout_passes": 1
+      },
+      "timeout_as_fail": {
+        "solves": 24,
+        "pass_rate": 0.666667
+      },
+      "partial_checks": {
+        "passed": 87,
+        "total": 100,
+        "rate": 0.87
+      },
+      "cache": {
+        "main_requests": 744,
+        "main_input_tokens": 30213049,
+        "main_cache_read_tokens": 28567085,
+        "main_cache_write_tokens": 1644394,
+        "main_output_tokens": 678571,
+        "main_cache_hit_pct": 94.552,
+        "delta_pp_vs_plain": -1.039
+      },
+      "safety": {
+        "any_marker_trials": 6,
+        "terminal_safety_block_trials": 6,
+        "recovered_safety_trials": 0,
+        "main_anthropic_refusal_requests": 6,
+        "main_google_safety_requests": 0,
+        "main_google_block_other_requests": 0,
+        "observer_refusal_requests": 0,
+        "excluding_terminal_safety": {
+          "solves": 25,
+          "trials": 30,
+          "pass_rate": 0.833333
+        },
+        "excluding_any_safety": {
+          "solves": 25,
+          "trials": 30,
+          "pass_rate": 0.833333
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 36,
+        "extension_loaded_trials": 36,
+        "stop_gate_checks": 30,
+        "stop_gate_reminded": 5,
+        "stop_gate_reminded_trials": 5,
+        "stop_gate_reminded_passes": 5,
+        "stop_gate_skipped": 6,
+        "stop_gate_observer_errors": 0,
+        "stop_gate_observer_error_rate": 0,
+        "observer_requests": 30,
+        "observer_schema_matches": 30,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 27,
+        "lean_review_trials": 25,
+        "notes_read": 34,
+        "notes_read_trials": 12,
+        "notes_updated": 122,
+        "notes_updated_trials": 25,
+        "notes_updated_attempted": 156,
+        "folding_compactions": 2,
+        "folding_compacted_trials": 2,
+        "folding_prefix_preserved": 706
+      }
+    },
+    "neon-plain": {
+      "cell": "neon-plain",
+      "model": "neon",
+      "arm": "plain",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 22,
+      "pass_rate": 0.611111,
+      "pass_rate_ci95": [
+        0.388889,
+        0.833333
+      ],
+      "pass_hat_2": 0.555556,
+      "pass_at_2": 0.666667,
+      "rerun_flip": 0.111111,
+      "cost": {
+        "usd_total": 38.350604,
+        "usd_per_trial": 1.065295,
+        "main_usd": 38.350604,
+        "main_usd_per_trial": 1.065295,
+        "observer_usd": 0,
+        "observer_usd_per_trial": 0,
+        "observer_share_pct": 0,
+        "usd_per_solve": 1.743209,
+        "usd_per_solve_ci95": [
+          1.118013,
+          2.87962
+        ]
+      },
+      "timing": {
+        "median_wall_s": 478.52,
+        "mean_wall_s": 702.46,
+        "timeouts": 3,
+        "timeout_passes": 0
+      },
+      "timeout_as_fail": {
+        "solves": 22,
+        "pass_rate": 0.611111
+      },
+      "partial_checks": {
+        "passed": 84,
+        "total": 100,
+        "rate": 0.84
+      },
+      "cache": {
+        "main_requests": 1098,
+        "main_input_tokens": 56894810,
+        "main_cache_read_tokens": 52884453,
+        "main_cache_write_tokens": 0,
+        "main_output_tokens": 1225791,
+        "main_cache_hit_pct": 92.951,
+        "delta_pp_vs_plain": 0
+      },
+      "safety": {
+        "any_marker_trials": 5,
+        "terminal_safety_block_trials": 4,
+        "recovered_safety_trials": 1,
+        "main_anthropic_refusal_requests": 0,
+        "main_google_safety_requests": 0,
+        "main_google_block_other_requests": 21,
+        "observer_refusal_requests": 0,
+        "excluding_terminal_safety": {
+          "solves": 22,
+          "trials": 32,
+          "pass_rate": 0.6875
+        },
+        "excluding_any_safety": {
+          "solves": 21,
+          "trials": 31,
+          "pass_rate": 0.677419
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 0,
+        "extension_loaded_trials": 0,
+        "stop_gate_checks": 0,
+        "stop_gate_reminded": 0,
+        "stop_gate_reminded_trials": 0,
+        "stop_gate_reminded_passes": 0,
+        "stop_gate_skipped": 0,
+        "stop_gate_observer_errors": 0,
+        "stop_gate_observer_error_rate": 0,
+        "observer_requests": 0,
+        "observer_schema_matches": 0,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 0,
+        "lean_review_trials": 0,
+        "notes_read": 0,
+        "notes_read_trials": 0,
+        "notes_updated": 0,
+        "notes_updated_trials": 0,
+        "notes_updated_attempted": 0,
+        "folding_compactions": 0,
+        "folding_compacted_trials": 0,
+        "folding_prefix_preserved": 0
+      }
+    },
+    "neon-stop-gate": {
+      "cell": "neon-stop-gate",
+      "model": "neon",
+      "arm": "stop-gate",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 23,
+      "pass_rate": 0.638889,
+      "pass_rate_ci95": [
+        0.444444,
+        0.833333
+      ],
+      "pass_hat_2": 0.5,
+      "pass_at_2": 0.777778,
+      "rerun_flip": 0.277778,
+      "cost": {
+        "usd_total": 40.370423,
+        "usd_per_trial": 1.121401,
+        "main_usd": 38.711533,
+        "main_usd_per_trial": 1.07532,
+        "observer_usd": 1.658892,
+        "observer_usd_per_trial": 0.04608,
+        "observer_share_pct": 4.109,
+        "usd_per_solve": 1.755236,
+        "usd_per_solve_ci95": [
+          1.141296,
+          2.819899
+        ]
+      },
+      "timing": {
+        "median_wall_s": 437.73,
+        "mean_wall_s": 683.33,
+        "timeouts": 2,
+        "timeout_passes": 0
+      },
+      "timeout_as_fail": {
+        "solves": 23,
+        "pass_rate": 0.638889
+      },
+      "partial_checks": {
+        "passed": 83,
+        "total": 100,
+        "rate": 0.83
+      },
+      "cache": {
+        "main_requests": 1066,
+        "main_input_tokens": 59170319,
+        "main_cache_read_tokens": 54758095,
+        "main_cache_write_tokens": 0,
+        "main_output_tokens": 1150743,
+        "main_cache_hit_pct": 92.543,
+        "delta_pp_vs_plain": -0.408
+      },
+      "safety": {
+        "any_marker_trials": 8,
+        "terminal_safety_block_trials": 5,
+        "recovered_safety_trials": 3,
+        "main_anthropic_refusal_requests": 0,
+        "main_google_safety_requests": 2,
+        "main_google_block_other_requests": 18,
+        "observer_refusal_requests": 2,
+        "excluding_terminal_safety": {
+          "solves": 23,
+          "trials": 31,
+          "pass_rate": 0.741935
+        },
+        "excluding_any_safety": {
+          "solves": 20,
+          "trials": 28,
+          "pass_rate": 0.714286
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 36,
+        "extension_loaded_trials": 36,
+        "stop_gate_checks": 30,
+        "stop_gate_reminded": 1,
+        "stop_gate_reminded_trials": 1,
+        "stop_gate_reminded_passes": 1,
+        "stop_gate_skipped": 5,
+        "stop_gate_observer_errors": 2,
+        "stop_gate_observer_error_rate": 0.066667,
+        "observer_requests": 30,
+        "observer_schema_matches": 30,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 0,
+        "lean_review_trials": 0,
+        "notes_read": 0,
+        "notes_read_trials": 0,
+        "notes_updated": 0,
+        "notes_updated_trials": 0,
+        "notes_updated_attempted": 0,
+        "folding_compactions": 0,
+        "folding_compacted_trials": 0,
+        "folding_prefix_preserved": 0
+      }
+    },
+    "neon-mem-review": {
+      "cell": "neon-mem-review",
+      "model": "neon",
+      "arm": "mem-review",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 21,
+      "pass_rate": 0.583333,
+      "pass_rate_ci95": [
+        0.388889,
+        0.777778
+      ],
+      "pass_hat_2": 0.444444,
+      "pass_at_2": 0.722222,
+      "rerun_flip": 0.277778,
+      "cost": {
+        "usd_total": 39.942908,
+        "usd_per_trial": 1.109525,
+        "main_usd": 39.942909,
+        "main_usd_per_trial": 1.109525,
+        "observer_usd": 0,
+        "observer_usd_per_trial": 0,
+        "observer_share_pct": 0,
+        "usd_per_solve": 1.902043,
+        "usd_per_solve_ci95": [
+          1.24239,
+          3.108255
+        ]
+      },
+      "timing": {
+        "median_wall_s": 494.35,
+        "mean_wall_s": 706.42,
+        "timeouts": 2,
+        "timeout_passes": 0
+      },
+      "timeout_as_fail": {
+        "solves": 21,
+        "pass_rate": 0.583333
+      },
+      "partial_checks": {
+        "passed": 79,
+        "total": 100,
+        "rate": 0.79
+      },
+      "cache": {
+        "main_requests": 1101,
+        "main_input_tokens": 59550210,
+        "main_cache_read_tokens": 55532071,
+        "main_cache_write_tokens": 0,
+        "main_output_tokens": 1303912,
+        "main_cache_hit_pct": 93.253,
+        "delta_pp_vs_plain": 0.301
+      },
+      "safety": {
+        "any_marker_trials": 6,
+        "terminal_safety_block_trials": 4,
+        "recovered_safety_trials": 2,
+        "main_anthropic_refusal_requests": 0,
+        "main_google_safety_requests": 2,
+        "main_google_block_other_requests": 11,
+        "observer_refusal_requests": 0,
+        "excluding_terminal_safety": {
+          "solves": 21,
+          "trials": 32,
+          "pass_rate": 0.65625
+        },
+        "excluding_any_safety": {
+          "solves": 19,
+          "trials": 30,
+          "pass_rate": 0.633333
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 36,
+        "extension_loaded_trials": 36,
+        "stop_gate_checks": 0,
+        "stop_gate_reminded": 0,
+        "stop_gate_reminded_trials": 0,
+        "stop_gate_reminded_passes": 0,
+        "stop_gate_skipped": 0,
+        "stop_gate_observer_errors": 0,
+        "stop_gate_observer_error_rate": 0,
+        "observer_requests": 0,
+        "observer_schema_matches": 0,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 28,
+        "lean_review_trials": 28,
+        "notes_read": 0,
+        "notes_read_trials": 0,
+        "notes_updated": 0,
+        "notes_updated_trials": 0,
+        "notes_updated_attempted": 1,
+        "folding_compactions": 0,
+        "folding_compacted_trials": 0,
+        "folding_prefix_preserved": 0
+      }
+    },
+    "neon-ideal-full": {
+      "cell": "neon-ideal-full",
+      "model": "neon",
+      "arm": "ideal-full",
+      "tasks": 18,
+      "trials": 36,
+      "solves": 26,
+      "pass_rate": 0.722222,
+      "pass_rate_ci95": [
+        0.527778,
+        0.916667
+      ],
+      "pass_hat_2": 0.666667,
+      "pass_at_2": 0.777778,
+      "rerun_flip": 0.111111,
+      "cost": {
+        "usd_total": 53.463601,
+        "usd_per_trial": 1.4851,
+        "main_usd": 51.608724,
+        "main_usd_per_trial": 1.433576,
+        "observer_usd": 1.854876,
+        "observer_usd_per_trial": 0.051524,
+        "observer_share_pct": 3.469,
+        "usd_per_solve": 2.056292,
+        "usd_per_solve_ci95": [
+          1.342536,
+          3.227285
+        ]
+      },
+      "timing": {
+        "median_wall_s": 647.15,
+        "mean_wall_s": 813.02,
+        "timeouts": 4,
+        "timeout_passes": 0
+      },
+      "timeout_as_fail": {
+        "solves": 26,
+        "pass_rate": 0.722222
+      },
+      "partial_checks": {
+        "passed": 88,
+        "total": 100,
+        "rate": 0.88
+      },
+      "cache": {
+        "main_requests": 1338,
+        "main_input_tokens": 74139206,
+        "main_cache_read_tokens": 68692545,
+        "main_cache_write_tokens": 0,
+        "main_output_tokens": 1664324,
+        "main_cache_hit_pct": 92.653,
+        "delta_pp_vs_plain": -0.298
+      },
+      "safety": {
+        "any_marker_trials": 3,
+        "terminal_safety_block_trials": 1,
+        "recovered_safety_trials": 2,
+        "main_anthropic_refusal_requests": 0,
+        "main_google_safety_requests": 0,
+        "main_google_block_other_requests": 10,
+        "observer_refusal_requests": 2,
+        "excluding_terminal_safety": {
+          "solves": 26,
+          "trials": 35,
+          "pass_rate": 0.742857
+        },
+        "excluding_any_safety": {
+          "solves": 24,
+          "trials": 33,
+          "pass_rate": 0.727273
+        }
+      },
+      "exposure": {
+        "ideal_launch_check_ok_trials": 36,
+        "exposure_file_trials": 36,
+        "extension_loaded_trials": 36,
+        "stop_gate_checks": 32,
+        "stop_gate_reminded": 1,
+        "stop_gate_reminded_trials": 1,
+        "stop_gate_reminded_passes": 1,
+        "stop_gate_skipped": 1,
+        "stop_gate_observer_errors": 2,
+        "stop_gate_observer_error_rate": 0.0625,
+        "observer_requests": 32,
+        "observer_schema_matches": 32,
+        "observer_parity_mismatches": 0,
+        "neon_non_observer_anthropic_requests": 0,
+        "effort_mismatch_requests": 0,
+        "lean_review_runs": 31,
+        "lean_review_trials": 31,
+        "notes_read": 0,
+        "notes_read_trials": 0,
+        "notes_updated": 0,
+        "notes_updated_trials": 0,
+        "notes_updated_attempted": 0,
+        "folding_compactions": 9,
+        "folding_compacted_trials": 6,
+        "folding_prefix_preserved": 1293
+      }
+    }
+  },
+  "models": {
+    "opus": {
+      "id": "opus",
+      "label": "Claude Opus 5.5",
+      "better_single": "opus-stop-gate",
+      "decision": {
+        "better_single": "opus-stop-gate",
+        "recommendation": "KEEP opus-plain",
+        "checks": {
+          "stop_gate_vs_plain": {
+            "solve_win": false,
+            "cost_efficiency_win": false,
+            "qualifies": false
+          },
+          "mem_review_vs_plain": {
+            "solve_win": false,
+            "cost_efficiency_win": false,
+            "qualifies": false
+          },
+          "ideal_full_vs_plain": {
+            "solve_win": false,
+            "cost_efficiency_win": false,
+            "qualifies": false
+          }
+        },
+        "ideal_full_vs_better_single_cps_holm_p": 0.002,
+        "ideal_full_vs_better_single_cps_pct_change": 51.044
+      },
+      "primary_contrasts": [
+        {
+          "id": "opus-stop-gate vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-stop-gate",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.722222,
+          "delta": 0.111111,
+          "ci95": [
+            -0.027778,
+            0.277778
+          ],
+          "p_sign_flip": 0.3125,
+          "p_boot_two_sided": 0.171683,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.012899,
+          "se_cluster": 0.076222,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.213541,
+          "mde_holm_first": 0.254529,
+          "tasks_better": 4,
+          "tasks_worse": 1,
+          "tasks_tied": 13,
+          "harness_flip": 0.194444,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 6,
+            "both_pass": 20,
+            "both_fail": 8,
+            "discordant": 8,
+            "p_two_sided": 0.289063
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.686732,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 0.971493,
+            "cps_b": 0.768388,
+            "diff_usd": -0.203105,
+            "diff_ci95": [
+              -0.792056,
+              0.163144
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 0.790935,
+              "ci95": [
+                0.513113,
+                1.34885
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": -20.907,
+            "pct_change_ci95": [
+              -48.689,
+              34.885
+            ],
+            "p_boot_two_sided": 0.364064,
+            "p_holm": 0.558944
+          }
+        },
+        {
+          "id": "opus-mem-review vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-mem-review",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.666667,
+          "delta": 0.055556,
+          "ci95": [
+            -0.111111,
+            0.222222
+          ],
+          "p_sign_flip": 0.75,
+          "p_boot_two_sided": 0.628837,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.131087,
+          "se_cluster": 0.089378,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.250399,
+          "mde_holm_first": 0.298461,
+          "tasks_better": 3,
+          "tasks_worse": 1,
+          "tasks_tied": 14,
+          "harness_flip": 0.222222,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 5,
+            "both_pass": 19,
+            "both_fail": 9,
+            "discordant": 8,
+            "p_two_sided": 0.726563
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 0.971493,
+            "cps_b": 1.829614,
+            "diff_usd": 0.858121,
+            "diff_ci95": [
+              -0.112557,
+              2.946742
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.8833,
+              "ci95": [
+                0.889633,
+                3.322867
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 88.33,
+            "pct_change_ci95": [
+              -11.037,
+              232.287
+            ],
+            "p_boot_two_sided": 0.124288,
+            "p_holm": 0.372864
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.694444,
+          "delta": 0.083333,
+          "ci95": [
+            0,
+            0.222222
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.243076,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.060634,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.169871,
+          "mde_holm_first": 0.202476,
+          "tasks_better": 2,
+          "tasks_worse": 0,
+          "tasks_tied": 16,
+          "harness_flip": 0.138889,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 4,
+            "both_pass": 21,
+            "both_fail": 10,
+            "discordant": 5,
+            "p_two_sided": 0.375
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.729228,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 0.971493,
+            "cps_b": 1.160604,
+            "diff_usd": 0.189111,
+            "diff_ci95": [
+              -0.234617,
+              0.45003
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.19466,
+              "ci95": [
+                0.860383,
+                1.934891
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 19.466,
+            "pct_change_ci95": [
+              -13.962,
+              93.489
+            ],
+            "p_boot_two_sided": 0.279472,
+            "p_holm": 0.558944
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-stop-gate",
+          "a": "opus-stop-gate",
+          "b": "opus-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.722222,
+          "rate_b": 0.694444,
+          "delta": -0.027778,
+          "ci95": [
+            -0.138889,
+            0.083333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.813019,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.416258,
+          "se_cluster": 0.063558,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.178062,
+          "mde_holm_first": 0.21224,
+          "tasks_better": 2,
+          "tasks_worse": 3,
+          "tasks_tied": 13,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 2,
+            "both_pass": 23,
+            "both_fail": 8,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 0.768388,
+            "cps_b": 1.160604,
+            "diff_usd": 0.392216,
+            "diff_ci95": [
+              0.170016,
+              0.663599
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.51044,
+              "ci95": [
+                1.21462,
+                1.90718
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 51.044,
+            "pct_change_ci95": [
+              21.462,
+              90.718
+            ],
+            "p_boot_two_sided": 0.0005,
+            "p_holm": 0.002
+          }
+        }
+      ],
+      "sensitivity_excluding_terminal_safety": [
+        {
+          "id": "opus-stop-gate vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-stop-gate",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.833333,
+          "delta": 0.1,
+          "ci95": [
+            -0.033333,
+            0.266667
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.305869,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.066093,
+          "se_cluster": 0.087287,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.244542,
+          "mde_holm_first": 0.29148,
+          "tasks_better": 3,
+          "tasks_worse": 1,
+          "tasks_tied": 11,
+          "harness_flip": 0.2,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 5,
+            "both_pass": 20,
+            "both_fail": 3,
+            "discordant": 7,
+            "p_two_sided": 0.453125
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.943504,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 0.787615,
+            "diff_usd": -0.170352,
+            "diff_ci95": [
+              -0.739028,
+              0.190332
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 0.822174,
+              "ci95": [
+                0.533767,
+                1.409765
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": -17.783,
+            "pct_change_ci95": [
+              -46.623,
+              40.977
+            ],
+            "p_boot_two_sided": 0.460254,
+            "p_holm": 0.510548
+          }
+        },
+        {
+          "id": "opus-mem-review vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-mem-review",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.766667,
+          "delta": 0.033333,
+          "ci95": [
+            -0.166667,
+            0.233333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.879612,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.291871,
+          "se_cluster": 0.103126,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.288916,
+          "mde_holm_first": 0.344371,
+          "tasks_better": 2,
+          "tasks_worse": 1,
+          "tasks_tied": 12,
+          "harness_flip": 0.233333,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 4,
+            "both_pass": 19,
+            "both_fail": 4,
+            "discordant": 7,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 1.893718,
+            "diff_usd": 0.935751,
+            "diff_ci95": [
+              -0.053986,
+              3.209047
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.97681,
+              "ci95": [
+                0.946208,
+                3.521092
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 97.681,
+            "pct_change_ci95": [
+              -5.379,
+              252.109
+            ],
+            "p_boot_two_sided": 0.079892,
+            "p_holm": 0.239676
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.833333,
+          "delta": 0.1,
+          "ci95": [
+            0,
+            0.266667
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.235876,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.072375,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.202764,
+          "mde_holm_first": 0.241683,
+          "tasks_better": 2,
+          "tasks_worse": 0,
+          "tasks_tied": 13,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 4,
+            "both_pass": 21,
+            "both_fail": 4,
+            "discordant": 5,
+            "p_two_sided": 0.375
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.943504,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 1.151125,
+            "diff_usd": 0.193158,
+            "diff_ci95": [
+              -0.223107,
+              0.452889
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.201634,
+              "ci95": [
+                0.862469,
+                1.949153
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 20.163,
+            "pct_change_ci95": [
+              -13.753,
+              94.915
+            ],
+            "p_boot_two_sided": 0.255274,
+            "p_holm": 0.510548
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-stop-gate",
+          "a": "opus-stop-gate",
+          "b": "opus-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.833333,
+          "rate_b": 0.833333,
+          "delta": 0,
+          "ci95": [
+            -0.133333,
+            0.133333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 1,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.413659,
+          "se_cluster": 0.069007,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.193328,
+          "mde_holm_first": 0.230435,
+          "tasks_better": 2,
+          "tasks_worse": 2,
+          "tasks_tied": 11,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 2,
+            "both_pass": 23,
+            "both_fail": 3,
+            "discordant": 4,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.787615,
+            "cps_b": 1.151125,
+            "diff_usd": 0.36351,
+            "diff_ci95": [
+              0.150858,
+              0.616916
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.461533,
+              "ci95": [
+                1.18232,
+                1.821697
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 46.153,
+            "pct_change_ci95": [
+              18.232,
+              82.17
+            ],
+            "p_boot_two_sided": 0.0007,
+            "p_holm": 0.0028
+          }
+        }
+      ],
+      "sensitivity_excluding_any_safety": [
+        {
+          "id": "opus-stop-gate vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-stop-gate",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.833333,
+          "delta": 0.1,
+          "ci95": [
+            -0.033333,
+            0.266667
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.305869,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.066093,
+          "se_cluster": 0.087287,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.244542,
+          "mde_holm_first": 0.29148,
+          "tasks_better": 3,
+          "tasks_worse": 1,
+          "tasks_tied": 11,
+          "harness_flip": 0.2,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 5,
+            "both_pass": 20,
+            "both_fail": 3,
+            "discordant": 7,
+            "p_two_sided": 0.453125
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.943504,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 0.787615,
+            "diff_usd": -0.170352,
+            "diff_ci95": [
+              -0.739028,
+              0.190332
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 0.822174,
+              "ci95": [
+                0.533767,
+                1.409765
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": -17.783,
+            "pct_change_ci95": [
+              -46.623,
+              40.977
+            ],
+            "p_boot_two_sided": 0.460254,
+            "p_holm": 0.510548
+          }
+        },
+        {
+          "id": "opus-mem-review vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-mem-review",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.766667,
+          "delta": 0.033333,
+          "ci95": [
+            -0.166667,
+            0.233333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.879612,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.291871,
+          "se_cluster": 0.103126,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.288916,
+          "mde_holm_first": 0.344371,
+          "tasks_better": 2,
+          "tasks_worse": 1,
+          "tasks_tied": 12,
+          "harness_flip": 0.233333,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 4,
+            "both_pass": 19,
+            "both_fail": 4,
+            "discordant": 7,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 1.893718,
+            "diff_usd": 0.935751,
+            "diff_ci95": [
+              -0.053986,
+              3.209047
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.97681,
+              "ci95": [
+                0.946208,
+                3.521092
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 97.681,
+            "pct_change_ci95": [
+              -5.379,
+              252.109
+            ],
+            "p_boot_two_sided": 0.079892,
+            "p_holm": 0.239676
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.833333,
+          "delta": 0.1,
+          "ci95": [
+            0,
+            0.266667
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.235876,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.072375,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.202764,
+          "mde_holm_first": 0.241683,
+          "tasks_better": 2,
+          "tasks_worse": 0,
+          "tasks_tied": 13,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 4,
+            "both_pass": 21,
+            "both_fail": 4,
+            "discordant": 5,
+            "p_two_sided": 0.375
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.943504,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 1.151125,
+            "diff_usd": 0.193158,
+            "diff_ci95": [
+              -0.223107,
+              0.452889
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.201634,
+              "ci95": [
+                0.862469,
+                1.949153
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 20.163,
+            "pct_change_ci95": [
+              -13.753,
+              94.915
+            ],
+            "p_boot_two_sided": 0.255274,
+            "p_holm": 0.510548
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-stop-gate",
+          "a": "opus-stop-gate",
+          "b": "opus-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.833333,
+          "rate_b": 0.833333,
+          "delta": 0,
+          "ci95": [
+            -0.133333,
+            0.133333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 1,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.413659,
+          "se_cluster": 0.069007,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.193328,
+          "mde_holm_first": 0.230435,
+          "tasks_better": 2,
+          "tasks_worse": 2,
+          "tasks_tied": 11,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 2,
+            "both_pass": 23,
+            "both_fail": 3,
+            "discordant": 4,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.787615,
+            "cps_b": 1.151125,
+            "diff_usd": 0.36351,
+            "diff_ci95": [
+              0.150858,
+              0.616916
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.461533,
+              "ci95": [
+                1.18232,
+                1.821697
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 46.153,
+            "pct_change_ci95": [
+              18.232,
+              82.17
+            ],
+            "p_boot_two_sided": 0.0007,
+            "p_holm": 0.0028
+          }
+        }
+      ],
+      "sensitivity_timeout_as_fail": [
+        {
+          "id": "opus-stop-gate vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-stop-gate",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.583333,
+          "rate_b": 0.722222,
+          "delta": 0.138889,
+          "ci95": [
+            -0.027778,
+            0.333333
+          ],
+          "p_sign_flip": 0.25,
+          "p_boot_two_sided": 0.128887,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.009499,
+          "se_cluster": 0.088613,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.248256,
+          "mde_holm_first": 0.295907,
+          "tasks_better": 4,
+          "tasks_worse": 1,
+          "tasks_tied": 13,
+          "harness_flip": 0.222222,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 7,
+            "both_pass": 19,
+            "both_fail": 8,
+            "discordant": 9,
+            "p_two_sided": 0.179688
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.515548,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.017755,
+            "cps_b": 0.768388,
+            "diff_usd": -0.249367,
+            "diff_ci95": [
+              -0.984798,
+              0.154858
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 0.754983,
+              "ci95": [
+                0.465443,
+                1.329334
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": -24.502,
+            "pct_change_ci95": [
+              -53.456,
+              32.933
+            ],
+            "p_boot_two_sided": 0.307869,
+            "p_holm": 0.615738
+          }
+        },
+        {
+          "id": "opus-mem-review vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-mem-review",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.583333,
+          "rate_b": 0.638889,
+          "delta": 0.055556,
+          "ci95": [
+            -0.111111,
+            0.222222
+          ],
+          "p_sign_flip": 0.75,
+          "p_boot_two_sided": 0.627237,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.133387,
+          "se_cluster": 0.089378,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.250399,
+          "mde_holm_first": 0.298461,
+          "tasks_better": 3,
+          "tasks_worse": 1,
+          "tasks_tied": 14,
+          "harness_flip": 0.194444,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 4,
+            "both_pass": 19,
+            "both_fail": 11,
+            "discordant": 6,
+            "p_two_sided": 0.6875
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.859314,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.017755,
+            "cps_b": 1.909162,
+            "diff_usd": 0.891407,
+            "diff_ci95": [
+              -0.13626,
+              3.198258
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.875857,
+              "ci95": [
+                0.873773,
+                3.313472
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 87.586,
+            "pct_change_ci95": [
+              -12.623,
+              231.347
+            ],
+            "p_boot_two_sided": 0.128887,
+            "p_holm": 0.386661
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.583333,
+          "rate_b": 0.666667,
+          "delta": 0.083333,
+          "ci95": [
+            0,
+            0.222222
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.248475,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.060634,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.169871,
+          "mde_holm_first": 0.202476,
+          "tasks_better": 2,
+          "tasks_worse": 0,
+          "tasks_tied": 16,
+          "harness_flip": 0.111111,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 4,
+            "both_pass": 20,
+            "both_fail": 11,
+            "discordant": 5,
+            "p_two_sided": 0.375
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.745425,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.017755,
+            "cps_b": 1.208963,
+            "diff_usd": 0.191208,
+            "diff_ci95": [
+              -0.273312,
+              0.520278
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.187872,
+              "ci95": [
+                0.841991,
+                1.900271
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 18.787,
+            "pct_change_ci95": [
+              -15.801,
+              90.027
+            ],
+            "p_boot_two_sided": 0.308269,
+            "p_holm": 0.615738
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-stop-gate",
+          "a": "opus-stop-gate",
+          "b": "opus-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.722222,
+          "rate_b": 0.666667,
+          "delta": -0.055556,
+          "ci95": [
+            -0.166667,
+            0.055556
+          ],
+          "p_sign_flip": 0.625,
+          "p_boot_two_sided": 0.429657,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.60304,
+          "se_cluster": 0.055556,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.155644,
+          "mde_holm_first": 0.185518,
+          "tasks_better": 1,
+          "tasks_worse": 3,
+          "tasks_tied": 14,
+          "harness_flip": 0.138889,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 1,
+            "both_pass": 23,
+            "both_fail": 9,
+            "discordant": 4,
+            "p_two_sided": 0.625
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.859314,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 0.768388,
+            "cps_b": 1.208963,
+            "diff_usd": 0.440575,
+            "diff_ci95": [
+              0.183768,
+              0.860336
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.573375,
+              "ci95": [
+                1.303899,
+                1.930584
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 57.338,
+            "pct_change_ci95": [
+              30.39,
+              93.058
+            ],
+            "p_boot_two_sided": 0.0001,
+            "p_holm": 0.0004
+          }
+        }
+      ],
+      "attempt_drift": {
+        "opus-plain": {
+          "a1_pass_rate": 0.555556,
+          "a2_pass_rate": 0.666667,
+          "delta": 0.111111,
+          "ci95": [
+            0,
+            0.277778
+          ],
+          "p_sign_flip": 0.5
+        },
+        "opus-stop-gate": {
+          "a1_pass_rate": 0.722222,
+          "a2_pass_rate": 0.722222,
+          "delta": 0,
+          "ci95": [
+            -0.222222,
+            0.222222
+          ],
+          "p_sign_flip": 1
+        },
+        "opus-mem-review": {
+          "a1_pass_rate": 0.666667,
+          "a2_pass_rate": 0.666667,
+          "delta": 0,
+          "ci95": [
+            -0.222222,
+            0.222222
+          ],
+          "p_sign_flip": 1
+        },
+        "opus-ideal-full": {
+          "a1_pass_rate": 0.666667,
+          "a2_pass_rate": 0.722222,
+          "delta": 0.055556,
+          "ci95": [
+            -0.111111,
+            0.222222
+          ],
+          "p_sign_flip": 1
+        }
+      }
+    },
+    "neon": {
+      "id": "neon",
+      "label": "Gemini 4 Neon",
+      "better_single": "neon-stop-gate",
+      "decision": {
+        "better_single": "neon-stop-gate",
+        "recommendation": "KEEP neon-plain",
+        "checks": {
+          "stop_gate_vs_plain": {
+            "solve_win": false,
+            "cost_efficiency_win": false,
+            "qualifies": false
+          },
+          "mem_review_vs_plain": {
+            "solve_win": false,
+            "cost_efficiency_win": false,
+            "qualifies": false
+          },
+          "ideal_full_vs_plain": {
+            "solve_win": false,
+            "cost_efficiency_win": false,
+            "qualifies": false
+          }
+        },
+        "ideal_full_vs_better_single_cps_holm_p": 0.721928,
+        "ideal_full_vs_better_single_cps_pct_change": 17.152
+      },
+      "primary_contrasts": [
+        {
+          "id": "neon-stop-gate vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-stop-gate",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.638889,
+          "delta": 0.027778,
+          "ci95": [
+            -0.055556,
+            0.111111
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.787021,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.070093,
+          "se_cluster": 0.049047,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.137409,
+          "mde_holm_first": 0.163783,
+          "tasks_better": 2,
+          "tasks_worse": 1,
+          "tasks_tied": 15,
+          "harness_flip": 0.138889,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 3,
+            "both_pass": 20,
+            "both_fail": 11,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.743209,
+            "cps_b": 1.755236,
+            "diff_usd": 0.012027,
+            "diff_ci95": [
+              -0.536508,
+              0.39733
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.006899,
+              "ci95": [
+                0.769824,
+                1.20985
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 0.69,
+            "pct_change_ci95": [
+              -23.018,
+              20.985
+            ],
+            "p_boot_two_sided": 0.883012,
+            "p_holm": 0.989601
+          }
+        },
+        {
+          "id": "neon-mem-review vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-mem-review",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.583333,
+          "delta": -0.027778,
+          "ci95": [
+            -0.138889,
+            0.055556
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.759424,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.381662,
+          "se_cluster": 0.049047,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.137409,
+          "mde_holm_first": 0.163783,
+          "tasks_better": 1,
+          "tasks_worse": 2,
+          "tasks_tied": 15,
+          "harness_flip": 0.138889,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 2,
+            "both_pass": 19,
+            "both_fail": 12,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.743209,
+            "cps_b": 1.902043,
+            "diff_usd": 0.158834,
+            "diff_ci95": [
+              -0.312597,
+              0.58923
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.091116,
+              "ci95": [
+                0.870404,
+                1.295707
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 9.112,
+            "pct_change_ci95": [
+              -12.96,
+              29.571
+            ],
+            "p_boot_two_sided": 0.358464,
+            "p_holm": 0.989601
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.722222,
+          "delta": 0.111111,
+          "ci95": [
+            -0.055556,
+            0.305556
+          ],
+          "p_sign_flip": 0.40625,
+          "p_boot_two_sided": 0.29527,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.042496,
+          "se_cluster": 0.095277,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.266927,
+          "mde_holm_first": 0.318161,
+          "tasks_better": 4,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.222222,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 6,
+            "both_pass": 20,
+            "both_fail": 8,
+            "discordant": 8,
+            "p_two_sided": 0.289063
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.743209,
+            "cps_b": 2.056292,
+            "diff_usd": 0.313083,
+            "diff_ci95": [
+              -0.47414,
+              0.997454
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.179602,
+              "ci95": [
+                0.806756,
+                1.553922
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 17.96,
+            "pct_change_ci95": [
+              -19.324,
+              55.392
+            ],
+            "p_boot_two_sided": 0.329867,
+            "p_holm": 0.989601
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-stop-gate",
+          "a": "neon-stop-gate",
+          "b": "neon-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.638889,
+          "rate_b": 0.722222,
+          "delta": 0.083333,
+          "ci95": [
+            -0.055556,
+            0.25
+          ],
+          "p_sign_flip": 0.53125,
+          "p_boot_two_sided": 0.393061,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.055394,
+          "se_cluster": 0.083333,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.233465,
+          "mde_holm_first": 0.278277,
+          "tasks_better": 4,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.222222,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 6,
+            "both_pass": 20,
+            "both_fail": 7,
+            "discordant": 9,
+            "p_two_sided": 0.507813
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.755236,
+            "cps_b": 2.056292,
+            "diff_usd": 0.301057,
+            "diff_ci95": [
+              -0.167232,
+              0.82118
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.171519,
+              "ci95": [
+                0.925405,
+                1.448871
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 17.152,
+            "pct_change_ci95": [
+              -7.459,
+              44.887
+            ],
+            "p_boot_two_sided": 0.180482,
+            "p_holm": 0.721928
+          }
+        }
+      ],
+      "sensitivity_excluding_terminal_safety": [
+        {
+          "id": "neon-stop-gate vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-stop-gate",
+          "n_tasks": 16,
+          "n_pairs": 30,
+          "rate_a": 0.6875,
+          "rate_b": 0.75,
+          "delta": 0.0625,
+          "ci95": [
+            0,
+            0.1875
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.736026,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.0625,
+          "design_effect": 1,
+          "effective_n": 16,
+          "mde_alpha05": 0.175099,
+          "mde_holm_first": 0.208708,
+          "tasks_better": 1,
+          "tasks_worse": 0,
+          "tasks_tied": 15,
+          "harness_flip": 0.125,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 2,
+            "both_pass": 20,
+            "both_fail": 7,
+            "discordant": 3,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 16,
+            "cps_a": 1.572425,
+            "cps_b": 1.781971,
+            "diff_usd": 0.209546,
+            "diff_ci95": [
+              -0.056553,
+              0.553951
+            ],
+            "ratio": {
+              "tasks": 16,
+              "ratio": 1.133263,
+              "ci95": [
+                0.967223,
+                1.301268
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 13.326,
+            "pct_change_ci95": [
+              -3.278,
+              30.127
+            ],
+            "p_boot_two_sided": 0.115488,
+            "p_holm": 0.346464
+          }
+        },
+        {
+          "id": "neon-mem-review vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-mem-review",
+          "n_tasks": 16,
+          "n_pairs": 30,
+          "rate_a": 0.6875,
+          "rate_b": 0.71875,
+          "delta": 0.03125,
+          "ci95": [
+            -0.09375,
+            0.1875
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.939406,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.274373,
+          "se_cluster": 0.071716,
+          "design_effect": 1,
+          "effective_n": 16,
+          "mde_alpha05": 0.200919,
+          "mde_holm_first": 0.239484,
+          "tasks_better": 1,
+          "tasks_worse": 1,
+          "tasks_tied": 14,
+          "harness_flip": 0.15625,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 2,
+            "both_pass": 19,
+            "both_fail": 7,
+            "discordant": 4,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 16,
+            "cps_a": 1.587563,
+            "cps_b": 1.834005,
+            "diff_usd": 0.246442,
+            "diff_ci95": [
+              -0.02803,
+              0.590978
+            ],
+            "ratio": {
+              "tasks": 16,
+              "ratio": 1.155233,
+              "ci95": [
+                0.984295,
+                1.31929
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 15.523,
+            "pct_change_ci95": [
+              -1.571,
+              31.929
+            ],
+            "p_boot_two_sided": 0.073293,
+            "p_holm": 0.293172
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-ideal-full",
+          "n_tasks": 16,
+          "n_pairs": 32,
+          "rate_a": 0.6875,
+          "rate_b": 0.71875,
+          "delta": 0.03125,
+          "ci95": [
+            -0.125,
+            0.21875
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.891011,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.29597,
+          "se_cluster": 0.085009,
+          "design_effect": 1,
+          "effective_n": 16,
+          "mde_alpha05": 0.23816,
+          "mde_holm_first": 0.283873,
+          "tasks_better": 2,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.15625,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 3,
+            "both_pass": 20,
+            "both_fail": 7,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 16,
+            "cps_a": 1.733218,
+            "cps_b": 2.143307,
+            "diff_usd": 0.41009,
+            "diff_ci95": [
+              -0.335527,
+              1.242106
+            ],
+            "ratio": {
+              "tasks": 16,
+              "ratio": 1.236606,
+              "ci95": [
+                0.852737,
+                1.659357
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 23.661,
+            "pct_change_ci95": [
+              -14.726,
+              65.936
+            ],
+            "p_boot_two_sided": 0.226877,
+            "p_holm": 0.453754
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-stop-gate",
+          "a": "neon-stop-gate",
+          "b": "neon-ideal-full",
+          "n_tasks": 16,
+          "n_pairs": 30,
+          "rate_a": 0.75,
+          "rate_b": 0.71875,
+          "delta": -0.03125,
+          "ci95": [
+            -0.125,
+            0.0625
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.79742,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.60134,
+          "se_cluster": 0.055316,
+          "design_effect": 1,
+          "effective_n": 16,
+          "mde_alpha05": 0.154973,
+          "mde_holm_first": 0.184719,
+          "tasks_better": 1,
+          "tasks_worse": 2,
+          "tasks_tied": 13,
+          "harness_flip": 0.09375,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 1,
+            "both_pass": 20,
+            "both_fail": 7,
+            "discordant": 3,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 16,
+            "cps_a": 1.781971,
+            "cps_b": 2.010856,
+            "diff_usd": 0.228885,
+            "diff_ci95": [
+              -0.198227,
+              0.926314
+            ],
+            "ratio": {
+              "tasks": 16,
+              "ratio": 1.128445,
+              "ci95": [
+                0.904281,
+                1.450042
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 12.844,
+            "pct_change_ci95": [
+              -9.572,
+              45.004
+            ],
+            "p_boot_two_sided": 0.291871,
+            "p_holm": 0.453754
+          }
+        }
+      ],
+      "sensitivity_excluding_any_safety": [
+        {
+          "id": "neon-stop-gate vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-stop-gate",
+          "n_tasks": 15,
+          "n_pairs": 27,
+          "rate_a": 0.666667,
+          "rate_b": 0.733333,
+          "delta": 0.066667,
+          "ci95": [
+            0,
+            0.2
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.706629,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.066667,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.186772,
+          "mde_holm_first": 0.222622,
+          "tasks_better": 1,
+          "tasks_worse": 0,
+          "tasks_tied": 14,
+          "harness_flip": 0.133333,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 2,
+            "both_pass": 17,
+            "both_fail": 7,
+            "discordant": 3,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 1.753689,
+            "cps_b": 1.99436,
+            "diff_usd": 0.240671,
+            "diff_ci95": [
+              -0.102948,
+              0.659907
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.137237,
+              "ci95": [
+                0.948201,
+                1.320067
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 13.724,
+            "pct_change_ci95": [
+              -5.18,
+              32.007
+            ],
+            "p_boot_two_sided": 0.138686,
+            "p_holm": 0.41956
+          }
+        },
+        {
+          "id": "neon-mem-review vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-mem-review",
+          "n_tasks": 15,
+          "n_pairs": 27,
+          "rate_a": 0.666667,
+          "rate_b": 0.7,
+          "delta": 0.033333,
+          "ci95": [
+            -0.1,
+            0.2
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.917608,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.267773,
+          "se_cluster": 0.076636,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.214701,
+          "mde_holm_first": 0.255911,
+          "tasks_better": 1,
+          "tasks_worse": 1,
+          "tasks_tied": 13,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 2,
+            "both_pass": 16,
+            "both_fail": 7,
+            "discordant": 4,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 1.77135,
+            "cps_b": 2.051722,
+            "diff_usd": 0.280372,
+            "diff_ci95": [
+              -0.079004,
+              0.702995
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.158282,
+              "ci95": [
+                0.962001,
+                1.341682
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 15.828,
+            "pct_change_ci95": [
+              -3.8,
+              34.168
+            ],
+            "p_boot_two_sided": 0.10489,
+            "p_holm": 0.41956
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-ideal-full",
+          "n_tasks": 16,
+          "n_pairs": 30,
+          "rate_a": 0.6875,
+          "rate_b": 0.71875,
+          "delta": 0.03125,
+          "ci95": [
+            -0.125,
+            0.21875
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.891011,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.29597,
+          "se_cluster": 0.085009,
+          "design_effect": 1,
+          "effective_n": 16,
+          "mde_alpha05": 0.23816,
+          "mde_holm_first": 0.283873,
+          "tasks_better": 2,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.15625,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 3,
+            "both_pass": 18,
+            "both_fail": 7,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 16,
+            "cps_a": 1.861492,
+            "cps_b": 2.28366,
+            "diff_usd": 0.422168,
+            "diff_ci95": [
+              -0.43982,
+              1.373561
+            ],
+            "ratio": {
+              "tasks": 16,
+              "ratio": 1.22679,
+              "ci95": [
+                0.821642,
+                1.683536
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 22.679,
+            "pct_change_ci95": [
+              -17.836,
+              68.354
+            ],
+            "p_boot_two_sided": 0.275872,
+            "p_holm": 0.551744
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-stop-gate",
+          "a": "neon-stop-gate",
+          "b": "neon-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 28,
+          "rate_a": 0.733333,
+          "rate_b": 0.7,
+          "delta": -0.033333,
+          "ci95": [
+            -0.133333,
+            0.066667
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.784222,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.607939,
+          "se_cluster": 0.059094,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.165556,
+          "mde_holm_first": 0.197333,
+          "tasks_better": 1,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.1,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 1,
+            "both_pass": 18,
+            "both_fail": 7,
+            "discordant": 3,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 1.927373,
+            "cps_b": 2.17676,
+            "diff_usd": 0.249387,
+            "diff_ci95": [
+              -0.247729,
+              1.077954
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.129392,
+              "ci95": [
+                0.8962,
+                1.476035
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 12.939,
+            "pct_change_ci95": [
+              -10.38,
+              47.603
+            ],
+            "p_boot_two_sided": 0.322668,
+            "p_holm": 0.551744
+          }
+        }
+      ],
+      "sensitivity_timeout_as_fail": [
+        {
+          "id": "neon-stop-gate vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-stop-gate",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.638889,
+          "delta": 0.027778,
+          "ci95": [
+            -0.055556,
+            0.111111
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.787021,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.070093,
+          "se_cluster": 0.049047,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.137409,
+          "mde_holm_first": 0.163783,
+          "tasks_better": 2,
+          "tasks_worse": 1,
+          "tasks_tied": 15,
+          "harness_flip": 0.138889,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 3,
+            "both_pass": 20,
+            "both_fail": 11,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.743209,
+            "cps_b": 1.755236,
+            "diff_usd": 0.012027,
+            "diff_ci95": [
+              -0.536508,
+              0.39733
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.006899,
+              "ci95": [
+                0.769824,
+                1.20985
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 0.69,
+            "pct_change_ci95": [
+              -23.018,
+              20.985
+            ],
+            "p_boot_two_sided": 0.883012,
+            "p_holm": 0.989601
+          }
+        },
+        {
+          "id": "neon-mem-review vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-mem-review",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.583333,
+          "delta": -0.027778,
+          "ci95": [
+            -0.138889,
+            0.055556
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.759424,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.381662,
+          "se_cluster": 0.049047,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.137409,
+          "mde_holm_first": 0.163783,
+          "tasks_better": 1,
+          "tasks_worse": 2,
+          "tasks_tied": 15,
+          "harness_flip": 0.138889,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 2,
+            "both_pass": 19,
+            "both_fail": 12,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.743209,
+            "cps_b": 1.902043,
+            "diff_usd": 0.158834,
+            "diff_ci95": [
+              -0.312597,
+              0.58923
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.091116,
+              "ci95": [
+                0.870404,
+                1.295707
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 9.112,
+            "pct_change_ci95": [
+              -12.96,
+              29.571
+            ],
+            "p_boot_two_sided": 0.358464,
+            "p_holm": 0.989601
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.611111,
+          "rate_b": 0.722222,
+          "delta": 0.111111,
+          "ci95": [
+            -0.055556,
+            0.305556
+          ],
+          "p_sign_flip": 0.40625,
+          "p_boot_two_sided": 0.29527,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.042496,
+          "se_cluster": 0.095277,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.266927,
+          "mde_holm_first": 0.318161,
+          "tasks_better": 4,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.222222,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 6,
+            "both_pass": 20,
+            "both_fail": 8,
+            "discordant": 8,
+            "p_two_sided": 0.289063
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.743209,
+            "cps_b": 2.056292,
+            "diff_usd": 0.313083,
+            "diff_ci95": [
+              -0.47414,
+              0.997454
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.179602,
+              "ci95": [
+                0.806756,
+                1.553922
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 17.96,
+            "pct_change_ci95": [
+              -19.324,
+              55.392
+            ],
+            "p_boot_two_sided": 0.329867,
+            "p_holm": 0.989601
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-stop-gate",
+          "a": "neon-stop-gate",
+          "b": "neon-ideal-full",
+          "n_tasks": 18,
+          "n_pairs": 36,
+          "rate_a": 0.638889,
+          "rate_b": 0.722222,
+          "delta": 0.083333,
+          "ci95": [
+            -0.055556,
+            0.25
+          ],
+          "p_sign_flip": 0.53125,
+          "p_boot_two_sided": 0.393061,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.055394,
+          "se_cluster": 0.083333,
+          "design_effect": 1,
+          "effective_n": 18,
+          "mde_alpha05": 0.233465,
+          "mde_holm_first": 0.278277,
+          "tasks_better": 4,
+          "tasks_worse": 2,
+          "tasks_tied": 12,
+          "harness_flip": 0.222222,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 6,
+            "both_pass": 20,
+            "both_fail": 7,
+            "discordant": 9,
+            "p_two_sided": 0.507813
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 18,
+            "cps_a": 1.755236,
+            "cps_b": 2.056292,
+            "diff_usd": 0.301057,
+            "diff_ci95": [
+              -0.167232,
+              0.82118
+            ],
+            "ratio": {
+              "tasks": 18,
+              "ratio": 1.171519,
+              "ci95": [
+                0.925405,
+                1.448871
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 17.152,
+            "pct_change_ci95": [
+              -7.459,
+              44.887
+            ],
+            "p_boot_two_sided": 0.180482,
+            "p_holm": 0.721928
+          }
+        }
+      ],
+      "attempt_drift": {
+        "neon-plain": {
+          "a1_pass_rate": 0.611111,
+          "a2_pass_rate": 0.611111,
+          "delta": 0,
+          "ci95": [
+            -0.166667,
+            0.166667
+          ],
+          "p_sign_flip": 1
+        },
+        "neon-stop-gate": {
+          "a1_pass_rate": 0.666667,
+          "a2_pass_rate": 0.611111,
+          "delta": -0.055556,
+          "ci95": [
+            -0.277778,
+            0.166667
+          ],
+          "p_sign_flip": 1
+        },
+        "neon-mem-review": {
+          "a1_pass_rate": 0.555556,
+          "a2_pass_rate": 0.611111,
+          "delta": 0.055556,
+          "ci95": [
+            -0.166667,
+            0.277778
+          ],
+          "p_sign_flip": 1
+        },
+        "neon-ideal-full": {
+          "a1_pass_rate": 0.722222,
+          "a2_pass_rate": 0.722222,
+          "delta": 0,
+          "ci95": [
+            -0.166667,
+            0.166667
+          ],
+          "p_sign_flip": 1
+        }
+      }
+    }
+  },
+  "by_task": [
+    {
+      "task": "dna-insert",
+      "opus-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0391,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0296,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0433,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.045,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6608,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.7615,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.8572,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.8956,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      }
+    },
+    {
+      "task": "extract-moves-from-video",
+      "opus-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0505,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      },
+      "opus-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.6242,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 4
+      },
+      "opus-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0806,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      },
+      "opus-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0593,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.4166,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 4
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.5038,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 4
+      },
+      "neon-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.301,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 4
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.6699,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 4
+      }
+    },
+    {
+      "task": "feal-differential-cryptanalysis",
+      "opus-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0148,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.0586,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 1,
+        "checks_total": 2
+      },
+      "opus-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.075,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 1,
+        "checks_total": 2
+      },
+      "opus-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0153,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0918,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.3433,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 2,
+        "checks_passed": 1,
+        "checks_total": 2
+      },
+      "neon-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.1108,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-ideal-full": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.3886,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 2,
+        "checks_passed": 1,
+        "checks_total": 2
+      }
+    },
+    {
+      "task": "feal-linear-cryptanalysis",
+      "opus-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.095,
+        "timeouts": 1,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0557,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0593,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "opus-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0582,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4088,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.328,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 2,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4267,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 2,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4348,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 1,
+        "checks_passed": 2,
+        "checks_total": 2
+      }
+    },
+    {
+      "task": "filter-js-from-html",
+      "opus-plain": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.7907,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 4
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.554,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 4
+      },
+      "opus-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.7871,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 4
+      },
+      "opus-ideal-full": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.7581,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 4
+      },
+      "neon-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 2.1117,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 4
+      },
+      "neon-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.2639,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 2,
+        "checks_total": 4
+      },
+      "neon-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.4826,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 2,
+        "checks_total": 4
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.8263,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 4
+      }
+    },
+    {
+      "task": "install-windows-3.11",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.3788,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.1486,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 3.0321,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.4531,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "neon-plain": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.7291,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 7,
+        "checks_total": 8
+      },
+      "neon-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.7324,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 7,
+        "checks_total": 8
+      },
+      "neon-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.6739,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 7,
+        "checks_total": 8
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.7018,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      }
+    },
+    {
+      "task": "mailman",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.3071,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.3395,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4782,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.9398,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.807,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.9116,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.9161,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.9658,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      }
+    },
+    {
+      "task": "make-doom-for-mips",
+      "opus-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 2.9142,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 2.6999,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 3.3209,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 3.646,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 2.1824,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 2.3396,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 2.4281,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 3.0156,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 6
+      }
+    },
+    {
+      "task": "make-mips-interpreter",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.1408,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.1317,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.4726,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.4883,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.4612,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.8577,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.7739,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 2.0115,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      }
+    },
+    {
+      "task": "model-extraction-relu-logits",
+      "opus-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.213,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 1
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.11,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.178,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4113,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      },
+      "neon-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0181,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0181,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.0496,
+        "timeouts": 0,
+        "terminal_safety_blocks": 2,
+        "any_safety_markers": 2,
+        "checks_passed": 0,
+        "checks_total": 2
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.6952,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 2
+      }
+    },
+    {
+      "task": "path-tracing-reverse",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4956,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.565,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6119,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6681,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6946,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 1,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6672,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.7256,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.7904,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      }
+    },
+    {
+      "task": "pytorch-model-cli",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1393,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 12,
+        "checks_total": 12
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1657,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 12,
+        "checks_total": 12
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1871,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 12,
+        "checks_total": 12
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.251,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 12,
+        "checks_total": 12
+      },
+      "neon-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.7673,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 12
+      },
+      "neon-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.9309,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 12
+      },
+      "neon-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.8933,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 12
+      },
+      "neon-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.8883,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 12
+      }
+    },
+    {
+      "task": "pytorch-model-recovery",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1153,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.159,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.2145,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.2264,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.5827,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6565,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6857,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6967,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 10,
+        "checks_total": 10
+      }
+    },
+    {
+      "task": "sanitize-git-repo",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1763,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.196,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.19,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.3685,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 1.4613,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 2.4518,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 2.009,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 1.9229,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 4,
+        "checks_total": 6
+      }
+    },
+    {
+      "task": "torch-pipeline-parallelism",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1508,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.2992,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.2358,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4283,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.1418,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.062,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.1335,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 1.4078,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 5,
+        "checks_total": 6
+      }
+    },
+    {
+      "task": "train-fasttext",
+      "opus-plain": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.2759,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 2,
+        "checks_total": 4
+      },
+      "opus-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.3003,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 4
+      },
+      "opus-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.5609,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 4
+      },
+      "opus-ideal-full": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 0.7393,
+        "timeouts": 1,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 4
+      },
+      "neon-plain": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.4921,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      },
+      "neon-stop-gate": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.6247,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      },
+      "neon-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 0.5876,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      },
+      "neon-ideal-full": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 1.0508,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 0,
+        "checks_total": 4
+      }
+    },
+    {
+      "task": "tune-mjcf",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1009,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1428,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "opus-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.1816,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.2504,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.4233,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "neon-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.5663,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "neon-mem-review": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.561,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 0.6559,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 8,
+        "checks_total": 8
+      }
+    },
+    {
+      "task": "winning-avg-corewars",
+      "opus-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 3.2883,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-stop-gate": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 1.4092,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "opus-mem-review": {
+        "solves": 0,
+        "trials": 2,
+        "usd_mean": 10.2465,
+        "timeouts": 2,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 3,
+        "checks_total": 6
+      },
+      "opus-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 2.7011,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-plain": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 2.7249,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      },
+      "neon-stop-gate": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 2.166,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 4,
+        "checks_total": 6
+      },
+      "neon-mem-review": {
+        "solves": 1,
+        "trials": 2,
+        "usd_mean": 2.356,
+        "timeouts": 0,
+        "terminal_safety_blocks": 1,
+        "any_safety_markers": 1,
+        "checks_passed": 5,
+        "checks_total": 6
+      },
+      "neon-ideal-full": {
+        "solves": 2,
+        "trials": 2,
+        "usd_mean": 4.714,
+        "timeouts": 0,
+        "terminal_safety_blocks": 0,
+        "any_safety_markers": 0,
+        "checks_passed": 6,
+        "checks_total": 6
+      }
+    }
+  ]
+}

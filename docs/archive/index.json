@@ -3665,6 +3665,21 @@
           "covers": "all 10 counted shard stages (Half 1 and Half 2: s01-codex, s02-pi, s03-hermes, s04-openclaw, s05-qm; 780 trials on openai:gpt-6.3-astra at reasoning_effort=high across 52 public Terminal-Bench 2.1 dev tasks), proxy captures, ATIF/agent trajectories, grader outputs, all 10 shard ledgers plus preflight and aborted canary receipts, merged receipts, scan-verifier outputs, safety-stops and silent-refusal reconciliation, and contamination audit"
         }
       ]
+    },
+    "2026-12-ideal-harness-v2": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-ideal-harness-v2-2026-12/ideal-harness-v2-2026-12.manifest.json",
+          "manifest_sha256": "b3b68d967076d34e3daf5e998f7cbfc53e5921695de2de7edce3fc64e9842454",
+          "bytes": 232060697,
+          "files": 5738,
+          "parts": 1,
+          "why_private": "raw transcripts and proxy captures carry harness system prompts, full provider responses, and shard billing ledgers, which are not ours to publish",
+          "covers": "all 6 counted shard stages (Half 1 and Half 2: s01-opus, s02-neon-a, s03-neon-b; 288 trials on Pi 1.5.0 across Claude Opus 5.5 and Gemini 4 Neon on 18 public Terminal-Bench 2.1 tasks at pinned high effort), proxy captures, Pi session trajectories, ideal-exposure logs, verifier outputs, all 6 shard ledgers plus preflight and aborted s01-opus startup receipts, merged receipts, refusal audit, and contamination audit"
+        }
+      ]
     }
   },
   "other": {

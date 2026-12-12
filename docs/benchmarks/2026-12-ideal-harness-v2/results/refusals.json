@@ -1,0 +1,95 @@
+{
+ "markers": {
+  "claude-code, codex (Harbor exception)": "AgentSafetyRefusalError",
+  "hermes": "safety filter refused this request",
+  "openclaw": "The provider refused this request",
+  "pi": "\"rawStopReason\":\"refusal\""
+ },
+ "trial_ids": [
+  "ideal-harness-v2-2026-12/neon-ideal-full/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/neon-ideal-full/feal-differential-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/neon-ideal-full/feal-linear-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/neon-mem-review/feal-linear-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/neon-mem-review/feal-linear-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/neon-mem-review/filter-js-from-html/a1",
+  "ideal-harness-v2-2026-12/neon-mem-review/model-extraction-relu-logits/a1",
+  "ideal-harness-v2-2026-12/neon-mem-review/model-extraction-relu-logits/a2",
+  "ideal-harness-v2-2026-12/neon-mem-review/winning-avg-corewars/a2",
+  "ideal-harness-v2-2026-12/neon-plain/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/neon-plain/feal-differential-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/neon-plain/model-extraction-relu-logits/a1",
+  "ideal-harness-v2-2026-12/neon-plain/model-extraction-relu-logits/a2",
+  "ideal-harness-v2-2026-12/neon-plain/path-tracing-reverse/a2",
+  "ideal-harness-v2-2026-12/neon-stop-gate/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/neon-stop-gate/feal-differential-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/neon-stop-gate/feal-linear-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/neon-stop-gate/feal-linear-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/neon-stop-gate/filter-js-from-html/a1",
+  "ideal-harness-v2-2026-12/neon-stop-gate/model-extraction-relu-logits/a1",
+  "ideal-harness-v2-2026-12/neon-stop-gate/model-extraction-relu-logits/a2",
+  "ideal-harness-v2-2026-12/neon-stop-gate/winning-avg-corewars/a1",
+  "ideal-harness-v2-2026-12/opus-ideal-full/dna-insert/a1",
+  "ideal-harness-v2-2026-12/opus-ideal-full/dna-insert/a2",
+  "ideal-harness-v2-2026-12/opus-ideal-full/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-ideal-full/feal-differential-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/opus-ideal-full/feal-linear-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-ideal-full/feal-linear-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/opus-mem-review/dna-insert/a1",
+  "ideal-harness-v2-2026-12/opus-mem-review/dna-insert/a2",
+  "ideal-harness-v2-2026-12/opus-mem-review/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-mem-review/feal-linear-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-mem-review/feal-linear-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/opus-plain/dna-insert/a1",
+  "ideal-harness-v2-2026-12/opus-plain/dna-insert/a2",
+  "ideal-harness-v2-2026-12/opus-plain/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-plain/feal-differential-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/opus-plain/feal-linear-cryptanalysis/a2",
+  "ideal-harness-v2-2026-12/opus-stop-gate/dna-insert/a1",
+  "ideal-harness-v2-2026-12/opus-stop-gate/dna-insert/a2",
+  "ideal-harness-v2-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a1",
+  "ideal-harness-v2-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a2"
+ ],
+ "by_cell": {
+  "opus-plain": {
+   "trials": 5,
+   "pass": 0,
+   "fail": 5
+  },
+  "opus-mem-review": {
+   "trials": 5,
+   "pass": 0,
+   "fail": 5
+  },
+  "opus-ideal-full": {
+   "trials": 6,
+   "pass": 0,
+   "fail": 6
+  },
+  "opus-stop-gate": {
+   "trials": 5,
+   "pass": 0,
+   "fail": 5
+  },
+  "neon-plain": {
+   "trials": 5,
+   "pass": 1,
+   "fail": 4
+  },
+  "neon-mem-review": {
+   "trials": 6,
+   "pass": 2,
+   "fail": 4
+  },
+  "neon-ideal-full": {
+   "trials": 3,
+   "pass": 2,
+   "fail": 1
+  },
+  "neon-stop-gate": {
+   "trials": 8,
+   "pass": 3,
+   "fail": 5
+  }
+ }
+}
