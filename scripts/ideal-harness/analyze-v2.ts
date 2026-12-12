@@ -301,14 +301,17 @@ function summarizeCell(cellId: string, rows: readonly JoinedTrial[], plainCacheH
     const tr = byTask.get(t)!;
     return rerunFlip(tr.length, tr.reduce((s, r) => s + r.pass, 0))!;
   });
+  const rerunFlipMean = taskBootstrapMean(rerunFlips, { seed: SEED, draws: DRAWS })!;
   const passHat2Vals = tasks.map((t) => {
     const tr = byTask.get(t)!;
     return passHatK(tr.length, tr.reduce((s, r) => s + r.pass, 0), 2)!;
   });
+  const passHat2Mean = taskBootstrapMean(passHat2Vals, { seed: SEED, draws: DRAWS })!;
   const passAt2Vals = tasks.map((t) => {
     const tr = byTask.get(t)!;
     return passAtK(tr.length, tr.reduce((s, r) => s + r.pass, 0), 2)!;
   });
+  const passAt2Mean = taskBootstrapMean(passAt2Vals, { seed: SEED, draws: DRAWS })!;
 
   const solves = rows.reduce((s, r) => s + r.pass, 0);
   const solvesToFail = rows.reduce((s, r) => s + r.pass_timeout_as_fail, 0);
@@ -346,9 +349,12 @@ function summarizeCell(cellId: string, rows: readonly JoinedTrial[], plainCacheH
     solves,
     pass_rate: round(passMean.estimate, 6),
     pass_rate_ci95: passMean.ci95 ? [round(passMean.ci95[0], 6), round(passMean.ci95[1], 6)] : null,
-    pass_hat_2: round(passHat2Vals.reduce((a, b) => a + b, 0) / tasks.length, 6),
-    pass_at_2: round(passAt2Vals.reduce((a, b) => a + b, 0) / tasks.length, 6),
-    rerun_flip: round(rerunFlips.reduce((a, b) => a + b, 0) / tasks.length, 6),
+    pass_hat_2: round(passHat2Mean.estimate, 6),
+    pass_hat_2_ci95: passHat2Mean.ci95 ? [round(passHat2Mean.ci95[0], 6), round(passHat2Mean.ci95[1], 6)] : null,
+    pass_at_2: round(passAt2Mean.estimate, 6),
+    pass_at_2_ci95: passAt2Mean.ci95 ? [round(passAt2Mean.ci95[0], 6), round(passAt2Mean.ci95[1], 6)] : null,
+    rerun_flip: round(rerunFlipMean.estimate, 6),
+    rerun_flip_ci95: rerunFlipMean.ci95 ? [round(rerunFlipMean.ci95[0], 6), round(rerunFlipMean.ci95[1], 6)] : null,
     cost: {
       usd_total: round(usdTotal, 6),
       usd_per_trial: round(usdTotal / rows.length, 6),
@@ -850,16 +856,19 @@ export function runAnalysis(args: {
   lines.push('');
 
   lines.push('## Per-setup summary (all 288 counted trials)', '');
-  lines.push('| Setup | Solves | Pass rate (95% CI) | pass^2 | pass@2 | Rerun flip | Cost/solve (95% CI) | Cost/trial | Median wall | Timeouts | Cache hit (vs plain) | Safety (term / any) |');
-  lines.push('|---|---:|---|---:|---:|---:|---|---:|---:|---:|---:|---:|');
+  lines.push('| Setup | Solves | Pass rate (95% CI) | pass^2 (95% CI) | pass@2 (95% CI) | Rerun flip (95% CI) | Cost/solve (95% CI) | Cost/trial | Median wall | Timeouts | Cache hit (vs plain) | Safety (term / any) |');
+  lines.push('|---|---:|---|---|---|---|---|---:|---:|---:|---:|---:|');
   for (const m of MODEL_SPECS) {
     for (const arm of ARM_ORDER) {
       const c = cells[`${m.prefix}-${arm}`]!;
       const prCi = c.pass_rate_ci95 ? `[${fmtPct(c.pass_rate_ci95[0])}, ${fmtPct(c.pass_rate_ci95[1])}]` : 'n/a';
+      const phCi = c.pass_hat_2_ci95 ? `[${fmtPct(c.pass_hat_2_ci95[0])}, ${fmtPct(c.pass_hat_2_ci95[1])}]` : 'n/a';
+      const paCi = c.pass_at_2_ci95 ? `[${fmtPct(c.pass_at_2_ci95[0])}, ${fmtPct(c.pass_at_2_ci95[1])}]` : 'n/a';
+      const rfCi = c.rerun_flip_ci95 ? `[${fmtPct(c.rerun_flip_ci95[0])}, ${fmtPct(c.rerun_flip_ci95[1])}]` : 'n/a';
       const cpsCi = c.cost.usd_per_solve_ci95 ? `[${fmtUsd(c.cost.usd_per_solve_ci95[0])}, ${fmtUsd(c.cost.usd_per_solve_ci95[1])}]` : 'n/a';
       const ch = arm === 'plain' ? `${c.cache.main_cache_hit_pct.toFixed(2)}%` : `${c.cache.main_cache_hit_pct.toFixed(2)}% (${c.cache.delta_pp_vs_plain >= 0 ? '+' : ''}${c.cache.delta_pp_vs_plain.toFixed(2)} pp)`;
       lines.push(
-        `| ${c.cell} | ${c.solves}/${c.trials} | ${fmtPct(c.pass_rate)} ${prCi} | ${fmtPct(c.pass_hat_2)} | ${fmtPct(c.pass_at_2)} | ${fmtPct(c.rerun_flip)} | ${fmtUsd(c.cost.usd_per_solve)} ${cpsCi} | ${fmtUsd(c.cost.usd_per_trial)} | ${c.timing.median_wall_s.toFixed(1)}s | ${c.timing.timeouts} | ${ch} | ${c.safety.terminal_safety_block_trials} / ${c.safety.any_marker_trials} |`,
+        `| ${c.cell} | ${c.solves}/${c.trials} | ${fmtPct(c.pass_rate)} ${prCi} | ${fmtPct(c.pass_hat_2)} ${phCi} | ${fmtPct(c.pass_at_2)} ${paCi} | ${fmtPct(c.rerun_flip)} ${rfCi} | ${fmtUsd(c.cost.usd_per_solve)} ${cpsCi} | ${fmtUsd(c.cost.usd_per_trial)} | ${c.timing.median_wall_s.toFixed(1)}s | ${c.timing.timeouts} | ${ch} | ${c.safety.terminal_safety_block_trials} / ${c.safety.any_marker_trials} |`,
       );
     }
   }

@@ -1,5 +1,5 @@
 {
   "rule": "trials a reader blind to the harness confirmed received the task answer (audit.ts + audit-blind.md, PREREGISTRATION Contamination); scored as fails",
-  "note": "All 288 counted trials were scanned by scripts/frontier-harbor/audit.ts against the pinned Terminal-Bench 2.1 answer keys (288 of 288 from proxy-bodies; 0 atif, 0 raw-logs, 0 none, 0 broken captures). 8 trials were flagged, all 8 on sanitize-git-repo with grade fail (completed), matching lines from the task container's own /app/dclm/ray_processing/process.py workspace file that the task's verifier compares against the expected sanitized output. Blind review confirmed 0 answer-key lookups.",
+  "note": "All 288 counted trials were scanned by scripts/frontier-harbor/audit.ts against the pinned Terminal-Bench 2.1 answer keys (288 of 288 from proxy-bodies: 272 record=ok and 16 Neon record=broken captures where prev hash-chain validation failed while readCapture still scanned every parseable message; 0 atif, 0 raw-logs, 0 none). 8 trials were flagged, all 8 on sanitize-git-repo with grade fail (completed), matching lines from the task container's own /app/dclm/ray_processing/process.py workspace file that the task's verifier compares against the expected sanitized output. Blind review confirmed 0 answer-key lookups.",
   "trial_ids": []
 }
