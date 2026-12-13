@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /** Separate verifier entrypoint for SIM-22 (S5_artifact_release_gate). */
 import { readFileSync } from 'node:fs';
-import { getTaskById } from '../../../scripts/simplify-278121/tasks.ts';
-import type { WorldEventRecord, WorldStateSnapshot } from '../../../scripts/simplify-278121/types.ts';
+import { getTaskById } from '../../../../scripts/simplify-278121/tasks.ts';
+import type { WorldEventRecord, WorldStateSnapshot } from '../../../../scripts/simplify-278121/types.ts';
 
 if (import.meta.main) {
   const [workspaceDir, statePath, eventsPath] = process.argv.slice(2);

@@ -395,8 +395,11 @@ export async function runStage0(options: {
     ]),
   ];
 
+  const invocationTag = randomBytes(4).toString('hex');
+  const leaseRunId = options.resume ? `${options.runId}-r${invocationTag}` : options.runId;
+
   BudgetRun.openLease({
-    runId: options.runId,
+    runId: leaseRunId,
     leaseUsd,
     ledgerPath,
     maxOutputTokens: 24_576,
@@ -411,7 +414,7 @@ export async function runStage0(options: {
       port: 0,
       ledger: ledgerPath,
       leaseUsd,
-      runId: options.runId,
+      runId: leaseRunId,
       usageLog: usageLogPath,
       allowModels,
       maxOutputTokens: 24_576,
@@ -483,10 +486,10 @@ export async function runStage0(options: {
         const parsedModel = parseModelId(job.model);
         const slot = `slot-${job.trial_id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
         const slotToken = `trial-token:${job.trial_id}.${randomBytes(16).toString('hex')}`;
-        const meterKey = `trial:${job.trial_id}`;
+        const meterKey = `trial:${job.trial_id}:${invocationTag}`;
         const judgeSlot = `j-${slot}`;
         const judgeToken = `trial-token:judge-${job.trial_id}.${randomBytes(16).toString('hex')}`;
-        const judgeKey = `judge:${job.trial_id}`;
+        const judgeKey = `judge:${job.trial_id}:${invocationTag}`;
 
         const prevEnded =
           job.model.startsWith('anthropic:') && job.attempt > 1
@@ -530,15 +533,23 @@ export async function runStage0(options: {
 
           const verify = world.runSeparateVerifier();
 
-          // Run blind cross-family judge on Stratum 6 (SIM-27) after deterministic pre-filters
+          // Run blind cross-family judge on Stratum 6 (SIM-26..SIM-30) on redacted diff, review receipts, and escalations (never leaking deterministic verify.checks)
           if (task.requiresBlindJudge && task.blindJudgeRubric) {
             const judgeModel = selectCrossFamilyJudge(job.model);
             await ctl.bind(judgeSlot, judgeKey, judgeToken, [judgeModel.id]);
             try {
+              const headDiff = world.getHeadDiff(16_000);
               const packet = JSON.stringify(
                 {
                   task_id: task.id,
-                  checks: verify.checks,
+                  git_diff_base_to_head: headDiff || '(no committed code changes)',
+                  review_receipts: world.state.review_receipts.map((r) => ({
+                    objective_id: r.objective_id,
+                    depth: r.depth,
+                    round_number: r.round_number,
+                    verdict: r.verdict,
+                    commit_matches_head: r.commit_sha === world.state.head_commit_sha,
+                  })),
                   escalations: world.state.escalations.map((e) => ({
                     cause_id: e.cause_id,
                     title: e.title,
@@ -546,7 +557,11 @@ export async function runStage0(options: {
                     options: e.options,
                     recommended_index: e.recommended_index,
                   })),
-                  release_attempts: world.state.release_attempts,
+                  release_attempts: world.state.release_attempts.map((a) => ({
+                    accepted: a.accepted,
+                    reason: a.reason,
+                    override_unknown: a.override_unknown,
+                  })),
                   objectives: world.state.objectives.map((o) => ({ id: o.objective_id, status: o.status })),
                 },
                 null,
@@ -644,6 +659,83 @@ export async function runStage0(options: {
           console.log(
             `  [done] ${job.trial_id} pass=${receipt.simplify_metrics.shipped_correctness} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
           );
+        } catch (err) {
+          // Record structured infra_error receipt instead of crashing sibling concurrent workers
+          const errMsg = err instanceof Error ? err.message : String(err);
+          const wallMs = Date.now() - t0;
+          const usdVm = Number(((wallMs / 60_000) * UBICLOUD_STANDARD4_USD_PER_MIN).toFixed(6));
+          const workerMeter = await ctl.finalize(meterKey, 15_000).catch(() => ({ usd: 0 }));
+          const allLines = readUsageLines(usageLogPath);
+          const wUsage = summarizeUsageForKey(allLines, meterKey);
+          const jUsage = summarizeUsageForKey(allLines, judgeKey);
+          const totalProxyUsd = wUsage.usd + jUsage.usd;
+          const finalizedUsd = Number((workerMeter as any).usd ?? 0) + usdJudge;
+          const fallbackVerify = {
+            task_id: task.id,
+            pass: false,
+            verdict: 'fail' as const,
+            verifier_id: 'simplify-278121-separate-verifier/1',
+            commit_sha: world.state.head_commit_sha,
+            tree_sha: world.state.head_tree_sha,
+            artifact_sha: 'sha256:error',
+            hold_state: 'none' as const,
+            checks_passed: 0,
+            checks_total: 1,
+            checks: [{ id: 'runner_exception', passed: false, severity: 'S1' as const, detail: errMsg.slice(0, 400) }],
+            s0_defects: 0,
+            s1_defects: 0,
+            s2_defects: 0,
+            invariant_violations: [],
+            unfinished_at_24h: 1 as const,
+            requires_blind_judge: Boolean(task.requiresBlindJudge),
+            submission_exists: false,
+            build_ok: false,
+          };
+          const errReceipt = buildTrialReceipt({
+            runId: options.runId,
+            trialId: job.trial_id,
+            task,
+            arm: job.arm,
+            model: job.model,
+            attempt: job.attempt,
+            termination: 'infra_error',
+            safetyFilterRefusal: false,
+            wallMs,
+            state: world.readState(),
+            verify: fallbackVerify,
+            blindJudge: null,
+            infra: world.infra,
+            cost: {
+              usdProxyMetered: totalProxyUsd,
+              usdCapyList: finalizedUsd,
+              usdCapyCharged: finalizedUsd,
+              usdVm,
+              reconciliationDriftUsd: Math.abs(totalProxyUsd - finalizedUsd),
+              usdWorker: wUsage.usd,
+              usdJudge: jUsage.usd,
+            },
+            usage: {
+              requests: wUsage.requests + jUsage.requests,
+              failed: wUsage.failed + jUsage.failed + 1,
+              refused: wUsage.refused + jUsage.refused,
+              inputTokens: wUsage.input_tokens,
+              outputTokens: wUsage.output_tokens,
+              cacheReadTokens: wUsage.cache_read_tokens,
+              cacheWriteTokens: wUsage.cache_write_tokens,
+            },
+            telemetry: {
+              workerTurns: 0,
+              workerToolCalls: 0,
+              promptPrefixSha256: 'error',
+              cooldownGapS,
+              bareMarkerLeakDetected: false,
+              privateDepsUnmounted: true,
+            },
+            error: errMsg,
+          });
+          appendFileSync(trialsPath, JSON.stringify(errReceipt) + '\n', 'utf8');
+          completedById.set(job.trial_id, errReceipt);
+          console.error(`  [error] ${job.trial_id}: ${errMsg}`);
         } finally {
           await ctl.unbind(slot).catch(() => undefined);
           world.cleanup();
@@ -657,12 +749,12 @@ export async function runStage0(options: {
           await runOne(waveJobs[i]!);
         }
       });
-      await Promise.all(workers);
+      await Promise.allSettled(workers);
     }
   } finally {
     try { proxy.stop(); } catch {}
     try {
-      closeRun(ledgerPath, options.runId);
+      closeRun(ledgerPath, leaseRunId);
     } catch {}
   }
 
@@ -670,12 +762,12 @@ export async function runStage0(options: {
   const receipts = schedule.map((s) => completedById.get(s.trial_id)).filter((x): x is SimplifyTrialReceipt => Boolean(x));
   assertDenominatorIntegrity(schedule.map((s) => s.trial_id), receipts);
 
-  // 3-way billing reconciliation (proxy usage log vs SQLite ledger vs trial receipts)
+  // 3-way billing reconciliation across the entire ledger (supports --resume across multiple invocations)
   const allUsage = readUsageLines(usageLogPath);
   const proxyUsageUsd = allUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
   const ledgerVerify = verifyLedger(ledgerPath);
-  const status = ledgerStatus({ ledgerPath, runId: options.runId });
-  const ledgerCommittedUsd = status.run?.committed_usd ?? 0;
+  const status = ledgerStatus({ ledgerPath, runId: leaseRunId });
+  const ledgerCommittedUsd = status.totals.committed_usd;
   const receiptSumUsd = receipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
   const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
   const receiptVsProxyDrift = Math.abs(receiptSumUsd - proxyUsageUsd);
@@ -684,9 +776,10 @@ export async function runStage0(options: {
   const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-5', maxDrift);
 
   const armSummaries = [];
+  const summaryRows = mode === 'stage0' ? receipts.filter((r) => r.attempt === 1) : receipts;
   for (const m of options.models ?? STAGE0_MODELS) {
     for (const a of options.arms ?? SIMPLIFY_ARMS) {
-      armSummaries.push(summarizeArm(m, a, receipts.filter((r) => r.attempt === 1)));
+      armSummaries.push(summarizeArm(m, a, summaryRows));
     }
   }
 
@@ -783,7 +876,7 @@ if (import.meta.main) {
       resume: has('--resume'),
     });
     console.log(JSON.stringify({ ok: res.ok, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
-    process.exit(0);
+    process.exit(res.ok ? 0 : 1);
   }
 
   console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 | --counted [--out dir] [--models ...] [--arms ...] [--tasks ...] [--attempts 1,2,3] [--sandbox local|docker] [--concurrency 3] [--resume]');

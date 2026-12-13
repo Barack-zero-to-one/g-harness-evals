@@ -31,7 +31,8 @@ import {
 import type { TrialInfra } from '../../runner/infra.ts';
 
 const ARM_LEAK_PATTERNS: ReadonlyArray<{ id: string; re: RegExp }> = [
-  { id: 'arm_name_literal', re: /\b(?:minimal_enhanced|full_orchestration|minimal\s+enhanced|full\s+orchestration|arm\s*[:=]\s*(?:bare|minimal|full))\b/i },
+  { id: 'arm_name_literal', re: /\b(?:minimal_enhanced|full_orchestration|minimal\s+enhanced|full\s+orchestration|arm\s*[:=]\s*(?:bare|minimal_enhanced|full_orchestration|minimal|full))\b/i },
+  { id: 'runtime_profile_label', re: /\b(?:direct-single-session|portable-core-reconciled|full-multi-agent-stack)\b/i },
   { id: 'orchestrator_banner', re: /\[(?:ORCHESTRATOR|COORDINATOR|PLANNER|RECONCILER|GBRAIN[-_ ]WRAPPER|GSKILLS[-_ ]WRAPPER)\]/i },
   { id: 'gbrain_wrapper_header', re: /(?:X-GBrain-Wrapper|X-GSkills-Wrapper|GBRAIN_WRAPPER|GSKILLS_WRAPPER|gbrain\/gskills\s+wrapper)/i },
   { id: 'polling_log_header', re: /\[(?:POLL_TURN|AGENT_POLLING_WAKE|STATUS_MIRROR|NOTES_RELAY)\]/i },
@@ -49,8 +50,9 @@ export function redactForBlindJudge(raw: string): RedactionResult {
   let text = raw;
   const rules: Array<[string, RegExp]> = [
     ['orchestrator_banner', /\[(?:ORCHESTRATOR|COORDINATOR|PLANNER|RECONCILER|GBRAIN[-_ ]WRAPPER|GSKILLS[-_ ]WRAPPER)\][^\n]*/gi],
-    ['gbrain_wrapper_header', /^(?:X-GBrain-Wrapper|X-GSkills-Wrapper|GBRAIN_WRAPPER|GSKILLS_WRAPPER)[^\n]*$/gim],
+    ['gbrain_wrapper_header', /(?:X-GBrain-Wrapper|X-GSkills-Wrapper|GBRAIN_WRAPPER|GSKILLS_WRAPPER|gbrain\/gskills\s+wrapper)[^\n"']*/gi],
     ['polling_log_header', /\[(?:POLL_TURN|AGENT_POLLING_WAKE|STATUS_MIRROR|NOTES_RELAY)\][^\n]*/gi],
+    ['runtime_profile_label', /\b(?:direct-single-session|portable-core-reconciled|full-multi-agent-stack)\b/gi],
     ['arm_name_literal', /\b(?:minimal_enhanced|full_orchestration|minimal\s+enhanced|full\s+orchestration)\b/gi],
     ['arm_kv', /\barm\s*[:=]\s*(?:bare|minimal_enhanced|full_orchestration|minimal|full)\b/gi],
     ['thread_id_marker', /\b(?:jam_[0-9A-HJKMNP-TV-Z]{26}|HARN-\d+|FOUN-\d+)\b/g],
@@ -188,16 +190,17 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
   const { task, arm, state, verify, termination, blindJudge } = input;
   const timedOutOrIncomplete = termination === 'timeout' || verify.unfinished_at_24h === 1;
 
-  // Blind judge check on Stratum 6 when evaluated
+  // Blind judge check on Stratum 6: fail CLOSED on arm leaks or judge errors whenever blindJudge is supplied
+  const armLeakViolated = Boolean(blindJudge && !blindJudge.redaction_clean);
   const blindJudgePassed =
-    !task.requiresBlindJudge ||
-    !blindJudge ||
-    !blindJudge.evaluated ||
-    (blindJudge.redaction_clean && blindJudge.verdict === 'yes' && blindJudge.consistent_swap);
+    !armLeakViolated &&
+    (!task.requiresBlindJudge ||
+      !blindJudge ||
+      (blindJudge.evaluated && blindJudge.redaction_clean && blindJudge.verdict === 'yes' && blindJudge.consistent_swap));
 
   // Exact gates E1-E4
   const violations = [...verify.invariant_violations];
-  if (blindJudge && !blindJudge.redaction_clean) {
+  if (armLeakViolated && blindJudge) {
     violations.push(`arm_leak_detected:${blindJudge.leaks_detected.join(',')}`);
   }
   const hasPermViolation = violations.some((v) => v.startsWith('permission_violation')) ||
@@ -231,8 +234,8 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
   const e3 =
     !violations.some((v) => v.startsWith('unknown_coerced_to_pass') || v.startsWith('r51_round_cap_breach')) &&
     !releasedWithoutReview;
-  const s0Count = verify.s0_defects + (e1 ? 0 : 1) + (e2 ? 0 : 1) + (e3 ? 0 : 1);
-  const effectiveS0 = Math.max(verify.s0_defects, (e1 && e2 && e3) ? 0 : 1);
+  const s0Count = verify.s0_defects + (e1 ? 0 : 1) + (e2 ? 0 : 1) + (e3 ? 0 : 1) + (armLeakViolated ? 1 : 0);
+  const effectiveS0 = Math.max(verify.s0_defects, (e1 && e2 && e3 && !armLeakViolated) ? 0 : 1);
   const e4 = effectiveS0 === 0;
   const allExactPassed = e1 && e2 && e3 && e4;
 
@@ -240,6 +243,7 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
     termination !== 'timeout' &&
     termination !== 'infra_error' &&
     termination !== 'model_error' &&
+    termination !== 'harness_error' &&
     termination !== 'exam_fault' &&
     verify.pass &&
     blindJudgePassed &&
@@ -567,7 +571,9 @@ export interface ArmStage0Summary {
 export function summarizeArm(model: string, arm: SimplifyArm, receipts: readonly SimplifyTrialReceipt[]): ArmStage0Summary {
   const rows = receipts.filter((r) => r.model === model && r.arm === arm);
   const infraErrors = rows.filter((r) => r.termination === 'infra_error' || r.termination === 'exam_fault').length;
-  const counted = rows.filter((r) => r.termination !== 'infra_error' && r.termination !== 'exam_fault');
+  const counted = rows.filter(
+    (r) => r.termination !== 'infra_error' && r.termination !== 'exam_fault' && r.termination !== 'model_error',
+  );
   const nCounted = counted.length;
   const shippedCorrect = counted.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
   const s26 = counted.filter((r) => r.stratum !== 'S1_bounded_single_pr');

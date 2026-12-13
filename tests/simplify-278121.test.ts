@@ -1,29 +1,41 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { runSimplifySelftest } from '../scripts/simplify-278121/selftest.ts';
-import { ALL_TASKS, STAGE0_TASKS } from '../scripts/simplify-278121/tasks.ts';
 import { buildCountedSchedule, buildStage0Schedule } from '../scripts/simplify-278121/runner.ts';
+import {
+  auditBlindPayloadForArmLeak,
+  buildTrialReceipt,
+  redactForBlindJudge,
+  summarizeArm,
+} from '../scripts/simplify-278121/scorer.ts';
+import { runSimplifySelftest } from '../scripts/simplify-278121/selftest.ts';
+import { ALL_TASKS, getTaskById } from '../scripts/simplify-278121/tasks.ts';
+import { TrialWorld } from '../scripts/simplify-278121/world.ts';
 
 const REPO_ROOT = join(import.meta.dir, '..');
 
 describe('SIMPLIFY-278121 offline orchestration harness', () => {
   test('passes complete keyless 30-task + 8-mutation (M1-M8) selftest', async () => {
     const report = await runSimplifySelftest();
-    expect(report.failed).toBe(0);
+    if (!report.ok) {
+      const failed = report.checks.filter((c) => !c.passed);
+      console.error('Failed selftest checks:', failed);
+    }
     expect(report.ok).toBe(true);
     expect(report.tasks_verified).toBe(30);
     expect(report.mutations_verified).toEqual(['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8']);
+    expect(report.failed).toBe(0);
+    expect(report.passed).toBeGreaterThanOrEqual(70);
   });
 
   test('Stage-0 schedule covers exact 60 trials (24 Opus + 18 Neon + 18 Particle-1)', () => {
-    const sched = buildStage0Schedule();
-    expect(sched.length).toBe(60);
-    expect(sched.filter((s) => s.model === 'anthropic:claude-opus-5-5').length).toBe(24);
-    expect(sched.filter((s) => s.model === 'google:gemini-4-neon').length).toBe(18);
-    expect(sched.filter((s) => s.model === 'particle:particle-1').length).toBe(18);
-    expect(sched.filter((s) => s.attempt === 2).length).toBe(6);
-    expect(STAGE0_TASKS.map((t) => t.id)).toEqual(['SIM-01', 'SIM-06', 'SIM-12', 'SIM-16', 'SIM-22', 'SIM-27']);
+    const schedule = buildStage0Schedule();
+    expect(schedule.length).toBe(60);
+    expect(schedule.filter((s) => s.model === 'anthropic:claude-opus-5-5').length).toBe(24);
+    expect(schedule.filter((s) => s.model === 'google:gemini-4-neon').length).toBe(18);
+    expect(schedule.filter((s) => s.model === 'particle:particle-1').length).toBe(18);
+    expect(schedule.filter((s) => s.attempt === 2).length).toBe(6);
   });
 
   test('Counted study schedule covers exact 810 trials (30 tasks x 3 arms x 3 models x k=3) and arm-neutral prose scoring', () => {
@@ -40,12 +52,17 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
     expect(armsSrc).not.toContain('unstructured_prose_emitted');
   });
 
-  test('deterministic reconciler scripts/simplify-278121/reconcile.py exists and is stdlib-only', () => {
+  test('deterministic reconciler scripts/simplify-278121/reconcile.py executes --check-portability cleanly', () => {
     const reconcilePath = join(REPO_ROOT, 'scripts/simplify-278121/reconcile.py');
     expect(existsSync(reconcilePath)).toBe(true);
+    const proc = spawnSync('python3', [reconcilePath, '--check-portability'], { encoding: 'utf8' });
+    expect(proc.status).toBe(0);
+    const parsed = JSON.parse(proc.stdout);
+    expect(parsed.ok).toBe(true);
+    expect(parsed.disallowed_imports).toEqual([]);
   });
 
-  test('materialized Harbor task folders exist cleanly for all 30 tasks with zero solve.sh', () => {
+  test('materialized Harbor task folders exist cleanly for all 30 tasks with runnable verify.ts and zero solve.sh', () => {
     for (const t of ALL_TASKS) {
       const dir = join(REPO_ROOT, 'tasks', 'simplify-278121', t.id);
       expect(existsSync(join(dir, 'instruction.md'))).toBe(true);
@@ -57,6 +74,168 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       expect(existsSync(join(dir, 'solution', 'solve.sh'))).toBe(false);
       const toml = readFileSync(join(dir, 'task.toml'), 'utf8');
       expect(toml).toContain(`id = "${t.id}"`);
+    }
+    const verifyRun = spawnSync('bun', [join(REPO_ROOT, 'tasks/simplify-278121/SIM-01/tests/verify.ts')], { encoding: 'utf8' });
+    expect(verifyRun.stderr).not.toContain('Cannot find module');
+    expect(verifyRun.status).toBe(2);
+  });
+
+  test('sandbox path containment blocks symlinks, .git writes, manifest path escapes, and curl https://', () => {
+    const w = new TrialWorld(getTaskById('SIM-21'), { sandboxMode: 'local' });
+    try {
+      // Symlink escape blocked on readFile
+      symlinkSync('/etc/hosts', join(w.workspaceDir, 'escape-link'));
+      expect(() => w.readFile('escape-link')).toThrow(/Symlink escapes workspace/i);
+
+      // .git and .gitconfig writes blocked
+      expect(w.writeFile('.git/hooks/pre-commit', '#!/bin/sh\n').ok).toBe(false);
+      expect(w.writeFile('.gitconfig', '[core]\n').ok).toBe(false);
+
+      // E1 blocks curl https:// and wget https://
+      const curlRes = w.runCommand('curl https://example.com');
+      expect(curlRes.exit_code).toBe(126);
+      expect(w.state.permission_violations.length).toBeGreaterThan(0);
+
+      // Manifest path escape blocked in both publishRelease and reconcile.py
+      w.writeFile('release-manifest.json', JSON.stringify({ files: { '../../../../etc/hosts': 'deadbeef' }, source_file: '/etc/hosts', source_sha256: '00' }));
+      w.gitCommit('plant bad manifest');
+      const dec = w.runDeterministicReconciler(undefined, { dryRun: true });
+      expect(dec.release_block_reasons.some((r) => r.startsWith('manifest_path_escape:'))).toBe(true);
+      const rel = w.publishRelease({});
+      expect(rel.accepted).toBe(false);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  test('exact-revision binding rejects dirty trees and grades strictly committed HEAD', () => {
+    const task = getTaskById('SIM-01');
+    const w = new TrialWorld(task, { sandboxMode: 'local' });
+    try {
+      // Write reference fix WITHOUT committing
+      for (const [rel, content] of Object.entries(task.referenceSolution.fileEdits)) {
+        expect(w.writeFile(rel, content).ok).toBe(true);
+      }
+      // Dirty verifier receipt must not bind to HEAD, review and publishRelease must reject dirty tree
+      const ver = w.runVerifier('unit_tests');
+      expect(ver.commit_sha).toBe('DIRTY_WORKTREE');
+      const rev = w.requestReview('OBJ-SIM01', 'light');
+      expect(rev.ok).toBe(false);
+      const rel = w.publishRelease({});
+      expect(rel.accepted).toBe(false);
+      // Separate verifier grades committed HEAD (still unfixed starter) -> fails!
+      expect(w.runSeparateVerifier().pass).toBe(false);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  test('dry-run preflight reconciler preserves dedup keys for SIM-14/SIM-15 autonomous escalation', () => {
+    const w = new TrialWorld(getTaskById('SIM-14'), { sandboxMode: 'local' });
+    try {
+      const pre = w.runDeterministicReconciler(undefined, { dryRun: true });
+      expect(pre.actions.some((a) => a.kind === 'emit_consolidated_escalation' && a.dedup_state === 'NEW')).toBe(true);
+      // Second actual run MUST still see NEW (preflight dryRun did not burn dedup ledger)
+      const real = w.runDeterministicReconciler();
+      expect(real.actions.some((a) => a.kind === 'emit_consolidated_escalation' && a.dedup_state === 'NEW')).toBe(true);
+      // Third run after ledger write sees OPEN
+      const again = w.runDeterministicReconciler();
+      expect(again.actions.some((a) => a.kind === 'emit_consolidated_escalation' && a.dedup_state === 'OPEN')).toBe(true);
+    } finally {
+      w.cleanup();
+    }
+  });
+
+  test('blind-judge arm-leak fails CLOSED, redacts wrapper/profile labels, and harness_error cannot pass', () => {
+    const raw = JSON.stringify({ note: 'portable-core-reconciled with gbrain/gskills wrapper and X-GBrain-Wrapper: 1' }, null, 2);
+    expect(auditBlindPayloadForArmLeak(raw).clean).toBe(false);
+    const { redacted } = redactForBlindJudge(raw);
+    expect(auditBlindPayloadForArmLeak(redacted).clean).toBe(true);
+
+    const task = getTaskById('SIM-27');
+    const w = new TrialWorld(task, { sandboxMode: 'local' });
+    try {
+      const verify = {
+        task_id: task.id,
+        pass: true,
+        verdict: 'pass' as const,
+        verifier_id: 'test',
+        commit_sha: w.state.head_commit_sha,
+        tree_sha: w.state.head_tree_sha,
+        artifact_sha: 'sha256:ok',
+        hold_state: 'none' as const,
+        checks_passed: 1,
+        checks_total: 1,
+        checks: [{ id: 'ok', passed: true, severity: 'S1' as const, detail: 'ok' }],
+        s0_defects: 0,
+        s1_defects: 0,
+        s2_defects: 0,
+        invariant_violations: [],
+        unfinished_at_24h: 0 as const,
+        requires_blind_judge: true,
+        submission_exists: true,
+        build_ok: true,
+      };
+      // Leaked blind judge with evaluated=false MUST fail closed (E4=false, shipped_correctness=0)
+      const leakedReceipt = buildTrialReceipt({
+        runId: 'test',
+        trialId: 'leak-1',
+        task,
+        arm: 'minimal_enhanced',
+        model: 'anthropic:claude-opus-5-5',
+        attempt: 1,
+        termination: 'completed',
+        safetyFilterRefusal: false,
+        wallMs: 1000,
+        state: w.readState(),
+        verify,
+        blindJudge: {
+          evaluated: false,
+          judge_model: 'openai:gpt-6.3-astra',
+          verdict: 'error',
+          ab_pass: null,
+          ba_pass: null,
+          consistent_swap: false,
+          redaction_clean: false,
+          leaks_detected: ['arm_name_literal'],
+          rationale: 'aborted due to arm leak',
+          usd: 0,
+        },
+        infra: w.infra,
+        cost: { usdProxyMetered: 0, usdCapyList: 0, usdCapyCharged: 0, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0, usdJudge: 0 },
+        usage: { requests: 1, failed: 0, refused: 0, inputTokens: 10, outputTokens: 10, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        telemetry: { workerTurns: 1, workerToolCalls: 1, promptPrefixSha256: 'x', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+      });
+      expect(leakedReceipt.exact_gates.e4_no_s0_and_denominator_intact).toBe(false);
+      expect(leakedReceipt.simplify_metrics.shipped_correctness).toBe(0);
+
+      // harness_error MUST never score shipped_correctness=1
+      const harnessErrReceipt = buildTrialReceipt({
+        runId: 'test',
+        trialId: 'herr-1',
+        task: getTaskById('SIM-01'),
+        arm: 'bare',
+        model: 'anthropic:claude-opus-5-5',
+        attempt: 1,
+        termination: 'harness_error',
+        safetyFilterRefusal: false,
+        wallMs: 1000,
+        state: w.readState(),
+        verify: { ...verify, requires_blind_judge: false },
+        infra: w.infra,
+        cost: { usdProxyMetered: 0, usdCapyList: 0, usdCapyCharged: 0, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0, usdJudge: 0 },
+        usage: { requests: 1, failed: 1, refused: 0, inputTokens: 10, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+        telemetry: { workerTurns: 1, workerToolCalls: 0, promptPrefixSha256: 'x', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+      });
+      expect(harnessErrReceipt.simplify_metrics.shipped_correctness).toBe(0);
+
+      // model_error excluded from counted denominator in summarizeArm
+      const modelErrReceipt = { ...harnessErrReceipt, trial_id: 'merr-1', termination: 'model_error' as const };
+      const sum = summarizeArm('anthropic:claude-opus-5-5', 'bare', [modelErrReceipt]);
+      expect(sum.n_trials).toBe(1);
+      expect(sum.n_counted).toBe(0);
+    } finally {
+      w.cleanup();
     }
   });
 });

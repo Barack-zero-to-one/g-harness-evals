@@ -60,6 +60,7 @@ export interface ModelTurnResult {
   usage: TurnUsage;
   safetyRefusal: boolean;
   modelError: boolean;
+  infraError?: boolean;
   errorDetail: string | null;
 }
 
@@ -278,6 +279,7 @@ function parseProviderResponse(model: ParsedModelId, status: number, rawText: st
     const isParticleModelErr =
       model.provider === 'particle' &&
       (status === 402 || (status === 400 && /invalid_value|unsupported_parameter/i.test(rawText)));
+    const isInfraErr = status === 0;
     return {
       ok: false,
       status,
@@ -286,7 +288,8 @@ function parseProviderResponse(model: ParsedModelId, status: number, rawText: st
       assistantPayload: [],
       usage: emptyUsage,
       safetyRefusal: isRefusal,
-      modelError: isParticleModelErr || status === 402 || status >= 500 || status === 429,
+      modelError: !isInfraErr && (isParticleModelErr || status === 402 || status >= 500 || status === 429),
+      infraError: isInfraErr,
       errorDetail: `HTTP ${status}: ${rawText.slice(0, 400)}`,
     };
   }

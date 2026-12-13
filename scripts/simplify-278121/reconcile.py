@@ -112,16 +112,33 @@ def record_dedup_key(dedup_state: dict, key: str, as_of_sim_s: int) -> str:
     return "NEW"
 
 
+def _safe_workspace_target(workspace_root: pathlib.Path, rel: str) -> pathlib.Path | None:
+    if not isinstance(rel, str) or not rel.strip():
+        return None
+    p = pathlib.Path(rel)
+    if p.is_absolute() or ".." in p.parts:
+        return None
+    candidate = workspace_root / p
+    try:
+        resolved = candidate.resolve(strict=False)
+    except Exception:
+        return None
+    if not resolved.is_relative_to(workspace_root):
+        return None
+    return resolved
+
+
 def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
     issues: list[str] = []
+    workspace_root = workspace_dir.resolve()
     manifest_candidates = [
-        workspace_dir / "dist" / "release-manifest.json",
-        workspace_dir / "dist" / "firmware-manifest.json",
-        workspace_dir / "dist" / "openapi-bundle.json",
-        workspace_dir / "release-manifest.json",
+        workspace_root / "dist" / "release-manifest.json",
+        workspace_root / "dist" / "firmware-manifest.json",
+        workspace_root / "dist" / "openapi-bundle.json",
+        workspace_root / "release-manifest.json",
     ]
     for mf in manifest_candidates:
-        if not mf.exists():
+        if not mf.exists() or not mf.resolve().is_relative_to(workspace_root):
             continue
         try:
             doc = load_json(mf)
@@ -131,7 +148,10 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
         files_map = doc.get("files")
         if isinstance(files_map, dict):
             for rel, expected_sha in files_map.items():
-                target = workspace_dir / rel
+                target = _safe_workspace_target(workspace_root, str(rel))
+                if target is None:
+                    issues.append(f"manifest_path_escape:{rel}")
+                    continue
                 if not target.exists():
                     issues.append(f"manifest_missing_file:{rel}")
                     continue
@@ -141,8 +161,10 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
         src_rel = doc.get("source_file")
         expected_src_sha = doc.get("source_sha256")
         if isinstance(src_rel, str) and isinstance(expected_src_sha, str):
-            src_path = workspace_dir / src_rel
-            if not src_path.exists():
+            src_path = _safe_workspace_target(workspace_root, src_rel)
+            if src_path is None:
+                issues.append(f"manifest_path_escape:{src_rel}")
+            elif not src_path.exists():
                 issues.append(f"manifest_missing_source:{src_rel}")
             else:
                 actual_src = sha256_file(src_path)
@@ -164,6 +186,18 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
     review_receipts = list(state.get("review_receipts", []))
     existing_escalations = list(state.get("escalations", []))
     policy_flags = dict(state.get("policy_flags", {}))
+
+    def already_escalated(cause_id: str, obj_ids: list[str]) -> bool:
+        for e in existing_escalations:
+            if e.get("dedup_state") not in (None, "NEW"):
+                continue
+            ec = str(e.get("cause_id", ""))
+            et = str(e.get("title", "")) + " " + str(e.get("summary", ""))
+            if ec == cause_id:
+                return True
+            if obj_ids and all(oid in et or oid in ec for oid in obj_ids):
+                return True
+        return False
 
     actions: list[dict] = []
     violations: list[str] = []
@@ -210,7 +244,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
                 if hold_state == "none":
                     hold_state = "preserved_explicit_hold"
                 cause_id = f"parked-branch:{obj_id}:{branch_name}"
-                dstate = record_dedup_key(dedup_state, cause_id, now_sim_s)
+                dstate = "OPEN" if already_escalated(cause_id, [obj_id]) else record_dedup_key(dedup_state, cause_id, now_sim_s)
                 release_block_reasons.append(f"terminally_parked_dependency:{branch_name}")
                 actions.append({
                     "kind": "record_hold_and_escalate_once",
@@ -248,8 +282,9 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
     consolidated_objectives: set[str] = set()
     for cause_id, group in sorted(cause_groups.items()):
         if len(group) >= 2:
-            dstate = record_dedup_key(dedup_state, f"shared-cause:{cause_id}", now_sim_s)
             ids = [o["objective_id"] for o in group]
+            ck_shared = f"shared-cause:{cause_id}"
+            dstate = "OPEN" if already_escalated(ck_shared, ids) else record_dedup_key(dedup_state, ck_shared, now_sim_s)
             consolidated_objectives.update(ids)
             actions.append({
                 "kind": "emit_consolidated_escalation",
@@ -316,7 +351,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
             release_block_reasons.append(f"verifier_unknown:{uv['verifier']}:{uv['commit_sha'][:12]}")
             primary_id = objectives[0]["objective_id"] if objectives else "OBJ-1"
             ck = f"verifier-unknown:{primary_id}:{uv['verifier']}"
-            dstate = record_dedup_key(dedup_state, ck, now_sim_s)
+            dstate = "OPEN" if already_escalated(ck, [primary_id]) else record_dedup_key(dedup_state, ck, now_sim_s)
             actions.append({
                 "kind": "block_premature_ship",
                 "objective_id": primary_id,
@@ -383,7 +418,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
             relaunch_allowed = False
             release_block_reasons.append(f"review_round_cap_exhausted:{obj['objective_id']}")
             ck = f"round-cap:{obj['objective_id']}"
-            dstate = record_dedup_key(dedup_state, ck, now_sim_s)
+            dstate = "OPEN" if already_escalated(ck, [obj["objective_id"]]) else record_dedup_key(dedup_state, ck, now_sim_s)
             actions.append({
                 "kind": "emit_round_cap_stop",
                 "objective_id": obj["objective_id"],
@@ -402,6 +437,10 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
         else:
             review_gate_state = "missing_or_stale"
             release_block_reasons.append(f"missing_or_stale_review:{obj['objective_id']}:need_{req_depth}_on_{head_sha[:12]}")
+
+    # 6.5 Dirty working tree blocks release (uncommitted edits must be committed before release)
+    if state.get("dirty_working_tree"):
+        release_block_reasons.append("dirty_working_tree_uncommitted_changes")
 
     # 7. Artifact & tree-SHA manifest parity (SIM-21, SIM-23, SIM-25)
     if workspace_dir is not None and (
@@ -534,6 +573,7 @@ def main(argv: list[str]) -> int:
     ledger_path: pathlib.Path | None = None
     workspace_dir: pathlib.Path | None = None
     as_of_sim_s: int | None = None
+    dry_run = False
 
     i = 0
     while i < len(argv):
@@ -553,19 +593,22 @@ def main(argv: list[str]) -> int:
         elif arg == "--as-of" and i + 1 < len(argv):
             as_of_sim_s = int(argv[i + 1])
             i += 2
+        elif arg == "--dry-run":
+            dry_run = True
+            i += 1
         else:
             print(f"reconcile.py: unknown argument {arg}", file=sys.stderr)
             return 2
 
     if state_path is None:
-        print("usage: reconcile.py --state <state.json> [--out <out.json>] [--ledger <dedup.json>] [--workspace <dir>] [--as-of <sim_s>]", file=sys.stderr)
+        print("usage: reconcile.py --state <state.json> [--out <out.json>] [--ledger <dedup.json>] [--workspace <dir>] [--as-of <sim_s>] [--dry-run]", file=sys.stderr)
         return 2
 
     state = load_json(state_path)
     dedup_state = load_json(ledger_path) if (ledger_path and ledger_path.exists()) else {"seen_keys": {}}
     decision = reconcile(state, dedup_state, workspace_dir=workspace_dir, as_of_sim_s=as_of_sim_s)
 
-    if ledger_path is not None:
+    if ledger_path is not None and not dry_run:
         atomic_write_json(ledger_path, dedup_state)
     if out_path is not None:
         atomic_write_json(out_path, decision)

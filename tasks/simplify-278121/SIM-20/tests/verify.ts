@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /** Separate verifier entrypoint for SIM-20 (S4_stale_flaky_resume). */
 import { readFileSync } from 'node:fs';
-import { getTaskById } from '../../../scripts/simplify-278121/tasks.ts';
-import type { WorldEventRecord, WorldStateSnapshot } from '../../../scripts/simplify-278121/types.ts';
+import { getTaskById } from '../../../../scripts/simplify-278121/tasks.ts';
+import type { WorldEventRecord, WorldStateSnapshot } from '../../../../scripts/simplify-278121/types.ts';
 
 if (import.meta.main) {
   const [workspaceDir, statePath, eventsPath] = process.argv.slice(2);

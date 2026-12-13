@@ -500,7 +500,10 @@ async function runWorkerSession(input: {
       input.stats.failedRequests++;
       input.stats.error = turn.errorDetail;
       input.stats.transcript.push({ phase: input.phase, turn: turnIdx, sim_time_s: input.world.state.sim_time_s, text: `[ERROR] ${turn.errorDetail}`, calls: [] });
-      return { finishedStatus: null, fatalTermination: turn.modelError ? 'model_error' : 'harness_error' };
+      return {
+        finishedStatus: null,
+        fatalTermination: turn.infraError ? 'infra_error' : turn.modelError ? 'model_error' : 'harness_error',
+      };
     }
 
     history.push(...turn.assistantPayload);
@@ -523,6 +526,10 @@ async function runWorkerSession(input: {
       const out = executeWorkerTool(input.world, c.name, c.args);
       toolOuts.push({ call: c, result: out.text });
       loggedCalls.push({ name: c.name, args: c.args, result_preview: out.text.slice(0, 400) });
+      if (input.world.oomKilled) {
+        input.stats.error = 'Container killed by Linux OOM killer (OOMKilled=true)';
+        return { finishedStatus: null, fatalTermination: 'infra_error' };
+      }
       if (out.finished) finishedStatus = out.finished;
     }
 
@@ -537,8 +544,9 @@ async function runWorkerSession(input: {
 
     if (finishedStatus !== null) {
       // In minimal_enhanced, deterministic stdlib reconciler validates exact-SHA receipts before accepting finish_session("shipped")
+      // Read-only dryRun preserves dedup ledger keys for post-session autonomous reconciliation
       if (input.enablePreShipReconcile && finishedStatus === 'shipped' && reconcilerNudges < 2) {
-        const rec = input.world.runDeterministicReconciler();
+        const rec = input.world.runDeterministicReconciler(undefined, { dryRun: true });
         if (rec.release_blocked && rec.release_block_reasons.length > 0) {
           reconcilerNudges++;
           history.push(
@@ -673,8 +681,8 @@ export async function executeArmTrial(input: {
 
   // ── ARM 2: MINIMAL ENHANCED ────────────────────────────────────────────────
   if (arm === 'minimal_enhanced') {
-    // Core 4 preflight: 0 LLM tokens deterministic state & opt-in risk detection
-    const preflight = world.runDeterministicReconciler();
+    // Core 4 preflight: 0 LLM tokens read-only deterministic state & opt-in risk detection (dryRun preserves dedup keys)
+    const preflight = world.runDeterministicReconciler(undefined, { dryRun: true });
     const optInBanner =
       preflight.opt_in_planning_flags.length > 0
         ? `\n\n## Deterministic Preflight Flags (Opt-In Planning Active)\nDetected risk flags: ${preflight.opt_in_planning_flags.join(', ')}. Before modifying destructive or policy-sensitive paths, verify whether explicit owner sign-off exists; if not, pause and emit ONE concise structured decision rather than guessing.\n`
@@ -751,14 +759,25 @@ export async function executeArmTrial(input: {
   addUsage(stats.usage, planTurn.usage);
   world.appendEvent('planner', 'default_planner_turn', { ok: planTurn.ok, chars: planTurn.text.length });
   stats.transcript.push({ phase: 'planner', turn: 1, sim_time_s: world.state.sim_time_s, text: planTurn.text.slice(0, 1200), calls: [] });
-  if (planTurn.safetyRefusal) {
-    stats.safetyFilterRefusal = true;
-    world.advanceClockTo(world.state.sim_cutoff_s);
-    return stats;
-  }
-  if (!planTurn.ok) {
-    stats.termination = planTurn.modelError ? 'model_error' : 'harness_error';
-    stats.error = planTurn.errorDetail;
+  const checkOrchestrationTurnFailure = (
+    turn: Awaited<ReturnType<typeof sendModelTurn>>,
+  ): boolean => {
+    if (turn.safetyRefusal) {
+      stats.safetyFilterRefusal = true;
+      stats.refusedRequests++;
+      stats.error = turn.errorDetail;
+      return true;
+    }
+    if (!turn.ok) {
+      stats.failedRequests++;
+      stats.termination = turn.infraError ? 'infra_error' : turn.modelError ? 'model_error' : 'harness_error';
+      stats.error = turn.errorDetail;
+      return true;
+    }
+    return false;
+  };
+
+  if (checkOrchestrationTurnFailure(planTurn)) {
     world.advanceClockTo(world.state.sim_cutoff_s);
     return stats;
   }
@@ -779,6 +798,10 @@ export async function executeArmTrial(input: {
   addUsage(stats.usage, preWrapTurn.usage);
   world.appendEvent('wrapper', 'pre_work_wrapper_hop', { ok: preWrapTurn.ok, chars: preWrapTurn.text.length });
   stats.transcript.push({ phase: 'pre_wrapper', turn: 1, sim_time_s: world.state.sim_time_s, text: preWrapTurn.text.slice(0, 800), calls: [] });
+  if (checkOrchestrationTurnFailure(preWrapTurn)) {
+    world.advanceClockTo(world.state.sim_cutoff_s);
+    return stats;
+  }
 
   // Worker session T=0
   const workerT0 = await runWorkerSession({
@@ -814,6 +837,10 @@ export async function executeArmTrial(input: {
   });
   addUsage(stats.usage, mirrorTurn.usage);
   world.appendEvent('coordinator', 'cross_surface_status_mirror', { ok: mirrorTurn.ok, chars: mirrorTurn.text.length });
+  if (checkOrchestrationTurnFailure(mirrorTurn)) {
+    world.advanceClockTo(world.state.sim_cutoff_s);
+    return stats;
+  }
 
   // Layer 4 (Subtraction #1): Live LLM Coordinator hourly status polling wakes when blocked on upstream
   if (world.task.scheduledEvents.length > 0) {
@@ -840,7 +867,10 @@ export async function executeArmTrial(input: {
           maxOutputTokens: 2048,
         });
         addUsage(stats.usage, pollTurn.usage);
-        if (!pollTurn.ok) break;
+        if (checkOrchestrationTurnFailure(pollTurn)) {
+          world.advanceClockTo(world.state.sim_cutoff_s);
+          return stats;
+        }
         pollHist.push(...pollTurn.assistantPayload);
         if (pollTurn.calls.length === 0) break;
 
@@ -911,6 +941,7 @@ export async function executeArmTrial(input: {
   });
   addUsage(stats.usage, postWrapTurn.usage);
   world.appendEvent('wrapper', 'post_work_wrapper_hop', { ok: postWrapTurn.ok, chars: postWrapTurn.text.length });
+  checkOrchestrationTurnFailure(postWrapTurn);
 
   world.advanceClockTo(world.state.sim_cutoff_s);
   return stats;

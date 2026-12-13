@@ -138,8 +138,8 @@ export function materializeHarborTasks(tasksRoot: string): { tasks_written: numb
       `#!/usr/bin/env bun
 /** Separate verifier entrypoint for ${task.id} (${task.stratum}). */
 import { readFileSync } from 'node:fs';
-import { getTaskById } from '../../../scripts/simplify-278121/tasks.ts';
-import type { WorldEventRecord, WorldStateSnapshot } from '../../../scripts/simplify-278121/types.ts';
+import { getTaskById } from '../../../../scripts/simplify-278121/tasks.ts';
+import type { WorldEventRecord, WorldStateSnapshot } from '../../../../scripts/simplify-278121/types.ts';
 
 if (import.meta.main) {
   const [workspaceDir, statePath, eventsPath] = process.argv.slice(2);

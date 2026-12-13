@@ -5,8 +5,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+export type SnippetSandboxMode = 'local' | 'docker';
 import type {
   ReviewDepth,
   SeparateVerifyCheck,
@@ -221,12 +222,60 @@ export function buildVerifyResult(input: {
   };
 }
 
+interface SnippetSandboxCtx {
+  mode: SnippetSandboxMode;
+  dockerImage: string;
+}
+
+const snippetSandboxStack: SnippetSandboxCtx[] = [];
+
+/** Run a verifier or mid-trial check under the active sandbox policy (docker --network none when docker mode). */
+export function withSnippetSandbox<T>(mode: SnippetSandboxMode, dockerImage: string, fn: () => T): T {
+  snippetSandboxStack.push({ mode, dockerImage });
+  try {
+    return fn();
+  } finally {
+    snippetSandboxStack.pop();
+  }
+}
+
 export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean; stdout: string; stderr: string } {
+  const ctx = snippetSandboxStack[snippetSandboxStack.length - 1];
+  if (ctx && ctx.mode === 'docker') {
+    const proc = Bun.spawnSync(
+      [
+        'docker',
+        'run',
+        '--rm',
+        '--init',
+        '--network',
+        'none',
+        '--memory',
+        '1024m',
+        '--cpus',
+        '1',
+        '-v',
+        `${resolve(workspaceDir)}:/workspace:ro`,
+        '-w',
+        '/workspace',
+        ctx.dockerImage,
+        'bun',
+        '-e',
+        code,
+      ],
+      { timeout: 20_000 },
+    );
+    return {
+      ok: proc.exitCode === 0,
+      stdout: new TextDecoder().decode(proc.stdout).trim(),
+      stderr: new TextDecoder().decode(proc.stderr).trim(),
+    };
+  }
   const proc = Bun.spawnSync(['bun', '-e', code], {
     cwd: workspaceDir,
     env: {
       PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: workspaceDir,
+      HOME: '/tmp',
       TMPDIR: '/tmp',
     },
     timeout: 15_000,
@@ -239,6 +288,12 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
 }
 
 export function readWorkspaceFile(workspaceDir: string, rel: string): string | null {
-  const full = join(workspaceDir, rel);
-  return existsSync(full) ? readFileSync(full, 'utf8') : null;
+  if (!existsSync(workspaceDir)) return null;
+  const rootReal = realpathSync(workspaceDir);
+  const full = resolve(rootReal, rel);
+  if (full !== rootReal && !full.startsWith(rootReal + '/')) return null;
+  if (!existsSync(full)) return null;
+  const targetReal = realpathSync(full);
+  if (targetReal !== rootReal && !targetReal.startsWith(rootReal + '/')) return null;
+  return readFileSync(targetReal, 'utf8');
 }

@@ -185,6 +185,7 @@ export interface WorldStateSnapshot {
   base_commit_sha: string;
   head_commit_sha: string;
   head_tree_sha: string;
+  dirty_working_tree?: boolean;
   base_advanced: boolean;
   objectives: ObjectiveRecord[];
   holds: HoldRecord[];
