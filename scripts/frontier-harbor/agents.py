@@ -613,7 +613,7 @@ class FrontierCodex(_VendoredNvm, _Frontier, Codex):
     LAUNCH = "codex exec "
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        if kwargs.get("week") is not None:
+        if type(self) is FrontierCodex and (kwargs.get("week") is not None or kwargs.get("version") is not None):
             self._frontier_version = kwargs.get("version")
             fs.harness_pin(self.HARNESS, self._frontier_version)
         super().__init__(*args, **kwargs)
@@ -746,6 +746,11 @@ class FrontierOpenClaw(_VendoredNvm, _Frontier, OpenClaw):
     _SUPPORTED_PROVIDERS = OpenClaw._SUPPORTED_PROVIDERS | {"particle", "openrouter", "google", "xai"}
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        if type(self) is FrontierOpenClaw:
+            self._frontier_version = kwargs.get("version")
+            fs.harness_pin(self.HARNESS, self._frontier_version)
+        else:
+            self._frontier_version = None
         super().__init__(*args, **kwargs)
         if fs.model_spec(self._frontier_model)["provider"] == "openrouter":
             self.model_name = f"{fs.openclaw_provider(self._frontier_model)}/{fs.model_spec(self._frontier_model)['name']}"
@@ -763,11 +768,19 @@ class FrontierOpenClaw(_VendoredNvm, _Frontier, OpenClaw):
         res = await environment.exec(command=". ~/.nvm/nvm.sh >/dev/null && nvm use %s >/dev/null && node -v && openclaw --version" % self.NODE)
         words = (res.stdout or "").split()
         self._frontier_checks.update({"node": words[0] if words else None, "openclaw_version": " ".join(words[1:]) or None})
+        frontier_v = getattr(self, "_frontier_version", None)
+        if frontier_v is not None:
+            want = fs.harness_pin(self.HARNESS, frontier_v)["version"]
+        elif self._frontier_context is not None:
+            want = getattr(self, "_version", None)
+        else:
+            want = None
+        if want and (len(words) < 3 or words[2] != want):
+            if self._frontier_context is not None:
+                raise cx.ContextRefused("HE-CONTEXT-003", f"the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}; fix: set harness_versions.openclaw to a pin.json release with context_engine: true and check its npm install in agent/install logs")
+            raise RuntimeError(f"HE-FRONTIER-002: the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}")
         if self._frontier_context is None:
             return
-        want = getattr(self, "_version", None)
-        if want and (len(words) < 3 or words[2] != want):
-            raise cx.ContextRefused("HE-CONTEXT-003", f"the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}; fix: set harness_versions.openclaw to a pin.json release with context_engine: true and check its npm install in agent/install logs")
         files = cx.files(self._frontier_context)
         if files:
             await self.exec_as_root(environment, command=f"mkdir -p {cx.ROOT} && chmod 755 {cx.ROOT}")
@@ -1163,6 +1176,11 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
         return None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
+        self._frontier_version = kwargs.get("version")
+        if type(self).QM_COMMIT == qm.COMMIT and self._frontier_version is not None:
+            hp = fs.harness_pin(self.HARNESS, self._frontier_version)
+            self.QM_COMMIT = hp["commit"]
+            self.QM_DAEMON_SHA256 = hp["daemon_sha256"]
         self._qm_slot: dict[str, str] = {}
         self._qm_names: list[str] = []
         self._qm_core = ""
@@ -1185,7 +1203,8 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
 
     def _write_settings(self) -> None:
         super()._write_settings()
-        if self.QM_COMMIT == qm.COMMIT:
+        expected = fs.harness_pin(self.HARNESS, getattr(self, "_frontier_version", None))["commit"] if type(self).QM_COMMIT == qm.COMMIT else qm.COMMIT
+        if self.QM_COMMIT == expected:
             return
         path = Path(self.logs_dir) / "harness_settings.json"
         settings = json.loads(path.read_text())
@@ -1232,8 +1251,9 @@ class FrontierQm(_Frontier, BaseInstalledAgent):
 
     async def install(self, environment: BaseEnvironment) -> None:
         image, src_image = qm.images(self.QM_COMMIT)
-        if self.QM_COMMIT == qm.COMMIT and self._version not in (None, qm.QM["version"]):
-            raise RuntimeError(f"HE-FRONTIER-002 the job asks for QM {self._version}, not the pinned {qm.QM['version']}")
+        expected_version = getattr(self, "_frontier_version", None) or qm.QM["version"]
+        if type(self).QM_COMMIT == qm.COMMIT and self._version not in (None, expected_version):
+            raise RuntimeError(f"HE-FRONTIER-002 the job asks for QM {self._version}, not the pinned {expected_version}")
         images = {}
         for ref, want in ((image, self.QM_COMMIT), (src_image, None), (qm.pin()["postgres_image"], None)):
             code, out, _ = await self._docker("image", "inspect", "-f", '{{if .Config.Labels}}{{index .Config.Labels "harness-eval.commit"}}{{end}}', ref, timeout=60)

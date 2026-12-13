@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadPin } from '../scripts/frontier-harbor/materialize.ts';
@@ -549,5 +549,311 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     expect(rescored.termination).toBe('infra_error');
     expect(rescored.grade).toBe('n/a');
     expect(rescored.frontier.infra_class).toBe('container_oom');
+  });
+
+  test('openclaw 2026.12.10 and qm main@cca4ad07 propagate explicit version into harness_settings.json, agents.py, plan.ts, and vm-run.sh without altering defaults', async () => {
+    const pin = loadPin();
+    const ocRel = (pin.harnesses.openclaw as any).releases['2026.12.10'];
+    expect(ocRel).toMatchObject({
+      context_engine: false,
+      npm_integrity: 'sha512-oERunOShJYs4NPndCVGsui/QwZAKuDCgTC8UprOh4tC6Ifk9ZutMIqHVVHlEb8zyBKUyI+MZiyZdmE0V4WEliQ==',
+    });
+    const qmRel = (pin.harnesses.qm as any).releases['main@cca4ad07'];
+    expect(qmRel).toMatchObject({
+      commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b',
+      commit_date: '2026-12-13T07:33:46Z',
+      daemon_sha256: 'e3c27de02390c170cdb9d9dce357fd25cbb7164366593321f477d43aed8f8ba3',
+    });
+
+    // 1. frontier_settings.harness_settings propagates version across every OpenClaw route + QM while keeping defaults unchanged
+    const pyCheck = spawnSync('python3', ['-c', [
+      'import json, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'import frontier_settings as fs',
+      'out = {}',
+      'for m in ("openai:gpt-6.3-astra", "openrouter:google/gemini-4-carbon", "google:gemini-4-neon", "xai:grok-4.7"):',
+      '    s_new = fs.harness_settings("openclaw", m, version="2026.12.10")',
+      '    s_def = fs.harness_settings("openclaw", m)',
+      '    out[m] = {"new_ver": s_new["harness_version"], "new_comp": s_new["compaction"]["threshold"], "def_ver": s_def["harness_version"], "def_comp": s_def["compaction"]["threshold"]}',
+      'qm_new = fs.harness_settings("qm", "openai:gpt-6.3-astra", version="main@cca4ad07")',
+      'qm_def = fs.harness_settings("qm", "openai:gpt-6.3-astra")',
+      'out["qm"] = {"new_ver": qm_new["harness_version"], "new_commit": qm_new["qm"]["commit"], "new_image": qm_new["qm"]["image"], "def_ver": qm_def["harness_version"], "def_commit": qm_def["qm"]["commit"], "def_image": qm_def["qm"]["image"]}',
+      'print(json.dumps(out))',
+    ].join('\n'), HERE], { env: { PATH, PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
+    expect(pyCheck.status).toBe(0);
+    const fsOut = JSON.parse(pyCheck.stdout) as Record<string, any>;
+    for (const m of [ASTRA, 'openrouter:google/gemini-4-carbon', 'google:gemini-4-neon', 'xai:grok-4.7']) {
+      expect(fsOut[m].new_ver).toBe('2026.12.10');
+      expect(fsOut[m].new_comp).toContain('OpenClaw 2026.12.10');
+      expect(fsOut[m].def_ver).toBe('2026.10.6');
+      expect(fsOut[m].def_comp).toContain('OpenClaw 2026.10.6');
+    }
+    expect(fsOut.qm).toEqual({
+      new_ver: 'main@cca4ad07',
+      new_commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b',
+      new_image: 'harness-eval/qm:cca4ad07ed56',
+      def_ver: 'main@85740a70',
+      def_commit: '85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21',
+      def_image: 'harness-eval/qm:85740a70a6be',
+    });
+
+    // 2. agents.py FrontierOpenClaw and FrontierQm propagate explicit version into harness_settings.json and reject unpinned versions
+    const stubDir = join(tmp, 'harbor-stub-' + ++seq);
+    const logsDir = join(tmp, 'agent-logs-' + ++seq);
+    const stubFiles: Record<string, string[]> = {
+      'yaml.py': ['import json', 'def safe_dump(data, sort_keys=False):', '    return json.dumps(data) + chr(10)'],
+      'harbor/__init__.py': [], 'harbor/agents/__init__.py': [], 'harbor/models/__init__.py': [], 'harbor/models/agent/__init__.py': [], 'harbor/environments/__init__.py': [],
+      'harbor/environments/base.py': ['class BaseEnvironment:', '    pass'],
+      'harbor/models/agent/context.py': ['class AgentContext:', '    n_input_tokens = n_cache_tokens = n_output_tokens = None'],
+      'harbor/agents/options.py': ['class InstalledAgentOptions:', '    pass'],
+      'harbor/agents/installed/node_install.py': ['def nvm_node_install_snippet(node_major=22):', '    return ""'],
+      'harbor/agents/installed/__init__.py': [
+        'class StubAgent:',
+        '    _SUPPORTED_PROVIDERS = frozenset({"anthropic", "openai"})',
+        '    def __init__(self, logs_dir=None, model_name=None, version=None, **kwargs):',
+        '        self.logs_dir = logs_dir',
+        '        self.model_name = model_name',
+        '        self._version = version',
+        '    def _init_model_info(self):',
+        '        pass',
+      ],
+      'harbor/agents/installed/base.py': ['from harbor.agents.installed import StubAgent as BaseInstalledAgent'],
+    };
+    for (const [m, cls] of [['claude_code', 'ClaudeCode'], ['codex', 'Codex'], ['hermes', 'Hermes'], ['mini_swe_agent', 'MiniSweAgent'], ['openclaw', 'OpenClaw'], ['pi', 'Pi'], ['gemini_cli', 'GeminiCli'], ['grok_build', 'GrokBuild'], ['muse_code', 'MuseCode']]) {
+      stubFiles['harbor/agents/installed/' + m + '.py'] = ['from harbor.agents.installed import StubAgent', 'class ' + cls + '(StubAgent):', '    pass'];
+    }
+    for (const [f, lines] of Object.entries(stubFiles)) {
+      const target = join(stubDir, f);
+      mkdirSync(resolve(target, '..'), { recursive: true });
+      writeFileSync(target, lines.join('\n') + '\n');
+    }
+    const agentCheck = spawnSync('python3', ['-c', [
+      'import json, os, sys',
+      'from pathlib import Path',
+      'import agents',
+      'logs = Path(sys.argv[1])',
+      'oc_dir = logs / "oc"; oc_dir.mkdir(parents=True)',
+      'oc = agents.FrontierOpenClaw(logs_dir=oc_dir, model_name="openai/gpt-6.3-astra", version="2026.12.10", broker_url="http://127.0.0.1:8791", cell="astra-openclaw", attempt=1)',
+      'oc._write_settings()',
+      'oc_s = json.loads((oc_dir / "harness_settings.json").read_text())',
+      'qm_dir = logs / "qm"; qm_dir.mkdir(parents=True)',
+      'qm_a = agents.FrontierQm(logs_dir=qm_dir, model_name="openai/gpt-6.3-astra", version="main@cca4ad07", broker_url="http://127.0.0.1:8791", cell="astra-qm", attempt=1)',
+      'qm_a._write_settings()',
+      'qm_s = json.loads((qm_dir / "harness_settings.json").read_text())',
+      'errs = {}',
+      'for name, cls, badv in (("openclaw", agents.FrontierOpenClaw, "2026.99.99"), ("qm", agents.FrontierQm, "main@00000000")):',
+      '    try:',
+      '        cls(logs_dir=logs / name, model_name="openai/gpt-6.3-astra", version=badv, broker_url="http://127.0.0.1:8791", cell="c", attempt=1)',
+      '    except ValueError as e:',
+      '        errs[name] = str(e)',
+      'print(json.dumps({"oc_ver": oc_s["harness_version"], "oc_comp": oc_s["compaction"]["threshold"], "qm_ver": qm_s["harness_version"], "qm_commit": qm_s["qm"]["commit"], "qm_image": qm_s["qm"]["image"], "qm_cls_commit": agents.FrontierQm.QM_COMMIT, "errs": errs}))',
+    ].join('\n'), logsDir], { env: { PATH, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: stubDir + ':' + HERE }, encoding: 'utf8' });
+    expect(agentCheck.status).toBe(0);
+    const agOut = JSON.parse(agentCheck.stdout) as Record<string, any>;
+    expect(agOut.oc_ver).toBe('2026.12.10');
+    expect(agOut.oc_comp).toContain('OpenClaw 2026.12.10');
+    expect(agOut.qm_ver).toBe('main@cca4ad07');
+    expect(agOut.qm_commit).toBe('cca4ad07ed564a671a7fe8a3df98c7bc877d573b');
+    expect(agOut.qm_image).toBe('harness-eval/qm:cca4ad07ed56');
+    expect(agOut.qm_cls_commit).toBe('85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21');
+    expect(agOut.errs.openclaw).toContain('is not pinned');
+    expect(agOut.errs.qm).toContain('is not pinned');
+
+    // 3. plan.ts shardJobs propagates harness_versions for OpenClaw + QM and leaves Codex at default 0.165.0
+    const { loadPlan, shardJobs } = await import('../scripts/frontier-harbor/plan.ts');
+    const planDir = join(tmp, 'plan-versions-' + ++seq);
+    mkdirSync(planDir, { recursive: true });
+    const pf = join(planDir, 'prereg.json');
+    writeFileSync(pf, JSON.stringify({
+      schema: 'frontier-harbor/1',
+      run_id: 'test-versions',
+      task_list: { file: 'scripts/frontier-harbor/pin.json' },
+      shared_order_seed: 'harn50-frontier-2026-11-07',
+      cap_usd: 300,
+      reserve_usd: 0,
+      concurrency: 2,
+      harness_versions: { openclaw: '2026.12.10', qm: 'main@cca4ad07' },
+      cells: [
+        { id: 'astra-openclaw', model: ASTRA, harness: 'openclaw', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 1 },
+        { id: 'astra-qm', model: ASTRA, harness: 'qm', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 2 },
+        { id: 'astra-codex', model: ASTRA, harness: 'codex', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 3 },
+      ],
+      shards: [{ name: 's1', cells: ['astra-openclaw', 'astra-qm', 'astra-codex'], lease_usd: 200 }],
+    }));
+    const jobs = shardJobs(loadPlan(pf), 's1', join(planDir, 'run'), 'http://127.0.0.1:8791');
+    expect((jobs.find(j => j.cell === 'astra-openclaw')!.config.agents as any)[0].kwargs.version).toBe('2026.12.10');
+    expect((jobs.find(j => j.cell === 'astra-qm')!.config.agents as any)[0].kwargs.version).toBe('main@cca4ad07');
+    expect((jobs.find(j => j.cell === 'astra-codex')!.config.agents as any)[0].kwargs.version).toBe('0.165.0');
+
+    // 4. vm-run.sh QM commit resolver honors harness_versions.qm and defaults to pin.json's base commit
+    const vmRunSrc = readFileSync(join(HERE, 'vm-run.sh'), 'utf8');
+    const match = vmRunSrc.match(/python3 -c '([^']+)' "\$here\/pin\.json" "\$prereg"/);
+    expect(match).not.toBeNull();
+    const pfDef = join(planDir, 'prereg-def.json');
+    writeFileSync(pfDef, JSON.stringify({ cells: [] }));
+    const resNew = spawnSync('python3', ['-c', match![1]!, join(HERE, 'pin.json'), pf], { env: { PATH }, encoding: 'utf8' });
+    const resDef = spawnSync('python3', ['-c', match![1]!, join(HERE, 'pin.json'), pfDef], { env: { PATH }, encoding: 'utf8' });
+    expect(resNew.status).toBe(0);
+    expect(resNew.stdout.trim().split(' ').slice(0, 2)).toEqual(['main@cca4ad07', 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b']);
+    expect(resDef.status).toBe(0);
+    expect(resDef.stdout.trim().split(' ').slice(0, 2)).toEqual(['main@85740a70', '85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21']);
+  });
+
+  test('McpOpenClaw(2026.11.5) still constructs cleanly and plain FrontierOpenClaw enforces installed binary version', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-oc-ver-guard-'));
+    try {
+      const py = [
+        'import asyncio, json, sys, types',
+        'from pathlib import Path',
+        'harbor = types.ModuleType("harbor"); agents_pkg = types.ModuleType("harbor.agents"); inst = types.ModuleType("harbor.agents.installed")',
+        'base = types.ModuleType("harbor.agents.installed.base"); env_pkg = types.ModuleType("harbor.environments"); env_b = types.ModuleType("harbor.environments.base")',
+        'mod_pkg = types.ModuleType("harbor.models"); mod_ag = types.ModuleType("harbor.models.agent"); mod_ctx = types.ModuleType("harbor.models.agent.context")',
+        'class BaseEnvironment: pass',
+        'class AgentContext: pass',
+        'class BaseInstalledAgent:',
+        '    _SUPPORTED_PROVIDERS = {"openai", "anthropic"}',
+        '    def __init__(self, logs_dir=None, model_name=None, version=None, **kw): self.logs_dir = Path(logs_dir); self.model_name = model_name; self._version = version; self.mcp_servers = kw.get("mcp_servers") or []',
+        '    def _init_model_info(self): pass',
+        '    def get_version_command(self): return "openclaw --version"',
+        'class ClaudeCode(BaseInstalledAgent): pass',
+        'class Codex(BaseInstalledAgent): pass',
+        'class GeminiCli(BaseInstalledAgent): pass',
+        'class Hermes(BaseInstalledAgent): pass',
+        'class MiniSweAgent(BaseInstalledAgent): pass',
+        'class OpenClaw(BaseInstalledAgent): pass',
+        'class Pi(BaseInstalledAgent): pass',
+        'class CursorCli(BaseInstalledAgent): pass',
+        'class GrokBuild(BaseInstalledAgent): pass',
+        'class MuseCode(BaseInstalledAgent): pass',
+        'class AgentFactory: pass',
+        'af_mod = types.ModuleType("harbor.agents.factory"); af_mod.AgentFactory = AgentFactory; af_mod._AGENT_MAP = {}; sys.modules["harbor.agents.factory"] = af_mod',
+        'ni_mod = types.ModuleType("harbor.agents.installed.node_install"); ni_mod.nvm_node_install_snippet = lambda *a, **k: ""; sys.modules["harbor.agents.installed.node_install"] = ni_mod',
+        'opt_mod = types.ModuleType("harbor.agents.options"); opt_mod.InstalledAgentOptions = object; sys.modules["harbor.agents.options"] = opt_mod',
+        'for name, cls in [("claude_code", ClaudeCode), ("codex", Codex), ("gemini_cli", GeminiCli), ("hermes", Hermes), ("mini_swe_agent", MiniSweAgent), ("openclaw", OpenClaw), ("pi", Pi), ("cursor_cli", CursorCli), ("grok_build", GrokBuild), ("muse_code", MuseCode)]:',
+        '    m = types.ModuleType("harbor.agents.installed." + name); setattr(m, cls.__name__, cls); sys.modules[m.__name__] = m',
+        'base.BaseInstalledAgent = BaseInstalledAgent; env_b.BaseEnvironment = BaseEnvironment; mod_ctx.AgentContext = AgentContext',
+        'yaml_mod = types.ModuleType("yaml"); yaml_mod.safe_load = lambda s: {}; yaml_mod.safe_dump = lambda d, **kw: ""',
+        'for m in [harbor, agents_pkg, inst, base, env_pkg, env_b, mod_pkg, mod_ag, mod_ctx, yaml_mod]: sys.modules[m.__name__] = m',
+        'sys.path.insert(0, sys.argv[1]); sys.path.insert(0, sys.argv[2])',
+        'import agents as fh_agents, importlib.util',
+        'spec = importlib.util.spec_from_file_location("mcp_agents", sys.argv[3]); mcp_agents = importlib.util.module_from_spec(spec); spec.loader.exec_module(mcp_agents)',
+        'tmp = Path(sys.argv[4])',
+        'mcp_oc = mcp_agents.McpOpenClaw(logs_dir=tmp / "mcp", model_name="openai/gpt-6.1-sol", version="2026.11.5", broker_url="http://127.0.0.1:1", cell="mcp-oc", attempt=1)',
+        'assert mcp_oc._frontier_version is None and mcp_oc._mcp_frozen["version"] == "2026.11.5"',
+        'mcp_oc._frontier_url = "http://127.0.0.1:1/slot/t/openai/v1"; mcp_oc._frontier_token = "trial-token:test"; (tmp / "mcp").mkdir(parents=True, exist_ok=True); mcp_oc._write_settings()',
+        'mcp_settings = json.loads((tmp / "mcp" / "harness_settings.json").read_text())',
+        'assert mcp_settings["harness_version"] == "2026.11.5"',
+        'plain_oc = fh_agents.FrontierOpenClaw(logs_dir=tmp / "plain", model_name="openai/gpt-6.3-astra", version="2026.12.10", broker_url="http://127.0.0.1:1", cell="astra-openclaw", attempt=1)',
+        'class FakeRes:',
+        '    def __init__(self, out): self.stdout = out; self.return_code = 0',
+        'class FakeEnv:',
+        '    def __init__(self, out): self.out = out',
+        '    async def exec(self, command, **kw): return FakeRes(self.out)',
+        'asyncio.run(plain_oc._frontier_after_install(FakeEnv("v24.24.0" + chr(10) + "OpenClaw 2026.12.10 (0f68edc)" + chr(10))))',
+        'err = None',
+        'try:',
+        '    asyncio.run(plain_oc._frontier_after_install(FakeEnv("v24.24.0" + chr(10) + "OpenClaw 2026.10.6 (oldsha)" + chr(10))))',
+        'except RuntimeError as e:',
+        '    err = str(e)',
+        'assert err and "HE-FRONTIER-002" in err and "2026.12.10" in err and "2026.10.6" in err, err',
+        'print("OK")',
+      ].join('\n');
+      const r = spawnSync('python3', ['-c', py, HERE, join(ROOT, 'scripts', 'mcp-at-scale'), join(ROOT, 'scripts', 'mcp-at-scale', 'agents.py'), dir], { env: { PATH }, encoding: 'utf8' });
+      expect(r.status).toBe(0);
+      expect(r.stdout.trim()).toBe('OK');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('vm-shard.sh derives harness_versions smoke plans and web-tools-check.ts refuses mismatched smoke versions', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'he-wt-ver-'));
+    try {
+      // 1. web-tools-check.ts accepts matching harness_version and refuses mismatched or missing version for non-default releases
+      const smoke = join(dir, 'smoke');
+      const trialRoot = join(smoke, 'agents', 'run', 'jobs', 'openclaw-sol__a1', 't1__abc');
+      mkdirSync(join(trialRoot, 'proxy-capture'), { recursive: true });
+      mkdirSync(join(trialRoot, 'agent'), { recursive: true });
+      writeFileSync(join(smoke, 'agents', 'run', 'binds.jsonl'), JSON.stringify({
+        slot: 's1', trial: 't1__abc', cell: 'openclaw-sol', harness: 'openclaw', model: 'openai:gpt-6.1-sol', attempt: 1, job: 'openclaw-sol__a1',
+      }) + '\n');
+      writeFileSync(join(trialRoot, 'proxy-capture', 'proxy-requests.ndjson'), JSON.stringify({
+        body: { model: 'gpt-6.1-sol', tools: [{ type: 'function', name: 'exec', description: 'Run a shell command.' }] },
+      }) + '\n');
+      const preregPath = join(dir, 'prereg.json');
+      writeFileSync(preregPath, JSON.stringify({
+        harness_versions: { openclaw: '2026.12.10' },
+        cells: [{ id: 'astra-openclaw', harness: 'openclaw', model: 'openai:gpt-6.3-astra' }],
+        shards: [{ name: 's01-openclaw', cells: ['astra-openclaw'] }],
+      }));
+      // Missing harness_settings.json -> refused for non-default 2026.12.10
+      const wtMiss = spawnSync('bun', [join(HERE, 'web-tools-check.ts'), '--smoke', smoke, '--prereg', preregPath, '--name', 's01-openclaw'], { encoding: 'utf8' });
+      expect(wtMiss.status).toBe(4);
+      expect(wtMiss.stdout + wtMiss.stderr).toContain('no agent/harness_settings.json harness_version');
+      // Wrong version 2026.10.6 -> refused
+      writeFileSync(join(trialRoot, 'agent', 'harness_settings.json'), JSON.stringify({ harness_version: '2026.10.6' }));
+      const wtBad = spawnSync('bun', [join(HERE, 'web-tools-check.ts'), '--smoke', smoke, '--prereg', preregPath, '--name', 's01-openclaw'], { encoding: 'utf8' });
+      expect(wtBad.status).toBe(4);
+      expect(wtBad.stdout + wtBad.stderr).toContain('ran openclaw 2026.10.6, not preregistered 2026.12.10');
+      // Matching version 2026.12.10 -> passes
+      writeFileSync(join(trialRoot, 'agent', 'harness_settings.json'), JSON.stringify({ harness_version: '2026.12.10' }));
+      const wtOk = spawnSync('bun', [join(HERE, 'web-tools-check.ts'), '--smoke', smoke, '--prereg', preregPath, '--name', 's01-openclaw'], { encoding: 'utf8' });
+      expect(wtOk.status).toBe(0);
+      expect(wtOk.stdout).toContain('WEB_TOOLS: ok');
+
+      // 2. vm-shard.sh derives smoke-prereg.json with harness_versions for non-default OpenClaw and QM shards, and skips for default Codex
+      const vmSrc = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'vm-shard.sh'), 'utf8');
+      expect(vmSrc).toContain('smoke: applying shard harness_versions override via $smoke_prereg');
+      const pyBlock = vmSrc.match(/python3 - "\$smoke_prereg" "\$prereg" "\$cells" "\$n_qm" <<'PY' \|\| smoke_ov_rc=\$\?\n([\s\S]*?)\nPY/);
+      expect(pyBlock).not.toBeNull();
+      const realPrereg = join(ROOT, 'docs', 'benchmarks', '2026-12-openclaw-2026-12-10-astra', 'prereg-harbor.json');
+      const outOc = join(dir, 'smoke-oc.json');
+      const outQm = join(dir, 'smoke-qm.json');
+      const outCd = join(dir, 'smoke-cd.json');
+      const rOc = spawnSync('python3', ['-c', pyBlock![1]!, outOc, realPrereg, 'astra-openclaw', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      const rQm = spawnSync('python3', ['-c', pyBlock![1]!, outQm, realPrereg, 'astra-qm', '1'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      const rCd = spawnSync('python3', ['-c', pyBlock![1]!, outCd, realPrereg, 'astra-codex', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      expect(rOc.status).toBe(0);
+      expect(rQm.status).toBe(0);
+      expect(rCd.status).toBe(10);
+      const ocPlan = JSON.parse(readFileSync(outOc, 'utf8'));
+      const qmPlan = JSON.parse(readFileSync(outQm, 'utf8'));
+      expect(ocPlan.harness_versions).toEqual({ openclaw: '2026.12.10' });
+      expect(ocPlan.cells.map((c: { id: string }) => c.id)).toEqual(['openclaw-sol']);
+      expect(qmPlan.harness_versions).toEqual({ qm: 'main@cca4ad07' });
+      expect(qmPlan.cells.length).toBeGreaterThan(0);
+
+      // Anthropic-only harness_versions shard (e.g. context-folding c-opus-plain) retains an OpenAI cell so zdr-check.ts gets >=1 cell
+      const anthPrereg = join(dir, 'anth-prereg.json');
+      const outAnth = join(dir, 'smoke-anth.json');
+      writeFileSync(anthPrereg, JSON.stringify({
+        harness_versions: { openclaw: '2026.11.12' },
+        cells: [{ id: 'c-opus-plain', harness: 'openclaw', model: 'anthropic:claude-opus-5-5' }],
+      }));
+      const rAnth = spawnSync('python3', ['-c', pyBlock![1]!, outAnth, anthPrereg, 'c-opus-plain', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      expect(rAnth.status).toBe(0);
+      const anthPlan = JSON.parse(readFileSync(outAnth, 'utf8'));
+      expect(anthPlan.cells.map((c: { id: string }) => c.id)).toEqual(['openclaw-opus', 'openclaw-sol']);
+
+      // 3. qm-install-report.py reports the harness_versions.qm release from the cells file rather than pin.json's default (stubbed docker CLI)
+      const qmRepOut = join(dir, 'qm-rep');
+      const stubBin = join(dir, 'stub-bin');
+      mkdirSync(qmRepOut, { recursive: true });
+      mkdirSync(stubBin, { recursive: true });
+      const dockerStub = join(stubBin, 'docker');
+      writeFileSync(dockerStub, '#!/bin/sh\necho "Docker version 27.0.0-stub"\n');
+      chmodSync(dockerStub, 0o755);
+      const qmRepRun = spawnSync('python3', [join(HERE, 'qm-install-report.py'), qmRepOut, HERE, ROOT, '0', '0', '0', '', outQm], { cwd: ROOT, env: { PATH: `${stubBin}:${PATH}` }, encoding: 'utf8' });
+      expect(qmRepRun.status).toBe(1);
+      const qmRep = JSON.parse(readFileSync(join(qmRepOut, 'install-check-qm.json'), 'utf8'));
+      expect(qmRep.qm).toEqual({ version: 'main@cca4ad07', commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b' });
+
+      // 4. frontier_settings.py propagates explicit Codex release version (e.g. 0.172.0) for web-tools-check parity
+      const cdVer = spawnSync('python3', ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import frontier_settings as fs; print(fs.harness_settings("codex", "openai:gpt-6.3-astra", version="0.172.0")["harness_version"])', HERE], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      expect(cdVer.status).toBe(0);
+      expect(cdVer.stdout.trim()).toBe('0.172.0');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

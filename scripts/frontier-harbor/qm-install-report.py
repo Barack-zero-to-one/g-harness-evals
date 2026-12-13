@@ -15,7 +15,9 @@ out, here, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 agents_rc, zdr_rc, web_rc = int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
 canary_files = [f for f in sys.argv[7].splitlines() if f]
 pin = json.load(open(f"{here}/pin.json"))
-cells = json.load(open(f"{here}/install-check-qm-prereg.json"))["cells"]
+cells_path = sys.argv[8] if len(sys.argv) > 8 and sys.argv[8] else f"{here}/install-check-qm-prereg.json"
+cells_doc = json.load(open(cells_path))
+cells = cells_doc["cells"]
 SHIM_CALLS = {"version", "image inspect", "inspect", "volume inspect", "volume create", "volume rm", "network inspect", "network create", "run", "start", "stop", "rm", "port", "ps"}
 LEAK_SHAPE = re.compile(r"trial-token:[A-Za-z0-9._-]+\.[0-9a-f]{32}")
 
@@ -97,12 +99,23 @@ if web_rc != 0:
     reasons.append(f"web tools: web-tools-check.ts exited {web_rc}")
 if not canary["pass"]:
     reasons.append("canary: failed")
+qm_pin = pin["harnesses"]["qm"]
+qm_override = (cells_doc.get("harness_versions") or {}).get("qm")
+if qm_override and qm_override != qm_pin["version"]:
+    qm_rel = (qm_pin.get("releases") or {}).get(qm_override)
+    if qm_rel is None:
+        reasons.append(f"qm: unknown harness_versions.qm {qm_override!r} in {cells_path}")
+        qm_reported = {"version": qm_override, "commit": None}
+    else:
+        qm_reported = {"version": qm_override, "commit": qm_rel["commit"]}
+else:
+    qm_reported = {"version": qm_pin["version"], "commit": qm_pin["commit"]}
 report = {
     "schema": "frontier-harbor-install-check-qm/1",
     "checked_at": subprocess.run(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"], capture_output=True, text=True).stdout.strip(),
     "repo_commit": subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip(),
     "machine": {"kernel": os.uname().release, "docker": subprocess.run(["docker", "--version"], capture_output=True, text=True).stdout.strip()},
-    "harbor": pin["harbor"]["version"], "qm": {"version": pin["harnesses"]["qm"]["version"], "commit": pin["harnesses"]["qm"]["commit"]},
+    "harbor": pin["harbor"]["version"], "qm": qm_reported,
     "terminal_bench_2_1": pin["terminal_bench"]["commit"],
     "agents": {"vm_run_exit": agents_rc, "cells": report_cells}, "zdr": zdr, "web_tools": web, "canary": canary,
     "reasons": reasons, "pass": not reasons,

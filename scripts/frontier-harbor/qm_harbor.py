@@ -646,10 +646,14 @@ def redact(text: str, secrets: list[str]) -> str:
     return text
 
 
-def settings_fields(model: str) -> dict[str, Any]:
+def settings_fields(model: str, version: str | None = None) -> dict[str, Any]:
     """The harness_settings.json fields of a QM cell beyond the shared ones (frontier_settings._record)."""
     r = route(model)
     spec = fs.model_spec(model)
+    hp = fs.harness_pin("qm", version)
+    commit = hp["commit"]
+    image = images(commit)[0]
+    daemon_sha = hp["daemon_sha256"]
     cw, mo = spec["context_window"], spec["max_output_tokens"]
     custom = r["custom"] is not None
     return {
@@ -666,8 +670,8 @@ def settings_fields(model: str) -> dict[str, Any]:
                                if r["housekeeping"] else "a custom provider has no auxiliary model in QM, so its utility calls name the cell model (shipped behaviour, src/model/pi-models.ts); QM's Claude title model has no Anthropic key in this cell, so no call goes to it (QM main from 2026-11 then titles on the cell model)")},
         **({"reasoning_replay": {"field": "reasoning_details", "verdict": "replays", "how": "QM's vendored pi-ai (@earendil-works/pi-ai 0.82.0-qm.3, openai-completions) keeps the reasoning_details the endpoint streams with each assistant message and sends them back on that message in every later request, the tool-call turn included; seen keyless, the Gemini signature entry still keyed to its unchanged call id. Seen accepted live: OpenRouter's Gemini endpoint (pinned to Google AI Studio) answered HTTP 200 to every replayed tool-call turn carrying them (install-check-qm-smoke.json)", "checked": "keyless, install-check-qm.json (qm-carbon replay_verdict): the real QM core at the pin, through broker.ts and the metering proxy to a fake upstream that answers shell tool calls with a Gemini thought signature in reasoning_details and checks it on each replayed tool-call turn; then one metered trial, install-check-qm-smoke.json"}} if custom and r["provider"] == "openrouter" else {}),
         "qm": {
-            "commit": COMMIT, "image": IMAGE, "pi_model": r["pi_model"], "provider_route": "custom provider he-" + r["provider"] + " (protocol openai)" if custom else "QM's built-in " + r["provider"] + " provider",
-            "topology": "Postgres and QM core as two containers on the VM in the task container's network namespace; QM's exec daemon (agent.mjs, sha256 " + pin()["daemon_sha256"][:12] + "...) in the task container on 127.0.0.1:" + str(PORTS["daemon"]) + "; qm-docker-shim.sh as core's docker CLI",
+            "commit": commit, "image": image, "pi_model": r["pi_model"], "provider_route": "custom provider he-" + r["provider"] + " (protocol openai)" if custom else "QM's built-in " + r["provider"] + " provider",
+            "topology": "Postgres and QM core as two containers on the VM in the task container's network namespace; QM's exec daemon (agent.mjs, sha256 " + daemon_sha[:12] + "...) in the task container on 127.0.0.1:" + str(PORTS["daemon"]) + "; qm-docker-shim.sh as core's docker CLI",
             "ports": PORTS, "org": ORG, "actor": ACTOR, "security_posture": shipped_core_env().get("HARNESS_SECURITY_POSTURE"), "command_policy": COMMAND_POLICY,
         },
         "differences_from_pin": [

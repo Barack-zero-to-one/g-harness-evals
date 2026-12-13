@@ -1,0 +1,117 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin.json"
+  },
+  "shared_order_seed": "harn50-frontier-2026-11-07",
+  "harness_versions": {
+    "openclaw": "2026.12.10",
+    "qm": "main@cca4ad07",
+    "codex": "0.165.0"
+  },
+  "cap_usd": 875,
+  "reserve_usd": 65,
+  "concurrency": 2,
+  "cells": [
+    {
+      "id": "astra-openclaw",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "openclaw",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 1
+    },
+    {
+      "id": "astra-qm",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "qm",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 2
+    },
+    {
+      "id": "astra-codex",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "codex",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 3
+    }
+  ],
+  "shards": [
+    {
+      "name": "s01-openclaw",
+      "cells": [
+        "astra-openclaw"
+      ],
+      "lease_usd": 300
+    },
+    {
+      "name": "s02-qm",
+      "cells": [
+        "astra-qm"
+      ],
+      "lease_usd": 270
+    },
+    {
+      "name": "s03-codex",
+      "cells": [
+        "astra-codex"
+      ],
+      "lease_usd": 240
+    }
+  ],
+  "stages": [
+    {
+      "name": "half",
+      "trials": {
+        "astra-openclaw": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        },
+        "astra-qm": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        },
+        "astra-codex": {
+          "attempts": [
+            1,
+            2,
+            3
+          ],
+          "tasks": {
+            "from": 0,
+            "to": 26
+          }
+        }
+      }
+    }
+  ]
+}

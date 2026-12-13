@@ -1,0 +1,43 @@
+{
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "seed": 7,
+  "draws": 10000,
+  "alpha": 0.05,
+  "saturated_at": 0.95,
+  "min_paired_tasks": 10,
+  "drift_threshold": 0.1,
+  "safety_flag_share": 0.05,
+  "primary_pairs": {
+    "astra": 2
+  },
+  "models": [
+    {
+      "id": "astra",
+      "label": "GPT-6.3 Astra",
+      "home": "astra-codex"
+    }
+  ],
+  "cells": [
+    {
+      "id": "astra-codex",
+      "model": "astra",
+      "harness": "codex",
+      "label": "Codex",
+      "attempts": 3
+    },
+    {
+      "id": "astra-openclaw",
+      "model": "astra",
+      "harness": "openclaw",
+      "label": "OpenClaw",
+      "attempts": 3
+    },
+    {
+      "id": "astra-qm",
+      "model": "astra",
+      "harness": "qm",
+      "label": "QM",
+      "attempts": 3
+    }
+  ]
+}

@@ -28,9 +28,29 @@
 // Exit 0: no cell offers a web tool. 4: a cell offers one, or has no captured tool list (no smoke, no bind, no capture).
 // 2: usage, or a shard that is not in the preregistration.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { CAPTURE_FILE } from '../../runner/proxy/capture.ts';
 import { captureDir, readBinds } from './broker.ts';
+
+const PIN_PATH = resolve(dirname(new URL(import.meta.url).pathname), 'pin.json');
+function defaultHarnessVersion(harness: string): string | null {
+  try {
+    const pin = JSON.parse(readFileSync(PIN_PATH, 'utf8')) as { harnesses?: Record<string, { version?: string }> };
+    return pin.harnesses?.[harness]?.version ?? null;
+  } catch {
+    return null;
+  }
+}
+function smokeHarnessVersion(trialRoot: string): string | null {
+  const settingsPath = join(trialRoot, 'agent', 'harness_settings.json');
+  if (!existsSync(settingsPath)) return null;
+  try {
+    const d = JSON.parse(readFileSync(settingsPath, 'utf8')) as { harness_version?: unknown };
+    return typeof d.harness_version === 'string' && d.harness_version.trim() ? d.harness_version.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface OfferedTool { name: string; description: string; type?: string }
 export interface WebTool { name: string; reason: string }
@@ -108,7 +128,7 @@ export function capturedTools(file: string): { requests: number; tools: OfferedT
 
 /** The web-tools rows of one shard's cells, read from the smoke's captures. */
 export function checkWebTools(o: { smoke: string; prereg: string; name: string }): WebToolsReport {
-  const p = JSON.parse(readFileSync(o.prereg, 'utf8')) as { cells?: Array<{ id: string; harness: string; model: string }>; shards?: Array<{ name: string; cells: string[] }> };
+  const p = JSON.parse(readFileSync(o.prereg, 'utf8')) as { cells?: Array<{ id: string; harness: string; model: string }>; shards?: Array<{ name: string; cells: string[] }>; harness_versions?: Record<string, string> };
   const shard = (p.shards ?? []).find((s) => s.name === o.name);
   if (!shard) throw new UsageError('shard ' + o.name + ' is not in ' + o.prereg);
   const run = join(o.smoke, 'agents', 'run');
@@ -117,10 +137,26 @@ export function checkWebTools(o: { smoke: string; prereg: string; name: string }
   const rows = (p.cells ?? []).filter((c) => shard.cells.includes(c.id)).map((c): WebToolsRow => {
     const row: WebToolsRow = { cell: c.id, harness: c.harness, model: c.model, status: 'no_capture', smoke_cell: null, smoke_trial: null, requests_read: 0, tools: null, web_tools: [] };
     if (EXEMPT[c.harness]) return { ...row, status: 'exempt', note: EXEMPT[c.harness] };
-    const b = binds.find((x) => x.harness === c.harness && x.model === c.model) ?? binds.find((x) => x.harness === c.harness && provider(x.model) === provider(c.model));
+    const wantVersion = p.harness_versions?.[c.harness] ?? null;
+    const isNonDefault = wantVersion !== null && wantVersion !== defaultHarnessVersion(c.harness);
+    const capRootOf = (x: typeof binds[number]) => join(run, 'jobs', captureDir(x.cell ?? '', x.attempt ?? 1, x.trial, x.job));
+    const versionMatches = (x: typeof binds[number]) => !wantVersion || smokeHarnessVersion(dirname(capRootOf(x))) === wantVersion;
+    const sameModel = binds.filter((x) => x.harness === c.harness && x.model === c.model);
+    const sameProv = binds.filter((x) => x.harness === c.harness && provider(x.model) === provider(c.model));
+    const b = sameModel.find(versionMatches) ?? sameProv.find(versionMatches) ?? sameModel[0] ?? sameProv[0];
     if (!b) return { ...row, note: binds.length ? 'the smoke bound no ' + c.harness + ' slot on ' + provider(c.model) : 'no smoke binds at ' + join(run, 'binds.jsonl') + ' (the smoke did not run, or --no-smoke)' };
     const found = { ...row, smoke_cell: b.cell, smoke_trial: b.trial };
-    const file = join(run, 'jobs', captureDir(b.cell ?? '', b.attempt ?? 1, b.trial, b.job), CAPTURE_FILE);
+    const capRoot = capRootOf(b);
+    if (wantVersion !== null) {
+      const gotVersion = smokeHarnessVersion(dirname(capRoot));
+      if (gotVersion !== null && gotVersion !== wantVersion) {
+        return { ...found, note: 'the smoke trial ran ' + c.harness + ' ' + gotVersion + ', not preregistered ' + wantVersion };
+      }
+      if (isNonDefault && gotVersion === null) {
+        return { ...found, note: 'the smoke trial has no agent/harness_settings.json harness_version proving non-default ' + c.harness + ' ' + wantVersion };
+      }
+    }
+    const file = join(capRoot, CAPTURE_FILE);
     if (!existsSync(file)) return { ...found, note: 'the smoke trial has no capture file' };
     const cap = capturedTools(file);
     if (!cap.requests) return { ...found, note: 'the smoke trial captured no request body' };

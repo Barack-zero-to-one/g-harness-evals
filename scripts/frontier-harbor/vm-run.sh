@@ -335,11 +335,11 @@ gstack_env=("${safe_env[@]}")
 # (the core image's harness-eval.commit label, the exec daemon's sha256) and refuses a trial without them (HE-QM-001).
 case " $harnesses " in
   *" qm "*)
-    read -r qm_commit qm_pg <<< "$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["harnesses"]["qm"]; print(h["commit"], h["postgres_image"])' "$here/pin.json")"
-    (cd "$repo/harnesses/qm" && "${gstack_env[@]}" docker build -q --build-arg "QM_COMMIT=$qm_commit" --target src -t "harness-eval/qm-src:${qm_commit:0:12}" -f Dockerfile . \
-      && "${gstack_env[@]}" docker build -q --build-arg "QM_COMMIT=$qm_commit" -t "harness-eval/qm:${qm_commit:0:12}" -f Dockerfile . && "${gstack_env[@]}" docker pull -q "$qm_pg") >> "$out/qm-build.log" 2>&1 \
+    read -r qm_version qm_commit qm_pg <<< "$(python3 -c 'import json,sys; h=json.load(open(sys.argv[1]))["harnesses"]["qm"]; pr=json.load(open(sys.argv[2])); v=(pr.get("harness_versions") or {}).get("qm") or h["version"]; rel=h if v == h["version"] else {**h, **h["releases"][v], "version": v}; print(rel["version"], rel["commit"], rel["postgres_image"])' "$here/pin.json" "$prereg")"
+    (cd "$repo/harnesses/qm" && "${gstack_env[@]}" docker build -q --build-arg "QM_VERSION=$qm_version" --build-arg "QM_COMMIT=$qm_commit" --target src -t "harness-eval/qm-src:${qm_commit:0:12}" -f Dockerfile . \
+      && "${gstack_env[@]}" docker build -q --build-arg "QM_VERSION=$qm_version" --build-arg "QM_COMMIT=$qm_commit" -t "harness-eval/qm:${qm_commit:0:12}" -f Dockerfile . && "${gstack_env[@]}" docker pull -q "$qm_pg") >> "$out/qm-build.log" 2>&1 \
       || { say "building the QM images failed (qm-build.log); nothing ran"; exit 2; }
-    say "qm: harness-eval/qm:${qm_commit:0:12} and harness-eval/qm-src:${qm_commit:0:12} built at $qm_commit, $qm_pg pulled" ;;
+    say "qm: harness-eval/qm:${qm_commit:0:12} and harness-eval/qm-src:${qm_commit:0:12} built at $qm_commit ($qm_version), $qm_pg pulled" ;;
 esac
 say "shard $name: run $run_id, $(printf '%s' "$ids" | tr ',' '\n' | grep -c .) task(s), providers $providers, lease \$$lease$([ "$fake" -eq 1 ] && echo ', fake upstream (keyless)')$([ -n "$uncounted" ] && echo ", uncounted")"
 
