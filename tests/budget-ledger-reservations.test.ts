@@ -8,6 +8,7 @@
 // SQLite ledger and in-memory metering proxy on 127.0.0.1; no_claim=live provider billing.
 
 import { afterAll, describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,8 @@ import {
   ledgerStatus,
   priceRequest,
   stopReached,
+  usageCost,
+  verifyLedger,
 } from '../runner/ledger/budget-ledger.ts';
 import {
   DEFAULT_MAX_OUTPUT_TOKENS as PROXY_DEFAULT_MAX_OUTPUT_TOKENS,
@@ -33,6 +36,45 @@ afterAll(() => {
 });
 
 describe('budget-ledger reservation split and strict sum-inflight admission', () => {
+  test('invalid settlements leave the hold intact; verification catches corrupt amounts even when totals agree', () => {
+    const ledgerPath = join(tmp, 'invalid.sqlite');
+    const run = BudgetRun.openLease({ runId: 'unit', leaseUsd: 3, ledgerPath });
+    const id = run.reserve(1, 'unit');
+    for (const usd of [-2, NaN, Infinity, -Infinity]) {
+      expect(() => run.settle(id, { usd })).toThrow(/negative settlement/);
+      expect(() => run.reserve(2.01, 'extra')).toThrow(BudgetExceededError);
+    }
+    run.settle(id, { usd: 1.5 });
+    expect(run.summary().overshoot_usd).toBe(0.5);
+    expect(verifyLedger(ledgerPath).ok).toBe(true);
+    const db = new Database(ledgerPath);
+    try {
+      for (const amount of ['-2', '1e999']) {
+        db.exec(`UPDATE entries SET actual_usd=${amount}; UPDATE runs SET committed_usd=${amount}; UPDATE program SET committed_usd=${amount}`);
+        expect(verifyLedger(ledgerPath).problems.join(' ')).toContain('entries: negative or non-finite');
+      }
+    } finally { db.close(); }
+  });
+
+  test('a cache partition cannot bill more cached tokens than input', () => {
+    const price = priceRequest('https://api.openai.com/v1/responses', { model: 'gpt-6.2-sol', input: 'test', max_output_tokens: 200 })!;
+    const cost = (cached_tokens: number) => usageCost(price, { usage: { input_tokens: 100, output_tokens: 20, input_tokens_details: { cached_tokens } } });
+    expect(cost(50)!.usd).toBeGreaterThan(0);
+    expect(cost(101)).toBeNull();
+    expect(cost(10_000)).toBeNull();
+  });
+
+  test('rollover fences both old handles but accepts in-flight settlements', () => {
+    const opts = { ledgerPath: join(tmp, 'rollover.sqlite'), runId: 'old', leaseUsd: 3 };
+    const run = BudgetRun.openLease(opts), worker = BudgetRun.join(opts);
+    const id = worker.reserve(0.4, 'prior');
+    const next = BudgetRun.openLease({ ...opts, runId: 'new', newRun: true });
+    worker.settle(id, { usd: 0.2 });
+    for (const handle of [run, worker]) expect(() => handle.reserve(1, 'late')).toThrow(/closed/);
+    expect(run.summary().actual_usd).toBeCloseTo(0.2);
+    expect(next.reserve(1, 'next')).toBeTruthy();
+  });
+
   test('DEFAULT_MAX_OUTPUT_TOKENS is unified across budget-ledger and metering-proxy at 32_768', () => {
     expect(LEDGER_DEFAULT_MAX_OUTPUT_TOKENS).toBe(32_768);
     expect(PROXY_DEFAULT_MAX_OUTPUT_TOKENS).toBe(LEDGER_DEFAULT_MAX_OUTPUT_TOKENS);

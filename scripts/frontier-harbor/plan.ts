@@ -120,6 +120,7 @@ import { OPENROUTER_XAI_REASONING_CEILING, XAI_REASONING_CEILING } from '../../r
 import { CANONICAL_PRICING, priceAtPromptSize, priceOnDate } from '../../runner/pricing/model-pricing.ts';
 import { loadPin, sharedOrder, SOURCE_PIN_SCHEMA, type FrontierPin, type SourcePin } from './materialize.ts';
 import { checkCellGstack, checkPin, type CellGstack, type GstackPin } from './gstack-arm.ts';
+import { readDebit, recoveryFiles } from './recovery.ts';
 
 const REPO = resolve(import.meta.dir, '../..');
 const CODE = 'HE-FRONTIER-005';
@@ -565,19 +566,47 @@ export function doneTrials(files: string[]): Set<string> {
 export function doneSpendUsd(files: string[], cells: string[], own?: { files: string[]; stage: string | null }): number {
   const seen = new Map<string, number>();
   const key = (id: string, stage: string | null | undefined) => JSON.stringify([id, stage ?? null]);
-  for (const r of doneRecords(files)) if (cells.includes(r.cell)) seen.set(key(r.trial_id, r.stage), r.usd);
-  for (const r of doneRecords(own?.files ?? [])) if (cells.includes(r.cell)) { if (r.stage === own!.stage) seen.delete(key(r.trial_id, r.stage)); else seen.set(key(r.trial_id, r.stage), r.usd); }
+  const debits = new Map<string, string>();
+  for (const file of [...new Set(files), ...new Set(own?.files ?? [])]) {
+    if (!existsSync(file)) continue;
+    const dir = dirname(file), summaries = recoveryFiles(dir);
+    const isOwn = (stage?: string | null) => own?.files.includes(file) && stage === own.stage;
+    const local = new Map<string, { cell: string; stage: string | null }>();
+    for (const f of summaries) {
+      const recovery = readDebit(join(dir, f), debits);
+      if (!recovery) continue;
+      if (!recovery.debit) {
+        if (recovery.usd) fail(f + ': recovery spend has no shard and stage debit; recover the mirror again');
+        continue;
+      }
+      const d = recovery.debit;
+      local.set(d.id, d);
+      if (!cells.includes(d.cell)) continue;
+      if (isOwn(d.stage)) seen.delete('recovery:' + d.id);
+      else seen.set('recovery:' + d.id, recovery.usd);
+    }
+    for (const r of doneRecords([file])) {
+      if (!cells.includes(r.cell)) continue;
+      if (r.recovered && !summaries.length) fail(file + ': recovered records need the adjacent recovery.json for lease accounting');
+      if (r.recovered?.debit_id) {
+        const d = local.get(r.recovered.debit_id);
+        if (!d || d.cell !== r.cell || d.stage !== r.stage) fail(file + ': missing or mismatched recovery debit');
+      }
+      if (isOwn(r.stage)) seen.delete(key(r.trial_id, r.stage));
+      else seen.set(key(r.trial_id, r.stage), r.usd);
+    }
+  }
   return Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
 }
 
-function doneRecords(files: string[]): Array<{ trial_id: string; cell: string; usd: number; stage?: string | null }> {
-  const out: Array<{ trial_id: string; cell: string; usd: number; stage?: string | null }> = [];
+function doneRecords(files: string[]) {
+  const out: Array<{ trial_id: string; cell: string; usd: number; stage?: string | null; recovered?: { debit_id?: string } }> = [];
   for (const f of files) {
     if (!existsSync(f)) continue;
     for (const l of readFileSync(f, 'utf8').split('\n')) {
       if (!l.trim()) continue;
-      const t = JSON.parse(l) as { trial_id?: string; cell?: string; usage?: { usd?: number } | null; frontier?: { stage?: string | null } };
-      out.push({ trial_id: String(t.trial_id), cell: String(t.cell), usd: Number(t.usage?.usd ?? 0), ...(t.frontier ? { stage: t.frontier.stage ?? null } : {}) });
+      const t = JSON.parse(l) as { trial_id?: string; cell?: string; usage?: { usd?: number } | null; frontier?: { stage?: string | null; recovered?: { debit_id?: string } } };
+      out.push({ trial_id: String(t.trial_id), cell: String(t.cell), usd: Number(t.usage?.usd ?? 0), ...(t.frontier ? { stage: t.frontier.stage ?? null, recovered: t.frontier.recovered } : {}) });
     }
   }
   return out;
@@ -629,6 +658,7 @@ export function checkShard(plan: Plan, name: string, leaseUsd: number, pin: Fron
   const planned = rows.find((r) => r.name === name) ?? fail('shard ' + name + ' is not a shard of the preregistration (' + rows.map((r) => r.name).join(', ') + ')');
   if (moved && stage !== undefined) fail('moved limits apply to the main stage only, not stage ' + stage);
   const row = moved ? { ...planned, lease_usd: moved.get(name)! } : planned;
+  if (!Number.isFinite(spentUsd) || spentUsd < 0) fail('invalid prior shard spend');
   if (!(leaseUsd > 0) || leaseUsd > row.lease_usd + 1e-9) fail('shard ' + name + ': lease $' + leaseUsd + ' is above its planned lease $' + row.lease_usd.toFixed(2) + ' (or not positive)');
   if (leaseUsd + spentUsd > row.lease_usd + 1e-9) fail('shard ' + name + ': lease $' + leaseUsd + ' plus the $' + spentUsd.toFixed(2) + ' its recorded trials already spent is above its planned lease $' + row.lease_usd.toFixed(2) + '; pass at most $' + Math.max(0, row.lease_usd - spentUsd).toFixed(2));
   if (leaseUsd < row.floor_usd - 1e-9) fail('shard ' + name + ': lease $' + leaseUsd + ' is below its headroom floor $' + row.floor_usd.toFixed(2) + ' (' + atOnce(plan, row.cells.length) + ' trial(s) at once x the largest per-call reservation among its cells), so a trial could be refused for room other running trials hold');

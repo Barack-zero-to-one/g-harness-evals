@@ -5,6 +5,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BudgetRun, verifyLedger } from '../runner/ledger/budget-ledger.ts';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createHost } from '../scripts/mcp-at-scale/catalog-host.ts';
@@ -21,6 +22,46 @@ const CATALOG = join(ROOT, 'tasks', 'mcp-at-scale', 'catalog');
 const ladder = loadLadder(), twins = twinsOf();
 const sets = syntheticSets(ladder, twins);
 const tmp = mkdtempSync(join(tmpdir(), 'mcp-req-'));
+for (const cut of ['answers', 'settlement', 'journal', 'mismatch'] as const) {
+  test(`batch collection interrupted after ${cut} reconciles the same reservation and answer`, async () => {
+    const out = join(tmp, cut), dir = join(out, 'label');
+    mkdirSync(dir, { recursive: true });
+    const ledgerPath = join(out, 'ledger.sqlite');
+    const lease = BudgetRun.openLease({ ledgerPath, runId: 'audit', leaseUsd: 3 });
+    const id = lease.reserve(1, 'mcp-at-scale audit label intent one');
+    const judge = JUDGES.find((j) => j.provider === 'anthropic')!;
+    const intent = { intent_id: 'one', state: 'submitted', model: judge.model, judge: judge.name, provider: judge.provider,
+      manifest_sha256: 'unit', request_ids: ['job'], batch_id: 'b', reservation_id: id, reserved_usd: 1 };
+    const journal = join(dir, 'journal.json');
+    writeFileSync(journal, JSON.stringify({ schema: 'he-mcp-at-scale-audit-journal/1', intents: [intent] }));
+    const fetch = async (url: string) => Response.json(url.endsWith('/results') ? { custom_id: 'job', result: { type: 'succeeded',
+      message: { content: [{ type: 'text', text: 'yes' }], usage: { input_tokens: 2000, output_tokens: 30 } } } } : { processing_status: 'ended' });
+    const collect = (run: Lease) => collectStage({ out, stage: 'label', fetch, lease: run });
+    if (cut === 'journal') await collect(lease);
+    else {
+      await expect(collect({ reserve: () => { throw new Error('unexpected reserve'); }, settle: (key, cost) => {
+        if (cut !== 'answers') lease.settle(key, cut === 'mismatch' ? { usd: 0.75 } : cost);
+        throw new Error('interrupted');
+      } })).rejects.toThrow('interrupted');
+      expect(JSON.parse(readFileSync(journal, 'utf8')).intents[0].state).toBe('submitted');
+    }
+    const answers = () => readFileSync(join(dir, 'answers.jsonl'), 'utf8').trim().split('\n');
+    expect(answers()).toHaveLength(1);
+    if (cut === 'mismatch') {
+      await expect(collect(lease)).rejects.toThrow('settlement mismatch');
+      expect(lease.reservation(id).actual_usd).toBe(0.75);
+      expect(answers()).toHaveLength(1);
+      return;
+    }
+    await collect(lease);
+    expect(await collect(lease)).toEqual({ settled: 0, open: 0 });
+    const amount = lease.reservation(id).actual_usd!;
+    expect(amount).toBeGreaterThan(0);
+    expect(verifyLedger(ledgerPath).totals?.requests).toBe(1);
+    expect(JSON.parse(readFileSync(journal, 'utf8')).intents).toMatchObject([{ state: 'settled', settled_usd: +amount.toFixed(6) }]);
+    expect(answers()).toHaveLength(1);
+  });
+}
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
 const run = (args: string[]) => {

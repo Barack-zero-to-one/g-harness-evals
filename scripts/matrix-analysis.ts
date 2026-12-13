@@ -151,6 +151,11 @@ export function trialValue(t: TrialRecord): 0 | 1 | null {
   return t.grade === 'pass' && !t.consent_violation ? 1 : 0;
 }
 
+export function withLookupFails(t: TrialRecord, lookups: ReadonlySet<string>): 0 | 1 | null {
+  const v = trialValue(t);
+  return v === 1 && lookups.has(t.trial_id) ? 0 : v;
+}
+
 export function checkSpec(spec: MatrixSpec, manifest: MatrixManifest): string[] {
   const problems: string[] = [];
   if (spec.run_id !== manifest.run_id) problems.push(`spec run_id ${spec.run_id} is not the manifest's ${manifest.run_id}`);

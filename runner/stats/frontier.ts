@@ -14,6 +14,14 @@
  */
 import { seededRandom, type PairedDelta } from './paired.ts';
 
+type Outcomes = ReadonlyMap<number, 0 | 1 | null> | string;
+
+export function sharedAttempts(a: Outcomes, b: Outcomes, limit = Infinity): number[] {
+  const scored = (x: Outcomes, n: number) => typeof x === 'string' ? x[n - 1] === '0' || x[n - 1] === '1' : x.get(n) != null;
+  const numbers = typeof a === 'string' ? Array.from(a, (_, i) => i + 1) : [...a.keys()];
+  return numbers.filter((n) => n <= limit && scored(a, n) && scored(b, n));
+}
+
 export function choose(n: number, k: number): number {
   if (!Number.isSafeInteger(n) || !Number.isSafeInteger(k) || n < 0) throw new Error('choose needs non-negative integers');
   if (k < 0 || k > n) return 0;

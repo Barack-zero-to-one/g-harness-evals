@@ -7,6 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { priceRequest, reservationUsd } from '../runner/ledger/budget-ledger.ts';
 import { cacheKey, createLlm, type CompleteRequest, type Transport } from '../scripts/v03/llm.ts';
 import { anthropicBatches, batchRound, MAX_FAILURES, openaiBatches, type BatchApi, type BatchItem, type BatchStatus, type Intent } from '../scripts/skills-at-scale/batch.ts';
 
@@ -34,6 +35,30 @@ const intent = (fields: Partial<Intent>): Intent => ({ intent_id: 'i1', provider
 const journal = (dir: string, intents: Intent[], failures: Record<string, number> = {}) => writeFileSync(join(dir, 'batches.json'), JSON.stringify({ schema: 'he-skills-at-scale-batch/1', intents, failures }));
 
 describe('skills-at-scale batch lane', () => {
+  test('successful missing usage holds only its own worst case, independent of batch order', async () => {
+    const large = { ...REQ, prompt: 'larger prompt '.repeat(200), maxTokens: 8100 };
+    for (const requests of [[REQ, large], [large, REQ]]) {
+      const dir = mkdtempSync(join(tmpdir(), 'b-')), cacheDir = join(dir, 'cache');
+      const a = fake(), l = lease();
+      const opts = { dir, cacheDir, lease: () => l.lease, apis: { anthropic: a.api, openai: fake().api } };
+      await batchRound({ ...opts, work: async (t) => { for (const req of requests) await ask(req, cacheDir)(t); } });
+      const items = a.made[0]!.items;
+      const id = cacheKey(large);
+      const expected = reservationUsd(priceRequest('https://api.anthropic.com/v1/messages', items.find((i) => i.custom_id === id)!.body)!);
+      a.api.results = async () => items.map(({ custom_id }) => ({ custom_id, ok: custom_id === id, text: custom_id === id ? 'ok' : null, usage: null, error: custom_id === id ? null : 'errored' })).reverse();
+      await batchRound({ ...opts, work: async () => null });
+      expect(l.log[1]![1]).toBeCloseTo(expected, 10);
+    }
+  });
+
+  test('a legacy journal with no allocation labels a conservative batch hold', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b-')), a = fake(), l = lease();
+    journal(dir, [intent({ state: 'submitted', batch_id: 'b' })]);
+    a.api.results = async () => [{ custom_id: cacheKey(REQ), ok: true, text: 'ok', usage: null, error: null }];
+    await batchRound({ dir, cacheDir: join(dir, 'cache'), lease: () => l.lease, apis: { anthropic: a.api, openai: fake().api }, work: async () => null });
+    expect(l.log).toEqual([['settle', 0.01]]);
+    expect(JSON.parse(readFileSync(join(dir, 'batches.json'), 'utf8')).intents[0].note).toContain('usage unknown');
+  });
   test('a request is collected, submitted once, answered into the cache and settled at half its usage', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'b-')), cache = join(dir, 'cache');
     const a = fake(), o = fake(), l = lease();

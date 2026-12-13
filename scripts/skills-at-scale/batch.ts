@@ -44,6 +44,7 @@ export interface BatchApi {
   results(b: BatchStatus): Promise<BatchResult[]>;
 }
 export type Intent = { intent_id: string; provider: Provider; model: string; custom_ids: string[]; models: Record<string, string>; state: 'prepared' | 'sending' | 'submitted' | 'settled' | 'unknown' | 'abandoned';
+  worst_usd?: Record<string, number>;
   batch_id: string | null; reservation_id: string | null; reserved_usd: number; created_at: number; sending_at: number | null; settled_usd: number | null; failed: string[]; note: string | null };
 type Journal = { schema: 'he-skills-at-scale-batch/1'; intents: Intent[]; failures: Record<string, number> };
 
@@ -187,6 +188,7 @@ export async function batchRound<R>(o: { dir: string; cacheDir: string; lease: (
       seen.set(r.custom_id, r);
     }
     let usd = 0, input = 0, output = 0;
+    let unknownAllocation = false;
     const failed: string[] = [];
     for (const id of i.custom_ids) {
       const r = seen.get(id);
@@ -196,10 +198,15 @@ export async function batchRound<R>(o: { dir: string; cacheDir: string; lease: (
       const worst = worstUsd(i.provider, requestBody({ model: i.models[id] as CompleteRequest['model'], system: '', prompt: '', maxTokens: 0 }).body);
       const cost = r.usage ? usageCost(worst.price, { usage: r.usage }) : null;
       if (cost) { usd += cost.usd * BATCH_FACTOR; input += cost.input_tokens; output += cost.output_tokens; }
-      else usd += i.reserved_usd / i.custom_ids.length;
+      else if (r.ok) {
+        const worst = i.worst_usd?.[id];
+        if (worst === undefined) unknownAllocation = true;
+        else usd += worst;
+      }
     }
-    settleOnce(i.reservation_id!, { usd, input_tokens: input, output_tokens: output });
-    set(i, { state: 'settled', settled_usd: Number(usd.toFixed(6)), failed, note: b.status });
+    if (unknownAllocation) usd = Math.max(usd, i.reserved_usd);
+    settleOnce(i.reservation_id!, { usd, input_tokens: input, output_tokens: output, ...(unknownAllocation ? { unfinished: true } : {}) });
+    set(i, { state: 'settled', settled_usd: Number(usd.toFixed(6)), failed, note: unknownAllocation ? 'usage unknown: legacy batch lacks item allocation; held batch reservation' : b.status });
     log('batch ' + i.batch_id + ' ended (' + b.status + '): ' + (i.custom_ids.length - failed.length) + ' answered, ' + failed.length + ' failed, $' + usd.toFixed(4));
   }
 
@@ -220,9 +227,10 @@ export async function batchRound<R>(o: { dir: string; cacheDir: string; lease: (
     const provider = model.split(':')[0] as Provider;
     if (!(provider in HOST)) throw new LlmError('E_BATCH_PROVIDER');
     const items = reqs.map(([id, req]) => ({ custom_id: id, body: requestBody(req).body }));
-    const reserved = items.reduce((s, x) => s + worstUsd(provider, x.body).usd, 0);
+    const worst_usd = Object.fromEntries(items.map((x) => [x.custom_id, worstUsd(provider, x.body).usd]));
+    const reserved = Object.values(worst_usd).reduce((s, usd) => s + usd, 0);
     const i: Intent = { intent_id: 'i' + randomUUID().replace(/-/g, '').slice(0, 12), provider, model, custom_ids: items.map((x) => x.custom_id), models: Object.fromEntries(reqs.map(([id, r]) => [id, r.model])),
-      state: 'prepared', batch_id: null, reservation_id: null, reserved_usd: Number(reserved.toFixed(6)), created_at: now(), sending_at: null, settled_usd: null, failed: [], note: null };
+      state: 'prepared', batch_id: null, reservation_id: null, reserved_usd: Number(reserved.toFixed(6)), worst_usd, created_at: now(), sending_at: null, settled_usd: null, failed: [], note: null };
     j.intents.push(i);
     save(path, j);
     let reservation: string;

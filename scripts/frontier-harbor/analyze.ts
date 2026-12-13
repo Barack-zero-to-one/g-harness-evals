@@ -114,14 +114,15 @@
 // prints the expected MDD of a planned gstack run's lift and lift difference from existing results' per-task variances
 // (expectedMdd).
 
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Termination, TrialRecord } from '../../runner/contracts.ts';
 import { RunnerError } from '../../runner/errors.ts';
+import { readDebit, recoveryFiles, residuals } from './recovery.ts';
 import { readJsonFile, readJsonLines } from '../../runner/heldout/sealed.ts';
 import { clusteredPairedDelta, holmAdjusted, nonInferiorityP, normalQuantile, powerNote, superiorityP, type PairedDelta } from '../../runner/stats/paired.ts';
-import { bootstrapLowerBound, costPerSolve, harnessFlip, pairedCostRatio, passAtK, passHatK, rerunFlip, taskBootstrapMean, type MeanInterval } from '../../runner/stats/frontier.ts';
-import { TERMINATIONS, trialValue, type MatrixManifest } from '../matrix-analysis.ts';
+import { bootstrapLowerBound, costPerSolve, harnessFlip, pairedCostRatio, passAtK, passHatK, rerunFlip, sharedAttempts, taskBootstrapMean, type MeanInterval } from '../../runner/stats/frontier.ts';
+import { TERMINATIONS, trialValue, withLookupFails, type MatrixManifest } from '../matrix-analysis.ts';
 import { analyzeLowCostSwap, analyzeModelSwap, checkLowCostSwapSpec, checkModelSwapSpec, ModelSwapError, renderLowCostSwap, renderModelSwap, type LowCostSwapSpec, type ModelSwapSpec } from '../model-swap.ts';
 import { NO_ROOM, noRoomReason, pairHeadroom, runCanTellApart } from '../../runner/stats/headroom.ts';
 import { headroomGated } from '../headroom.ts';
@@ -272,7 +273,7 @@ function keepPairwise(a: CellData, b: CellData): Kept {
   for (const task of tasks) {
     const x = a.attempts.get(task), y = b.attempts.get(task);
     const numbers = [...new Set([...(x?.keys() ?? []), ...(y?.keys() ?? [])])].filter((n) => n <= limit);
-    const kept = numbers.filter((n) => (x?.get(n) ?? null) !== null && (y?.get(n) ?? null) !== null);
+    const kept = x && y ? sharedAttempts(x, y, limit) : [];
     attemptsDropped += numbers.filter((n) => !kept.includes(n)).reduce((s, n) => s + ((x?.get(n) ?? null) !== null ? 1 : 0) + ((y?.get(n) ?? null) !== null ? 1 : 0), 0);
     if (kept.length) { items.push({ task, a: mean(kept.map((n) => x!.get(n)!)), b: mean(kept.map((n) => y!.get(n)!)), attempts: kept.length }); continue; }
     const scoredA = scoredOf(x).length > 0, scoredB = scoredOf(y).length > 0;
@@ -301,9 +302,9 @@ export function analyzeFrontier(input: FrontierInput, spec: FrontierSpec) {
   const recordIds = new Set(input.records.map((t) => t.trial_id));
   const unknownLookups = [...lookups].filter((id) => !recordIds.has(id));
   if (unknownLookups.length) throw new SpecError(`--lookup-fails names ${unknownLookups.length} trial(s) with no record: ${unknownLookups.slice(0, 5).join(', ')}`);
-  const value = (t: TrialRecord): 0 | 1 | null => { const v = trialValue(t); return v === 1 && lookups.has(t.trial_id) ? 0 : v; };
+  const value = (t: TrialRecord) => withLookupFails(t, lookups);
   const recorded = new Set(input.records.map((t) => t.trial_id));
-  const split = input.records.some((t) => t.usage?.usd_reserved !== undefined);
+  const split = input.records.some((t) => t.usage?.usd_reserved !== undefined) || Object.values(input.unrecorded ?? {}).some((u) => u.usd_reserved > 0);
 
   const data = new Map<string, CellData>();
   for (const c of spec.cells) {
@@ -521,29 +522,28 @@ export function analyzeFrontier(input: FrontierInput, spec: FrontierSpec) {
 
 export type FrontierAnalysis = ReturnType<typeof analyzeFrontier>;
 
-/** The spend a recovered shard's usage log holds for no record, per cell. A shard is recovered when the results directory
- *  holds its recovery.json (to-trials.ts recover; <shard>.recovery.json after merge-shards.ts). Its usage log is
- *  proxy-usage.ndjson or <shard>.proxy-usage.ndjson; the spend is every line whose meter key is no record's Harbor trial,
- *  split by charged_reservation, else recovery.json's spend.not_in_a_recovered_record_usd when the log is missing. Its cell
- *  is the shard's one cell in shards.json, else the one cell of the directory's records. */
+/** Recovery debits already exclude recorded charges. Older summaries need the log to split reservations. */
 export function unrecordedSpend(results: string, records: TrialRecord[]): Record<string, UnrecordedSpend> {
   const out: Record<string, UnrecordedSpend> = {};
-  const files = existsSync(results) ? readdirSync(results).filter((f) => f === 'recovery.json' || f.endsWith('.recovery.json')) : [];
+  const files = recoveryFiles(results);
   if (!files.length) return out;
   const shards = existsSync(join(results, 'shards.json')) ? readJsonFile<{ shards?: Record<string, { cells?: string[] }> }>(join(results, 'shards.json')).shards ?? {} : {};
-  const keys = new Set(records.flatMap((t) => { const n = (t as { frontier?: { harbor_trial?: string } }).frontier?.harbor_trial; return n ? [n, 'slot:' + n] : []; }));
+  const seen = new Map<string, string>();
   for (const f of files.sort(byKey)) {
+    const recovery = readDebit(join(results, f), seen);
+    if (!recovery || recovery.duplicate) continue;
     const shard = f === 'recovery.json' ? null : f.slice(0, -'.recovery.json'.length);
-    const cells = shard ? shards[shard]?.cells ?? [] : Object.keys(shards).length === 1 ? Object.values(shards)[0]!.cells ?? [] : [...new Set(records.map((t) => t.cell))];
+    const cells = recovery.debit ? [recovery.debit.cell] : shard ? shards[shard]?.cells ?? [] : Object.keys(shards).length === 1 ? Object.values(shards)[0]!.cells ?? [] : [...new Set(records.map((t) => t.cell))];
     if (cells.length !== 1) throw new SpecError(f + ': its shard has ' + cells.length + ' cells (' + cells.join(', ') + '), so the spend no record holds cannot be given to one cell');
     const log = join(results, shard ? shard + '.proxy-usage.ndjson' : 'proxy-usage.ndjson');
     let spend: UnrecordedSpend;
-    if (existsSync(log)) {
-      const lines = readJsonLines<{ key: string; outcome?: string; actual_usd?: number; charged_reservation?: boolean }>(log).filter((l) => l.outcome !== 'estimated' && !keys.has(l.key));
-      spend = { usd: sum(lines.map((l) => l.actual_usd ?? 0)), usd_reserved: sum(lines.filter((l) => l.charged_reservation).map((l) => l.actual_usd ?? 0)), source: log.slice(results.length + 1) + ': lines of no record' };
+    if (recovery.debit) {
+      spend = { usd: recovery.usd, usd_reserved: recovery.usd_reserved!, source: f + ': spend.debit' };
+    } else if (existsSync(log)) {
+      const lines = residuals(readJsonLines(log), records.filter((r) => r.cell === cells[0]));
+      spend = { usd: sum(lines.map((l) => l.usd)), usd_reserved: sum(lines.map((l) => l.usd_reserved)), source: log.slice(results.length + 1) + ': lines of no record' };
     } else {
-      const usd = readJsonFile<{ spend?: { not_in_a_recovered_record_usd?: number } }>(join(results, f)).spend?.not_in_a_recovered_record_usd ?? 0;
-      spend = { usd, usd_reserved: 0, source: f + ': spend.not_in_a_recovered_record_usd' };
+      spend = { usd: recovery.usd, usd_reserved: 0, source: f + ': spend.not_in_a_recovered_record_usd' };
     }
     if (spend.usd <= 0) continue;
     const prev = out[cells[0]!];
@@ -788,7 +788,7 @@ export function analyzeGstackWithStats(input: GstackInput, spec: GstackSpec) {
     const want = modelOf.get(c.model)!.model;
     if (t.harness !== c.harness || t.model !== want) throw new SpecError(`trial ${t.trial_id} ran ${t.model} on ${t.harness}; cell ${c.id} is ${want} on ${c.harness}`);
   }
-  const value = (t: TrialRecord): 0 | 1 | null => { if (t.termination === 'timeout') return 0; const v = trialValue(t); return v === 1 && lookups.has(t.trial_id) ? 0 : v; };
+  const value = (t: TrialRecord) => t.termination === 'timeout' ? 0 : withLookupFails(t, lookups);
   const cellFor = (m: string, h: string, armed: boolean) => spec.cells.find((c) => c.model === m && c.harness === h && (c.arm !== 'none') === armed)!;
   const sides = new Map(spec.cells.map((c) => [c.id, sideOf(rowsOf.get(c.id)!, value)]));
   const get = (m: string, h: string, armed: boolean) => sides.get(cellFor(m, h, armed).id)!;
@@ -936,7 +936,7 @@ export function expectedMdd(records: TrialRecord[], o: MddOptions, lookups: Set<
     const key = rows[0]!.model + '/' + rows[0]!.harness;
     if (!chosen.has(key)) chosen.set(key, { cell, rows });
   }
-  const value = (t: TrialRecord) => { const v = trialValue(t); return v === 1 && lookups.has(t.trial_id) ? 0 : v; };
+  const value = (t: TrialRecord) => withLookupFails(t, lookups);
   const variances = [...chosen.values()].map(({ cell, rows }) => {
     const multi = [...sideOf(rows, value).values()].filter((s) => s.scored >= 2);
     const vs = multi.map((s) => (s.passes * (s.scored - s.passes)) / (s.scored * (s.scored - 1)));

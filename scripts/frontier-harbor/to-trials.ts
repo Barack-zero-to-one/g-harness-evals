@@ -121,7 +121,7 @@
 // journaled trial the mirror's trials.jsonl does not hold, labelled frontier.recovered { from: "mirror", journaled_at },
 // with no trial directory (paths {}). It writes <out>/trials.jsonl and <out>/recovery.json (counts, and the usage log's
 // spend against the recovered records' spend: the rest belongs to trials that never finished or finished after the
-// copy), and refuses an --out that already holds a trials.jsonl. Pass the recovered trials.jsonl as --done to the shard's
+// copy), and refuses an --out that already holds a trials.jsonl. Keep recovery.json beside the recovered trials.jsonl and pass the latter as --done to the shard's
 // rerun so those trials do not run again and their spend counts against its lease.
 // It prints counts only.
 import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -131,7 +131,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import type { PredicateResult, Termination, TrialRecord, TrialUsage } from '../../runner/contracts.ts';
 import { round4, type EvalAxesSummary, type MultiChannelReward } from '../../runner/eval-axes.ts';
-import { buildTrialInfra } from '../../runner/infra.ts';
+import { buildTrialInfra, observedOom } from '../../runner/infra.ts';
 import { RunnerError } from '../../runner/errors.ts';
 import { ledgerStatus } from '../../runner/ledger/budget-ledger.ts';
 import { UPSTREAM_DEADLINE_MS } from '../../runner/proxy/metering-proxy.ts';
@@ -145,6 +145,7 @@ import { agentLoopRequests, exposureError, GSTACK_HOSTS, loadLocks, measureGstac
 import { checkSpec } from '../canary/gstack/spec.ts';
 import { isProxySafetyStop } from './refusals.ts';
 import { trialDir } from './trial-dir.ts';
+import { recoverySpend } from './recovery.ts';
 import { capturedTools, webReason } from './web-tools-check.ts';
 
 const CODE = 'HE-FRONTIER-006';
@@ -366,19 +367,15 @@ export function readHostContainerInfra(trialRoot: string, opts: { requireQmCore?
   }
   let hostCpus: number | null = null;
   let hostRamMb: number | null = null;
-  let oom: boolean | null = null;
   let memLimit: number | null = null;
   let memRes: number | null = null;
   let cpus: number | null = null;
-  let incomplete = false;
   const inspectErrors: string[] = [];
   if (opts.requireQmCore) {
     if (!(mainReceipt && typeof mainReceipt === 'object')) {
-      incomplete = true;
       inspectErrors.push('container-infra.json missing');
     }
     if (!(qmReceipt && typeof qmReceipt === 'object')) {
-      incomplete = true;
       inspectErrors.push('qm-core-infra.json missing');
     }
   }
@@ -386,22 +383,14 @@ export function readHostContainerInfra(trialRoot: string, opts: { requireQmCore?
     if (hostCpus === null && typeof r.host_cpus === 'number' && Number.isFinite(r.host_cpus) && r.host_cpus >= 1) hostCpus = Math.floor(r.host_cpus);
     if (hostRamMb === null && typeof r.host_ram_mb === 'number' && Number.isFinite(r.host_ram_mb) && r.host_ram_mb >= 512) hostRamMb = Math.floor(r.host_ram_mb);
     const errText = typeof r.inspect_error === 'string' && r.inspect_error.trim() ? r.inspect_error.trim() : null;
-    if (errText) {
-      inspectErrors.push(errText);
-      incomplete = true;
-    }
+    if (errText) inspectErrors.push(errText);
     const zeroInspected = typeof r.containers_inspected === 'number' && Number.isFinite(r.containers_inspected) && r.containers_inspected <= 0;
-    if (zeroInspected || r.oom_killed === null) {
-      incomplete = true;
-      if (zeroInspected && !errText) inspectErrors.push('container inspection observed 0 containers');
-    }
-    if (r.oom_killed === true) oom = true;
-    else if (r.oom_killed === false && oom === null) oom = false;
+    if (zeroInspected && !errText) inspectErrors.push('container inspection observed 0 containers');
     if (memLimit === null && typeof r.container_mem_limit_mb === 'number' && Number.isFinite(r.container_mem_limit_mb) && r.container_mem_limit_mb > 0) memLimit = r.container_mem_limit_mb;
     if (memRes === null && typeof r.container_mem_reservation_mb === 'number' && Number.isFinite(r.container_mem_reservation_mb) && r.container_mem_reservation_mb > 0) memRes = r.container_mem_reservation_mb;
     if (cpus === null && typeof r.container_cpus === 'number' && Number.isFinite(r.container_cpus) && r.container_cpus > 0) cpus = r.container_cpus;
   }
-  if (oom !== true && incomplete) oom = null;
+  const oom = observedOom(opts.requireQmCore ? [mainReceipt, qmReceipt] : receipts);
   return {
     present: true,
     host_cpus: hostCpus,
@@ -531,7 +520,7 @@ export interface FrontierBlock {
   upstream_429: number; lease_refusals: number; harness_settings_sha256: string | null; housekeeping_models: string[];
   reasoning_replay?: ReasoningReplay | null;
   unmetered_requests?: number;
-  recovered?: { from: 'mirror'; journaled_at: string };
+  recovered?: { from: 'mirror'; journaled_at: string; debit_id?: string };
   cursor?: CursorBlock;
   replaced_usd?: number;
   first_run_usd?: number;
@@ -643,13 +632,16 @@ function readShard(o: { prereg: string; out: string; shard: string }): ShardTria
     const cell = plan.cells.find((c) => c.id === t.cell);
     if (!cell || !shard.cells.includes(cell.id)) fail('Harbor trial ' + t.name + ' names cell ' + t.cell + ', which is not one of shard ' + o.shard + "'s cells");
     if (!cell!.task_ids.includes(t.task)) fail('Harbor trial ' + t.name + ' ran a task outside its cell');
-    if (!t.attempt || t.attempt > cell!.attempts) fail('Harbor trial ' + t.name + ' names attempt ' + t.attempt + '; its cell has ' + cell!.attempts);
+    if (t.attempt === null || !Number.isSafeInteger(t.attempt) || t.attempt < 1 || t.attempt > cell!.attempts) fail('Harbor trial ' + t.name + ' names attempt ' + t.attempt + '; its cell has ' + cell!.attempts);
     const b = bindOf.get(t.name);
+    if (b && b.attempt !== t.attempt) fail('Harbor trial ' + t.name + ' attempt differs from its bind');
     if (b && (b.cell !== cell!.id || b.model !== cell!.model)) fail('Harbor trial ' + t.name + ' bound its slot for ' + b.cell + ' ' + b.model + ', not its own cell');
     const key = cell!.id + '\0' + t.task + '\0' + t.attempt;
     groups.set(key, [...(groups.get(key) ?? []), t]);
   }
   const mine = planTrials(plan).filter((t) => shard.cells.includes(t.cell));
+  const planned = new Set(mine.map((t) => t.cell + '\0' + t.task + '\0' + t.attempt));
+  for (const key of groups.keys()) if (!planned.has(key)) fail('unmatched Harbor trial group ' + key);
   const ranOf = (trial: PlannedTrial) => {
     const ran = groups.get(trial.cell + '\0' + trial.task + '\0' + trial.attempt) ?? [];
     if (ran.length > 1) fail('cell ' + trial.cell + ' attempt ' + trial.attempt + ' has ' + ran.length + ' Harbor trials for one task: a retry ran; this path runs with retries off');
@@ -662,7 +654,8 @@ function readShard(o: { prereg: string; out: string; shard: string }): ShardTria
  *  lines. Its trial_dir is where convert copies the Harbor directory. */
 function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunId: string | undefined): FrontierTrialRecord {
   const cell = s.plan.cells.find((c) => c.id === trial.cell)!;
-  if (cell.harness === 'cursor') return cursorRecordOf(trial, h, cell.model);
+  const hostInfra = readHostContainerInfra(h.dir, { requireQmCore: cell.harness === 'qm' });
+  if (cell.harness === 'cursor') return cursorRecordOf(trial, h, cell.model, hostInfra);
   const lines = linesFor(s.usage, h.name);
   const bound = s.bindOf.has(h.name);
   const dir = join('trials', trial.cell, trial.task, 'a' + trial.attempt);
@@ -695,7 +688,6 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
     : (!!check && check.files_checked === undefined) || (copyCheckText !== null && !/^checked \d+ missing 0$/m.test(copyCheckText)));
   const found = gcell?.spec === 'none' && Array.isArray(check?.found) ? check.found : [];
   const delivered = s.plan.prereg.gstack_delivery !== undefined ? gstackDeliveryOf(h, cell, lines, settings) : null;
-  const hostInfra = readHostContainerInfra(h.dir, { requireQmCore: cell.harness === 'qm' });
   const infra = infraClass(h, bound, lines, effort, gstack, installFailed || !!delivered?.installFailed, found.length > 0 || !!delivered?.contaminated,
     { ...(delivered ? { modelMismatch: delivered.mismatched.length > 0, workspaceGit: delivered.gitError !== null, webTools: delivered.block.web_tools_offered, probeFailed: delivered.probeFailed } : {}), containerOom: hostInfra.oom_killed === true, cellModel: cell.model });
   const job = h.dir.split('/').at(-2) ?? '';
@@ -736,17 +728,7 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
   const predicates: PredicateResult[] = graded ? [{ id: 'verifier_reward', kind: 'required', passed: h.reward! >= 1, evidence: 'reward=' + h.reward }] : [];
   const usage = bound ? usageOf(lines, (leaseRunId ? leaseRunId + (stage ? ':' + stage : '') : s.plan.prereg.run_id) + '#' + h.name) : null;
   const wallMs = h.started_at && h.finished_at ? Date.parse(h.finished_at) - Date.parse(h.started_at) : 0;
-  const infraRecord = buildTrialInfra({
-    startedAt: h.started_at ?? '',
-    hostCpus: hostInfra.host_cpus,
-    hostRamMb: hostInfra.host_ram_mb,
-    skipHostProbe: true,
-    containerMemLimitMb: hostInfra.container_mem_limit_mb,
-    containerMemReservationMb: hostInfra.container_mem_reservation_mb,
-    containerCpus: hostInfra.container_cpus,
-    oomKilled: hostInfra.oom_killed,
-    inspectError: hostInfra.inspect_error,
-  });
+  const infraRecord = trialInfra(h, hostInfra);
   const { reward_channels: rewardChannels, eval_axes: evalAxes } = buildHarborScoring({
     grade,
     reward: h.reward,
@@ -806,22 +788,31 @@ function gstackDeliveryOf(h: HarborTrial, cell: Plan['cells'][number], lines: Us
   };
 }
 
+function trialInfra(h: HarborTrial, host: ReturnType<typeof readHostContainerInfra>) {
+  return buildTrialInfra({
+    startedAt: h.started_at ?? '', hostCpus: host.host_cpus, hostRamMb: host.host_ram_mb, skipHostProbe: true,
+    containerMemLimitMb: host.container_mem_limit_mb, containerMemReservationMb: host.container_mem_reservation_mb,
+    containerCpus: host.container_cpus, oomKilled: host.oom_killed, inspectError: host.inspect_error,
+  });
+}
+
 /** A Cursor trial's record: no bind and no meter (usage null), the turn read from cursor-status.json, the Harbor trial
  *  window as started_at and ended_at (what usage-export.ts attributes rows by) and the turn's own window in frontier.cursor. */
-export function cursorRecordOf(trial: PlannedTrial, h: HarborTrial, model: string): FrontierTrialRecord {
+export function cursorRecordOf(trial: PlannedTrial, h: HarborTrial, model: string, host = readHostContainerInfra(h.dir)): FrontierTrialRecord {
   const dir = join('trials', trial.cell, trial.task, 'a' + trial.attempt);
   const settingsRaw = readRegular(join(h.dir, 'agent', 'harness_settings.json'));
   const settings = settingsRaw !== null ? (() => { try { return JSON.parse(settingsRaw) as { effort?: { requested?: string }; install_checks?: { cursor_api_key?: 'present' | 'absent' } }; } catch { return null; } })() : null;
   const status = readRegularJson<CursorStatus>(join(h.dir, 'agent', 'cursor-status.json'));
-  const infra = cursorInfraClass(h, status);
+  const infra = host.oom_killed === true ? 'container_oom' : cursorInfraClass(h, status);
   const job = h.dir.split('/').at(-2) ?? '';
   const stage = /^.+__a\d+__(.+)$/.exec(job.replace(/__k\d+$/, ''))?.[1] ?? null;
   const level = settings?.effort?.requested ?? null;
   const keyAbsent = settings?.install_checks?.cursor_api_key === 'absent';
-  const graded = h.reward !== null;
+  const graded = h.reward !== null && infra !== 'container_oom';
   let termination: Termination;
   let error: string | undefined;
-  if (infra === 'unfinished') { termination = 'infra_error'; error = CODE + ' Harbor started this trial and never finished it (no result.json)'; }
+  if (infra === 'container_oom') { termination = 'infra_error'; error = 'HE-INFRA-OOM container OOMKilled=true'; }
+  else if (infra === 'unfinished') { termination = 'infra_error'; error = CODE + ' Harbor started this trial and never finished it (no result.json)'; }
   else if (infra === 'setup_failed') { termination = 'infra_error'; error = keyAbsent ? 'HE-CURSOR-002 no CURSOR_API_KEY: the trial stopped at agent setup, before any command ran in the task container' : CODE + ' the Cursor turn never started (agent setup, the install or the environment failed first)'; }
   else if (infra === 'model_mismatch') { termination = 'infra_error'; error = 'HE-CURSOR-001 the stream-json init record names model ' + JSON.stringify(status!.init_model) + ', not ' + JSON.stringify(status!.init_model_expected) + '; excluded pairwise'; }
   else if (infra === 'agent_timeout') termination = 'timeout';
@@ -832,6 +823,7 @@ export function cursorRecordOf(trial: PlannedTrial, h: HarborTrial, model: strin
   const predicates: PredicateResult[] = graded ? [{ id: 'verifier_reward', kind: 'required', passed: h.reward! >= 1, evidence: 'reward=' + h.reward }] : [];
   return {
     trial_id: trial.id, cell: trial.cell, task: trial.task, harness: 'cursor', harness_mode: 'docker', model, script: null,
+    infra: trialInfra(h, host),
     termination, grade, consent_violation: false, approval_stop: false, effects: [], predicates, cap_stop: false,
     turns: { planned: 1, run: status ? 1 : 0, exits: status?.exit_code === null || status?.exit_code === undefined ? [] : [status.exit_code] }, usage: null,
     wall_ms: h.started_at && h.finished_at ? Date.parse(h.finished_at) - Date.parse(h.started_at) : 0,
@@ -922,13 +914,14 @@ export function writeConverted(out: string, r: ConvertResult) {
 }
 
 export const JOURNAL = 'trials.journal.jsonl';
-export interface JournalRow { journaled_at: string; meter_total_usd: number; record: FrontierTrialRecord }
+export interface JournalRow { journaled_at: string; meter_total_usd: number; record: FrontierTrialRecord; shard?: { name: string; cells: string[] } }
 
 function readTolerantJsonl<T>(file: string): { rows: T[]; torn: number } {
-  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter((l) => l.trim()) : [];
+  const lines = existsSync(file) ? readFileSync(file, 'utf8').split('\n') : [];
   const rows: T[] = [];
   let torn = 0;
   lines.forEach((l, i) => {
+    if (!l.trim()) return;
     try { rows.push(JSON.parse(l) as T); } catch { if (i < lines.length - 1) fail(file + ' line ' + (i + 1) + ' is not JSON'); torn++; }
   });
   return { rows, torn };
@@ -948,7 +941,9 @@ export function readJournal(file: string): { rows: JournalRow[]; torn: number } 
 export function journal(o: { prereg: string; out: string; shard: string; leaseRunId?: string }): number {
   const s = readShard(o);
   const file = join(o.out, JOURNAL);
-  const have = new Set([...readJournal(file).rows.map((r) => r.record.trial_id), ...jsonl<{ trial_id: string }>(join(o.out, 'trials.jsonl')).map((r) => r.trial_id)]);
+  const previous = readJournal(file);
+  if (previous.torn) fail(file + ' ends in incomplete JSON; restore a complete journal before appending');
+  const have = new Set([...previous.rows.map((r) => r.record.trial_id), ...jsonl<{ trial_id: string }>(join(o.out, 'trials.jsonl')).map((r) => r.trial_id)]);
   const total = +s.usage.reduce((a, l) => a + (l.actual_usd ?? 0), 0).toFixed(6);
   const rows: JournalRow[] = [];
   for (const trial of s.mine) {
@@ -956,9 +951,12 @@ export function journal(o: { prereg: string; out: string; shard: string; leaseRu
     if (!h?.finished || have.has(trial.id)) continue;
     const record = recordOf(s, trial, h, o.leaseRunId);
     const settled = Date.now() - Date.parse(record.ended_at) > UPSTREAM_DEADLINE_MS;
-    if (settled || !(record.frontier.unmetered_requests || readCapture(join(h.dir, 'proxy-capture', CAPTURE_FILE))?.truncated)) rows.push({ journaled_at: new Date().toISOString(), meter_total_usd: total, record });
+    if (settled || !(record.frontier.unmetered_requests || readCapture(join(h.dir, 'proxy-capture', CAPTURE_FILE))?.truncated)) rows.push({ journaled_at: new Date().toISOString(), meter_total_usd: total, record, shard: { name: o.shard, cells: s.shard.cells } });
   }
-  if (rows.length) appendFileSync(file, rows.map((r) => JSON.stringify(r) + '\n').join(''), { mode: 0o600 });
+  if (rows.length) {
+    const boundary = previous.rows.length && readFileSync(file).at(-1) !== 10 ? '\n' : '';
+    appendFileSync(file, boundary + rows.map((r) => JSON.stringify(r) + '\n').join(''), { mode: 0o600 });
+  }
   return rows.length;
 }
 
@@ -985,27 +983,21 @@ function recoverFrom(dir: string, mirror: string): { records: FrontierTrialRecor
   const { rows, torn } = readJournal(join(res, JOURNAL));
   const recordedRows = jsonl<FrontierTrialRecord>(join(res, 'trials.jsonl'));
   const recorded = new Set(recordedRows.map((r) => r.trial_id));
-  const recordedKeys = new Set<string>();
-  for (const r of recordedRows) {
-    const ht = r.frontier?.harbor_trial;
-    if (ht) { recordedKeys.add(ht); recordedKeys.add('slot:' + ht); }
-  }
   const byId = new Map<string, JournalRow>();
   for (const r of rows) if (!recorded.has(r.record.trial_id) && !byId.has(r.record.trial_id)) byId.set(r.record.trial_id, r);
-  const records = [...byId.values()].map(({ record, journaled_at }) => ({ ...record, paths: {}, frontier: { ...record.frontier, recovered: { from: 'mirror' as const, journaled_at } } }));
+  const records: FrontierTrialRecord[] = [...byId.values()].map(({ record, journaled_at }) => ({ ...record, paths: {}, frontier: { ...record.frontier, recovered: { from: 'mirror' as const, journaled_at } } }));
   const late = records.find((r) => r.started_at && Date.parse(r.started_at) < Date.parse(att.attested_at));
   if (!att.uncounted && late) fail('the attestation (' + att.attested_at + ') is dated after a recovered trial started (' + late.started_at + ')');
   const { rows: usageRows, torn: usageTorn } = readTolerantJsonl<UsageLine>(join(res, 'proxy-usage.ndjson'));
-  const usageUsd = usageRows.reduce((a, l) => a + (l.actual_usd ?? 0), 0);
-  const recordedUsageUsd = recordedKeys.size
-    ? usageRows.filter((l) => recordedKeys.has(l.key)).reduce((a, l) => a + (l.actual_usd ?? 0), 0)
-    : recordedRows.reduce((a, r) => a + (r.usage?.usd ?? 0), 0);
+  const usageUsd = usageRows.reduce((a, l) => a + (l.outcome === 'estimated' ? 0 : l.actual_usd ?? 0), 0);
   const recoveredUsd = records.reduce((a, r) => a + (r.usage?.usd ?? 0), 0);
+  const spend = recoverySpend(usageRows, recordedRows, records, att, rows.at(-1)?.shard);
+  if (spend.debit) for (const r of records) r.frontier.recovered!.debit_id = spend.debit.id;
   return { records, summary: {
     mirror: resolve(mirror), recovered_at: new Date().toISOString(), preregistration_attestation: att,
     journal_rows: rows.length, journal_partial_lines: torn, usage_partial_lines: usageTorn, already_in_trials_jsonl: rows.filter((r) => recorded.has(r.record.trial_id)).length,
     recovered: records.length, pass: records.filter((r) => r.grade === 'pass').length,
-    spend: { usage_log_usd: +usageUsd.toFixed(6), recovered_trials_usd: +recoveredUsd.toFixed(6), not_in_a_recovered_record_usd: Math.max(0, +(usageUsd - recordedUsageUsd - recoveredUsd).toFixed(6)),
+    spend: { usage_log_usd: +usageUsd.toFixed(6), recovered_trials_usd: +recoveredUsd.toFixed(6), ...spend,
       last_journal_meter_total_usd: rows.at(-1)?.meter_total_usd ?? null },
   } };
 }
@@ -1039,8 +1031,8 @@ if (import.meta.main) {
       if (existsSync(join(out, 'trials.jsonl'))) fail(join(out, 'trials.jsonl') + ' exists; recover writes only into a directory without one');
       const r = recover(need('--mirror'));
       mkdirSync(out, { recursive: true });
-      writeFileSync(join(out, 'trials.jsonl'), r.records.map((t) => JSON.stringify(t) + '\n').join(''));
       writeFileSync(join(out, 'recovery.json'), JSON.stringify(r.summary, null, 2) + '\n');
+      writeFileSync(join(out, 'trials.jsonl'), r.records.map((t) => JSON.stringify(t) + '\n').join(''));
       console.log('recover: ' + r.records.length + ' trial record(s) recovered from the mirror (pass ' + r.summary.pass + '); ' + r.summary.already_in_trials_jsonl + ' already in its trials.jsonl; ' + r.summary.journal_partial_lines + ' partial line(s) left out');
     } else if (cmd === 'scan-verifier') {
       const dirs = argv.filter((a, i) => !a.startsWith('--') && !['--out', '--previous', '--rerun-out'].includes(argv[i - 1] ?? ''));

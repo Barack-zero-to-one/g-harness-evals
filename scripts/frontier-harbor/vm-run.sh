@@ -43,7 +43,7 @@
 # the stage's Harbor jobs (<cell>__a<n>__<stage>) and its lease (<run_id>:<shard>:<stage>; the main stage's is
 # <run_id>:<shard>). Each stage opens its own lease in ledger.sqlite (--new-run closes an earlier stage's), and a resume
 # of a stage reopens that stage's lease at the same amount, since check-shard leaves this directory's records of the
-# stage out (it passes <out>/trials.jsonl as --own; every --done record counts). A later stage refuses to start while
+# stage out (it passes <out>/trials.jsonl as --own only with its ledger; every --done debit counts). A later stage refuses to start while
 # any trial of the shard's earlier stages is in neither file.
 #
 # The chain, every piece on this machine:
@@ -208,7 +208,10 @@ plan_arg=()
 [ -z "$rerun" ] || { stage=${rerun_stage:-rerun1}; stage_arg=(--stage "$stage"); plan_arg=(--rerun "$rerun" --rerun-stage "$stage"); }
 [ "$no_earlier_rerun" -eq 0 ] || plan_arg+=(--no-earlier-rerun)
 done_args=()
-[ ! -f "$out/trials.jsonl" ] || done_args+=(--own "$out/trials.jsonl")
+if [ -f "$out/trials.jsonl" ]; then
+  if [ -f "$out/ledger.sqlite" ]; then done_args+=(--own "$out/trials.jsonl")
+  else done_args+=(--done "$out/trials.jsonl"); fi
+fi
 for f in ${done_files[@]+"${done_files[@]}"}; do done_args+=(--done "$f"); done
 if [ "$canary" -eq 1 ]; then
   (cd "$repo" && "${safe_env[@]}" bun scripts/canary/gstack/spec.ts check --spec "$prereg" 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "the canary spec is not one scripts/canary/gstack/spec.ts renders from its own inputs (run.log); nothing ran"; exit 2; }

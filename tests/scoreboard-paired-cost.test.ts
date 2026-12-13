@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { buildAll, loadEntries, pairedCostPath, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
+import { buildAll, loadEntries, pairedCostPath, pairedCostRatios, pairedPassDeltas, passDeltaOf, perTaskCosts, ratioOf, readResults } from '../scripts/scoreboard/build.ts';
 import { ArchivedTrialsError, entryRecords, pairedCostConfigDigest, pairedCostTable, verifyArchivedPairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
 import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
@@ -17,6 +17,43 @@ const readJson = readResults(root) as (p: string) => any;
 
 describe('scoreboard paired cost tables', () => {
   const { tables } = buildAll(root);
+
+  test('cost and pass use common scored attempts, but cost keeps excluded-attempt spend in either direction', () => {
+    const cells = ['a', 'b'].map((id) => ({ id, model: 'm', harness: id, attempts: 2 }));
+    const opts = { seed: 7, draws: 1000 };
+    for (const aligned of [false, true]) {
+      const records: TrialRecord[] = [];
+      for (const { id: cell } of cells) for (let i = 0; i < 12; i++) for (const n of [1, 2]) {
+        const task = `t${i}`, scored = n === (!aligned && cell === 'b' && i >= 10 ? 2 : 1);
+        records.push({ trial_id: `unit/${cell}/${task}/a${n}`, cell, task, model: 'm', termination: scored ? 'completed' : 'infra_error',
+          grade: scored ? 'pass' : 'n/a', consent_violation: false, wall_ms: 1, usage: { usd: cell === 'a' ? 1 : i >= 10 ? 10 : Number(scored) } } as TrialRecord);
+      }
+      const costs = perTaskCosts(cells, records, new Set(), []);
+      for (const order of [cells, [...cells].reverse()]) {
+        const analysis = analyzeFrontier({ records, manifest: null }, { ...opts, run_id: 'unit', models: [{ id: 'm', home: order[0]!.id }], cells });
+        const pair = pairedCostRatios(order, costs, opts)[0]!;
+        expect(pair.tasks).toBe(aligned ? 12 : 10);
+        expect(pairedPassDeltas(order, costs, opts)[0]!.tasks).toBe(pair.tasks);
+        expect(Number(pair.ratio!.toFixed(4))).toBe(analysis.pairs[0]!.cost_per_solve_ratio.ratio!);
+        if (!aligned) expect(pair.ratio).toBe(order[0]!.id === 'a' ? 0.5 : 2);
+      }
+      for (const t of Object.values(costs.a!)) delete t.outcomes;
+      expect(pairedCostRatios(cells, costs, opts)[0]!.tasks).toBe(12);
+    }
+  });
+
+  test('lookups cannot reintroduce excluded trials, unlike explicit shootout safety stops', () => {
+    const cells = [{ id: 'a', model: 'm', harness: 'h', attempts: 1 }];
+    for (const termination of ['completed', 'infra_error', 'exam_fault', 'model_error']) {
+      const r = { trial_id: 'unit/a/task/a1', task: 'task', cell: 'a', grade: 'pass', termination, consent_violation: false, usage: { usd: 1 }, wall_ms: 1 } as TrialRecord;
+      const ids = new Set([r.trial_id]);
+      const a = analyzeFrontier({ records: [r], manifest: null, lookup_fails: [...ids] }, { run_id: 'unit', models: [{ id: 'm', home: 'a' }], cells });
+      const scored = termination === 'completed' ? 1 : 0;
+      expect(a.cells[0]!.trials.scored).toBe(scored);
+      expect(perTaskCosts(cells, [r], ids, []).a!.task).toMatchObject({ scored, solves: 0, outcomes: scored ? '0' : '.' });
+      expect(perTaskCosts(cells, [r], ids, [], ids).a!.task).toMatchObject({ scored: 1, solves: 0, outcomes: '0' });
+    }
+  });
 
   test('each committed per-task cost table matches its run\'s trial records (run bun scripts/scoreboard/paired-cost.ts)', () => {
     const entries = loadEntries(root).filter((e) => e.paired_cost);
