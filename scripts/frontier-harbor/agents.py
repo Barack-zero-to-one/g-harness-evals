@@ -746,12 +746,11 @@ class FrontierOpenClaw(_VendoredNvm, _Frontier, OpenClaw):
     _SUPPORTED_PROVIDERS = OpenClaw._SUPPORTED_PROVIDERS | {"particle", "openrouter", "google", "xai"}
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        frozen = getattr(self, "_mcp_frozen", None)
-        if frozen is not None and not frozen.get("same_as_pin"):
-            self._frontier_version = None
-        else:
+        if type(self) is FrontierOpenClaw:
             self._frontier_version = kwargs.get("version")
             fs.harness_pin(self.HARNESS, self._frontier_version)
+        else:
+            self._frontier_version = None
         super().__init__(*args, **kwargs)
         if fs.model_spec(self._frontier_model)["provider"] == "openrouter":
             self.model_name = f"{fs.openclaw_provider(self._frontier_model)}/{fs.model_spec(self._frontier_model)['name']}"
@@ -779,7 +778,7 @@ class FrontierOpenClaw(_VendoredNvm, _Frontier, OpenClaw):
         if want and (len(words) < 3 or words[2] != want):
             if self._frontier_context is not None:
                 raise cx.ContextRefused("HE-CONTEXT-003", f"the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}; fix: set harness_versions.openclaw to a pin.json release with context_engine: true and check its npm install in agent/install logs")
-            raise RuntimeError(f"HE-FRONTIER-010: the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}")
+            raise RuntimeError(f"HE-FRONTIER-002: the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}")
         if self._frontier_context is None:
             return
         files = cx.files(self._frontier_context)

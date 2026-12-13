@@ -755,7 +755,7 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
         '    asyncio.run(plain_oc._frontier_after_install(FakeEnv("v24.24.0" + chr(10) + "OpenClaw 2026.10.6 (oldsha)" + chr(10))))',
         'except RuntimeError as e:',
         '    err = str(e)',
-        'assert err and "HE-FRONTIER-010" in err and "2026.12.10" in err and "2026.10.6" in err, err',
+        'assert err and "HE-FRONTIER-002" in err and "2026.12.10" in err and "2026.10.6" in err, err',
         'print("OK")',
       ].join('\n');
       const r = spawnSync('python3', ['-c', py, HERE, join(ROOT, 'scripts', 'mcp-at-scale'), join(ROOT, 'scripts', 'mcp-at-scale', 'agents.py'), dir], { env: { PATH }, encoding: 'utf8' });
@@ -822,6 +822,13 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       expect(ocPlan.cells.map((c: { id: string }) => c.id)).toEqual(['openclaw-sol']);
       expect(qmPlan.harness_versions).toEqual({ qm: 'main@cca4ad07' });
       expect(qmPlan.cells.length).toBeGreaterThan(0);
+
+      // 3. qm-install-report.py reports the harness_versions.qm release from the cells file rather than pin.json's default
+      const qmRepOut = join(dir, 'qm-rep');
+      mkdirSync(qmRepOut, { recursive: true });
+      spawnSync('python3', [join(HERE, 'qm-install-report.py'), qmRepOut, HERE, ROOT, '0', '0', '0', '', outQm], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      const qmRep = JSON.parse(readFileSync(join(qmRepOut, 'install-check-qm.json'), 'utf8'));
+      expect(qmRep.qm).toEqual({ version: 'main@cca4ad07', commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b' });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
