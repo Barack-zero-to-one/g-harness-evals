@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "experiments": [
+    {
+      "id": "execution-memory-2026-12",
+      "preregistration": "docs/benchmarks/2026-12-execution-memory/PREREGISTRATION.md",
+      "results": [
+        "docs/benchmarks/2026-12-execution-memory/results/**",
+        "docs/benchmarks/2026-12-execution-memory/report.md"
+      ]
+    }
+  ]
+}

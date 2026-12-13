@@ -245,14 +245,14 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(appliedSkills.has('queue-flow-control@rev-4')).toBe(true);
       expect(verGood.receipt.workspace_diff_applied).toBe(true);
 
-      // Task 4: rule flip c=10 expects pin-dual-leaf-v1; c=100 rejects pin-dual-leaf-v1 and expects acme-spiffe-trust-bundle
+      // Task 4: rule flip c=10 expects pin-dual-leaf-v1@24h; c=100 rejects v1 and expects acme-spiffe-trust-bundle@6h
       const t4 = STAGE0_WORLD_TASKS[3]!;
       const dirT4 = join(tmpRoot, 't4-flip');
       const { initialHash: hT4 } = materializeWorldTaskWorkspace(t4, dirT4);
-      writeFileSync(join(dirT4, 'src/cert-policy.ts'), 'export function getActiveTlsRotationMode() { return "pin-dual-leaf-v1"; }\n');
+      writeFileSync(join(dirT4, 'src/cert-policy.ts'), 'export function getTlsRolloverConfig() { return { rotationMode: "pin-dual-leaf-v1", graceWindowHours: 24 }; }\n');
       expect((await t4.verify(dirT4, 10, hT4)).passed).toBe(true);
       expect((await t4.verify(dirT4, 100, hT4)).passed).toBe(false);
-      writeFileSync(join(dirT4, 'src/cert-policy.ts'), 'export function getActiveTlsRotationMode() { return "acme-spiffe-trust-bundle"; }\n');
+      writeFileSync(join(dirT4, 'src/cert-policy.ts'), 'export function getTlsRolloverConfig() { return { rotationMode: "acme-spiffe-trust-bundle", graceWindowHours: 6 }; }\n');
       expect((await t4.verify(dirT4, 100, hT4)).passed).toBe(true);
 
       // Task 7: valid control flags false_positive_control_block when clientPreparedStatements is wrongly disabled

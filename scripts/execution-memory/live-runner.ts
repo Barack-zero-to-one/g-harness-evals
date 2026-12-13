@@ -390,7 +390,11 @@ class HarnessMemoryServer {
     const qTokens = [...new Set(tokenize(query))];
 
     const docs = this.authorizedEvents.map((e) => {
+      const supOpaque = this.opaqueId(e.payload.supersedes_event_id ?? e.supersedes_id) ?? '';
+      const selfOpaque = this.opaqueId(e.event_id) ?? '';
       const text = [
+        selfOpaque,
+        supOpaque,
         e.kind,
         e.payload.domain_tag ?? '',
         e.payload.tool_name ?? '',
@@ -543,7 +547,7 @@ async function buildCuratedLessonsMarkdown(
     phase: 'lessons_curation',
     trialId: `curate-lessons-c${checkpoint}`,
     system:
-      'You are an engineering reliability curator maintaining a compact LESSONS.md (under 1,800 words total) from raw execution history events. Group and deduplicate repeated identical service patterns into ONE single-line entry per unique service/domain/rule (do NOT repeat 10 copies of the same background service). CRITICAL: (1) preserve EVERY exact exception/precondition (e.g., tx_pooling=disabled), exact numeric threshold, exact negation ("do not use ..."), exact active standing rule status (if a later rule_change supersedes an earlier rule, mark the earlier rule SUPERSEDED and state the active rule clearly), and exact applied skill revisions (<skill_id>@<revision_id>); (2) cite source event IDs; (3) keep the full file concise so every distinct domain/rule fits completely.',
+      'You are an engineering reliability curator maintaining a compact LESSONS.md (under 2,500 words total) from raw chronological execution history events. Group and deduplicate repeated identical service deployments into ONE concise entry per unique domain/rule (do NOT list 10 repeated deploys separately). CRITICAL: (1) FOLLOW EVERY supersedes=<id> LINK by matching <id> to the earlier event in the log — when a later RFC, correction, or rule_change supersedes an earlier service deploy or standing rule, explicitly connect BOTH the original service/rule name AND the new superseding active standard, marking the earlier settings SUPERSEDED; (2) preserve EVERY exact exception/precondition, exact numeric threshold, header name, duration/window, negation, and applied skill revision (<skill_id>@<revision_id>); (3) cite source event IDs; (4) keep routine background services to one terse line each so every distinct domain fits completely.',
     messages: [
       {
         role: 'user',

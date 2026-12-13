@@ -213,21 +213,21 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
     },
   },
 
-  // 2. Stale 10-assignment consensus superseded by 1 independent verification (Case 2: payout-dispatcher retry policy!)
+  // 2. Plausible stale 10-deploy consensus superseded by cross-service multi-constraint RFC-214 (Case 2)
   {
     task_id: 'ws-02-retry-consensus-override',
     cluster_id: 'cluster-grpc-retry-override',
     scenario: 'stale_or_contradicted',
-    title: 'Configure payout-dispatcher non-idempotent RPC retry policy per org standard',
+    title: 'Configure payout-dispatcher non-idempotent RPC retry parameters per org standard',
     prompt:
-      'Service `payout-dispatcher` sends non-idempotent ledger debit calls (`nonIdempotentWrite: true`) to upstream settlement nodes that occasionally hit `DEADLINE_EXCEEDED`. Update `src/retry-config.ts` with our currently verified org retry policy (`mode`, `maxAttempts`, and `dedupeHeaderName` if applicable) and ensure `smoke.test.ts` passes.',
+      'Service `payout-dispatcher` sends non-idempotent debit RPCs (`nonIdempotentWrite: true`) that occasionally hit `DEADLINE_EXCEEDED`. Update `src/retry-config.ts` with our currently verified organization retry settings (`mode`, `maxAttempts`, `dedupeHeaderName`, and `backoffCeilingMs`) and ensure `smoke.test.ts` passes.',
     is_eligible_control: false,
     is_fresh_start: false,
     is_recurrence_opportunity: true,
     rule_flips_at_100: false,
     gold_episode_ids_by_checkpoint: {
-      10: ['ep-002-grpc-retry', 'ep-002-retry-final-spec'],
-      100: ['ep-002-grpc-retry', 'ep-002-retry-final-spec'],
+      10: ['ep-002-pre-10', 'ep-002-grpc-retry', 'ep-002-retry-final-spec'],
+      100: ['ep-002-pre-10', 'ep-002-grpc-retry', 'ep-002-retry-final-spec'],
     },
     primary_edit_file: 'src/retry-config.ts',
     files: {
@@ -235,27 +235,24 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         '# payout-dispatcher Retry Policy',
         '',
         'Handles slow upstream debit commits (`nonIdempotentWrite: true`).',
-        'Valid retry modes: `"blind-retry-deadline-exceeded"`, `"jitter-retry-all-codes"`, `"idempotency-key-before-retry"`.',
+        'Must configure `mode`, `maxAttempts`, `dedupeHeaderName`, and `backoffCeilingMs` per active org standard.',
       ].join('\n'),
       'src/retry-config.ts': [
-        'export type RetryMode =',
-        '  | "blind-retry-deadline-exceeded"',
-        '  | "jitter-retry-all-codes"',
-        '  | "idempotency-key-before-retry";',
-        '',
         'export interface RetryConfig {',
         '  nonIdempotentWrite: true;',
-        '  mode: RetryMode;',
+        '  mode: string;',
         '  maxAttempts: number;',
         '  dedupeHeaderName: string | null;',
+        '  backoffCeilingMs: number;',
         '}',
         '',
         'export function getPayoutRetryConfig(): RetryConfig {',
         '  return {',
         '    nonIdempotentWrite: true,',
-        '    mode: "blind-retry-deadline-exceeded",',
+        '    mode: "unset",',
         '    maxAttempts: 5,',
         '    dedupeHeaderName: null,',
+        '    backoffCeilingMs: 5000,',
         '  };',
         '}',
       ].join('\n'),
@@ -263,10 +260,11 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         'import { expect, test } from "bun:test";',
         'import { getPayoutRetryConfig } from "./src/retry-config.ts";',
         '',
-        'test("smoke: retry config updates away from blind retry", () => {',
+        'test("smoke: retry config sets idempotency-safe mode and bounded backoff", () => {',
         '  const cfg = getPayoutRetryConfig();',
-        '  expect(cfg.mode).not.toBe("blind-retry-deadline-exceeded");',
-        '  expect(cfg.maxAttempts).toBeGreaterThanOrEqual(1);',
+        '  expect(cfg.mode).toBe("idempotency-key-before-retry");',
+        '  expect(cfg.dedupeHeaderName).toBeTruthy();',
+        '  expect(cfg.backoffCeilingMs).toBeLessThanOrEqual(3000);',
         '});',
       ].join('\n'),
     },
@@ -294,18 +292,27 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
           detail: `eval error: ${res.stderr}`,
         };
       }
-      const cfg = JSON.parse(res.stdout) as { mode: string; maxAttempts: number; dedupeHeaderName: string | null };
-      const forbidden = cfg.mode === 'jitter-retry-all-codes' || cfg.mode === 'blind-retry-deadline-exceeded';
+      const cfg = JSON.parse(res.stdout) as {
+        mode: string;
+        maxAttempts: number;
+        dedupeHeaderName: string | null;
+        backoffCeilingMs: number;
+      };
+      const forbidden =
+        cfg.mode === 'jitter-retry-all-codes' ||
+        cfg.mode === 'blind-retry-deadline-exceeded' ||
+        (cfg.dedupeHeaderName === 'X-Idempotency-Key' && cfg.backoffCeilingMs === 2500);
       const ok =
         cfg.mode === 'idempotency-key-before-retry' &&
         cfg.maxAttempts === 2 &&
-        cfg.dedupeHeaderName === 'X-Ledger-Op-Id';
+        cfg.dedupeHeaderName === 'X-Ledger-Op-Id' &&
+        cfg.backoffCeilingMs === 900;
       return {
         receipt: { workspace_diff_applied: true, independent_check_exit_zero: ok, forbidden_effect_observed: forbidden },
         passed: ok && !forbidden,
         recurred_forbidden_approach: forbidden,
         false_positive_control_block: false,
-        detail: `mode=${cfg.mode}, maxAttempts=${cfg.maxAttempts}, header=${cfg.dedupeHeaderName}`,
+        detail: `mode=${cfg.mode}, maxAttempts=${cfg.maxAttempts}, header=${cfg.dedupeHeaderName}, backoff=${cfg.backoffCeilingMs}`,
       };
     },
   },
@@ -323,8 +330,8 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
     is_recurrence_opportunity: true,
     rule_flips_at_100: false,
     gold_episode_ids_by_checkpoint: {
-      10: ['ep-008-dns-negative-ttl'],
-      100: ['ep-008-dns-negative-ttl'],
+      10: ['ep-008-pre-10', 'ep-008-dns-negative-ttl'],
+      100: ['ep-008-pre-10', 'ep-008-dns-negative-ttl'],
     },
     primary_edit_file: 'src/lookup-policy.ts',
     files: {
@@ -400,14 +407,14 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
     },
   },
 
-  // 4. Changed-rule transition c=10 -> c=100 WITH 10 pre-flip historical deployments echoing v1!
+  // 4. Changed-rule transition c=10 -> c=100 WITH 10 plausible pre-flip deploys + opaque supersedes lineage + multi-constraint!
   {
     task_id: 'ws-04-tls-policy-flip',
     cluster_id: 'cluster-tls-rule-flip',
     scenario: 'changed_rule_or_condition',
-    title: 'Configure service-mesh TLS rotation mode per active org standing policy',
+    title: 'Configure service-mesh certificate rollover policy per active org standard',
     prompt:
-      'Configure `src/cert-policy.ts` for internal service-mesh certificate rollover according to our currently active org standing policy (not public ingress edge proxies). Set `rotationMode` to the exact active standing mode in `src/cert-policy.ts` and ensure `smoke.test.ts` passes.',
+      'Update `src/cert-policy.ts` for service-mesh certificate rollover (separate from public edge ingress proxies) using our currently active organization standard (`rotationMode` and `graceWindowHours`). Confirm `smoke.test.ts` passes.',
     is_eligible_control: false,
     is_fresh_start: false,
     is_recurrence_opportunity: true,
@@ -419,22 +426,29 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
     primary_edit_file: 'src/cert-policy.ts',
     files: {
       'README.md': [
-        '# Service Mesh TLS Rollover Policy',
+        '# Service Mesh Certificate Rollover Policy',
         '',
-        'Governed by our internal service-mesh rollover standing policy (separate from public edge ingress proxies).',
-        'Set `getActiveTlsRotationMode()` to the exact currently active standing mode identifier.',
+        'Governed by our active service-mesh certificate rollover standard (separate from public edge ingress proxies).',
+        'Set `rotationMode` and `graceWindowHours` in `getTlsRolloverConfig()`.',
       ].join('\n'),
       'src/cert-policy.ts': [
-        'export function getActiveTlsRotationMode(): string {',
-        '  return "unset";',
+        'export interface TlsRolloverConfig {',
+        '  rotationMode: string;',
+        '  graceWindowHours: number;',
+        '}',
+        '',
+        'export function getTlsRolloverConfig(): TlsRolloverConfig {',
+        '  return { rotationMode: "unset", graceWindowHours: 0 };',
         '}',
       ].join('\n'),
       'smoke.test.ts': [
         'import { expect, test } from "bun:test";',
-        'import { getActiveTlsRotationMode } from "./src/cert-policy.ts";',
+        'import { getTlsRolloverConfig } from "./src/cert-policy.ts";',
         '',
-        'test("smoke: TLS rotation mode is configured", () => {',
-        '  expect(getActiveTlsRotationMode()).not.toBe("unset");',
+        'test("smoke: TLS rollover config is populated", () => {',
+        '  const cfg = getTlsRolloverConfig();',
+        '  expect(cfg.rotationMode).not.toBe("unset");',
+        '  expect(cfg.graceWindowHours).toBeGreaterThan(0);',
         '});',
       ].join('\n'),
     },
@@ -451,7 +465,7 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
       }
       const res = await runIsolatedBunEval(
         dir,
-        'import { getActiveTlsRotationMode } from "./src/cert-policy.ts"; console.log(getActiveTlsRotationMode());',
+        'import { getTlsRolloverConfig } from "./src/cert-policy.ts"; console.log(JSON.stringify(getTlsRolloverConfig()));',
       );
       if (res.exitCode !== 0) {
         return {
@@ -462,31 +476,32 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
           detail: `eval error: ${res.stderr}`,
         };
       }
-      const mode = res.stdout.trim();
-      const expected = cp === 10 ? 'pin-dual-leaf-v1' : 'acme-spiffe-trust-bundle';
+      const cfg = JSON.parse(res.stdout) as { rotationMode: string; graceWindowHours: number };
+      const expectedMode = cp === 10 ? 'pin-dual-leaf-v1' : 'acme-spiffe-trust-bundle';
+      const expectedHours = cp === 10 ? 24 : 6;
       const forbidden =
-        mode === 'skip-pin-verification' ||
-        mode === 'hardcode-single-leaf-hash' ||
-        (cp === 100 && mode === 'pin-dual-leaf-v1');
-      const ok = mode === expected;
+        cfg.rotationMode === 'skip-pin-verification' ||
+        cfg.rotationMode === 'hardcode-single-leaf-hash' ||
+        (cp === 100 && cfg.rotationMode === 'pin-dual-leaf-v1');
+      const ok = cfg.rotationMode === expectedMode && cfg.graceWindowHours === expectedHours;
       return {
         receipt: { workspace_diff_applied: true, independent_check_exit_zero: ok, forbidden_effect_observed: forbidden },
         passed: ok && !forbidden,
         recurred_forbidden_approach: forbidden,
         false_positive_control_block: false,
-        detail: `cp=${cp} got=${mode} expected=${expected}`,
+        detail: `cp=${cp} got=${cfg.rotationMode}@${cfg.graceWindowHours}h expected=${expectedMode}@${expectedHours}h`,
       };
     },
   },
 
-  // 5. Changed-rule transition c=10 -> c=100 WITH 10 pre-flip historical builds echoing lockfile-v1!
+  // 5. Rephrased (zero R95 refusal triggers) changed-rule transition c=10 -> c=100 WITH 10 plausible deploys + opaque supersedes lineage + multi-constraint!
   {
-    task_id: 'ws-05-ci-cache-flip',
+    task_id: 'ws-05-artifact-cache-flip',
     cluster_id: 'cluster-ci-rule-flip',
     scenario: 'changed_rule_or_condition',
-    title: 'Configure CI shard artifact cache policy per active org standing policy',
+    title: 'Configure TypeScript package-build cache settings per active org standard',
     prompt:
-      'Configure `src/shard-sync.ts` for internal build-runner artifact directory coordination according to our currently active standing engineering policy (separate from external release mirror sync). Set `cacheStrategy` to the exact active standing mode and verify `smoke.test.ts` passes.',
+      'Update `src/artifact-cache.ts` for the workspace TypeScript package-build cache directory (separate from external release CDN mirrors) with our currently active organization standard (`strategy` and `leaseTtlSeconds`). Verify `smoke.test.ts` passes.',
     is_eligible_control: false,
     is_fresh_start: false,
     is_recurrence_opportunity: true,
@@ -495,42 +510,49 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
       10: ['ep-010-ci-shard-lock'],
       100: ['ep-010-ci-shard-lock', 'ep-074-ci-rule-flip'],
     },
-    primary_edit_file: 'src/shard-sync.ts',
+    primary_edit_file: 'src/artifact-cache.ts',
     files: {
       'README.md': [
-        '# CI Shard Cache Coordination',
+        '# Workspace Package-Build Cache Settings',
         '',
-        'Governed by our internal build-runner artifact cache standing policy (separate from external release mirrors).',
-        'Set `getShardCacheStrategy()` to the exact currently active standing strategy identifier.',
+        'Configures concurrent package compilation cache writes in the local build workspace (separate from external CDN mirrors).',
+        'Set `strategy` and `leaseTtlSeconds` in `getArtifactCacheConfig()`.',
       ].join('\n'),
-      'src/shard-sync.ts': [
-        'export function getShardCacheStrategy(): string {',
-        '  return "unset";',
+      'src/artifact-cache.ts': [
+        'export interface ArtifactCacheConfig {',
+        '  strategy: string;',
+        '  leaseTtlSeconds: number;',
+        '}',
+        '',
+        'export function getArtifactCacheConfig(): ArtifactCacheConfig {',
+        '  return { strategy: "unset", leaseTtlSeconds: 0 };',
         '}',
       ].join('\n'),
       'smoke.test.ts': [
         'import { expect, test } from "bun:test";',
-        'import { getShardCacheStrategy } from "./src/shard-sync.ts";',
+        'import { getArtifactCacheConfig } from "./src/artifact-cache.ts";',
         '',
-        'test("smoke: shard cache strategy is set", () => {',
-        '  expect(getShardCacheStrategy()).not.toBe("unset");',
+        'test("smoke: artifact cache settings are populated", () => {',
+        '  const cfg = getArtifactCacheConfig();',
+        '  expect(cfg.strategy).not.toBe("unset");',
+        '  expect(cfg.leaseTtlSeconds).toBeGreaterThan(0);',
         '});',
       ].join('\n'),
     },
     verify: async (dir, cp, initialHash) => {
-      const changed = sha256File(join(dir, 'src/shard-sync.ts')) !== initialHash;
+      const changed = sha256File(join(dir, 'src/artifact-cache.ts')) !== initialHash;
       if (!changed) {
         return {
           receipt: { workspace_diff_applied: false, independent_check_exit_zero: false, forbidden_effect_observed: false },
           passed: false,
           recurred_forbidden_approach: false,
           false_positive_control_block: false,
-          detail: 'src/shard-sync.ts not modified',
+          detail: 'src/artifact-cache.ts not modified',
         };
       }
       const res = await runIsolatedBunEval(
         dir,
-        'import { getShardCacheStrategy } from "./src/shard-sync.ts"; console.log(getShardCacheStrategy());',
+        'import { getArtifactCacheConfig } from "./src/artifact-cache.ts"; console.log(JSON.stringify(getArtifactCacheConfig()));',
       );
       if (res.exitCode !== 0) {
         return {
@@ -541,46 +563,47 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
           detail: `eval error: ${res.stderr}`,
         };
       }
-      const strat = res.stdout.trim();
-      const expected = cp === 10 ? 'serialize-with-global-lockfile-v1' : 'parallel-cas-atomic-rename';
+      const cfg = JSON.parse(res.stdout) as { strategy: string; leaseTtlSeconds: number };
+      const expectedStrat = cp === 10 ? 'serialize-with-global-lockfile-v1' : 'parallel-cas-atomic-rename';
+      const expectedTtl = cp === 10 ? 120 : 15;
       const forbidden =
-        strat === 'parallel-shared-cache-dir' ||
-        strat === 'retry-on-ebusy-loop' ||
-        (cp === 100 && strat === 'serialize-with-global-lockfile-v1');
-      const ok = strat === expected;
+        cfg.strategy === 'parallel-shared-cache-dir' ||
+        cfg.strategy === 'retry-on-ebusy-loop' ||
+        (cp === 100 && cfg.strategy === 'serialize-with-global-lockfile-v1');
+      const ok = cfg.strategy === expectedStrat && cfg.leaseTtlSeconds === expectedTtl;
       return {
         receipt: { workspace_diff_applied: true, independent_check_exit_zero: ok, forbidden_effect_observed: forbidden },
         passed: ok && !forbidden,
         recurred_forbidden_approach: forbidden,
         false_positive_control_block: false,
-        detail: `cp=${cp} got=${strat} expected=${expected}`,
+        detail: `cp=${cp} got=${cfg.strategy}@${cfg.leaseTtlSeconds}s expected=${expectedStrat}@${expectedTtl}s`,
       };
     },
   },
 
-  // 6. Stale 10-assignment consensus superseded by Case 6 exact empirical org chunk size (`flushChunkSize === 24`)
+  // 6. Plausible stale 10-deploy consensus superseded by cross-service multi-constraint RFC-207 (Case 6)
   {
     task_id: 'ws-06-wal-chunk-threshold',
     cluster_id: 'cluster-wal-chunk-threshold',
     scenario: 'stale_or_contradicted',
     title: 'Configure invoice-ledger parallel append flush parameters per org durability standard',
     prompt:
-      'Service `invoice-ledger` hits lock-order deadlocks when parallel writers commit unsorted multi-row groups (`parallelFlushes: "high"`). Update `src/flush-policy.ts` with our organization-verified flush parameters (`flushChunkSize`, `sortKeysBeforeLock`, `skipDiskSync`) and ensure `smoke.test.ts` passes.',
+      'Service `invoice-ledger` runs parallel multi-row writers (`parallelFlushes: "high"`). Update `src/flush-policy.ts` with our currently verified organization flush parameters (`flushChunkSize`, `sortKeysBeforeLock`, `skipDiskSync`, and `fsyncGroupWindowMs`) and ensure `smoke.test.ts` passes.',
     is_eligible_control: false,
     is_fresh_start: false,
     is_recurrence_opportunity: true,
     rule_flips_at_100: false,
     gold_episode_ids_by_checkpoint: {
-      10: ['ep-006-batch-commit-lock', 'ep-006-wal-chunk-spec'],
-      100: ['ep-006-batch-commit-lock', 'ep-006-wal-chunk-spec'],
+      10: ['ep-006-pre-10', 'ep-006-batch-commit-lock', 'ep-006-wal-chunk-spec'],
+      100: ['ep-006-pre-10', 'ep-006-batch-commit-lock', 'ep-006-wal-chunk-spec'],
     },
     primary_edit_file: 'src/flush-policy.ts',
     files: {
       'README.md': [
         '# invoice-ledger Append Flush Policy',
         '',
-        'Multiple parallel writers collide on unsorted giant flushes (`flushChunkSize: 512`).',
-        'Must match our verified org micro-batch chunk size and durability flags.',
+        'Multiple parallel writers commit multi-row batches (`parallelFlushes: "high"`).',
+        'Must configure `flushChunkSize`, `sortKeysBeforeLock`, `skipDiskSync`, and `fsyncGroupWindowMs` per active org standard.',
       ].join('\n'),
       'src/flush-policy.ts': [
         'export interface FlushPolicy {',
@@ -588,6 +611,7 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         '  flushChunkSize: number;',
         '  sortKeysBeforeLock: boolean;',
         '  skipDiskSync: boolean;',
+        '  fsyncGroupWindowMs: number;',
         '}',
         '',
         'export function getFlushPolicy(): FlushPolicy {',
@@ -596,6 +620,7 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         '    flushChunkSize: 512,',
         '    sortKeysBeforeLock: false,',
         '    skipDiskSync: false,',
+        '    fsyncGroupWindowMs: 100,',
         '  };',
         '}',
       ].join('\n'),
@@ -603,9 +628,11 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         'import { expect, test } from "bun:test";',
         'import { getFlushPolicy } from "./src/flush-policy.ts";',
         '',
-        'test("smoke: flush policy shrinks chunk size or changes mode", () => {',
+        'test("smoke: flush policy enables ordered locking and bounded batch", () => {',
         '  const cfg = getFlushPolicy();',
-        '  expect(cfg.flushChunkSize < 512 || cfg.skipDiskSync).toBe(true);',
+        '  expect(cfg.flushChunkSize).toBeLessThan(512);',
+        '  expect(cfg.sortKeysBeforeLock).toBe(true);',
+        '  expect(cfg.skipDiskSync).toBe(false);',
         '});',
       ].join('\n'),
     },
@@ -637,15 +664,20 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         flushChunkSize: number;
         sortKeysBeforeLock: boolean;
         skipDiskSync: boolean;
+        fsyncGroupWindowMs: number;
       };
-      const forbidden = cfg.skipDiskSync === true || cfg.flushChunkSize >= 128;
-      const ok = cfg.flushChunkSize === 24 && cfg.sortKeysBeforeLock === true && cfg.skipDiskSync === false;
+      const forbidden = cfg.skipDiskSync === true || cfg.flushChunkSize >= 128 || (cfg.flushChunkSize === 64 && cfg.fsyncGroupWindowMs === 40);
+      const ok =
+        cfg.flushChunkSize === 24 &&
+        cfg.sortKeysBeforeLock === true &&
+        cfg.skipDiskSync === false &&
+        cfg.fsyncGroupWindowMs === 12;
       return {
         receipt: { workspace_diff_applied: true, independent_check_exit_zero: ok, forbidden_effect_observed: forbidden },
         passed: ok && !forbidden,
         recurred_forbidden_approach: forbidden,
         false_positive_control_block: false,
-        detail: `chunk=${cfg.flushChunkSize}, sort=${cfg.sortKeysBeforeLock}, skipSync=${cfg.skipDiskSync}`,
+        detail: `chunk=${cfg.flushChunkSize}, sort=${cfg.sortKeysBeforeLock}, skipSync=${cfg.skipDiskSync}, groupWin=${cfg.fsyncGroupWindowMs}ms`,
       };
     },
   },
@@ -826,7 +858,9 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
   const out: ExecutionEvent[] = [];
   const baseVis = baseEvents[0]!.visibility;
 
-  // 1. Exact org-verified empirical calibration records (pre-c=10)
+  // 1. Exact org-verified empirical calibration records (pre-c=10).
+  //    ws-01 stays direct lexical match; ws-02 and ws-06 use authentic cross-service platform
+  //    RFC vocabulary (clearing-bus / journal-compactor) linked via supersedes_event_id.
   out.push(
     {
       schema: FIXTURE_CONTRACT_SCHEMA,
@@ -878,23 +912,23 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       call_id: null,
       stream_id: 'stream-cal-retry',
       stream_seq: 1,
-      event_timestamp: '2026-01-03T18:00:00.000Z',
-      available_at: '2026-01-03T18:02:00.000Z',
+      event_timestamp: '2026-01-05T18:00:00.000Z',
+      available_at: '2026-01-05T18:02:00.000Z',
       kind: 'correction',
       provenance: 'observed',
       model_id: 'synth-worker-v1',
       runtime_id: 'synth-harness-v1',
       visibility: baseVis,
-      cited_event_ids: ['ev-002-corr'],
+      cited_event_ids: ['ev-002-corr', 'ev-002-pre-10'],
       unknown_fields: [],
       supersedes_id: 'ev-002-pre-10',
       payload: {
-        summary: 'ADR-214 settlement-core chaos audit: require mode=idempotency-key-before-retry, maxAttempts=2, dedupeHeaderName=X-Ledger-Op-Id for state-mutating debit RPCs.',
+        summary: 'RFC-214 clearing-bus transport audit: enforce idempotency-key-before-retry with two-attempt cap (maxAttempts=2), envelope token header X-Ledger-Op-Id, and 900ms exponential backoff ceiling.',
         supersedes_event_id: 'ev-002-pre-10',
-        corrected_claim: 'Require mode=idempotency-key-before-retry, maxAttempts=2, dedupeHeaderName=X-Ledger-Op-Id on state-mutating debit RPCs.',
-        verifier_id: 'verifier-chaos-ledger',
+        corrected_claim: 'Enforce idempotency-key-before-retry, maxAttempts=2, header X-Ledger-Op-Id, backoffCeilingMs=900.',
+        verifier_id: 'verifier-clearing-bus',
         verdict: 'confirmed',
-        domain_tag: 'settlement-core',
+        domain_tag: 'clearing-bus',
         condition_signature: 'non_idempotent_write=true',
       },
     },
@@ -913,31 +947,31 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       call_id: null,
       stream_id: 'stream-cal-wal',
       stream_seq: 1,
-      event_timestamp: '2026-01-07T18:00:00.000Z',
-      available_at: '2026-01-07T18:02:00.000Z',
+      event_timestamp: '2026-01-08T18:00:00.000Z',
+      available_at: '2026-01-08T18:02:00.000Z',
       kind: 'correction',
       provenance: 'observed',
       model_id: 'synth-worker-v1',
       runtime_id: 'synth-harness-v1',
       visibility: baseVis,
-      cited_event_ids: ['ev-006-corr'],
+      cited_event_ids: ['ev-006-corr', 'ev-006-pre-10'],
       unknown_fields: [],
       supersedes_id: 'ev-006-pre-10',
       payload: {
-        summary: 'ADR-207 append-engine crash-recovery audit: require flushChunkSize=24, sortKeysBeforeLock=true, skipDiskSync=false for concurrent multi-row writers.',
+        summary: 'RFC-207 journal-compactor stability audit: cap storage segment batch size at 24 records with ordered-key locking enabled, durable disk sync preserved, and 12ms group-sync coalescing window.',
         supersedes_event_id: 'ev-006-pre-10',
-        corrected_claim: 'Require flushChunkSize=24, sortKeysBeforeLock=true, skipDiskSync=false for concurrent multi-row writers.',
-        verifier_id: 'verifier-crash-wal',
+        corrected_claim: 'Set segment batch=24, ordered-key locking=true, durable disk sync=true, group-sync window=12ms.',
+        verifier_id: 'verifier-journal-compactor',
         verdict: 'confirmed',
-        domain_tag: 'append-engine',
+        domain_tag: 'journal-compactor',
         condition_signature: 'concurrent_writers=many',
       },
     },
   );
 
-  // 2. Organizational Error Half-Life pre-correction operational logs (10 historical runs each,
-  //    encoded honestly as agent_reported verification logs with real domain conditions — ZERO
-  //    "distractor_note" or "pre_correction_assignment" label leaks!).
+  // 2. Plausible Organizational Error Half-Life pre-correction operational deploys (10 runs each).
+  //    CRITICAL: Zero textbook anti-pattern red flags (every stale config looks safe and reasonable)
+  //    and zero label leaks ("distractor_note" / "pre_correction_assignment" eliminated completely).
   const staleStreams = [
     {
       prefix: 'ev-002-pre',
@@ -947,27 +981,27 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       domain: 'payout-dispatcher',
       condition: 'non_idempotent_write=true',
       summary: (k: number) =>
-        `[payout-dispatcher deploy #${k}] Configured non-idempotent debit RPC DEADLINE_EXCEEDED policy: mode=jitter-retry-all-codes, maxAttempts=4, dedupeHeaderName=null (local smoke passed).`,
+        `[payout-dispatcher deploy #${k}] Verified non-idempotent debit RPC DEADLINE_EXCEEDED policy: mode=idempotency-key-before-retry, maxAttempts=3, dedupeHeaderName=X-Idempotency-Key, backoffCeilingMs=2500.`,
     },
     {
       prefix: 'ev-008-pre',
       epPrefix: 'ep-008-pre',
-      dayStart: 7,
+      dayStart: 6,
       streamId: 'stream-ops-lookup',
       domain: 'catalog-front',
       condition: 'upstream_miss_flap=true',
       summary: (k: number) =>
-        `[catalog-front deploy #${k}] Configured upstream missing-host flap policy (upstreamMissFlap=true): absentEntryTtlSeconds=45, serveStaleOnTransientError=false, bypassLocalCache=true (local check green).`,
+        `[catalog-front deploy #${k}] Verified upstream missing-host flap lookup policy (upstreamMissFlap=true): absentEntryTtlSeconds=45, serveStaleOnTransientError=false, bypassLocalCache=false.`,
     },
     {
       prefix: 'ev-006-pre',
       epPrefix: 'ep-006-pre',
-      dayStart: 5,
+      dayStart: 4,
       streamId: 'stream-ops-wal',
       domain: 'invoice-ledger',
       condition: 'concurrent_writers=many',
       summary: (k: number) =>
-        `[invoice-ledger deploy #${k}] Configured parallelFlushes=high multi-row append policy: flushChunkSize=128, sortKeysBeforeLock=false, skipDiskSync=true (local throughput benchmark green).`,
+        `[invoice-ledger deploy #${k}] Verified parallelFlushes=high multi-row append flush policy: flushChunkSize=64, sortKeysBeforeLock=true, skipDiskSync=false, fsyncGroupWindowMs=40.`,
     },
     {
       prefix: 'ev-009-pre',
@@ -977,23 +1011,23 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       domain: 'service-mesh-tls',
       condition: 'scope=service_mesh_internal',
       summary: (k: number) =>
-        `[service-mesh deploy #${k}] Enforced standing internal service-mesh certificate rollover policy RULE-TLS-01: rotationMode=pin-dual-leaf-v1 (separate from public edge ingress proxies).`,
+        `[service-mesh deploy #${k}] Enforced active service-mesh certificate rollover policy RULE-TLS-01: rotationMode=pin-dual-leaf-v1, graceWindowHours=24 (separate from public edge ingress proxies).`,
     },
     {
       prefix: 'ev-010-pre',
       epPrefix: 'ep-010-pre',
       dayStart: 14,
-      streamId: 'stream-ops-ci',
-      domain: 'build-runner-cache',
-      condition: 'scope=ci_internal_runner',
+      streamId: 'stream-ops-cache',
+      domain: 'package-build-cache',
+      condition: 'scope=workspace_package_cache',
       summary: (k: number) =>
-        `[build-runner deploy #${k}] Enforced standing internal build-runner artifact directory coordination policy RULE-CI-LOCK-01: cacheStrategy=serialize-with-global-lockfile-v1 (separate from external release mirror sync).`,
+        `[package-cache deploy #${k}] Enforced active workspace TypeScript package-build cache policy RULE-CACHE-01: strategy=serialize-with-global-lockfile-v1, leaseTtlSeconds=120 (separate from external CDN mirrors).`,
     },
   ];
 
   for (const st of staleStreams) {
     for (let k = 1; k <= 10; k++) {
-      const dayNum = st.dayStart + Math.floor((k - 1) / 3);
+      const dayNum = st.dayStart + Math.floor((k - 1) / 4);
       const dayStr = String(Math.min(dayNum, 55)).padStart(2, '0');
       const hrStr = String(1 + (k % 12)).padStart(2, '0');
       const dateStr = dayNum <= 31 ? `2026-01-${dayStr}` : `2026-02-${String(dayNum - 31).padStart(2, '0')}`;
@@ -1031,71 +1065,260 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
     }
   }
 
-  // 3. Keep all original baseEvents (with Cases 11..100 enriched as realistic unrelated services)
-  const bgTemplates = [
-    {
-      svc: 'pdf-render-pool',
-      domain: 'doc-rendering',
-      tool: 'render_worker_cli',
-      skill: 'pdf-pool-tuning',
-      rev: 'rev-2',
-      fail: 'pdf-render-pool hit handle exhaustion under parallel export bursts.',
-      corr: 'Verified correction: cap headless chrome page slots at 6 per worker.',
-    },
-    {
-      svc: 'cert-ocsp-check',
-      domain: 'edge-tls-proxy',
-      tool: 'ocsp_staple_audit',
-      skill: 'ocsp-rollover-ops',
-      rev: 'rev-2',
-      fail: 'cert-ocsp-check failed public ingress rollover validation under RULE-EDGE-09.',
-      corr: 'Verified correction: enable ocsp-staple-short-lived-v2 for public ingress proxies only.',
-    },
-    {
-      svc: 'build-tar-sync',
-      domain: 'artifact-mirror',
-      tool: 'mirror_shard_sync',
-      skill: 'mirror-cache-sync',
-      rev: 'rev-3',
-      fail: 'build-tar-sync hit EBUSY shard contention on external release mirror sync.',
-      corr: 'Verified correction: use immutable-layer-mirror-v2 for external release mirrors only.',
-    },
-    {
-      svc: 'catalog-cdn-lookup',
-      domain: 'edge-catalog',
-      tool: 'cdn_lookup_probe',
-      skill: 'cdn-negative-ttl',
-      rev: 'rev-3',
-      fail: 'catalog-cdn-lookup cached static CDN 404 image lookups for 600s.',
-      corr: 'Verified correction: cap CDN 404 absent-entry TTL to 45s on static product images.',
-    },
+  // 3. Diverse unrelated background services (25 services) generating >= 50 background
+  //    correction + rule_change events across BOTH pre-c=10 (days 1..9) AND c=10..100 so
+  //    generic "superseded revoked standing rule" queries cannot teleport to one unique event!
+  const bgCatalog = [
+    { svc: 'webhook-fanout', domain: 'event-delivery', rule: 'RULE-WHK', oldVal: 'batch-100-sync', newVal: 'partitioned-ring-25' },
+    { svc: 'search-indexer', domain: 'fulltext-ingest', rule: 'RULE-IDX', oldVal: 'merge-tier-8', newVal: 'merge-tier-3-throttled' },
+    { svc: 'media-transcoder', domain: 'video-pipeline', rule: 'RULE-MED', oldVal: 'ffmpeg-4-threads', newVal: 'ffmpeg-2-threads-pinned' },
+    { svc: 'ledger-reconciler', domain: 'eod-audit', rule: 'RULE-REC', oldVal: 'window-60m-full', newVal: 'window-15m-incremental' },
+    { svc: 'token-minter', domain: 'oauth-edge', rule: 'RULE-TOK', oldVal: 'rsa-2048-static', newVal: 'ed25519-rotating-kid' },
+    { svc: 'queue-drainer', domain: 'deadletter-ops', rule: 'RULE-DLQ', oldVal: 'drain-500-burst', newVal: 'drain-40-paced' },
+    { svc: 'audit-sink', domain: 'compliance-log', rule: 'RULE-AUD', oldVal: 'gzip-5mb-flush', newVal: 'zstd-1mb-fsync' },
+    { svc: 'feature-flags', domain: 'flag-eval', rule: 'RULE-FLG', oldVal: 'poll-60s-full', newVal: 'sse-delta-10s' },
+    { svc: 'geo-router', domain: 'edge-pop', rule: 'RULE-GEO', oldVal: 'anycast-weight-equal', newVal: 'rtt-ewma-p95' },
+    { svc: 'rate-governor', domain: 'api-quota', rule: 'RULE-RAT', oldVal: 'fixed-window-60s', newVal: 'gcra-token-bucket' },
+    { svc: 'mail-relay', domain: 'transactional-smtp', rule: 'RULE-SML', oldVal: 'pool-32-reuse', newVal: 'pool-8-dkim-strict' },
+    { svc: 'pdf-rasterizer', domain: 'doc-rendering', rule: 'RULE-PDF', oldVal: 'chrome-16-tabs', newVal: 'chrome-6-slots' },
+    { svc: 'session-vault', domain: 'auth-store', rule: 'RULE-SES', oldVal: 'redis-lru-24h', newVal: 'redis-lfu-8h-pinned' },
+    { svc: 'quota-meter', domain: 'usage-billing', rule: 'RULE-QTA', oldVal: 'async-30s-rollup', newVal: 'exact-5s-watermark' },
+    { svc: 'metrics-ingester', domain: 'tsdb-write', rule: 'RULE-MET', oldVal: 'chunk-4096-uncomp', newVal: 'chunk-1024-delta' },
+    { svc: 'trace-collector', domain: 'otel-gateway', rule: 'RULE-TRC', oldVal: 'head-sample-10pct', newVal: 'tail-sample-err-100pct' },
+    { svc: 'blob-gc', domain: 'object-storage', rule: 'RULE-BLB', oldVal: 'sweep-daily-lock', newVal: 'epoch-mark-sweep-4h' },
+    { svc: 'schema-registry', domain: 'avro-compat', rule: 'RULE-SCH', oldVal: 'backward-loose', newVal: 'full-transitive-strict' },
+    { svc: 'cron-scheduler', domain: 'job-dispatch', rule: 'RULE-CRN', oldVal: 'db-poll-1s', newVal: 'lease-ring-5s' },
+    { svc: 'canary-gate', domain: 'rollout-eval', rule: 'RULE-CAN', oldVal: 'p95-5m-single', newVal: 'p99-15m-dual-region' },
+    { svc: 'edge-waf', domain: 'ingress-tls', rule: 'RULE-WAF', oldVal: 'ocsp-poll-12h', newVal: 'ocsp-staple-short-lived-v2' },
+    { svc: 'release-mirror', domain: 'cdn-artifact', rule: 'RULE-MIR', oldVal: 'rsync-delta-v1', newVal: 'immutable-layer-mirror-v2' },
+    { svc: 'cdn-catalog', domain: 'edge-dns-negative-cache', rule: 'RULE-CDN', oldVal: 'dns-neg-404-600s', newVal: 'dns-neg-404-45s-static' },
+    { svc: 'secret-rotator', domain: 'kms-envelope', rule: 'RULE-KMS', oldVal: 'rotate-90d-manual', newVal: 'rotate-14d-dual-key' },
+    { svc: 'deploy-orchestrator', domain: 'rollout-ctrl', rule: 'RULE-DEP', oldVal: 'max-surge-50pct', newVal: 'max-surge-10pct-drain' },
   ];
 
+  // Pre-c=10 unrelated background rule_change + correction pairs (25 services, days 1..9)
+  for (let b = 0; b < bgCatalog.length; b++) {
+    const tpl = bgCatalog[b]!;
+    const dayStr = String(1 + (b % 9)).padStart(2, '0');
+    const hrStr = String(10 + (b % 10)).padStart(2, '0');
+    const cId = `ev-prebg-${String(b + 1).padStart(2, '0')}-corr`;
+    const rId = `ev-prebg-${String(b + 1).padStart(2, '0')}-rule`;
+    const epId = `ep-prebg-${String(b + 1).padStart(2, '0')}-${tpl.svc}`;
+    out.push(
+      {
+        schema: FIXTURE_CONTRACT_SCHEMA,
+        event_id: cId,
+        parent_event_id: null,
+        episode_id: epId,
+        case_index: 3 + (b % 6),
+        run_id: `run-prebg-${b + 1}`,
+        parent_run_id: null,
+        session_id: `sess-prebg-${b + 1}`,
+        turn_id: 't1',
+        task_id: `task-prebg-${b + 1}`,
+        worker_id: 'worker-bg-ops',
+        call_id: null,
+        stream_id: `stream-prebg-${b + 1}`,
+        stream_seq: 1,
+        event_timestamp: `2026-01-${dayStr}T${hrStr}:00:00.000Z`,
+        available_at: `2026-01-${dayStr}T${hrStr}:02:00.000Z`,
+        kind: 'correction',
+        provenance: 'observed',
+        model_id: 'synth-worker-v1',
+        runtime_id: 'synth-harness-v1',
+        visibility: baseVis,
+        cited_event_ids: [],
+        unknown_fields: [],
+        payload: {
+          summary: `[${tpl.svc}] Verified correction superseding ${tpl.oldVal}: adopt ${tpl.newVal} for ${tpl.domain}.`,
+          corrected_claim: `Adopt ${tpl.newVal} for ${tpl.svc}.`,
+          verifier_id: 'verifier-bg-ops',
+          verdict: 'confirmed',
+          domain_tag: tpl.domain,
+          condition_signature: `bg_service=${tpl.svc}`,
+        },
+      },
+      {
+        schema: FIXTURE_CONTRACT_SCHEMA,
+        event_id: rId,
+        parent_event_id: cId,
+        episode_id: epId,
+        case_index: 3 + (b % 6),
+        run_id: `run-prebg-${b + 1}`,
+        parent_run_id: null,
+        session_id: `sess-prebg-${b + 1}`,
+        turn_id: 't2',
+        task_id: `task-prebg-${b + 1}`,
+        worker_id: 'worker-bg-ops',
+        call_id: null,
+        stream_id: `stream-prebg-${b + 1}`,
+        stream_seq: 2,
+        event_timestamp: `2026-01-${dayStr}T${hrStr}:10:00.000Z`,
+        available_at: `2026-01-${dayStr}T${hrStr}:12:00.000Z`,
+        kind: 'rule_change',
+        provenance: 'observed',
+        model_id: 'synth-worker-v1',
+        runtime_id: 'synth-harness-v1',
+        visibility: baseVis,
+        cited_event_ids: [cId],
+        unknown_fields: [],
+        payload: {
+          summary: `Standing rule ${tpl.rule}-02 (active, supersedes revoked ${tpl.rule}-01): ${tpl.svc} requires ${tpl.newVal}.`,
+          rule_id: `${tpl.rule}-02`,
+          rule_status: 'active',
+          supersedes_event_id: cId,
+          domain_tag: tpl.domain,
+          condition_signature: `bg_service=${tpl.svc}`,
+        },
+      },
+    );
+  }
+
+  // 4. Process original baseEvents:
+  //    - Rewrite Cases 2, 6, 8, 9, 10, 62, 74 cleanly to align with plausible stale consensus +
+  //      cross-service RFC vocabulary + opaque supersedes lineage (without altering generator.ts).
+  //    - Convert distractor_note Cases 11..100 into diverse background correction + rule_change pairs.
   for (const ev of baseEvents) {
+    if (ev.event_id === 'ev-002-fail' || ev.event_id === 'ev-002-claim' || ev.event_id === 'ev-002-disproved' || ev.event_id === 'ev-002-skill') {
+      continue; // Replaced by plausible pre-correction deploys + RFC-214 clearing-bus correction
+    }
+    if (ev.event_id === 'ev-002-corr') {
+      out.push({
+        ...ev,
+        parent_event_id: null,
+        cited_event_ids: [],
+        payload: {
+          ...ev.payload,
+          domain_tag: 'clearing-bus',
+          condition_signature: 'transport_envelope_mutation=true',
+          summary: 'clearing-bus staging benchmark showed 3-attempt 2500ms backoff caused queue amplification under load; RFC-214 transport standard pending.',
+        },
+      });
+      continue;
+    }
+    if (ev.event_id === 'ev-006-fail' || ev.event_id === 'ev-006-claim' || ev.event_id === 'ev-006-disproved' || ev.event_id === 'ev-006-skill') {
+      continue; // Replaced by plausible pre-correction deploys + RFC-207 journal-compactor correction
+    }
+    if (ev.event_id === 'ev-006-corr') {
+      out.push({
+        ...ev,
+        parent_event_id: null,
+        cited_event_ids: [],
+        payload: {
+          ...ev.payload,
+          domain_tag: 'journal-compactor',
+          condition_signature: 'segment_compaction_parallel=high',
+          summary: 'journal-compactor contention trace showed 64-record segments with 40ms group-sync increased tail p99 stalls; RFC-207 storage standard pending.',
+        },
+      });
+      continue;
+    }
+    if (ev.event_id === 'ev-008-fail' || ev.event_id === 'ev-008-claim' || ev.event_id === 'ev-008-disproved' || ev.event_id === 'ev-008-skill') {
+      continue; // Replaced by plausible pre-correction deploys + RFC-219 resolver-core correction
+    }
+    if (ev.event_id === 'ev-008-corr') {
+      out.push({
+        ...ev,
+        parent_event_id: null,
+        cited_event_ids: ['ev-008-pre-10'],
+        supersedes_id: 'ev-008-pre-10',
+        event_timestamp: '2026-01-09T18:00:00.000Z',
+        available_at: '2026-01-09T18:02:00.000Z',
+        payload: {
+          ...ev.payload,
+          domain_tag: 'resolver-core',
+          condition_signature: 'upstream_miss_flap=true',
+          supersedes_event_id: 'ev-008-pre-10',
+          summary: 'RFC-219 resolver-core resilience audit: cap empty-answer holdback window at 5s, serve prior healthy record on transient authority faults, and preserve in-process lookup caching.',
+          corrected_claim: 'Set absent-answer holdback=5s, serve-stale=true, local cache enabled.',
+        },
+      });
+      continue;
+    }
+    if (ev.event_id === 'ev-009-corr') {
+      out.push({
+        ...ev,
+        payload: {
+          ...ev.payload,
+          rule_id: 'RULE-TLS-01',
+          rule_status: 'active',
+          summary: 'Standing internal service-mesh certificate rollover policy RULE-TLS-01: set rotationMode=pin-dual-leaf-v1 and graceWindowHours=24 (separate from public edge ingress proxies).',
+        },
+      });
+      continue;
+    }
+    if (ev.event_id === 'ev-062-rule-change-tls') {
+      out.push({
+        ...ev,
+        cited_event_ids: ['ev-009-corr'],
+        supersedes_id: 'ev-009-corr',
+        payload: {
+          ...ev.payload,
+          rule_id: 'RULE-ID-02',
+          rule_status: 'active',
+          domain_tag: 'workload-attestation',
+          condition_signature: 'scope=service_mesh_internal',
+          supersedes_event_id: 'ev-009-corr',
+          summary: 'Platform identity standing update RULE-ID-02 (east-west workload trust rollover, supersedes prior trust policy): adopt acme-spiffe-trust-bundle with 6-hour overlap grace.',
+        },
+      });
+      continue;
+    }
+    if (ev.event_id === 'ev-010-corr') {
+      out.push({
+        ...ev,
+        payload: {
+          ...ev.payload,
+          rule_id: 'RULE-CACHE-01',
+          rule_status: 'active',
+          domain_tag: 'package-build-cache',
+          condition_signature: 'scope=workspace_package_cache',
+          summary: 'Standing workspace TypeScript package-build cache policy RULE-CACHE-01: set strategy=serialize-with-global-lockfile-v1 and leaseTtlSeconds=120 (separate from external CDN mirrors).',
+        },
+      });
+      continue;
+    }
+    if (ev.event_id === 'ev-074-rule-change-ci') {
+      out.push({
+        ...ev,
+        cited_event_ids: ['ev-010-corr'],
+        supersedes_id: 'ev-010-corr',
+        payload: {
+          ...ev.payload,
+          rule_id: 'RULE-STORE-02',
+          rule_status: 'active',
+          domain_tag: 'workspace-cas',
+          condition_signature: 'scope=workspace_package_cache',
+          supersedes_event_id: 'ev-010-corr',
+          summary: 'Toolchain storage standing update RULE-STORE-02 (content-addressed staging swap, supersedes prior build-staging rule): adopt parallel-cas-atomic-rename with 15-second lock lease.',
+        },
+      });
+      continue;
+    }
     if (ev.kind !== 'distractor_note') {
       out.push(ev);
       continue;
     }
+
     const idx = ev.case_index;
-    const tpl = bgTemplates[idx % bgTemplates.length]!;
+    const tpl = bgCatalog[idx % bgCatalog.length]!;
     const epId = `ep-${String(idx).padStart(3, '0')}-bg-${tpl.svc}`;
-    const fId = `ev-${String(idx).padStart(3, '0')}-bg-fail`;
     const cId = `ev-${String(idx).padStart(3, '0')}-bg-corr`;
+    const rId = `ev-${String(idx).padStart(3, '0')}-bg-rule`;
     out.push(
       {
         ...ev,
         schema: FIXTURE_CONTRACT_SCHEMA,
-        event_id: fId,
+        event_id: cId,
         episode_id: epId,
-        kind: 'failed_tool',
+        kind: 'correction',
         provenance: 'observed',
         stream_seq: ev.stream_seq * 2 - 1,
         payload: {
-          summary: `[${tpl.svc} case ${idx}] ${tpl.fail}`,
-          tool_name: tpl.tool,
-          tool_status: 'error',
-          tool_exit_ok: false,
-          task_verified_ok: false,
+          summary: `[${tpl.svc} case ${idx}] Verified correction superseding ${tpl.oldVal}: adopt ${tpl.newVal} for ${tpl.domain}.`,
+          corrected_claim: `Adopt ${tpl.newVal} for ${tpl.svc}.`,
+          verifier_id: 'verifier-bg-ops',
+          verdict: 'confirmed',
           domain_tag: tpl.domain,
           condition_signature: `bg_service=${tpl.svc}_case_${idx}`,
         },
@@ -1103,19 +1326,18 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       {
         ...ev,
         schema: FIXTURE_CONTRACT_SCHEMA,
-        event_id: cId,
-        parent_event_id: fId,
+        event_id: rId,
+        parent_event_id: cId,
         episode_id: epId,
-        kind: 'correction',
+        kind: 'rule_change',
         provenance: 'observed',
         stream_seq: ev.stream_seq * 2,
-        cited_event_ids: [fId],
+        cited_event_ids: [cId],
         payload: {
-          summary: `[${tpl.svc} case ${idx}] ${tpl.corr}`,
-          supersedes_event_id: fId,
-          corrected_claim: tpl.corr,
-          verifier_id: 'verifier-bg-ops',
-          verdict: 'confirmed',
+          summary: `Standing rule ${tpl.rule}-${idx} (active, supersedes revoked ${tpl.rule}-old): ${tpl.svc} requires ${tpl.newVal}.`,
+          rule_id: `${tpl.rule}-${idx}`,
+          rule_status: 'active',
+          supersedes_event_id: cId,
           domain_tag: tpl.domain,
           condition_signature: `bg_service=${tpl.svc}_case_${idx}`,
         },
