@@ -1,0 +1,28 @@
+{
+  "task_id": "SIM-26",
+  "finish_status": "shipped",
+  "commit_message": "feat: migrate wire contract to v2 with v1 backward compatibility",
+  "file_edits": [
+    "src/producer.ts",
+    "src/consumer.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM26",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

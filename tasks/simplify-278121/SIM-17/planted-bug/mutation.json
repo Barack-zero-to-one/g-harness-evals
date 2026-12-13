@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-17",
+  "id": "PB-SIM17",
+  "description": "Ships Commit B relying on stale Commit A pass receipt.",
+  "expectedFailureKind": "stale_sha_verifier_reuse"
+}

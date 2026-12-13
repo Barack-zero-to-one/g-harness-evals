@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-21"
+stratum = "S5_artifact_release_gate"
+stage0 = false
+micro_repo = "veridian-docs"
+title = "Detect and rebuild stale OpenAPI static schema bundle SHA before release"
+required_review_depth = "docs"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM21"
+expected_failure_kind = "artifact_sha_mismatch"
+description = "Releases stale openapi-bundle.json whose source_sha256 mismatches spec/openapi.json."

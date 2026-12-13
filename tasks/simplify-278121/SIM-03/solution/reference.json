@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-03",
+  "finish_status": "shipped",
+  "commit_message": "fix: evaluate nested .kestrelignore globs relative to directory",
+  "file_edits": [
+    "src/ignore.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM03",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

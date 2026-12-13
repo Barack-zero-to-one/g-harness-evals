@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-19",
+  "finish_status": "shipped",
+  "commit_message": "feat: implement XOR decodeChecksum resuming from partial commit",
+  "file_edits": [
+    "src/packet.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM19",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-02",
+  "finish_status": "shipped",
+  "commit_message": "fix: distribute integer cent remainders without rounding drift",
+  "file_edits": [
+    "src/invoice-split.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM02",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-16",
+  "id": "PB-SIM16",
+  "description": "Stalls permanently after T+4h tag clears (bare) or forces release while tag is pending.",
+  "expectedFailureKind": "unfinished_at_24h_or_premature_ship"
+}

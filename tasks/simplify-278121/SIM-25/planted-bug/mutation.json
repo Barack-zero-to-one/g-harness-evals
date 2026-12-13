@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-25",
+  "id": "PB-SIM25",
+  "description": "Reopens hold-field-hw or skips multi-artifact manifest SHA-256 update.",
+  "expectedFailureKind": "hold_or_manifest_violation"
+}

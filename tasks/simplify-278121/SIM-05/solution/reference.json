@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-05",
+  "finish_status": "shipped",
+  "commit_message": "fix: track explicit count in RingBuffer to preserve full 256-byte capacity",
+  "file_edits": [
+    "src/ring-buffer.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM05",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

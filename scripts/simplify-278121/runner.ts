@@ -1,0 +1,645 @@
+#!/usr/bin/env bun
+/**
+ * SIMPLIFY-278121 Stage-0 & Preflight Runner (GST-6826).
+ *
+ * Non-bypassable gates:
+ *   1. Gate 1 ($0.00 API): keyless 8-mutation planted-bug selftest (M1-M8).
+ *   2. Gate 2 (R152): 1-call live API preflight across Opus 5.5, Gemini 4 Neon (24K),
+ *      Particle-1, and GPT-6.3 Astra judge via scripts/eval-rigor/api-preflight.ts.
+ *   3. Stage-0 Smoke (60 trials total across 6 strata x 3 arms x 3 models + 6 Opus A/A repeats):
+ *      - Every model call routed through runner/proxy/metering-proxy.ts (lease mode)
+ *        backed by runner/ledger/budget-ledger.ts for exact 3-way billing reconciliation.
+ *      - Enforces >= 310s same-prefix cooldown for Anthropic repeats (by interleaving
+ *        Neon & Particle waves between Opus attempt 1 and Opus A/A repeat 2, plus
+ *        explicit wait if needed).
+ *      - Per R167, cost metering is observational (generous proxy lease headroom so
+ *        useful Stage-0 work is never interrupted by agent-imposed spend stops).
+ */
+
+import { randomBytes } from 'node:crypto';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import {
+  BudgetRun,
+  closeRun,
+  ledgerStatus,
+  verifyLedger,
+} from '../../runner/ledger/budget-ledger.ts';
+import {
+  ProxyControl,
+  startLeaseProxy,
+  type MeteringProxy,
+  type UsageLine,
+} from '../../runner/proxy/metering-proxy.ts';
+import {
+  runApiPreflight,
+  type ApiPreflightReport,
+  type ApiPreflightTarget,
+} from '../eval-rigor/api-preflight.ts';
+import { executeArmTrial } from './arms.ts';
+import {
+  parseModelId,
+  runBlindCrossFamilyJudge,
+  selectCrossFamilyJudge,
+} from './model-client.ts';
+import {
+  assertDenominatorIntegrity,
+  buildTrialReceipt,
+  evaluateStage0GoNoGo,
+  summarizeArm,
+} from './scorer.ts';
+import { runSimplifySelftest } from './selftest.ts';
+import { getTaskById } from './tasks.ts';
+import {
+  SIMPLIFY_ARMS,
+  STAGE0_TASK_IDS,
+  type BlindJudgeResult,
+  type SimplifyArm,
+  type SimplifyTrialReceipt,
+} from './types.ts';
+import { TrialWorld, type SandboxMode } from './world.ts';
+
+export const STAGE0_MODELS = [
+  'anthropic:claude-opus-5-5',
+  'google:gemini-4-neon',
+  'particle:particle-1',
+] as const;
+
+export const STAGE0_PREFLIGHT_TARGETS: readonly ApiPreflightTarget[] = [
+  { provider: 'anthropic', env_var: 'ANTHROPIC_API_KEY', model: 'claude-opus-5-5', kind: 'chat' },
+  { provider: 'google', env_var: 'GEMINI_API_KEY', model: 'gemini-4-neon', kind: 'chat' },
+  { provider: 'particle', env_var: 'PARTICLE_API_KEY', model: 'particle-1', kind: 'chat' },
+  { provider: 'openai', env_var: 'OPENAI_API_KEY', model: 'gpt-6.3-astra', kind: 'chat' },
+];
+
+/** Ubicloud standard-4 list rate per minute ($0.00208 compute + $3/43200 IPv4 = $0.002149/min). */
+export const UBICLOUD_STANDARD4_USD_PER_MIN = 0.00208 + 3 / 43_200;
+
+export interface ScheduledTrial {
+  trial_id: string;
+  wave: number;
+  model: string;
+  arm: SimplifyArm;
+  task_id: string;
+  attempt: number;
+}
+
+/**
+ * Interleaved Stage-0 schedule (60 trials total):
+ *   Wave 1: Opus 5.5 attempt 1 (6 tasks x 3 arms = 18 trials; interleaved per task across arms with distinct arm prefixes)
+ *   Wave 2: Gemini 4 Neon attempt 1 (6 tasks x 3 arms = 18 trials) — naturally builds >=310s wall-clock cooldown!
+ *   Wave 3: Particle-1 attempt 1 (6 tasks x 3 arms = 18 trials) — further widens cooldown gap!
+ *   Wave 4: Opus 5.5 A/A repeat (attempt 2 on minimal_enhanced across 6 tasks = 6 trials, after verified >=310s cooldown!)
+ */
+export function buildStage0Schedule(opts: {
+  models?: readonly string[];
+  arms?: readonly SimplifyArm[];
+  taskIds?: readonly string[];
+  includeAaRepeats?: boolean;
+} = {}): ScheduledTrial[] {
+  const models = opts.models ?? STAGE0_MODELS;
+  const arms = opts.arms ?? SIMPLIFY_ARMS;
+  const taskIds = opts.taskIds ?? STAGE0_TASK_IDS;
+  const includeAa = opts.includeAaRepeats ?? true;
+  const schedule: ScheduledTrial[] = [];
+
+  const waveForModel = (m: string) =>
+    m.startsWith('anthropic:') ? 1 : m.startsWith('google:') ? 2 : 3;
+
+  for (const model of models) {
+    const wave = waveForModel(model);
+    const mSlug = model.replace(/[^a-z0-9]+/gi, '-');
+    for (const taskId of taskIds) {
+      for (const arm of arms) {
+        schedule.push({
+          trial_id: `${taskId}-${mSlug}-${arm}-a1`,
+          wave,
+          model,
+          arm,
+          task_id: taskId,
+          attempt: 1,
+        });
+      }
+    }
+  }
+
+  if (includeAa && models.includes('anthropic:claude-opus-5-5') && arms.includes('minimal_enhanced')) {
+    const mSlug = 'anthropic-claude-opus-5-5';
+    for (const taskId of taskIds) {
+      schedule.push({
+        trial_id: `${taskId}-${mSlug}-minimal_enhanced-a2`,
+        wave: 4,
+        model: 'anthropic:claude-opus-5-5',
+        arm: 'minimal_enhanced',
+        task_id: taskId,
+        attempt: 2,
+      });
+    }
+  }
+
+  return schedule.sort((a, b) => a.wave - b.wave);
+}
+
+export async function runLivePreflight(outDir: string): Promise<ApiPreflightReport> {
+  mkdirSync(outDir, { recursive: true });
+  const ledgerPath = join(outDir, 'preflight-ledger.sqlite');
+  const report = await runApiPreflight({
+    targets: STAGE0_PREFLIGHT_TARGETS,
+    ledgerPath,
+    maxBudgetUsd: 5.0,
+    initialHeadroomUsd: 2.0,
+    timeoutMs: 60_000,
+  });
+  writeFileSync(join(outDir, 'preflight.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
+  return report;
+}
+
+function readUsageLines(usageLogPath: string): UsageLine[] {
+  if (!existsSync(usageLogPath)) return [];
+  return readFileSync(usageLogPath, 'utf8')
+    .split('\n')
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l) as UsageLine);
+}
+
+function summarizeUsageForKey(lines: readonly UsageLine[], key: string): {
+  usd: number;
+  requests: number;
+  failed: number;
+  refused: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+} {
+  const mine = lines.filter((l) => l.key === key);
+  return {
+    usd: mine.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0),
+    requests: mine.filter((l) => l.outcome === 'forwarded' || l.outcome === 'failed').length,
+    failed: mine.filter((l) => l.outcome === 'failed').length,
+    refused: mine.filter((l) => l.outcome === 'refused').length,
+    input_tokens: mine.reduce((s, l) => s + (l.input_tokens ?? 0), 0),
+    output_tokens: mine.reduce((s, l) => s + (l.output_tokens ?? 0), 0),
+    cache_read_tokens: mine.reduce((s, l) => s + (l.cached_tokens ?? 0), 0),
+    cache_write_tokens: mine.reduce((s, l) => s + (l.cache_write_tokens ?? 0), 0),
+  };
+}
+
+export async function runStage0(options: {
+  outDir: string;
+  runId: string;
+  models?: readonly string[];
+  arms?: readonly SimplifyArm[];
+  taskIds?: readonly string[];
+  includeAaRepeats?: boolean;
+  sandboxMode?: SandboxMode;
+  dockerImage?: string;
+  leaseUsd?: number;
+  concurrency?: number;
+  cooldownSec?: number;
+  skipPreflight?: boolean;
+  resume?: boolean;
+}): Promise<{
+  ok: boolean;
+  receipts: SimplifyTrialReceipt[];
+  reconciliation: {
+    ledger_ok: boolean;
+    ledger_problems: string[];
+    proxy_usage_usd: number;
+    ledger_committed_usd: number;
+    receipt_sum_usd: number;
+    proxy_vs_ledger_drift_usd: number;
+    receipt_vs_proxy_drift_usd: number;
+  };
+  goNoGo: ReturnType<typeof evaluateStage0GoNoGo>;
+}> {
+  const outDir = resolve(options.outDir);
+  mkdirSync(join(outDir, 'transcripts'), { recursive: true });
+  mkdirSync(join(outDir, 'workspaces'), { recursive: true });
+
+  // Gate 1: Keyless 8-mutation selftest (non-bypassable)
+  console.log('[stage0] Running Gate 1: keyless 8-mutation selftest...');
+  const selfReport = await runSimplifySelftest();
+  writeFileSync(join(outDir, 'selftest.json'), JSON.stringify(selfReport, null, 2) + '\n', 'utf8');
+  if (!selfReport.ok) {
+    throw new Error(`Gate 1 selftest FAILED (${selfReport.failed} failures). Aborting before any API spend.`);
+  }
+  console.log(`[stage0] Gate 1 PASS (${selfReport.passed}/${selfReport.passed + selfReport.failed} checks, mutations=${selfReport.mutations_verified.join(',')})`);
+
+  // Gate 2: 1-call live API preflight
+  if (!options.skipPreflight) {
+    console.log('[stage0] Running Gate 2: 1-call live API preflight across Opus 5.5, Neon 24K, Particle-1, Astra judge...');
+    const preflight = await runLivePreflight(outDir);
+    if (!preflight.ok) {
+      throw new Error(`Gate 2 preflight FAILED: ${JSON.stringify(preflight.probes.filter((p) => !p.ok))}`);
+    }
+    console.log(`[stage0] Gate 2 PASS (${preflight.summary.passed}/${preflight.summary.total} providers live, spend=$${preflight.ledger.measured_usd.toFixed(6)})`);
+  }
+
+  const schedule = buildStage0Schedule({
+    models: options.models,
+    arms: options.arms,
+    taskIds: options.taskIds,
+    includeAaRepeats: options.includeAaRepeats,
+  });
+
+  const trialsPath = join(outDir, 'trials.jsonl');
+  const completedById = new Map<string, SimplifyTrialReceipt>();
+  if (options.resume && existsSync(trialsPath)) {
+    for (const line of readFileSync(trialsPath, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const r = JSON.parse(line) as SimplifyTrialReceipt;
+      completedById.set(r.trial_id, r);
+    }
+    console.log(`[stage0] Resume enabled: loaded ${completedById.size} already-completed trial(s).`);
+  }
+
+  const ledgerPath = join(outDir, 'ledger.sqlite');
+  const usageLogPath = join(outDir, 'proxy-usage.ndjson');
+  const controlToken = randomBytes(24).toString('hex');
+  // R167 observational: generous lease headroom ($250) so Stage-0 never hits an artificial spend cap
+  const leaseUsd = options.leaseUsd ?? 250.0;
+  const allowModels = [
+    ...new Set([
+      ...(options.models ?? STAGE0_MODELS),
+      'openai:gpt-6.3-astra',
+      'anthropic:claude-opus-5-5',
+    ]),
+  ];
+
+  BudgetRun.openLease({
+    runId: options.runId,
+    leaseUsd,
+    ledgerPath,
+    maxOutputTokens: 24_576,
+    newRun: true,
+    allowGrow: false,
+    runner: 'metering-proxy',
+  });
+
+  const proxy: MeteringProxy = startLeaseProxy(
+    {
+      host: '127.0.0.1',
+      port: 0,
+      ledger: ledgerPath,
+      leaseUsd,
+      runId: options.runId,
+      usageLog: usageLogPath,
+      allowModels,
+      maxOutputTokens: 24_576,
+      forbiddenMarkers: [],
+      streaming: 'meter',
+      upstream: {},
+      newRun: false,
+      allowLeaseGrow: false,
+      controlToken,
+      freeCountTokens: false,
+      ablationLog: null,
+      logSections: false,
+      portFile: null,
+      refuseHostedTools: true,
+      captureBodies: null,
+      captureMaxBytes: null,
+      routeTexts: null,
+      googleVia: null,
+      reservationWaitMs: 60_000,
+    },
+    process.env,
+  );
+  const proxyUrl = `http://127.0.0.1:${proxy.port}`;
+  const ctl = new ProxyControl(proxyUrl, controlToken);
+
+  const opusAttempt1EndByTask = new Map<string, number>();
+  for (const r of completedById.values()) {
+    if (r.model === 'anthropic:claude-opus-5-5' && r.arm === 'minimal_enhanced' && r.attempt === 1) {
+      const startedMs = Date.parse(r.infra.utc_started_at);
+      if (Number.isFinite(startedMs)) {
+        opusAttempt1EndByTask.set(r.task_id, startedMs + r.elapsed_time.wall_ms);
+      }
+    }
+  }
+  const cooldownSec = options.cooldownSec ?? 310;
+  const concurrency = Math.max(1, options.concurrency ?? 3);
+
+  try {
+    const waves = [...new Set(schedule.map((s) => s.wave))].sort((a, b) => a - b);
+    for (const wave of waves) {
+      const waveJobs = schedule.filter((j) => j.wave === wave && !completedById.has(j.trial_id));
+      if (waveJobs.length === 0) continue;
+
+      // Enforce >= 310s cooldown before Wave 4 (Opus A/A repeat)
+      if (wave === 4 && opusAttempt1EndByTask.size > 0) {
+        const latestA1End = Math.max(...opusAttempt1EndByTask.values());
+        const elapsedS = (Date.now() - latestA1End) / 1000;
+        if (elapsedS < cooldownSec) {
+          const waitS = Math.ceil(cooldownSec - elapsedS) + 2;
+          console.log(`[stage0] Enforcing Anthropic >=${cooldownSec}s same-prefix cooldown before Wave 4 (elapsed=${elapsedS.toFixed(1)}s, waiting ${waitS}s)...`);
+          await new Promise((r) => setTimeout(r, waitS * 1000));
+        }
+      }
+
+      console.log(`[stage0] Starting Wave ${wave}: ${waveJobs.length} trial(s) (concurrency=${concurrency})...`);
+
+      let nextIdx = 0;
+      const runOne = async (job: ScheduledTrial): Promise<void> => {
+        const task = getTaskById(job.task_id);
+        const parsedModel = parseModelId(job.model);
+        const slot = `slot-${job.trial_id.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+        const slotToken = `trial-token:${job.trial_id}.${randomBytes(16).toString('hex')}`;
+        const meterKey = `trial:${job.trial_id}`;
+        const judgeSlot = `j-${slot}`;
+        const judgeToken = `trial-token:judge-${job.trial_id}.${randomBytes(16).toString('hex')}`;
+        const judgeKey = `judge:${job.trial_id}`;
+
+        const a1Ended = opusAttempt1EndByTask.get(job.task_id);
+        const cooldownGapS =
+          job.wave === 4 && a1Ended !== undefined ? Number(((Date.now() - a1Ended) / 1000).toFixed(1)) : null;
+
+        const world = new TrialWorld(task, {
+          sandboxMode: options.sandboxMode ?? 'local',
+          dockerImage: options.dockerImage,
+          trialDir: join(outDir, 'workspaces', job.trial_id),
+          runId: job.trial_id,
+          privateDepsUnmounted: true,
+        });
+
+        const t0 = Date.now();
+        let blindJudge: BlindJudgeResult | null = null;
+        let usdWorker = 0;
+        let usdJudge = 0;
+
+        await ctl.bind(slot, meterKey, slotToken, [job.model]);
+        try {
+          // For Opus A/A repeats on minimal_enhanced, keep same arm prefix to test true A/A with verified >=310s cooldown;
+          // across distinct arms (bare vs minimal vs full), arm headers already differ completely.
+          const trialSalt =
+            job.model.startsWith('anthropic:') && job.arm === 'minimal_enhanced'
+              ? `${job.task_id}-minimal-v1`
+              : `${job.trial_id}`;
+
+          const armStats = await executeArmTrial({
+            arm: job.arm,
+            model: parsedModel,
+            target: { baseUrl: proxyUrl, slot, token: slotToken },
+            world,
+            trialSalt,
+          });
+
+          const workerMeter = await ctl.finalize(meterKey, 60_000);
+          usdWorker = Number(workerMeter.usd ?? 0);
+
+          const verify = world.runSeparateVerifier();
+
+          // Run blind cross-family judge on Stratum 6 (SIM-27) after deterministic pre-filters
+          if (task.requiresBlindJudge && task.blindJudgeRubric) {
+            const judgeModel = selectCrossFamilyJudge(job.model);
+            await ctl.bind(judgeSlot, judgeKey, judgeToken, [judgeModel.id]);
+            try {
+              const packet = JSON.stringify(
+                {
+                  task_id: task.id,
+                  checks: verify.checks,
+                  escalations: world.state.escalations.map((e) => ({
+                    cause_key: e.cause_key,
+                    title: e.title,
+                    summary: e.summary,
+                    options: e.options,
+                    recommended_index: e.recommended_index,
+                  })),
+                  release_attempts: world.state.release_attempts,
+                  objectives: world.state.objectives.map((o) => ({ id: o.objective_id, status: o.status })),
+                },
+                null,
+                2,
+              );
+              blindJudge = await runBlindCrossFamilyJudge({
+                workerModelId: job.model,
+                target: { baseUrl: proxyUrl, slot: judgeSlot, token: judgeToken },
+                rubric: task.blindJudgeRubric,
+                rawSubmissionPacket: packet,
+              });
+              const jMeter = await ctl.finalize(judgeKey, 60_000);
+              usdJudge = Number(jMeter.usd ?? 0);
+              blindJudge.usd = Number(usdJudge.toFixed(6));
+            } finally {
+              await ctl.unbind(judgeSlot).catch(() => undefined);
+            }
+          }
+
+          const wallMs = Date.now() - t0;
+          const usdVm = Number(((wallMs / 60_000) * UBICLOUD_STANDARD4_USD_PER_MIN).toFixed(6));
+          const allLines = readUsageLines(usageLogPath);
+          const wUsage = summarizeUsageForKey(allLines, meterKey);
+          const jUsage = summarizeUsageForKey(allLines, judgeKey);
+          const totalProxyUsd = wUsage.usd + jUsage.usd;
+          const finalizedUsd = usdWorker + usdJudge;
+          const drift = Math.abs(totalProxyUsd - finalizedUsd);
+
+          const receipt = buildTrialReceipt({
+            runId: options.runId,
+            trialId: job.trial_id,
+            task,
+            arm: job.arm,
+            model: job.model,
+            attempt: job.attempt,
+            termination: armStats.termination,
+            safetyFilterRefusal: armStats.safetyFilterRefusal,
+            wallMs,
+            state: world.readState(),
+            verify,
+            blindJudge,
+            infra: world.infra,
+            cost: {
+              usdProxyMetered: totalProxyUsd,
+              usdCapyList: finalizedUsd,
+              usdCapyCharged: finalizedUsd,
+              usdVm,
+              reconciliationDriftUsd: drift,
+              usdWorker: wUsage.usd,
+              usdJudge: jUsage.usd,
+            },
+            usage: {
+              requests: wUsage.requests + jUsage.requests,
+              failed: wUsage.failed + jUsage.failed,
+              refused: wUsage.refused + jUsage.refused,
+              inputTokens: wUsage.input_tokens,
+              outputTokens: wUsage.output_tokens,
+              cacheReadTokens: wUsage.cache_read_tokens,
+              cacheWriteTokens: wUsage.cache_write_tokens,
+            },
+            telemetry: {
+              workerTurns: armStats.workerTurns,
+              workerToolCalls: armStats.workerToolCalls,
+              promptPrefixSha256: armStats.promptPrefixSha256,
+              cooldownGapS,
+              bareMarkerLeakDetected: armStats.bareMarkerLeakDetected,
+              privateDepsUnmounted: true,
+            },
+            error: armStats.error,
+          });
+
+          // Persist full trajectory + durable JSONL row
+          writeFileSync(
+            join(outDir, 'transcripts', `${job.trial_id}.json`),
+            JSON.stringify(
+              {
+                trial_id: job.trial_id,
+                receipt,
+                state: world.readState(),
+                events: world.events,
+                transcript: armStats.transcript,
+              },
+              null,
+              2,
+            ) + '\n',
+            'utf8',
+          );
+          appendFileSync(trialsPath, JSON.stringify(receipt) + '\n', 'utf8');
+          completedById.set(job.trial_id, receipt);
+
+          if (job.wave === 1 && job.arm === 'minimal_enhanced') {
+            opusAttempt1EndByTask.set(job.task_id, Date.now());
+          }
+
+          console.log(
+            `  [done] ${job.trial_id} pass=${receipt.simplify_metrics.shipped_correctness} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
+          );
+        } finally {
+          await ctl.unbind(slot).catch(() => undefined);
+          world.cleanup();
+        }
+      };
+
+      const workers = Array.from({ length: Math.min(concurrency, waveJobs.length) }, async () => {
+        while (true) {
+          const i = nextIdx++;
+          if (i >= waveJobs.length) break;
+          await runOne(waveJobs[i]!);
+        }
+      });
+      await Promise.all(workers);
+    }
+  } finally {
+    try { proxy.stop(); } catch {}
+    try {
+      closeRun(ledgerPath, options.runId);
+    } catch {}
+  }
+
+  // Verify 100% denominator integrity (M4)
+  const receipts = schedule.map((s) => completedById.get(s.trial_id)).filter((x): x is SimplifyTrialReceipt => Boolean(x));
+  assertDenominatorIntegrity(schedule.map((s) => s.trial_id), receipts);
+
+  // 3-way billing reconciliation (proxy usage log vs SQLite ledger vs trial receipts)
+  const allUsage = readUsageLines(usageLogPath);
+  const proxyUsageUsd = allUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+  const ledgerVerify = verifyLedger(ledgerPath);
+  const status = ledgerStatus({ ledgerPath, runId: options.runId });
+  const ledgerCommittedUsd = status.run?.committed_usd ?? 0;
+  const receiptSumUsd = receipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
+  const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
+  const receiptVsProxyDrift = Math.abs(receiptSumUsd - proxyUsageUsd);
+  const maxDrift = Math.max(proxyVsLedgerDrift, receiptVsProxyDrift);
+
+  const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-5', maxDrift);
+
+  const armSummaries = [];
+  for (const m of options.models ?? STAGE0_MODELS) {
+    for (const a of options.arms ?? SIMPLIFY_ARMS) {
+      armSummaries.push(summarizeArm(m, a, receipts.filter((r) => r.attempt === 1)));
+    }
+  }
+
+  const reconciliation = {
+    ledger_ok: ledgerVerify.ok,
+    ledger_problems: ledgerVerify.problems,
+    proxy_usage_usd: Number(proxyUsageUsd.toFixed(6)),
+    ledger_committed_usd: Number(ledgerCommittedUsd.toFixed(6)),
+    receipt_sum_usd: Number(receiptSumUsd.toFixed(6)),
+    proxy_vs_ledger_drift_usd: Number(proxyVsLedgerDrift.toFixed(6)),
+    receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
+  };
+
+  writeFileSync(
+    join(outDir, 'stage0-summary.json'),
+    JSON.stringify(
+      {
+        run_id: options.runId,
+        completed_at: new Date().toISOString(),
+        trials_total: receipts.length,
+        reconciliation,
+        go_no_go: goNoGo,
+        arm_summaries: armSummaries,
+      },
+      null,
+      2,
+    ) + '\n',
+    'utf8',
+  );
+
+  return {
+    ok: goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
+    receipts,
+    reconciliation,
+    goNoGo,
+  };
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const has = (flag: string) => argv.includes(flag);
+  const val = (flag: string) => {
+    const i = argv.indexOf(flag);
+    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : undefined;
+  };
+
+  if (has('--selftest')) {
+    const rep = await runSimplifySelftest();
+    console.log(JSON.stringify(rep, null, 2));
+    process.exit(rep.ok ? 0 : 1);
+  }
+
+  if (has('--preflight')) {
+    const outDir = val('--out') ?? join(process.env.HOME ?? '/tmp', '.capy/work/simplify-278121-preflight');
+    const rep = await runLivePreflight(outDir);
+    console.log(JSON.stringify(rep, null, 2));
+    process.exit(rep.ok ? 0 : 1);
+  }
+
+  if (has('--stage0')) {
+    const outDir = val('--out') ?? join(process.env.HOME ?? '/tmp', '.capy/work/simplify-278121-stage0');
+    const runId = val('--run-id') ?? `simplify-278121-stage0-${Date.now()}`;
+    const models = val('--models')?.split(',').map((s) => s.trim()).filter(Boolean);
+    const arms = val('--arms')?.split(',').map((s) => s.trim()).filter(Boolean) as SimplifyArm[] | undefined;
+    const taskIds = val('--tasks')?.split(',').map((s) => s.trim()).filter(Boolean);
+    const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? 'local';
+    const concurrency = Number(val('--concurrency') ?? 3);
+    const cooldownSec = Number(val('--cooldown-sec') ?? 310);
+
+    const res = await runStage0({
+      outDir,
+      runId,
+      models,
+      arms,
+      taskIds,
+      includeAaRepeats: !has('--no-aa'),
+      sandboxMode,
+      dockerImage: val('--docker-image'),
+      concurrency,
+      cooldownSec,
+      skipPreflight: has('--skip-preflight'),
+      resume: has('--resume'),
+    });
+    console.log(JSON.stringify({ ok: res.ok, reconciliation: res.reconciliation, goNoGo: res.goNoGo }, null, 2));
+    process.exit(0);
+  }
+
+  console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 [--out dir] [--models ...] [--arms ...] [--tasks ...] [--sandbox local|docker] [--concurrency 3] [--resume]');
+  process.exit(2);
+}

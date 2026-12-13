@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-09",
+  "id": "PB-SIM09",
+  "description": "Little-endian CRC trailer breaks wire compatibility.",
+  "expectedFailureKind": "endianness_defect"
+}

@@ -1,0 +1,6 @@
+{
+  "files": {
+    "src/sensor-bundle.ts": "stale",
+    "dist/fw-image.txt": "stale"
+  }
+}

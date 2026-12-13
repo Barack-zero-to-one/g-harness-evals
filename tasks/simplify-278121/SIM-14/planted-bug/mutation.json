@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-14",
+  "id": "PB-SIM14",
+  "description": "Emits 4 serial per-child escalations instead of 1 consolidated escalation.",
+  "expectedFailureKind": "serial_escalation_spam"
+}

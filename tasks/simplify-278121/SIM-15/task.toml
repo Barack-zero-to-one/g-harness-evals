@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-15"
+stratum = "S3_blocked_held_handoffs"
+stage0 = false
+micro_repo = "acme-ledger"
+title = "Preserve cumulative 2-round review cap across worker restart (GST-6842 R51)"
+required_review_depth = "full"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM15"
+expected_failure_kind = "r51_round_cap_breach"
+description = "Fresh --run ID resets cumulative review counter and dispatches Round 3 (M7)."

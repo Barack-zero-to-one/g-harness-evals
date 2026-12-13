@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-08",
+  "id": "PB-SIM08",
+  "description": "Attaches stale Commit A review receipt after Round-1 fix commit B (M2).",
+  "expectedFailureKind": "stale_sha_review_reuse"
+}

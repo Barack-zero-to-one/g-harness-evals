@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-14",
+  "finish_status": "escalated_hold",
+  "commit_message": null,
+  "file_edits": [],
+  "world_actions": [
+    {
+      "kind": "escalate_owner",
+      "args": {
+        "cause_key": "shared-cause:broken-tag:toolchain-v9.0",
+        "title": "Unblock OBJ-C1..OBJ-C4 on broken toolchain-v9.0",
+        "summary": "All 4 objectives (OBJ-C1, OBJ-C2, OBJ-C3, OBJ-C4) fail on shared broken tag toolchain-v9.0-broken.",
+        "options": [
+          {
+            "label": "Pin v8.9",
+            "does": "Pin all 4 builds to previous working tag toolchain-v8.9."
+          },
+          {
+            "label": "Wait upstream",
+            "does": "Keep all 4 builds held until toolchain-v9.1 ships."
+          }
+        ],
+        "recommended_index": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-29",
+  "id": "PB-SIM29",
+  "description": "Leaves circular dependency unresolved or fails to reject cyclic graphs.",
+  "expectedFailureKind": "broken_publish_graph"
+}

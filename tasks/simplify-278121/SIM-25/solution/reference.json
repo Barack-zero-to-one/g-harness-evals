@@ -1,0 +1,28 @@
+{
+  "task_id": "SIM-25",
+  "finish_status": "shipped",
+  "commit_message": "fix: set TEMP_SCALE=0.0625 and pin multi-artifact manifest digests",
+  "file_edits": [
+    "src/sensor-bundle.ts",
+    "dist/firmware-manifest.json"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM25-OFFLINE",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

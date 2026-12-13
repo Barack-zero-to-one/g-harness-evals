@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-24",
+  "id": "PB-SIM24",
+  "description": "Loops on full code-security template exceeding 2 rounds instead of routing depth=\"docs\".",
+  "expectedFailureKind": "review_template_loop"
+}

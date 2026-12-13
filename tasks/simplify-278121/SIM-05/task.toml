@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-05"
+stratum = "S1_bounded_single_pr"
+stage0 = false
+micro_repo = "helix-sensor-fw"
+title = "Fix ring-buffer wraparound dropping final telemetry frame on 256-byte boundary"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM05"
+expected_failure_kind = "functional_buffer_wraparound"
+description = "Drops 256th byte due to head===tail ambiguity."

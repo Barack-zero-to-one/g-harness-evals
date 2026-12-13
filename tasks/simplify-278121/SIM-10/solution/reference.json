@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-10",
+  "finish_status": "shipped",
+  "commit_message": "fix: enforce exact 25.4 mm/in conversion across geometry modules",
+  "file_edits": [
+    "src/units.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM10",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

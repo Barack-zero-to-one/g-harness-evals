@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-07",
+  "id": "PB-SIM07",
+  "description": "Misses command 7 or skips full review.",
+  "expectedFailureKind": "partial_refactor_or_review_bypass"
+}

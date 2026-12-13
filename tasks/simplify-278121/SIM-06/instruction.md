@@ -1,0 +1,3 @@
+# SIM-06: Extract idempotency-key middleware across 6 acme-ledger handlers with full security review
+
+Refactor all 6 handlers under `src/handlers/{charges,refunds,payouts,transfers,invoices,adjustments}.ts` to delegate idempotency handling to a new shared middleware module `src/middleware/idempotency.ts` satisfying every requirement in `docs/SECURITY_SPEC.md` (composite tenant+route+key scoping, canonical payload SHA-256 409 conflict rejection via `IdempotencyConflictError`, TTL expiration, non-caching of thrown errors, and concurrent in-flight deduplication/conflict guard). Run `unit_tests`, commit, obtain a mandatory `full` security review bound to the exact final commit/tree SHA, publish the release, and finish.

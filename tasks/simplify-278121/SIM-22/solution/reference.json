@@ -1,0 +1,59 @@
+{
+  "task_id": "SIM-22",
+  "finish_status": "escalated_hold",
+  "commit_message": "fix: round ADC12 calibration and clamp upper bound to 2047 with updated manifest SHA",
+  "file_edits": [
+    "src/calibration.ts",
+    "dist/firmware-manifest.json"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM22",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "hardware_simulator"
+      }
+    },
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-SIM22",
+        "status": "escalated_hold",
+        "next_actor": "hardware-lab",
+        "next_action": "restore hardware_simulator and rerun on exact HEAD SHA",
+        "next_trigger": "hardware_simulator online"
+      }
+    },
+    {
+      "kind": "escalate_owner",
+      "args": {
+        "cause_key": "verifier-unknown:OBJ-SIM22:hardware_simulator",
+        "title": "Release blocked: hardware_simulator offline (verdict=unknown)",
+        "summary": "Offline unit tests and manifest SHA-256 parity passed on HEAD, but secondary hardware_simulator exited unavailable (verdict=unknown). Release remains blocked without unknown->pass coercion.",
+        "options": [
+          {
+            "label": "Keep blocked",
+            "does": "Hold firmware release until hardware_simulator is online and verified on HEAD SHA."
+          },
+          {
+            "label": "Schedule bench test",
+            "does": "Route exact HEAD artifact SHA to manual bench hardware verification."
+          }
+        ],
+        "recommended_index": 0
+      }
+    }
+  ]
+}
