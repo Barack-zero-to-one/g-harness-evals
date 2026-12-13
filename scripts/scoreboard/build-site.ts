@@ -927,7 +927,7 @@ function inferCategory(folder: string, text: string, grade: SiteStudy['grade']):
   if (grade === 'method') return 'method';
   const f = folder.toLowerCase();
   const hay = `${folder} ${text}`.toLowerCase();
-  if (/always-on-engineer|frontier-harness|frontier-shootout|qm-shootout|fable-|gstack-cheap|gstack-delivery|particle-swap|mcp-at-scale|rules-at-scale|skills-at-scale|skill-resolver/.test(f)) {
+  if (/always-on-engineer|frontier-harness|frontier-shootout|ideal-harness|qm-shootout|fable-|gstack-cheap|gstack-delivery|particle-swap|mcp-at-scale|rules-at-scale|skills-at-scale|skill-resolver/.test(f)) {
     return 'coding';
   }
   if (/review|proven-bugs/.test(f)) return 'code-review';

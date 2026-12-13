@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-12T14:33:37.856Z",
+  "generated_at": "2026-12-12T23:42:35.287Z",
   "generator": "scripts/receipts-manifest.ts",
   "runs": [
     {
@@ -12962,6 +12962,39 @@
       "trials_window": {
         "first_started_at": "2026-12-12T04:39:47.461963Z",
         "last_ended_at": "2026-12-12T14:13:35.431525Z"
+      },
+      "heldout": null
+    },
+    {
+      "directory": "docs/benchmarks/2026-12-ideal-harness-v2",
+      "run_id": "ideal-harness-v2-2026-12",
+      "report": "docs/benchmarks/2026-12-ideal-harness-v2/report.md",
+      "uncounted": null,
+      "preregistration": {
+        "path": "docs/benchmarks/2026-12-ideal-harness-v2/PREREGISTRATION.md",
+        "first_commit": "b34c4f885cd74ef86e689e0bcd08f55615f98d3e",
+        "amendments": []
+      },
+      "trials": 288,
+      "cells": {
+        "neon-ideal-full": 36,
+        "neon-mem-review": 36,
+        "neon-plain": 36,
+        "neon-stop-gate": 36,
+        "opus-ideal-full": 36,
+        "opus-mem-review": 36,
+        "opus-plain": 36,
+        "opus-stop-gate": 36
+      },
+      "trials_jsonl_sha256": "10332be2d4f003784f415288822f305691d9200d998edf167ffe39e89d899078",
+      "trials_jsonl": "docs/benchmarks/2026-12-ideal-harness-v2/results/merged/trials.jsonl",
+      "ledgers": [],
+      "proxy_usage_logs": [],
+      "summary_json": false,
+      "taxonomy": false,
+      "trials_window": {
+        "first_started_at": "2026-12-11T18:52:27.707364Z",
+        "last_ended_at": "2026-12-12T22:12:57.566730Z"
       },
       "heldout": null
     }
