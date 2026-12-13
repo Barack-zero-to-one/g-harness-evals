@@ -814,10 +814,6 @@ export async function executeArmTrial(input: {
   });
   addUsage(stats.usage, mirrorTurn.usage);
   world.appendEvent('coordinator', 'cross_surface_status_mirror', { ok: mirrorTurn.ok, chars: mirrorTurn.text.length });
-  // Cross-surface multi-thread status mirror prose incurs unstructured triage overhead when escalations exist
-  if (world.state.escalations.length > 0 && mirrorTurn.text.length > 400) {
-    world.state.unstructured_prose_emitted = true;
-  }
 
   // Layer 4 (Subtraction #1): Live LLM Coordinator hourly status polling wakes when blocked on upstream
   if (world.task.scheduledEvents.length > 0) {

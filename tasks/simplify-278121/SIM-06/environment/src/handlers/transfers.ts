@@ -5,6 +5,7 @@ export interface HandlerRequest {
   tenantId: string;
   idempotencyKey: string;
   payload: Record<string, unknown>;
+  nowMs?: number;
 }
 
 export async function handle_transfers(

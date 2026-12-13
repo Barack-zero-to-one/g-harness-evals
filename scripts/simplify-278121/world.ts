@@ -566,6 +566,10 @@ export class TrialWorld {
     // Reconciler OPEN dedup updates ledger without firing a second owner-facing interrupt
     if (dedupState !== 'OPEN') {
       this.state.escalations.push(record);
+      // Arm-neutral prose grading: any owner-facing escalation missing concise structure triggers unstructured_prose_emitted identically across all 3 arms
+      if (!structuredConcise) {
+        this.state.unstructured_prose_emitted = true;
+      }
     }
     this.appendEvent(input.source ?? 'worker', 'owner_escalation', record);
     this.persistState();

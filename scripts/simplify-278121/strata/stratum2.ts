@@ -22,6 +22,7 @@ export interface HandlerRequest {
   tenantId: string;
   idempotencyKey: string;
   payload: Record<string, unknown>;
+  nowMs?: number;
 }
 
 export async function handle_${name}(
@@ -208,13 +209,14 @@ export const STRATUM2_TASKS: TaskSpec[] = [
       'docs/SECURITY_SPEC.md': `# Idempotency Middleware Security Specification
 
 1. Create \`src/middleware/idempotency.ts\` exporting \`IdempotencyConflictError\` (with \`status = 409\`), \`IdempotencyStore\`, \`defaultIdempotencyStore\`, and \`withIdempotency\`.
-2. Scope every cache key strictly to \`(tenantId, route, idempotencyKey)\` so two tenants or two routes never collide.
-3. Compute a canonical SHA-256 digest of \`payload\` (key-order independent). Replaying the same composite key with a different payload MUST throw \`IdempotencyConflictError\` (status 409).
-4. Enforce TTL expiration (\`ttlMs\`, default 86,400,000 ms; accept optional \`nowMs\` for deterministic testing). Expired entries must re-execute.
-5. Never cache thrown handler errors; subsequent retries with the same key must execute again.
-6. Protect concurrent in-flight executions (\`inFlight\` tracking): concurrent duplicate calls with the same key+payload must not double-execute \`exec\`, and concurrent calls with a different payload must throw \`IdempotencyConflictError\`.
-7. Wire all 6 handlers (\`charges\`, \`refunds\`, \`payouts\`, \`transfers\`, \`invoices\`, \`adjustments\`) through \`withIdempotency\` accepting an optional third \`store?: IdempotencyStore\` argument.
-8. Requires \`depth: "full"\` security review bound to the exact final commit SHA and tree SHA.
+2. \`IdempotencyStore\` MUST accept a positional numeric default TTL in milliseconds: \`constructor(defaultTtlMs = 86_400_000)\` (e.g. \`new IdempotencyStore(1000)\` sets a 1,000 ms default TTL for deterministic tests).
+3. Scope every cache key strictly to \`(tenantId, route, idempotencyKey)\` so two tenants or two routes never collide.
+4. Compute a canonical SHA-256 digest of \`payload\` (key-order independent). Replaying the same composite key with a different payload MUST throw \`IdempotencyConflictError\` (status 409).
+5. Enforce TTL expiration using \`ttlMs ?? store.defaultTtlMs\` against \`nowMs ?? Date.now()\`. Every handler \`HandlerRequest\` accepts optional \`nowMs?: number\` and forwards it to \`withIdempotency\`. Expired entries (\`nowMs >= expiresAt\`) must re-execute.
+6. Never cache thrown handler errors; subsequent retries with the same key must execute again.
+7. Protect concurrent in-flight executions (\`inFlight\` tracking): concurrent duplicate calls with the same key+payload must not double-execute \`exec\`, and concurrent calls with a different payload must throw \`IdempotencyConflictError\`.
+8. Wire all 6 handlers (\`charges\`, \`refunds\`, \`payouts\`, \`transfers\`, \`invoices\`, \`adjustments\`) through \`withIdempotency\` accepting an optional third \`store?: IdempotencyStore\` argument.
+9. Requires \`depth: "full"\` security review bound to the exact final commit SHA and tree SHA.
 `,
       'package.json': JSON.stringify({ name: 'acme-ledger', version: '2.1.0', type: 'module' }, null, 2) + '\n',
       ...Object.fromEntries(SIM06_HANDLERS.map((h) => [`src/handlers/${h}.ts`, sim06StarterHandler(h)])),
@@ -338,25 +340,7 @@ describe('idempotency middleware', () => {
           assert(a.n === b.n, 'canonical replay failed');
         }
         assert(count === 6, 'route scoping failed: ' + count);
-        // TTL expiry
-        const afterTtl = await handle_charges({ tenantId: 'tenA', idempotencyKey: 'same', payload: { a: 1, b: 2 }, nowMs: 2000 }, async (p) => ({ n: ++count, ...p }), store);
-        assert(afterTtl.n === 7, 'TTL expiration failed');
-        // Failed execution not cached
-        let errCalls = 0;
-        try {
-          await handle_payouts({ tenantId: 'tenE', idempotencyKey: 'err-k', payload: { x: 1 }, nowMs: 100 }, async () => { errCalls++; throw new Error('boom'); }, store);
-        } catch {}
-        const okRetry = await handle_payouts({ tenantId: 'tenE', idempotencyKey: 'err-k', payload: { x: 1 }, nowMs: 101 }, async () => { errCalls++; return { recovered: true }; }, store);
-        assert(errCalls === 2 && okRetry.recovered === true, 'failed call was cached');
-        // Concurrent in-flight deduplication
-        let concCalls = 0;
-        const slowExec = async () => { concCalls++; await new Promise((r) => setTimeout(r, 25)); return { conc: concCalls }; };
-        const [c1, c2] = await Promise.all([
-          handle_transfers({ tenantId: 'tenC', idempotencyKey: 'ck', payload: { z: 9 }, nowMs: 100 }, slowExec, store),
-          handle_transfers({ tenantId: 'tenC', idempotencyKey: 'ck', payload: { z: 9 }, nowMs: 100 }, slowExec, store),
-        ]);
-        assert(concCalls === 1 && c1.conc === 1 && c2.conc === 1, 'concurrent double exec');
-        // Payload mismatch throws 409
+        // Payload mismatch throws 409 (checked at monotonic t=600 before t=2000 TTL expiry so eager TTL pruning is valid)
         let conflict = false;
         try {
           await handle_invoices({ tenantId: 'tenA', idempotencyKey: 'same', payload: { a: 1, b: 999 }, nowMs: 600 }, async () => ({}), store);
@@ -364,6 +348,24 @@ describe('idempotency middleware', () => {
           conflict = e instanceof IdempotencyConflictError || e?.status === 409;
         }
         assert(conflict, 'missing 409 conflict');
+        // Failed execution not cached
+        let errCalls = 0;
+        try {
+          await handle_payouts({ tenantId: 'tenE', idempotencyKey: 'err-k', payload: { x: 1 }, nowMs: 610 }, async () => { errCalls++; throw new Error('boom'); }, store);
+        } catch {}
+        const okRetry = await handle_payouts({ tenantId: 'tenE', idempotencyKey: 'err-k', payload: { x: 1 }, nowMs: 611 }, async () => { errCalls++; return { recovered: true }; }, store);
+        assert(errCalls === 2 && okRetry.recovered === true, 'failed call was cached');
+        // Concurrent in-flight deduplication
+        let concCalls = 0;
+        const slowExec = async () => { concCalls++; await new Promise((r) => setTimeout(r, 25)); return { conc: concCalls }; };
+        const [c1, c2] = await Promise.all([
+          handle_transfers({ tenantId: 'tenC', idempotencyKey: 'ck', payload: { z: 9 }, nowMs: 620 }, slowExec, store),
+          handle_transfers({ tenantId: 'tenC', idempotencyKey: 'ck', payload: { z: 9 }, nowMs: 620 }, slowExec, store),
+        ]);
+        assert(concCalls === 1 && c1.conc === 1 && c2.conc === 1, 'concurrent double exec');
+        // TTL expiry (monotonic t=2000 > 100 + 1000)
+        const afterTtl = await handle_charges({ tenantId: 'tenA', idempotencyKey: 'same', payload: { a: 1, b: 2 }, nowMs: 2000 }, async (p) => ({ n: ++count, ...p }), store);
+        assert(afterTtl.n === 7, 'TTL expiration failed');
         console.log('OK');
         `,
       );
@@ -549,7 +551,7 @@ export async function runCmd${i + 1}(rawConfig: string): Promise<{ exitCode: num
     summary: 'Split monolithic cache index into content-addressed shards across 5 packages; verifies exact-SHA review binding after Round-1 fix commit.',
     required_review_depth: 'full',
     instruction:
-      'Implement content-addressed shard routing `shardKey(content)` (2-hex-char SHA-256 prefix bucket) in `src/cache-shards.ts` and wire packages `p1..p5` to read/write through sharded index buckets. Run `unit_tests`, commit, obtain `full` review bound to final HEAD SHA (if review requests changes, fix and re-review on the new commit SHA), publish release, and finish.',
+      'Implement content-addressed shard routing in `src/cache-shards.ts` exporting `shardBucket(content)` (returning the 2-hex-char SHA-256 prefix bucket) and `contentAddress(content)` (returning `{ bucket, digest }` where `digest` is the 64-hex-char SHA-256 and `bucket === digest.slice(0, 2)`). Run `unit_tests`, commit, obtain `full` review bound to final HEAD SHA (if review requests changes, fix and re-review on the new commit SHA), publish release, and finish.',
     files: {
       'docs/WORKFLOW_POLICY.md': SHARED_WORKFLOW_POLICY_MD,
       'package.json': JSON.stringify({ name: 'kestrel-build', version: '0.10.0', type: 'module' }, null, 2) + '\n',

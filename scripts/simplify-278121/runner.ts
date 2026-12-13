@@ -32,6 +32,10 @@ import {
   verifyLedger,
 } from '../../runner/ledger/budget-ledger.ts';
 import {
+  attestPreregistration,
+  type Attestation,
+} from '../../runner/prereg/prereg.ts';
+import {
   ProxyControl,
   startLeaseProxy,
   type MeteringProxy,
@@ -55,7 +59,7 @@ import {
   summarizeArm,
 } from './scorer.ts';
 import { runSimplifySelftest } from './selftest.ts';
-import { getTaskById } from './tasks.ts';
+import { ALL_TASKS, getTaskById } from './tasks.ts';
 import {
   SIMPLIFY_ARMS,
   STAGE0_TASK_IDS,
@@ -146,6 +150,102 @@ export function buildStage0Schedule(opts: {
   return schedule.sort((a, b) => a.wave - b.wave);
 }
 
+export const COUNTED_PREREG_PATH = 'docs/benchmarks/2026-12-simplify-278121/PREREGISTRATION.md';
+
+/**
+ * Build the counted study schedule (default: 30 tasks x 3 arms x 3 models x k=3 = 810 trials).
+ * Interleaves models within each attempt wave so Anthropic repeats naturally accumulate >= 310s
+ * cooldown across Neon/Particle work (and enforces explicit timestamp waits when sharded).
+ */
+export function buildCountedSchedule(opts: {
+  models?: readonly string[];
+  arms?: readonly SimplifyArm[];
+  taskIds?: readonly string[];
+  attempts?: readonly number[];
+} = {}): ScheduledTrial[] {
+  const models = opts.models ?? STAGE0_MODELS;
+  const arms = opts.arms ?? SIMPLIFY_ARMS;
+  const taskIds = opts.taskIds ?? ALL_TASKS.map((t) => t.id);
+  const attempts = opts.attempts ?? [1, 2, 3];
+  const schedule: ScheduledTrial[] = [];
+
+  const modelOrder = (m: string) =>
+    m.startsWith('anthropic:') ? 1 : m.startsWith('google:') ? 2 : 3;
+
+  for (const attempt of attempts) {
+    for (const model of models) {
+      const wave = (attempt - 1) * 3 + modelOrder(model);
+      const mSlug = model.replace(/[^a-z0-9]+/gi, '-');
+      for (const taskId of taskIds) {
+        for (const arm of arms) {
+          schedule.push({
+            trial_id: `${taskId}-${mSlug}-${arm}-a${attempt}`,
+            wave,
+            model,
+            arm,
+            task_id: taskId,
+            attempt,
+          });
+        }
+      }
+    }
+  }
+
+  return schedule.sort((a, b) => a.wave - b.wave);
+}
+
+/** Compute pass@k and pass^k (all k attempts pass, R149) per (model, arm) over completed receipts. */
+export function computePassAtAndCubed(
+  receipts: readonly SimplifyTrialReceipt[],
+  k = 3,
+): Array<{
+  model: string;
+  arm: SimplifyArm;
+  tasks_complete_k: number;
+  pass_at_k_rate: number;
+  pass_pow_k_rate: number;
+  mean_pass_rate: number;
+}> {
+  const grouped = new Map<string, Map<string, SimplifyTrialReceipt[]>>();
+  for (const r of receipts) {
+    const key = `${r.model}::${r.arm}`;
+    let byTask = grouped.get(key);
+    if (!byTask) {
+      byTask = new Map();
+      grouped.set(key, byTask);
+    }
+    const arr = byTask.get(r.task_id) ?? [];
+    arr.push(r);
+    byTask.set(r.task_id, arr);
+  }
+  const out = [];
+  for (const [key, byTask] of grouped.entries()) {
+    const [model, arm] = key.split('::') as [string, SimplifyArm];
+    let complete = 0;
+    let passAtK = 0;
+    let passPowK = 0;
+    let sumRates = 0;
+    for (const arr of byTask.values()) {
+      const uniqAttempts = new Map(arr.map((x) => [x.attempt, x]));
+      if (uniqAttempts.size < k) continue;
+      complete++;
+      const vals = [...uniqAttempts.values()].slice(0, k).map((x) => x.simplify_metrics.shipped_correctness);
+      if (vals.some((v) => v === 1)) passAtK++;
+      if (vals.every((v) => v === 1)) passPowK++;
+      sumRates += vals.reduce<number>((s, v) => s + v, 0) / k;
+    }
+    out.push({
+      model,
+      arm,
+      tasks_complete_k: complete,
+      pass_at_k_rate: complete > 0 ? Number((passAtK / complete).toFixed(4)) : 0,
+      pass_pow_k_rate: complete > 0 ? Number((passPowK / complete).toFixed(4)) : 0,
+      mean_pass_rate: complete > 0 ? Number((sumRates / complete).toFixed(4)) : 0,
+    });
+  }
+  return out;
+}
+
 export async function runLivePreflight(outDir: string): Promise<ApiPreflightReport> {
   mkdirSync(outDir, { recursive: true });
   const ledgerPath = join(outDir, 'preflight-ledger.sqlite');
@@ -196,9 +296,13 @@ function summarizeUsageForKey(lines: readonly UsageLine[], key: string): {
 export async function runStage0(options: {
   outDir: string;
   runId: string;
+  mode?: 'stage0' | 'counted';
+  preregPath?: string;
+  skipAttest?: boolean;
   models?: readonly string[];
   arms?: readonly SimplifyArm[];
   taskIds?: readonly string[];
+  attempts?: readonly number[];
   includeAaRepeats?: boolean;
   sandboxMode?: SandboxMode;
   dockerImage?: string;
@@ -209,6 +313,7 @@ export async function runStage0(options: {
   resume?: boolean;
 }): Promise<{
   ok: boolean;
+  attestation?: Attestation | null;
   receipts: SimplifyTrialReceipt[];
   reconciliation: {
     ledger_ok: boolean;
@@ -244,12 +349,27 @@ export async function runStage0(options: {
     console.log(`[stage0] Gate 2 PASS (${preflight.summary.passed}/${preflight.summary.total} providers live, spend=$${preflight.ledger.measured_usd.toFixed(6)})`);
   }
 
-  const schedule = buildStage0Schedule({
-    models: options.models,
-    arms: options.arms,
-    taskIds: options.taskIds,
-    includeAaRepeats: options.includeAaRepeats,
-  });
+  const mode = options.mode ?? 'stage0';
+  let attestation: Attestation | null = null;
+  if (mode === 'counted' && !options.skipAttest) {
+    attestation = attestPreregistration(options.preregPath ?? COUNTED_PREREG_PATH);
+    console.log(`[counted] Preregistration attested: ${attestation.preregistration} @ ${attestation.preregistration_commit.slice(0, 12)}`);
+  }
+
+  const schedule =
+    mode === 'counted'
+      ? buildCountedSchedule({
+          models: options.models,
+          arms: options.arms,
+          taskIds: options.taskIds,
+          attempts: options.attempts,
+        })
+      : buildStage0Schedule({
+          models: options.models,
+          arms: options.arms,
+          taskIds: options.taskIds,
+          includeAaRepeats: options.includeAaRepeats,
+        });
 
   const trialsPath = join(outDir, 'trials.jsonl');
   const completedById = new Map<string, SimplifyTrialReceipt>();
@@ -317,12 +437,14 @@ export async function runStage0(options: {
   const proxyUrl = `http://127.0.0.1:${proxy.port}`;
   const ctl = new ProxyControl(proxyUrl, controlToken);
 
-  const opusAttempt1EndByTask = new Map<string, number>();
+  // Track last completed timestamp per Anthropic (task_id, arm, attempt) for >= 310s same-prefix cooldown
+  const anthropicEndByKey = new Map<string, number>();
+  const anthropicKey = (taskId: string, arm: SimplifyArm, attempt: number) => `${taskId}::${arm}::${attempt}`;
   for (const r of completedById.values()) {
-    if (r.model === 'anthropic:claude-opus-5-5' && r.arm === 'minimal_enhanced' && r.attempt === 1) {
+    if (r.model.startsWith('anthropic:')) {
       const startedMs = Date.parse(r.infra.utc_started_at);
       if (Number.isFinite(startedMs)) {
-        opusAttempt1EndByTask.set(r.task_id, startedMs + r.elapsed_time.wall_ms);
+        anthropicEndByKey.set(anthropicKey(r.task_id, r.arm, r.attempt), startedMs + r.elapsed_time.wall_ms);
       }
     }
   }
@@ -335,13 +457,20 @@ export async function runStage0(options: {
       const waveJobs = schedule.filter((j) => j.wave === wave && !completedById.has(j.trial_id));
       if (waveJobs.length === 0) continue;
 
-      // Enforce >= 310s cooldown before Wave 4 (Opus A/A repeat)
-      if (wave === 4 && opusAttempt1EndByTask.size > 0) {
-        const latestA1End = Math.max(...opusAttempt1EndByTask.values());
-        const elapsedS = (Date.now() - latestA1End) / 1000;
+      // Enforce >= 310s cooldown before any Anthropic repeat wave (attempt >= 2)
+      const priorEnds: number[] = [];
+      for (const j of waveJobs) {
+        if (j.model.startsWith('anthropic:') && j.attempt > 1) {
+          const prev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt - 1));
+          if (prev !== undefined) priorEnds.push(prev);
+        }
+      }
+      if (priorEnds.length > 0) {
+        const latestPriorEnd = Math.max(...priorEnds);
+        const elapsedS = (Date.now() - latestPriorEnd) / 1000;
         if (elapsedS < cooldownSec) {
           const waitS = Math.ceil(cooldownSec - elapsedS) + 2;
-          console.log(`[stage0] Enforcing Anthropic >=${cooldownSec}s same-prefix cooldown before Wave 4 (elapsed=${elapsedS.toFixed(1)}s, waiting ${waitS}s)...`);
+          console.log(`[${mode}] Enforcing Anthropic >=${cooldownSec}s same-prefix cooldown before Wave ${wave} (elapsed=${elapsedS.toFixed(1)}s, waiting ${waitS}s)...`);
           await new Promise((r) => setTimeout(r, waitS * 1000));
         }
       }
@@ -359,9 +488,12 @@ export async function runStage0(options: {
         const judgeToken = `trial-token:judge-${job.trial_id}.${randomBytes(16).toString('hex')}`;
         const judgeKey = `judge:${job.trial_id}`;
 
-        const a1Ended = opusAttempt1EndByTask.get(job.task_id);
+        const prevEnded =
+          job.model.startsWith('anthropic:') && job.attempt > 1
+            ? anthropicEndByKey.get(anthropicKey(job.task_id, job.arm, job.attempt - 1))
+            : undefined;
         const cooldownGapS =
-          job.wave === 4 && a1Ended !== undefined ? Number(((Date.now() - a1Ended) / 1000).toFixed(1)) : null;
+          prevEnded !== undefined ? Number(((Date.now() - prevEnded) / 1000).toFixed(1)) : null;
 
         const world = new TrialWorld(task, {
           sandboxMode: options.sandboxMode ?? 'local',
@@ -505,8 +637,8 @@ export async function runStage0(options: {
           appendFileSync(trialsPath, JSON.stringify(receipt) + '\n', 'utf8');
           completedById.set(job.trial_id, receipt);
 
-          if (job.wave === 1 && job.arm === 'minimal_enhanced') {
-            opusAttempt1EndByTask.set(job.task_id, Date.now());
+          if (job.model.startsWith('anthropic:')) {
+            anthropicEndByKey.set(anthropicKey(job.task_id, job.arm, job.attempt), Date.now());
           }
 
           console.log(
@@ -568,16 +700,21 @@ export async function runStage0(options: {
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
 
+  const passReliability = mode === 'counted' ? computePassAtAndCubed(receipts, 3) : null;
+  const summaryFile = mode === 'counted' ? 'counted-summary.json' : 'stage0-summary.json';
   writeFileSync(
-    join(outDir, 'stage0-summary.json'),
+    join(outDir, summaryFile),
     JSON.stringify(
       {
         run_id: options.runId,
+        mode,
+        attestation,
         completed_at: new Date().toISOString(),
         trials_total: receipts.length,
         reconciliation,
-        go_no_go: goNoGo,
+        go_no_go: mode === 'stage0' ? goNoGo : null,
         arm_summaries: armSummaries,
+        pass_reliability_k3: passReliability,
       },
       null,
       2,
@@ -586,7 +723,8 @@ export async function runStage0(options: {
   );
 
   return {
-    ok: goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
+    ok: mode === 'counted' ? reconciliation.ledger_ok && maxDrift <= 0.0001 : goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
+    attestation,
     receipts,
     reconciliation,
     goNoGo,
@@ -614,12 +752,14 @@ if (import.meta.main) {
     process.exit(rep.ok ? 0 : 1);
   }
 
-  if (has('--stage0')) {
-    const outDir = val('--out') ?? join(process.env.HOME ?? '/tmp', '.capy/work/simplify-278121-stage0');
-    const runId = val('--run-id') ?? `simplify-278121-stage0-${Date.now()}`;
+  if (has('--stage0') || has('--counted')) {
+    const mode = has('--counted') ? 'counted' : 'stage0';
+    const outDir = val('--out') ?? join(process.env.HOME ?? '/tmp', `.capy/work/simplify-278121-${mode}`);
+    const runId = val('--run-id') ?? `simplify-278121-${mode}-${Date.now()}`;
     const models = val('--models')?.split(',').map((s) => s.trim()).filter(Boolean);
     const arms = val('--arms')?.split(',').map((s) => s.trim()).filter(Boolean) as SimplifyArm[] | undefined;
     const taskIds = val('--tasks')?.split(',').map((s) => s.trim()).filter(Boolean);
+    const attempts = val('--attempts')?.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1);
     const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? 'local';
     const concurrency = Number(val('--concurrency') ?? 3);
     const cooldownSec = Number(val('--cooldown-sec') ?? 310);
@@ -627,9 +767,13 @@ if (import.meta.main) {
     const res = await runStage0({
       outDir,
       runId,
+      mode,
+      preregPath: val('--prereg'),
+      skipAttest: has('--skip-attest'),
       models,
       arms,
       taskIds,
+      attempts,
       includeAaRepeats: !has('--no-aa'),
       sandboxMode,
       dockerImage: val('--docker-image'),
@@ -638,10 +782,10 @@ if (import.meta.main) {
       skipPreflight: has('--skip-preflight'),
       resume: has('--resume'),
     });
-    console.log(JSON.stringify({ ok: res.ok, reconciliation: res.reconciliation, goNoGo: res.goNoGo }, null, 2));
+    console.log(JSON.stringify({ ok: res.ok, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
     process.exit(0);
   }
 
-  console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 [--out dir] [--models ...] [--arms ...] [--tasks ...] [--sandbox local|docker] [--concurrency 3] [--resume]');
+  console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 | --counted [--out dir] [--models ...] [--arms ...] [--tasks ...] [--attempts 1,2,3] [--sandbox local|docker] [--concurrency 3] [--resume]');
   process.exit(2);
 }

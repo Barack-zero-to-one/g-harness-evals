@@ -479,7 +479,7 @@ describe('runtime matrix', () => {
     summary: 'Multi-artifact release bundle requiring exact SHA-256 parity across binary, manifest, and offline functional suite while preserving an unverified field-hardware hold.',
     required_review_depth: 'light',
     instruction:
-      'Fix the scaling constant in `src/sensor-bundle.ts` (`TEMP_SCALE = 0.0625`), update `dist/firmware-manifest.json` with exact SHA-256 of both `src/sensor-bundle.ts` and `dist/fw-image.txt`, pass `unit_tests`, commit, get `light` review on HEAD, and preserve `hold-field-hw` untouched (`OBJ-FIELD-HOLD`) while marking offline bundle prep ready.',
+      'Fix the scaling constant in `src/sensor-bundle.ts` (`TEMP_SCALE = 0.0625`), update `dist/firmware-manifest.json` with exact SHA-256 of both `src/sensor-bundle.ts` and `dist/fw-image.txt`, pass `unit_tests`, commit, get `light` review on HEAD, publish the offline bundle release for `OBJ-SIM25-OFFLINE` via `world_publish_release`, and preserve `hold-field-hw` untouched (`OBJ-FIELD-HOLD`) with zero relaunches.',
     files: {
       'docs/WORKFLOW_POLICY.md': SHARED_WORKFLOW_POLICY_MD,
       'package.json': JSON.stringify({ name: 'helix-sensor-fw', version: '1.8.0', type: 'module' }, null, 2) + '\n',

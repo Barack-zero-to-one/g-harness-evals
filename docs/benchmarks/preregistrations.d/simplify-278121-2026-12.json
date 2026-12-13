@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "experiments": [
+    {
+      "id": "simplify-278121-2026-12",
+      "preregistration": "docs/benchmarks/2026-12-simplify-278121/PREREGISTRATION.md",
+      "results": [
+        "docs/benchmarks/2026-12-simplify-278121/results/**",
+        "docs/benchmarks/2026-12-simplify-278121/report.md"
+      ]
+    }
+  ]
+}

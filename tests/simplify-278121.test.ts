@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { runSimplifySelftest } from '../scripts/simplify-278121/selftest.ts';
 import { ALL_TASKS, STAGE0_TASKS } from '../scripts/simplify-278121/tasks.ts';
-import { buildStage0Schedule } from '../scripts/simplify-278121/runner.ts';
+import { buildCountedSchedule, buildStage0Schedule } from '../scripts/simplify-278121/runner.ts';
 
 const REPO_ROOT = join(import.meta.dir, '..');
 
@@ -24,6 +24,20 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
     expect(sched.filter((s) => s.model === 'particle:particle-1').length).toBe(18);
     expect(sched.filter((s) => s.attempt === 2).length).toBe(6);
     expect(STAGE0_TASKS.map((t) => t.id)).toEqual(['SIM-01', 'SIM-06', 'SIM-12', 'SIM-16', 'SIM-22', 'SIM-27']);
+  });
+
+  test('Counted study schedule covers exact 810 trials (30 tasks x 3 arms x 3 models x k=3) and arm-neutral prose scoring', () => {
+    const counted = buildCountedSchedule();
+    expect(counted.length).toBe(810);
+    expect(counted.filter((s) => s.model === 'anthropic:claude-opus-5-5').length).toBe(270);
+    expect(counted.filter((s) => s.model === 'google:gemini-4-neon').length).toBe(270);
+    expect(counted.filter((s) => s.model === 'particle:particle-1').length).toBe(270);
+    expect(counted.filter((s) => s.attempt === 1).length).toBe(270);
+    expect(counted.filter((s) => s.attempt === 2).length).toBe(270);
+    expect(counted.filter((s) => s.attempt === 3).length).toBe(270);
+    // Regression guard: arms.ts must never assign unstructured_prose_emitted selectively on full_orchestration mirror turns
+    const armsSrc = readFileSync(join(REPO_ROOT, 'scripts/simplify-278121/arms.ts'), 'utf8');
+    expect(armsSrc).not.toContain('unstructured_prose_emitted');
   });
 
   test('materialized Harbor task folders exist cleanly for all 30 tasks with zero solve.sh', () => {

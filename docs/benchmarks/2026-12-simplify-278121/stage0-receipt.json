@@ -1,0 +1,41 @@
+{
+  "schema": "stage0/1",
+  "run_id": "simplify-278121-2026-12",
+  "date": "2026-12-13",
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "google:gemini-4-neon",
+    "particle:particle-1"
+  ],
+  "task_split": "stage0-six-strata-mechanical-smoke",
+  "tasks_checked": [
+    "SIM-01",
+    "SIM-06",
+    "SIM-12",
+    "SIM-16",
+    "SIM-22",
+    "SIM-27"
+  ],
+  "pins": {
+    "pricing_file": "runner/pricing/prices-2026-12-11.json",
+    "reconciler_script": "scripts/simplify-278121/reconcile.py",
+    "internal_stage0_receipts_sha256": "6789bbf28a9e8313cc2835f021b10f84f1068c654e821a59c8ba9db834d8211a"
+  },
+  "unforced_activation_rate": 1,
+  "activation_detail": "5/5 (100.0%) deterministic reconciler activation on Strata 2-6 tasks across all three tested models plus Opus A/A repeat (20/20 total); candidate treatment pass rates and cost ratios withheld per R112.",
+  "baseline_pass_rate": 0.4,
+  "baseline_pass_rate_denominator": "2/5 (40.0%) on bare baseline across Strata 2-6 in the 60-trial mechanical smoke across all three models (at most 3/5 = 60.0% after post-smoke SIM-06 spec clarification; strictly below the 75% ceiling).",
+  "plain_arm_fp_rate": 0,
+  "plain_arm_fp_denominator": "0/18 (0.0%) orchestrator marker leaks into bare across all three models.",
+  "spend_usd": 12.25,
+  "spend_note": "Mechanical smoke ($10.02 proxy API across 60 trials, $0.000001 three-way drift across proxy-usage.ndjson, ledger.sqlite, and trials.jsonl; plus $0.29 preflight/canary, ~$0.07 Ubicloud standard-4 compute, and $1.87 bounded SIM-06 post-fix sanity check with $0.000000 drift; all ephemeral VMs destroyed with left=0).",
+  "gates": {
+    "keyless_selftest": "71/71 checks pass across 30 tasks and 8 planted-bug mutations M1-M8 (scripts/simplify-278121/selftest.ts)",
+    "api_preflight": "4/4 live HTTP 200 across claude-opus-5-5, gemini-4-neon, particle-1, and gpt-6.3-astra",
+    "aa_noise_floor": "0/6 (0.0%) outcome flips on Opus minimal_enhanced repeat with >= 991.7 s same-prefix cooldown",
+    "sim12_terminally_parked_hold": "4/4 pass (exact 1 unique escalation, 0 duplicates, 0 worker relaunches, explicit hold intact)",
+    "blind_judge_swap_consistency": "10/10 (100%) order-swap agreement and 10/10 redaction clean on pre-counted Stratum-6 checks",
+    "infra_errors": 0,
+    "reconciliation_max_drift_usd": 0.000001
+  }
+}
