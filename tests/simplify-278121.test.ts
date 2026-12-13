@@ -50,6 +50,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       const dir = join(REPO_ROOT, 'tasks', 'simplify-278121', t.id);
       expect(existsSync(join(dir, 'instruction.md'))).toBe(true);
       expect(existsSync(join(dir, 'task.toml'))).toBe(true);
+      expect(existsSync(join(dir, 'environment', 'workspace.json'))).toBe(true);
       expect(existsSync(join(dir, 'solution', 'reference.json'))).toBe(true);
       expect(existsSync(join(dir, 'planted-bug', 'mutation.json'))).toBe(true);
       expect(existsSync(join(dir, 'tests', 'verify.ts'))).toBe(true);

@@ -76,7 +76,7 @@ function renderTaskToml(task: TaskSpec): string {
  *   tasks/simplify-278121/SIM-XX/
  *     instruction.md
  *     task.toml
- *     environment/<workspace files>
+ *     environment/workspace.json
  *     solution/reference.json
  *     planted-bug/mutation.json
  *     tests/verify.ts
@@ -98,10 +98,11 @@ export function materializeHarborTasks(tasksRoot: string): { tasks_written: numb
     writeTextFile(join(dir, 'task.toml'), renderTaskToml(task));
     filesWritten++;
 
-    for (const [rel, content] of Object.entries(task.files)) {
-      writeTextFile(join(dir, 'environment', rel), content);
-      filesWritten++;
-    }
+    writeTextFile(
+      join(dir, 'environment', 'workspace.json'),
+      JSON.stringify({ task_id: task.id, files: task.files }, null, 2) + '\n',
+    );
+    filesWritten++;
 
     writeTextFile(
       join(dir, 'solution', 'reference.json'),
