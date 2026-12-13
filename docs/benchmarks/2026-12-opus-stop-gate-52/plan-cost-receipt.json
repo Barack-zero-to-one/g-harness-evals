@@ -1,0 +1,117 @@
+{
+  "schema": "plan-cost/1",
+  "generated_at": "2026-12-13T12:21:54.228Z",
+  "run_id": "opus-stop-gate-52-2026-12",
+  "verdict": "under",
+  "plan_files": [
+    {
+      "path": "docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json",
+      "sha256": "46df104d029c3a2501a86e60695140136058223b7b72afbedcbbaaf961947c9e"
+    }
+  ],
+  "stop_usd": 450,
+  "stop_source": "stop from PREREGISTRATION.md",
+  "inputs": {
+    "pilot": [
+      {
+        "name": "pilot",
+        "trials_sha256": "8db38941b028d1bf9e614fa01c5fbab4ef7bdd60dd7007e4187d1085f96bede7",
+        "records": 10
+      },
+      {
+        "name": "stage0-v2",
+        "trials_sha256": "2939121ca7c4fc7a4375a35a3c009263f6a70de08c49c6f3d915172911c10ffc",
+        "records": 8
+      }
+    ],
+    "results": [],
+    "ledgers": [
+      {
+        "name": "ledger.sqlite",
+        "usd": 0.0013189999999999999
+      },
+      {
+        "name": "diag-ledger.sqlite",
+        "usd": 0.01065
+      },
+      {
+        "name": "ledger-v2.sqlite",
+        "usd": 0.000614
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 1.1230744
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 1.3563582
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 8.2940022
+      }
+    ],
+    "vm": [],
+    "map": {}
+  },
+  "projection": {
+    "run_id": "opus-stop-gate-52-2026-12",
+    "stop_usd": 450,
+    "cells": [
+      {
+        "id": "opus-plain",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": "s01-opus",
+        "pilot_records": 9,
+        "pilot_scored": 9,
+        "pilot_usd": 3.8186506,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.4242945111111111,
+        "usd_per_unit_upper": 0.9334490888888887,
+        "units": 104,
+        "done": 0,
+        "remaining": 104,
+        "projected_usd": 44.126629155555555,
+        "projected_upper_usd": 97.07870524444442,
+        "vm_remaining_usd": 2.0688948886666667,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "opus-stop-gate",
+        "model": "anthropic:claude-opus-5-5",
+        "shard": "s01-opus",
+        "pilot_records": 9,
+        "pilot_scored": 9,
+        "pilot_usd": 5.830526800000001,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.6478363111111113,
+        "usd_per_unit_upper": 1.2357083333333334,
+        "units": 104,
+        "done": 0,
+        "remaining": 104,
+        "projected_usd": 67.37497635555557,
+        "projected_upper_usd": 128.51366666666667,
+        "vm_remaining_usd": 2.7722229994814818,
+        "lease_usd": null,
+        "over_lease": false,
+        "priced": true
+      }
+    ],
+    "unpriced": [],
+    "spent_usd": 10.7860178,
+    "vm_spent_usd": 0,
+    "own_usd": null,
+    "remaining_usd": 111.50160551111114,
+    "remaining_upper_usd": 225.5923719111111,
+    "vm_remaining_usd": 4.8411178881481485,
+    "total_usd": 127.12874119925928,
+    "total_upper_usd": 241.21950759925923,
+    "lower_bound": false,
+    "over_stop": false,
+    "upper_over_stop": false
+  }
+}

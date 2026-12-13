@@ -704,7 +704,7 @@ export function buildProviderProbeRequest(
       return {
         url: `${baseUrl}/v1/messages`,
         headers: { ...json, 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-        body: { model: target.model, max_tokens: 16, messages: chat },
+        body: { model: target.model, max_tokens: 256, messages: chat },
       };
     case 'openai':
       return {

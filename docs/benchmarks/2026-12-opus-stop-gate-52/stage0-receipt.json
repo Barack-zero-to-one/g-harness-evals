@@ -1,0 +1,69 @@
+{
+  "schema": "stage0/1",
+  "run_id": "opus-stop-gate-52-2026-12",
+  "date": "2026-12-13",
+  "models": [
+    "anthropic:claude-opus-5-5",
+    "google:gemini-4-neon"
+  ],
+  "task_split": "pre-counted-calibration",
+  "tasks_checked": [
+    "pytorch-model-cli",
+    "filter-js-from-html",
+    "extract-moves-from-video",
+    "make-doom-for-mips"
+  ],
+  "pins": {
+    "pin_file": "scripts/frontier-harbor/pin.json",
+    "pricing_file": "runner/pricing/prices-2026-12-11.json",
+    "pi_version": "1.5.0",
+    "harbor_version": "0.24.0",
+    "tb21_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "subsets_file": "docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json",
+    "subsets_sha256": "02452471528e3c88dcce6f76f4d838d370267b5af7c3d5d67c86e21f211a278a"
+  },
+  "unforced_activation_rate": 0.5,
+  "activation_detail": {
+    "stage0_logged_events": "2/4 = 50.0% (filter-js-from-html and pytorch-model-cli completed and logged 3 stop_gate_checked events with 1 unforced reminder and 0 observer errors); a 3rd trial (extract-moves-from-video) also dispatched a live HTTP 200 google:gemini-4-neon observer call (10,428 output tokens including 9,891 reasoning tokens) 2.9 s before Harbor's 1,800 s timeout fired (3/4 = 75.0% observer-dispatched activation); the 4th trial (make-doom-for-mips) timed out at 900 s before reaching agent_end.",
+    "combined_with_disjoint_pilot": "7/9 = 77.8% logged stop_gate_checked trials (8/9 = 88.9% observer-dispatched trials) across all 9 calibration tasks (5/5 = 100.0% logged on the 5-task disjoint pilot, 10/10 Google observer calls HTTP 200 with thinkingLevel=high and submit_stop_gate_decision, 0 observer errors)."
+  },
+  "baseline_pass_rate": 0.5,
+  "baseline_pass_rate_denominator": "2/4 = 50.0% on opus-plain across the 4 Stage-0 calibration tasks (pytorch-model-cli pass, filter-js-from-html pass, extract-moves-from-video timeout fail, make-doom-for-mips timeout fail; strictly below the 75% ceiling)",
+  "plain_arm_fp_rate": 0,
+  "plain_arm_fp_denominator": "0/4 = 0.0% on Stage-0 (0/9 = 0.0% combined with the 5-task disjoint pilot): zero ideal-exposure files and zero Google proxy calls on opus-plain",
+  "spend_usd": 8.29,
+  "spend_note": "Stage-0 calibration run spent $8.294002 exact ($0.000000 3-way reconciliation diff across ledger.sqlite, proxy-usage.ndjson, and trials.jsonl), well under the $25 Stage-0 cap. Total cumulative paid API spend across all pre-counted work (standalone preflights $0.012583 + initial 3600s-interrupted probe $1.123074 + 5-task disjoint pilot $1.356358 + Stage-0 $8.294002) is $10.786018 ($0.000000 reconciliation diff on all completed runs, 0 Ubicloud VMs), priced in plan-cost-receipt.json.",
+  "gates": {
+    "selftest": "13/13 scripts/ideal-harness/selftest.ts, 5/5 clean + 19/19 planted mutations scripts/eval-rigor/selftest.ts, 31/31 ideal-harness unit tests, 46/46 api-preflight-gates tests",
+    "api_preflight": "2/2 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon) after bumping Anthropic probe max_tokens from 16 to 256 in scripts/eval-rigor/api-preflight.ts to prevent adaptive-thinking empty-200 replies",
+    "observer_budget_fix": "Raised google:gemini-4-neon observer maxTokens from 8,000 to 24,576 and timeoutMs from 90,000 to 420,000 in scripts/frontier-harbor/ideal_arms.py; proven necessary live when extract-moves-from-video used 10,428 output tokens (9,891 reasoning tokens) and returned clean HTTP 200 STOP",
+    "keyless_harbor_smoke": "2/2 trials completed locally in Docker with --fake-upstream, 0 errors, $0.000000 diff, verified maxOutputTokens=24576, thinkingLevel=high, submit_stop_gate_decision on wire, and clean opus-plain isolation",
+    "local_docker_calibration_note": "Pre-counted calibration ran locally in Docker (0 Ubicloud VMs) inside a clean runner container (clean-arm-preflight clean: true) using Harbor egress:CapDropDockerEnvironment because the Capy sandbox kernel (6.1.158+) lacks nftables inet; counted execution runs on Ubicloud standard-4 VMs through unmodified scripts/frontier-harbor/vm-run.sh with egress:BlocklistDockerEnvironment."
+  },
+  "pilot_follow_up": {
+    "run_id": "opus-stop-gate-52-pilot",
+    "task_pool": "kept_selection (strictly disjoint from all 52 counted scoreboard tasks)",
+    "tasks_checked": [
+      "hf-model-inference",
+      "count-dataset-tokens",
+      "portfolio-optimization",
+      "polyglot-rust-c",
+      "circuit-fibsqrt"
+    ],
+    "trials_scored": 10,
+    "spend_usd": 1.356358,
+    "unforced_stop_gate_activation": "5/5 (100.0%, 6 observer calls, 1 unforced reminder on hf-model-inference, 0 observer errors, latency 9.4-41.0 s, mean $0.0476/call)",
+    "observer_parity": "6/6 exact 1:1 parity between ideal-exposure stop_gate_checked events and Google proxy calls; 6/6 captured requests declare submit_stop_gate_decision and thinkingLevel=high",
+    "effort_audit": "46/46 Anthropic calls HTTP 200 with output_config.effort=high and thinking.type=adaptive; 6/6 Google calls HTTP 200 with thinkingLevel=high",
+    "clean_baseline_leaks": 0,
+    "harness_errors": 0,
+    "infra_errors": 0,
+    "model_errors": 0,
+    "observer_errors": 0,
+    "http_402_cap_stops": 0,
+    "safety_stops": 0,
+    "effort_mismatches": 0,
+    "ledger_reconciliation_diff_usd": 0
+  },
+  "overlap_disclosure": "The 4 Stage-0 tasks come from the 18 already-seen ideal-harness-v2-2026-12 cohort; no prompts, thresholds, or weights were tuned on them. All 5 disjoint calibration pilot tasks come from kept_selection strictly outside all 52 scoreboard tasks, leaving all 34 fresh scoreboard tasks 100% untouched before counted execution."
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "experiments": [
+    {
+      "id": "opus-stop-gate-52-2026-12",
+      "preregistration": "docs/benchmarks/2026-12-opus-stop-gate-52/PREREGISTRATION.md",
+      "results": [
+        ":(glob)docs/benchmarks/2026-12-opus-stop-gate-52/results/*.json",
+        ":(glob)docs/benchmarks/2026-12-opus-stop-gate-52/results/analysis*/**",
+        "docs/benchmarks/2026-12-opus-stop-gate-52/report.md"
+      ]
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12-harbor",
+      "preregistration": "docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json",
+      "results": [
+        "docs/benchmarks/2026-12-opus-stop-gate-52/results/merged/**"
+      ]
+    }
+  ]
+}

@@ -94,6 +94,21 @@ print(json.dumps({
     expect(fullCfg.stopGate.model).toBe('anthropic:claude-opus-5-5');
     expect(fullCfg.stopGate.effort).toBe('high');
     expect(fullCfg.stopGate.maxReminds).toBe(2);
+    expect(fullCfg.stopGate.maxTokens).toBe(8000);
+    expect(fullCfg.stopGate.timeoutMs).toBe(90000);
+
+    const neonObs = py(`
+sg = ia.resolve("pi", {"arm": "stop-gate", "stop_gate_model": "google:gemini-4-neon"}, "anthropic:claude-opus-5-5")
+s = fs.harness_settings("pi", "anthropic:claude-opus-5-5", None, None, None, sg)
+print(json.dumps({
+  "env": ia.container_env(sg, "http://172.17.0.1:8790/t3", "trial-token:t3.xyz", "t3"),
+  "slot_models": s["endpoint"]["slot_models"],
+}))`);
+    const neonObsCfg = JSON.parse(neonObs.env.HE_IDEAL_HARNESS_CONFIG);
+    expect(neonObsCfg.stopGate.model).toBe('google:gemini-4-neon');
+    expect(neonObsCfg.stopGate.maxTokens).toBe(24576);
+    expect(neonObsCfg.stopGate.timeoutMs).toBe(420000);
+    expect(neonObs.slot_models).toEqual(['anthropic:claude-opus-5-5', 'google:gemini-4-neon']);
     expect(got.full_cli).toContain('-e /opt/ideal-harness/extension.ts');
     expect(got.full_cli).toContain('--folding');
     expect(got.full_cli).toContain('--memory-notes');

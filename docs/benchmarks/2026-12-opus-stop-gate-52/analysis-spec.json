@@ -1,0 +1,48 @@
+{
+  "schema": "opus-stop-gate-52-analysis/1",
+  "run_id": "opus-stop-gate-52-2026-12",
+  "pricing_file": "runner/pricing/prices-2026-12-11.json",
+  "main_model": "anthropic:claude-opus-5-5",
+  "observer_model": "google:gemini-4-neon",
+  "observer_tool_name": "submit_stop_gate_decision",
+  "observer_effort": "high",
+  "observer_max_reminds": 2,
+  "observer_max_tokens": 24576,
+  "observer_timeout_ms": 420000,
+  "harness": "pi@1.5.0",
+  "harbor_version": "0.24.0",
+  "primary_contrast": {
+    "baseline": "opus-plain",
+    "treatment": "opus-stop-gate",
+    "family_size": 1
+  },
+  "stats": {
+    "seed": 7,
+    "draws": 10000,
+    "alpha": 0.05,
+    "non_inferiority_margin": 0.03,
+    "min_discriminating_tasks": 10,
+    "solve_test": "runner/stats/paired.ts clusteredPairedDelta (sign-flip: exact when <=20 clusters, 10000-draw Monte Carlo at 52 clusters) AND paired task-clustered bootstrap two-sided p < 0.05",
+    "cost_test": "paired task-clustered bootstrap cost-per-solve ratio CI wholly below 1.0 AND two-sided bootstrap p < 0.05 alongside one-sided non-inferiority p < 0.05 at -3 pp"
+  },
+  "half1_gate": {
+    "units": "104 of 208 (Attempt 1 across all 52 tasks)",
+    "cooldown_seconds_before_half2": 310,
+    "max_cap_or_infra_rate": 0.15,
+    "max_observer_error_rate": 0.1,
+    "max_main_cache_hit_drop_pp": 15,
+    "max_terminal_main_safety_block_rate": 0.2,
+    "diagnostic_any_provider_safety_flag_rate": 0.3,
+    "zero_clean_baseline_leaks": true,
+    "all_in_spend_stop_usd": 450
+  },
+  "secondary_sensitivities": [
+    "fresh_34 (34 tasks outside ideal-harness-v2-2026-12 counted set)",
+    "untouched_29 (29 tasks outside both ideal-harness-v2 counted and pilot sets)",
+    "unblocked_pairs_terminal_main (drop pairs with a terminal main-model safety block on either side)",
+    "unblocked_pairs_any_provider (drop pairs with any main or observer safety marker on either side)",
+    "timeout_as_fail (score AgentTimeoutError trials as fail)"
+  ],
+  "subsets_file": "docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json",
+  "subsets_sha256": "02452471528e3c88dcce6f76f4d838d370267b5af7c3d5d67c86e21f211a278a"
+}

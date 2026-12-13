@@ -217,12 +217,20 @@ def container_env(
             "minHysteresisTokens": 4_000,
         }
     if f["stopGate"]:
+        sg_model = str(resolved["stop_gate_model"] or "")
+        sg_low = sg_model.lower()
+        if sg_low.startswith("google:") and "gemini-4" in sg_low:
+            sg_max_tokens = 24_576
+            sg_timeout_ms = 420_000 if "gemini-4-neon" in sg_low else 300_000
+        else:
+            sg_max_tokens = 8_000
+            sg_timeout_ms = 90_000
         cfg["stopGate"] = {
             "model": resolved["stop_gate_model"],
             "effort": resolved["stop_gate_effort"],
             "maxReminds": resolved["stop_gate_max_reminds"],
-            "maxTokens": 8_000,
-            "timeoutMs": 90_000,
+            "maxTokens": sg_max_tokens,
+            "timeoutMs": sg_timeout_ms,
             "proxyBaseUrl": proxy_slot_base_url.rstrip("/"),
             "apiKeyEnvVar": "HE_STOP_GATE_API_KEY",
             "maxTranscriptChars": 36_000,
