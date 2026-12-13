@@ -1,6 +1,6 @@
 # Cross-Family Stop-Gate Confirmation on Claude Opus 5.5 (opus-stop-gate-52-2026-12)
 
-Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [prereg-harbor.json](prereg-harbor.json). Task split: [subsets.json](subsets.json) (`sha256:02452471528e3c88dcce6f76f4d838d370267b5af7c3d5d67c86e21f211a278a`). Statistics: [analysis-spec.json](analysis-spec.json).
+Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [prereg-harbor.json](prereg-harbor.json). Task split: [subsets.json](subsets.json) (`sha256:805937cc0edb153833647f294b3c3dcb1691c1d318ca5cdae8f2e5294539e918`). Statistics: [analysis-spec.json](analysis-spec.json).
 
 **Question:** Across all 52 public Terminal-Bench 2.1 tasks (2 attempts each, 208 trials, one primary contrast), does standalone cross-family `--stop-gate` (`google:gemini-4-neon` observer, fail-open, high effort, max 2 reminders) raise solve rate or lower cost per solved task on **Claude Opus 5.5** over plain Pi `1.5.0`?
 
@@ -12,7 +12,7 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [p
 
 ## What the result changes
 
-- **Adopt `--stop-gate` for Claude Opus 5.5 and recommend porting to QM/Pi:** If `opus-stop-gate` clears two-sided `p < 0.05` over `opus-plain` across all 52 tasks (at least 10 discriminating tasks, single contrast, seed 7, 10,000 draws) on **either** solve rate (task-clustered sign-flip and bootstrap `p < 0.05`) **or** cost per solved task (paired bootstrap `p < 0.05`, 95% ratio below `1.0x`, and solve-rate non-inferiority within `-3 pp` at one-sided `p < 0.05`), we adopt `--stop-gate` as default Pi `1.5.0` check for Opus 5.5 and recommend porting it to QM and Pi.
+- **Adopt `--stop-gate` for Claude Opus 5.5 and recommend porting to QM/Pi:** If `opus-stop-gate` clears two-sided `p < 0.05` over `opus-plain` across all 52 tasks (at least 10 discriminating tasks, single contrast, seed 7, 10,000 draws) on **either** higher solve rate (positive gain, task-clustered sign-flip and bootstrap `p < 0.05`) **or** cost per solved task (paired bootstrap `p < 0.05`, 95% ratio below `1.0x`, and solve-rate non-inferiority within `-3 pp` at one-sided `p < 0.05`), we adopt `--stop-gate` as default Pi `1.5.0` check for Opus 5.5 and recommend porting it to QM and Pi.
 - **Keep plain Pi `1.5.0`:** If neither bar clears (or fewer than 10 tasks separate the setups), we report the null or loss plainly, keep plain Pi `1.5.0` as default for Opus 5.5, do not recommend porting `--stop-gate`, and publish failure traces.
 
 ## Stage 0
@@ -22,7 +22,7 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [p
 - Plain-arm false-positive marker rate: 0.0% (0/4 calibration, 0/9 combined)
 - Stage-0 spend: $8.29 ($8.294002 exact; $10.79 all-in across preflights, calibration, and pilot; $0.000000 ledger diff)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: d6aeff259f58f3e8206303d1f5ee41ad600ad9b99bcbc5fcaa7e20e3eebeba93
+- Stage-0 receipt sha256: 91efdffcd86e4c39fbb78004fefa2b259ace5c57ce0de5abcc1290913bdd1597
 
 ## Pilot
 

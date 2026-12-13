@@ -20,7 +20,7 @@
     "harbor_version": "0.24.0",
     "tb21_commit": "d49e28f1e4ddd13d289e85a5f312a66750951932",
     "subsets_file": "docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json",
-    "subsets_sha256": "02452471528e3c88dcce6f76f4d838d370267b5af7c3d5d67c86e21f211a278a"
+    "subsets_sha256": "805937cc0edb153833647f294b3c3dcb1691c1d318ca5cdae8f2e5294539e918"
   },
   "unforced_activation_rate": 0.5,
   "activation_detail": {

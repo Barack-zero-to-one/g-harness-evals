@@ -22,7 +22,7 @@
     "alpha": 0.05,
     "non_inferiority_margin": 0.03,
     "min_discriminating_tasks": 10,
-    "solve_test": "runner/stats/paired.ts clusteredPairedDelta (sign-flip: exact when <=20 clusters, 10000-draw Monte Carlo at 52 clusters) AND paired task-clustered bootstrap two-sided p < 0.05",
+    "solve_test": "positive treatment-minus-baseline solve-rate gain (delta > 0) AND runner/stats/paired.ts clusteredPairedDelta (sign-flip: exact when <=20 clusters, 10000-draw Monte Carlo at 52 clusters) AND paired task-clustered bootstrap two-sided p < 0.05",
     "cost_test": "paired task-clustered bootstrap cost-per-solve ratio CI wholly below 1.0 AND two-sided bootstrap p < 0.05 alongside one-sided non-inferiority p < 0.05 at -3 pp"
   },
   "half1_gate": {
@@ -44,5 +44,5 @@
     "timeout_as_fail (score AgentTimeoutError trials as fail)"
   ],
   "subsets_file": "docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json",
-  "subsets_sha256": "02452471528e3c88dcce6f76f4d838d370267b5af7c3d5d67c86e21f211a278a"
+  "subsets_sha256": "805937cc0edb153833647f294b3c3dcb1691c1d318ca5cdae8f2e5294539e918"
 }
