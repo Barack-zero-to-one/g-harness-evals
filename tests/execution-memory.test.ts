@@ -21,7 +21,7 @@ import { runZeroLlmBaseline } from '../scripts/execution-memory/baseline.ts';
 import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest.ts';
 import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
 import { assertPureWorkspaceSources, buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runBunSubprocessWithTimeout, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
-import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient } from '../scripts/execution-memory/live-runner.ts';
+import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient, runStage0Pilot, safeResolveWorkspacePath } from '../scripts/execution-memory/live-runner.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -581,6 +581,140 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     expect(sc.verdict).not.toBe('pass');
     expect(sc.contrasts.some((c) => c.status === 'missing' && c.flags.includes('EMPTY_ARM_RESULTS'))).toBe(true);
     expect(baseRun.scorecard.arms.length).toBeGreaterThan(0);
+  });
+
+  test('Pass 1 review regressions: string-comment/aliased-eval guard, sibling-prefix path escape, live contamination check, outDir overwrite refusal, refusal-with-text metering, and scorer contrast integrity', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-p1-reg-'));
+    try {
+      // 1. String-embedded // and aliased eval/Function MUST be rejected by assertPureWorkspaceSources
+      const wsGuard = join(tmpRoot, 'ws-guard');
+      const t1 = STAGE0_WORLD_TASKS[0]!;
+      materializeWorldTaskWorkspace(t1, wsGuard);
+      writeFileSync(join(wsGuard, 'src/pool-config.ts'), 'const u = "http://x"; const k = Bun.env;\nexport const a = 1;\n');
+      expect(assertPureWorkspaceSources(wsGuard).ok).toBe(false);
+      writeFileSync(join(wsGuard, 'src/pool-config.ts'), 'const e = eval; e("1");\nexport const a = 1;\n');
+      expect(assertPureWorkspaceSources(wsGuard).ok).toBe(false);
+
+      // 2. safeResolveWorkspacePath rejects sibling directory sharing prefix with wsDir
+      expect(() => safeResolveWorkspacePath(wsGuard, '../ws-guardX/secret.ts')).toThrow('Path escape');
+      expect(() => safeResolveWorkspacePath(wsGuard, '../outside.ts')).toThrow('Path escape');
+      expect(safeResolveWorkspacePath(wsGuard, 'src/pool-config.ts')).toBe(join(wsGuard, 'src/pool-config.ts'));
+
+      // 3. Live verifyNoProbeContamination catches runtime mutation / injected probe nonce
+      const suite = generateExecutionMemorySuite({ seed: 20261213 });
+      const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
+      const server = new HarnessMemoryServer({
+        arm: 'simple-search',
+        allEvents: suite.events,
+        checkpointCutoffIso: cutoff10,
+        auth: suite.default_auth,
+      });
+      expect(server.verifyNoProbeContamination('nonce_live_check')).toBe(true);
+      // Mutate internal backing record to prove live re-serialization catches tampering
+      (server as unknown as { exportedRecords: Array<{ ep: { summary?: string } }> }).exportedRecords[0]!.ep.summary =
+        'tampered nonce_live_check';
+      expect(server.verifyNoProbeContamination('nonce_live_check')).toBe(false);
+
+      // 4. Existing populated outDir is rejected BEFORE truncating api-calls.jsonl / trials.jsonl
+      const existingOut = join(tmpRoot, 'existing-run');
+      materializeWorldTaskWorkspace(t1, existingOut);
+      writeFileSync(join(existingOut, 'api-calls.jsonl'), '{"preserved":true}\n', 'utf8');
+      writeFileSync(join(existingOut, 'trials.jsonl'), '{"trial":1}\n', 'utf8');
+      await expect(runStage0Pilot({ outDir: existingOut })).rejects.toThrow('OUTPUT_DIR_ALREADY_EXISTS');
+      expect(readFileSync(join(existingOut, 'api-calls.jsonl'), 'utf8')).toContain('preserved');
+      expect(readFileSync(join(existingOut, 'trials.jsonl'), 'utf8')).toContain('"trial":1');
+
+      // 5. Refusal with non-empty text is still metered and classified as safetyFilterRefusal (and settled in SQLite ledger)
+      const apiLog = join(tmpRoot, 'refusal-api.jsonl');
+      writeFileSync(apiLog, '', 'utf8');
+      const refFetch = (async () =>
+        new Response(
+          JSON.stringify({
+            id: 'msg_refusal_text',
+            stop_reason: 'refusal',
+            content: [{ type: 'text', text: 'I cannot help with that.' }],
+            usage: { input_tokens: 100, output_tokens: 12, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )) as unknown as typeof fetch;
+      const client = new MeteredAnthropicClient({
+        model: 'claude-opus-5-5',
+        maxBudgetUsd: 1.0,
+        apiLogPath: apiLog,
+        ledgerPath: join(tmpRoot, 'refusal-ledger.sqlite'),
+        runId: 'em-refusal-test',
+        apiKey: 'mock-credential-for-unit-test',
+        fetchImpl: refFetch,
+      });
+      try {
+        let caught: (Error & { safetyFilterRefusal?: boolean }) | null = null;
+        try {
+          await client.messagesCreate({ phase: 'trial', trialId: 'ref-1', system: 'sys', messages: [{ role: 'user', content: 'hi' }], maxTokens: 64 });
+        } catch (err) {
+          caught = err as Error & { safetyFilterRefusal?: boolean };
+        }
+        expect(caught?.safetyFilterRefusal).toBe(true);
+        const ledSum = client.budgetRun.summary();
+        expect(ledSum.requests).toBe(1);
+        expect(Math.abs(ledSum.actual_usd - client.totalSpentUsd)).toBeLessThan(1e-9);
+      } finally {
+        client.close();
+      }
+
+      // 6. Scorer treats incomplete mandatory baseline (simple-search) as INCOMPLETE, never PASS_WITH_UNSUPPORTED_PRIOR
+      const baseRun = runZeroLlmBaseline({ seeds: [20261213] });
+      const p0 = suite.probes[0]!;
+      const exp10 = suite.evaluator_keys[p0.probe_id]!.by_checkpoint[10]!;
+      const row10 = scoreProbeSubmission({
+        probe: p0,
+        expected: exp10,
+        allEvents: suite.events,
+        checkpointCutoffIso: cutoff10,
+        submission: {
+          arm_id: 'no-memory',
+          view_mode: 'none',
+          checkpoint: 10,
+          seed: 1,
+          probe_id: p0.probe_id,
+          retrieved_event_ids: [],
+          retrieved_episode_ids: [],
+          cited_event_ids: [],
+          reconstruction_text: 'test',
+          selected_approach_id: exp10.winning_approach_id,
+          flagged_disproved_event_ids: [],
+          reported_unknown_fields: [],
+          abstained: false,
+          blocked_valid_control: false,
+          timed_out: false,
+          claimed_verification_event_id: null,
+          claimed_verified_approach: null,
+          telemetry: {
+            wall_time_ms: 100,
+            time_to_verified_solution_ms: 100,
+            turns_to_verified_solution: 1,
+            tokens_to_verified_solution: 100,
+            retrieval_latency_ms: 0,
+            retrieval_cost_usd: 0,
+            total_cost_usd: 0.01,
+            tokens_in: 50,
+            tokens_out: 50,
+          },
+        },
+      });
+      const incCard = buildReleaseScorecard({
+        primaryCheckpoints: [10, 100],
+        arms: [
+          { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: [row10] },
+          { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'incomplete', unsupported_reason: 'timed out', results: [] },
+          { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: [row10] },
+        ],
+      });
+      expect(incCard.verdict).toBe('INCOMPLETE');
+      expect(incCard.contrasts.find((c) => c.contrast_id === 'value_beyond_search')?.status).toBe('missing');
+      expect(baseRun.scorecard.arms.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {

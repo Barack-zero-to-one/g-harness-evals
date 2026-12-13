@@ -1136,7 +1136,7 @@ export interface ArmScorecardSummary {
 }
 
 export interface ReleaseContrast {
-  contrast_id: 'product_effect' | 'incremental_release_effect' | 'value_beyond_search' | 'diagnostic_gold_gap';
+  contrast_id: 'product_effect' | 'incremental_release_effect' | 'value_beyond_search' | 'value_beyond_lessons' | 'diagnostic_gold_gap';
   label: string;
   arm_a: string;
   arm_b: string;
@@ -1410,6 +1410,7 @@ export function buildReleaseScorecard(params: {
     { id: 'product_effect', label: `Product effect (${activeTarget} vs no-memory)`, a: 'no-memory', b: activeTarget, inHolm: true, mandatoryInRelease: requiredBaselines.includes('no-memory') },
     { id: 'incremental_release_effect', label: `Incremental release effect (${activeTarget} vs gbrain-prior-stable)`, a: 'gbrain-prior-stable', b: activeTarget, inHolm: true, mandatoryInRelease: false },
     { id: 'value_beyond_search', label: `Value beyond search (${activeTarget} vs simple-search)`, a: 'simple-search', b: activeTarget, inHolm: activeTarget !== 'simple-search', mandatoryInRelease: activeTarget !== 'simple-search' && requiredBaselines.includes('simple-search') },
+    { id: 'value_beyond_lessons', label: `Value beyond curated lessons (${activeTarget} vs lessons-file)`, a: 'lessons-file', b: activeTarget, inHolm: false, mandatoryInRelease: false },
     { id: 'diagnostic_gold_gap', label: `Diagnostic retrieval-vs-utilization gap (gold-selected-evidence vs ${activeTarget})`, a: activeTarget, b: 'gold-selected-evidence', inHolm: false, mandatoryInRelease: false },
   ];
 
@@ -1452,13 +1453,18 @@ export function buildReleaseScorecard(params: {
         armA.status !== 'scored'
           ? `${armA.arm_id} is ${armA.status}: ${armA.unsupported_reason ?? 'feature unavailable (never scored as 0)'}`
           : `${armB.arm_id} is ${armB.status}: ${armB.unsupported_reason ?? 'feature unavailable (never scored as 0)'}`;
+      const isOptionalPriorUnsupported =
+        spec.id === 'incremental_release_effect' &&
+        armA.arm_id === 'gbrain-prior-stable' &&
+        armA.status === 'unsupported';
+      const missingRequired = spec.mandatoryInRelease || !isOptionalPriorUnsupported;
       contrasts.push({
         contrast_id: spec.id,
         label: spec.label,
         arm_a: spec.a,
         arm_b: spec.b,
         checkpoints_included: primaryCheckpoints,
-        status: 'unsupported',
+        status: missingRequired ? 'missing' : 'unsupported',
         unsupported_reason: reason,
         in_primary_holm_family: spec.inHolm,
         axis3_delta: null,
@@ -1471,7 +1477,7 @@ export function buildReleaseScorecard(params: {
         worst_seed_delta_pp: null,
         regressions_count: null,
         fixes_count: null,
-        flags: ['UNSUPPORTED_BASELINE'],
+        flags: [missingRequired ? 'MISSING_REQUIRED_ARM' : 'UNSUPPORTED_BASELINE'],
       });
       continue;
     }
@@ -1532,8 +1538,9 @@ export function buildReleaseScorecard(params: {
     const regressions = pair3.pairs.filter((p) => p.a === 1 && p.b === 0).length;
     const fixes = pair3.pairs.filter((p) => p.a === 0 && p.b === 1).length;
 
-    const sumA = summaryMap.get(spec.a)!;
-    const sumB = summaryMap.get(spec.b)!;
+    // Compute contrast-specific summaries strictly on matched eligible primary-checkpoint rows (normA, normB)
+    const sumA = summarizeArm({ ...armA, results: normA }, trialTimeCapMs);
+    const sumB = summarizeArm({ ...armB, results: normB }, trialTimeCapMs);
     const retDelta =
       sumA.overall_retrieval_recall !== null && sumB.overall_retrieval_recall !== null
         ? sumB.overall_retrieval_recall - sumA.overall_retrieval_recall
@@ -1617,8 +1624,15 @@ export function buildReleaseScorecard(params: {
 
   if (hasCandidateEntry) {
     const candSummary = summaryMap.get(candId)!;
-    const missingMandatory = contrasts.filter((c) => c.status === 'missing');
-    const unsupportedPrimary = contrasts.filter((c) => c.in_primary_holm_family && c.status === 'unsupported');
+    const missingMandatory = contrasts.filter((c) => c.status === 'missing' && (c.in_primary_holm_family || c.contrast_id === 'product_effect' || c.contrast_id === 'value_beyond_search'));
+    const unsupportedPrior = contrasts.filter((c) => c.contrast_id === 'incremental_release_effect' && c.status === 'unsupported');
+    const lessonsContrast = contrasts.find((c) => c.contrast_id === 'value_beyond_lessons' && c.status === 'scored');
+    const trailsLessons =
+      lessonsContrast?.axis3_delta !== null &&
+      lessonsContrast?.axis3_delta !== undefined &&
+      lessonsContrast.axis3_delta.delta < -0.03 &&
+      lessonsContrast.axis3_delta.ci95 !== null &&
+      lessonsContrast.axis3_delta.ci95[1] < 0;
 
     if (!candidateScored || candSummary.overall_n === 0 || missingMandatory.length > 0 || primaryScored.length === 0) {
       verdict = 'INCOMPLETE';
@@ -1669,17 +1683,26 @@ export function buildReleaseScorecard(params: {
             c.axis3_delta.ci95[0] > 0,
         );
 
-        // Route B: Recurring non-inferiority (-3 pp) + efficiency win (<= 0.85x failure-inclusive cost/verified)
+        // Route B: Recurring non-inferiority (-3 pp) + efficiency win (<= 0.85x failure-inclusive cost/verified vs simple-search)
+        const searchContrast = primaryScored.find((c) => c.contrast_id === 'value_beyond_search');
+        const searchCostWin =
+          searchContrast !== undefined &&
+          typeof searchContrast.cost_ratio_b_over_a === 'number' &&
+          searchContrast.cost_ratio_b_over_a <= 0.85;
         const allClearedNiEfficiency =
           !anyCostOver &&
+          !trailsLessons &&
           primaryScored.every((c) => c.axis3_ni_p !== null && c.axis3_ni_p < 0.05) &&
-          primaryScored.some((c) => typeof c.cost_ratio_b_over_a === 'number' && c.cost_ratio_b_over_a <= 0.85);
+          searchCostWin;
 
-        if (anyCostOver && !allClearedSuperiority) {
+        if (trailsLessons) {
+          verdict = 'HOLD_REGRESSION';
+          verdictReasons.push('Candidate significantly trailed curated lessons-file on primary checkpoints (preregistered hold rule).');
+        } else if (anyCostOver && !allClearedSuperiority) {
           verdict = 'HOLD_REGRESSION';
           verdictReasons.push(`Failure-inclusive cost per verified solution exceeded ${maxCostRatio}x bound without offsetting superiority.`);
         } else if (allClearedSuperiority) {
-          if (unsupportedPrimary.length > 0) {
+          if (unsupportedPrior.length > 0) {
             verdict = requireIncremental ? 'UNSUPPORTED_COMPARISON' : 'PASS_WITH_UNSUPPORTED_PRIOR';
             verdictReasons.push(
               requireIncremental
@@ -1690,9 +1713,9 @@ export function buildReleaseScorecard(params: {
             verdict = 'PASS';
             verdictReasons.push(`Candidate cleared Route A superiority (+${mdePp.toFixed(1)} pp MDE, Holm p < 0.05), controls-only FP, P1/P4/P5, and 0 hard-fail safety gates.`);
           }
-        } else if (allClearedNiEfficiency && unsupportedPrimary.length === 0) {
+        } else if (allClearedNiEfficiency && (!requireIncremental || unsupportedPrior.length === 0)) {
           verdict = 'PASS_NON_INFERIOR_EFFICIENCY';
-          verdictReasons.push('Candidate cleared Route B recurring non-inferiority (-3.0 pp NI p < 0.05) with >=15% lower failure-inclusive cost per verified solution.');
+          verdictReasons.push('Candidate cleared Route B recurring non-inferiority (-3.0 pp NI p < 0.05) with >=15% lower failure-inclusive cost per verified solution vs simple-search.');
         } else {
           verdict = 'HOLD_INCONCLUSIVE';
           verdictReasons.push(`Candidate did not clear Route A superiority (+${mdePp.toFixed(1)} pp MDE, Holm p < 0.05) or Route B non-inferior efficiency.`);

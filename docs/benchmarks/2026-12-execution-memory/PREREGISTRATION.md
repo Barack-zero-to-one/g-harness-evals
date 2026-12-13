@@ -19,10 +19,10 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Held-out
 
 - Unforced activation: 75.0% (12/16 overall; 12/12 on memory-relevant tasks)
 - Baseline pass rate: 68.8% (11/16 on honest simple-search; 25.0% on no-memory; both below 75%)
-- Plain-arm false-positive marker rate: 0.0% (0/16 memory calls on no-memory; 0/4 control blocks)
-- Stage-0 spend: $5.08 (qualifying v8 dev smoke, 293 API calls, 0.000000 3-way billing drift)
+- Plain-arm false-positive marker rate: 0.0% (0/16 memory calls on no-memory; 0/4 no-memory control blocks, 0/20 across all 5 Stage-0 setups)
+- Stage-0 spend: $5.08 (qualifying v8 dev smoke, 293 API calls, 0.000000 log/phase/tracker drift; SQLite BudgetRun enforced for Wave 1)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: ead80114e5eb9b38f7f1b78001d2122ed68221f294ddd06100e3e15929d8adb4
+- Stage-0 receipt sha256: 896590ed0343c8e5b7c38334e77420d772d1e955ce3eb745f8487eb05ae545e6
 
 ## Pilot
 

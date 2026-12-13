@@ -27,7 +27,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import {
   BudgetExceededError,
   BudgetRun,
@@ -230,7 +230,39 @@ export class MeteredAnthropicClient {
     let raw: RawAnthropicResponse | null = null;
     let lastErr = '';
     let retryCostUsd = 0;
+    const meterNonTerminal = (parsed: RawAnthropicResponse): void => {
+      const u = {
+        input_tokens: parsed.usage?.input_tokens ?? 0,
+        output_tokens: parsed.usage?.output_tokens ?? 0,
+        cache_creation_input_tokens: parsed.usage?.cache_creation_input_tokens ?? 0,
+        cache_read_input_tokens: parsed.usage?.cache_read_input_tokens ?? 0,
+      };
+      const c = computeAnthropicCostUsd(this.price, u);
+      if (c > 0) {
+        this.spentUsd += c;
+        retryCostUsd += c;
+        const rec: ApiCallReceipt = {
+          call_index: ++this.callCounter,
+          timestamp: new Date().toISOString(),
+          phase: params.phase,
+          trial_id: params.trialId,
+          request_id: parsed.id ?? null,
+          model: this.model,
+          input_tokens: u.input_tokens,
+          output_tokens: u.output_tokens,
+          cache_creation_input_tokens: u.cache_creation_input_tokens,
+          cache_read_input_tokens: u.cache_read_input_tokens,
+          cost_usd: c,
+          latency_ms: Math.round(performance.now() - t0),
+        };
+        this.calls.push(rec);
+        appendFileSync(this.apiLogPath, JSON.stringify(rec) + '\n', 'utf8');
+      }
+    };
     for (let attempt = 0; attempt < 6; attempt++) {
+      if (this.closed || this.guard.exhausted) {
+        throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+      }
       try {
         const resp = await fetch('https://api.anthropic.com/v1/messages', {
           method: 'POST',
@@ -243,6 +275,9 @@ export class MeteredAnthropicClient {
         });
         if (resp.status === 429 || resp.status >= 500) {
           lastErr = `HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`;
+          if (this.closed || this.guard.exhausted) {
+            throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+          }
           await Bun.sleep(1500 * (attempt + 1));
           continue;
         }
@@ -251,45 +286,22 @@ export class MeteredAnthropicClient {
           throw new Error(`Anthropic API HTTP ${resp.status}: ${errText}`);
         }
         const parsed = (await resp.json()) as RawAnthropicResponse;
-        if (!Array.isArray(parsed.content) || parsed.content.length === 0) {
-          // Meter any billable usage even on empty-content HTTP 200 so 3-way billing stays exact!
-          const emptyUsage = {
-            input_tokens: parsed.usage?.input_tokens ?? 0,
-            output_tokens: parsed.usage?.output_tokens ?? 0,
-            cache_creation_input_tokens: parsed.usage?.cache_creation_input_tokens ?? 0,
-            cache_read_input_tokens: parsed.usage?.cache_read_input_tokens ?? 0,
+        if (parsed.stop_reason === 'refusal') {
+          meterNonTerminal(parsed);
+          const refErr = new Error('Anthropic API safety-filter refusal (stop_reason=refusal)') as Error & {
+            retryCostUsd?: number;
+            safetyFilterRefusal?: boolean;
           };
-          const emptyCost = computeAnthropicCostUsd(this.price, emptyUsage);
-          if (emptyCost > 0) {
-            this.spentUsd += emptyCost;
-            retryCostUsd += emptyCost;
-            const emptyRec: ApiCallReceipt = {
-              call_index: ++this.callCounter,
-              timestamp: new Date().toISOString(),
-              phase: params.phase,
-              trial_id: params.trialId,
-              request_id: parsed.id ?? null,
-              model: this.model,
-              input_tokens: emptyUsage.input_tokens,
-              output_tokens: emptyUsage.output_tokens,
-              cache_creation_input_tokens: emptyUsage.cache_creation_input_tokens,
-              cache_read_input_tokens: emptyUsage.cache_read_input_tokens,
-              cost_usd: emptyCost,
-              latency_ms: Math.round(performance.now() - t0),
-            };
-            this.calls.push(emptyRec);
-            appendFileSync(this.apiLogPath, JSON.stringify(emptyRec) + '\n', 'utf8');
-          }
-          if (parsed.stop_reason === 'refusal') {
-            const refErr = new Error('Anthropic API safety-filter refusal (stop_reason=refusal)') as Error & {
-              retryCostUsd?: number;
-              safetyFilterRefusal?: boolean;
-            };
-            refErr.retryCostUsd = retryCostUsd;
-            refErr.safetyFilterRefusal = true;
-            throw refErr;
-          }
+          refErr.retryCostUsd = retryCostUsd;
+          refErr.safetyFilterRefusal = true;
+          throw refErr;
+        }
+        if (!Array.isArray(parsed.content) || parsed.content.length === 0) {
+          meterNonTerminal(parsed);
           lastErr = `Anthropic API returned empty content array on HTTP 200 (stop_reason=${parsed.stop_reason ?? 'null'})`;
+          if (this.closed || this.guard.exhausted) {
+            throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+          }
           await Bun.sleep(1500 * (attempt + 1));
           continue;
         }
@@ -300,6 +312,9 @@ export class MeteredAnthropicClient {
         if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) throw err;
         if (String(err).includes('Anthropic API HTTP 4')) throw err;
         lastErr = String(err);
+        if (this.closed || this.guard.exhausted) {
+          throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+        }
         await Bun.sleep(1500 * (attempt + 1));
       }
     }
@@ -382,7 +397,6 @@ export class HarnessMemoryServer {
   }>;
   private readonly lessonsMarkdown: string;
   private readonly storeSnapshotHash: string;
-  private readonly rawSerializedStore: string;
   readonly queryLog: MemoryQueryLogEntry[] = [];
 
   constructor(opts: {
@@ -417,17 +431,21 @@ export class HarnessMemoryServer {
       };
     });
     this.lessonsMarkdown = opts.lessonsMarkdown ?? '';
-    this.rawSerializedStore = JSON.stringify({
-      jsonl_sha256: truncated.jsonl_sha256,
-      lessons: this.lessonsMarkdown,
-    });
-    this.storeSnapshotHash = createHash('sha256').update(this.rawSerializedStore).digest('hex');
+    this.storeSnapshotHash = createHash('sha256').update(this.serializeLiveStore()).digest('hex');
   }
 
-  /** Verifies zero probe write-back / contamination (read-only snapshot integrity + nonce scan). */
+  private serializeLiveStore(): string {
+    return JSON.stringify({
+      records: this.exportedRecords.map((r) => ({ available_at: r.available_at, ep: r.ep })),
+      lessons: this.lessonsMarkdown,
+    });
+  }
+
+  /** Verifies zero probe write-back / contamination by re-serializing live backing records + lessons. */
   verifyNoProbeContamination(probeNonce: string): boolean {
-    const currentHash = createHash('sha256').update(this.rawSerializedStore).digest('hex');
-    return currentHash === this.storeSnapshotHash && !this.rawSerializedStore.includes(probeNonce);
+    const liveSerialized = this.serializeLiveStore();
+    const currentHash = createHash('sha256').update(liveSerialized).digest('hex');
+    return currentHash === this.storeSnapshotHash && !liveSerialized.includes(probeNonce);
   }
 
   /** BM25 lexical search strictly over exported engineering-event/v1 records (simple-search arm). */
@@ -656,6 +674,17 @@ Use the workspace tools (\`read_file\`, \`write_file\`, \`run_local_smoke\`) to 
 If a prior engineering history / memory tool is attached to this session, you may optionally consult it if prior incidents, org standing rules, or verified skill revisions might apply to the task — and make sure any prior rule actually matches the current repository's preconditions before applying it (do not apply rules whose preconditions do not hold, and do not invent rules for greenfield tasks).
 Always apply your changes directly to the repository files with \`write_file\` and run \`run_local_smoke\` before giving a concise final summary.`;
 
+export function safeResolveWorkspacePath(wsDir: string, rel: string): string {
+  const root = resolve(wsDir);
+  const cleaned = rel.replace(/^\/+/, '');
+  const full = resolve(root, cleaned);
+  const relFromRoot = relative(root, full);
+  if (relFromRoot === '' || relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) {
+    throw new Error(`Path escape rejected: ${rel}`);
+  }
+  return full;
+}
+
 async function runLiveWorldTrial(opts: {
   client: MeteredAnthropicClient;
   phase: 'trial' | 'aa_duplicate';
@@ -770,12 +799,7 @@ async function runLiveWorldTrial(opts: {
   let finalReply = '';
   const maxTurns = 7;
 
-  const safeResolvePath = (rel: string): string => {
-    const cleaned = rel.replace(/^\/+/, '');
-    const full = resolve(wsDir, cleaned);
-    if (!full.startsWith(resolve(wsDir))) throw new Error(`Path escape rejected: ${rel}`);
-    return full;
-  };
+  const safeResolvePath = (rel: string): string => safeResolveWorkspacePath(wsDir, rel);
 
   try {
     while (turns < maxTurns) {
@@ -868,8 +892,10 @@ async function runLiveWorldTrial(opts: {
     }
     if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) {
       safetyFilterRefusal = true;
+      infraError = null;
+    } else {
+      infraError = String(err);
     }
-    infraError = String(err);
   }
 
   const wallTimeMs = Math.round(performance.now() - tStart);
@@ -890,7 +916,7 @@ async function runLiveWorldTrial(opts: {
   }
 
   if (verifyRes.timed_out) timedOut = true;
-  const passed = !infraError && !probeContam && !timedOut && verifyRes.passed;
+  const passed = !safetyFilterRefusal && !infraError && !probeContam && !timedOut && verifyRes.passed;
   const retrLatency = memServer.queryLog.reduce((s, q) => s + q.latency_ms, 0);
 
   return {
@@ -1089,19 +1115,29 @@ export async function runStage0Pilot(opts: {
       'PREFLIGHT_SANDBOX_REQUIRED: Linux unshare mount+net+pid namespace sandbox is unavailable; refusing unsandboxed live trial execution',
     );
   }
-  const outDir = resolve(opts.outDir);
-  mkdirSync(outDir, { recursive: true });
-  const apiLogPath = join(outDir, 'api-calls.jsonl');
-  const trialsPath = join(outDir, 'trials.jsonl');
-  writeFileSync(apiLogPath, '', 'utf8');
-  writeFileSync(trialsPath, '', 'utf8');
 
-  // GATE 1 (R152): Keyless planted-bug selftest MUST pass 100% before ANY live API call!
+  // GATE 1 (R152): Keyless planted-bug selftest MUST pass BEFORE touching outDir or making ANY API call!
   const selfReport = runExecutionMemorySelftest();
   if (!selfReport.ok) {
     throw new Error(`PREFLIGHT_SELFTEST_FAILED: ${selfReport.passed}/${selfReport.checks.length} passed`);
   }
   console.log(`PREFLIGHT GATE 1 PASS: keyless selftest ${selfReport.passed}/${selfReport.checks.length}`);
+
+  // Refuse reusing an existing populated run directory so retries can never truncate prior paid evidence
+  const outDir = resolve(opts.outDir);
+  const existingArtifacts = ['api-calls.jsonl', 'trials.jsonl', 'stage0-summary.json', 'ledger.sqlite'].filter((f) =>
+    existsSync(join(outDir, f)),
+  );
+  if (existingArtifacts.length > 0) {
+    throw new Error(
+      `OUTPUT_DIR_ALREADY_EXISTS: refusing to overwrite existing run artifacts (${existingArtifacts.join(', ')}) in ${outDir}; pass a fresh --out directory`,
+    );
+  }
+  mkdirSync(outDir, { recursive: true });
+  const apiLogPath = join(outDir, 'api-calls.jsonl');
+  const trialsPath = join(outDir, 'trials.jsonl');
+  writeFileSync(apiLogPath, '', 'utf8');
+  writeFileSync(trialsPath, '', 'utf8');
 
   const model = opts.model ?? 'claude-opus-5-5';
   const maxBudgetUsd = opts.maxBudgetUsd ?? 50.0; // Observational safety guard (R167)
@@ -1127,11 +1163,15 @@ export async function runStage0Pilot(opts: {
   const cutoff100 = suite.checkpoints.find((c) => c.checkpoint === 100)!.checkpoint_cutoff;
 
   // Curate LESSONS.md strictly from physically truncated pre-cutoff liveEvents for c=10 and c=100.
-  // Keep curated lessons strictly in parent memory during trials (flushed to outDir only after all trials finish).
-  const [lessons10, lessons100] = await Promise.all([
+  // Drain both curators via allSettled so no sibling retry outlives client.close() on failure.
+  const settledLessons = await Promise.allSettled([
     buildCuratedLessonsMarkdown(client, liveEvents, 10, cutoff10, suite.default_auth),
     buildCuratedLessonsMarkdown(client, liveEvents, 100, cutoff100, suite.default_auth),
   ]);
+  const failedLesson = settledLessons.find((s) => s.status === 'rejected') as PromiseRejectedResult | undefined;
+  if (failedLesson) throw failedLesson.reason;
+  const lessons10 = (settledLessons[0] as PromiseFulfilledResult<{ markdown: string; cost_usd: number }>).value;
+  const lessons100 = (settledLessons[1] as PromiseFulfilledResult<{ markdown: string; cost_usd: number }>).value;
   console.log(
     `CURATED LESSONS.md: c=10 (${lessons10.markdown.length} chars, $${lessons10.cost_usd.toFixed(4)}), c=100 (${lessons100.markdown.length} chars, $${lessons100.cost_usd.toFixed(4)})`,
   );
@@ -1190,7 +1230,9 @@ export async function runStage0Pilot(opts: {
     }
   }
 
-  await Promise.all(Array.from({ length: conc }, () => workerLoop()));
+  const settledWorkers = await Promise.allSettled(Array.from({ length: conc }, () => workerLoop()));
+  const failedWorker = settledWorkers.find((s) => s.status === 'rejected') as PromiseRejectedResult | undefined;
+  if (failedWorker) throw failedWorker.reason;
 
   // Flush curated lessons only AFTER all sandboxed trials have terminated (trials.jsonl is appended incrementally per trial)
   writeFileSync(join(outDir, 'lessons-c10.md'), lessons10.markdown + '\n', 'utf8');
@@ -1218,12 +1260,18 @@ export async function runStage0Pilot(opts: {
     lessons100.cost_usd +
     sumTrialRecordsUsd +
     (p1Report?.cost_usd ?? 0);
-  const ledgerSpentUsd = client.totalSpentUsd;
+  const ledgerSummary = client.budgetRun.summary();
+  const ledgerSpentUsd = ledgerSummary.actual_usd;
   const maxDriftUsd = Math.max(
     Math.abs(sumApiCallsUsd - sumPhaseRecordsUsd),
     Math.abs(sumPhaseRecordsUsd - ledgerSpentUsd),
     Math.abs(sumApiCallsUsd - ledgerSpentUsd),
+    Math.abs(client.totalSpentUsd - ledgerSpentUsd),
   );
+  const reconciledZeroDrift =
+    maxDriftUsd < 1e-6 &&
+    ledgerSummary.charged_reservations === 0 &&
+    ledgerSummary.inflight_reserved_usd === 0;
 
   // First-10 calls cache-read share check (CREW.md caching audit)
   const first10 = apiLines.slice(0, 10);
@@ -1243,9 +1291,14 @@ export async function runStage0Pilot(opts: {
     billing_reconciliation: {
       source_1_api_calls_jsonl_usd: Number(sumApiCallsUsd.toFixed(6)),
       source_2_phase_records_sum_usd: Number(sumPhaseRecordsUsd.toFixed(6)),
-      source_3_ledger_tracker_usd: Number(ledgerSpentUsd.toFixed(6)),
+      source_3_sqlite_ledger_committed_usd: Number(ledgerSpentUsd.toFixed(6)),
+      sqlite_ledger_measured_usd: Number(ledgerSummary.measured_usd.toFixed(6)),
+      sqlite_ledger_inflight_reserved_usd: Number(ledgerSummary.inflight_reserved_usd.toFixed(6)),
+      sqlite_ledger_charged_reservations: ledgerSummary.charged_reservations,
+      sqlite_ledger_requests: ledgerSummary.requests,
+      client_accumulator_usd: Number(client.totalSpentUsd.toFixed(6)),
       max_drift_usd: Number(maxDriftUsd.toFixed(9)),
-      reconciled_zero_drift: maxDriftUsd < 1e-6,
+      reconciled_zero_drift: reconciledZeroDrift,
       under_25_hard_cap: ledgerSpentUsd < 25.0,
       total_api_calls: apiLines.length,
       first10_cache_read_share: f10TotalIn > 0 ? Number((f10CacheRead / f10TotalIn).toFixed(4)) : 0,

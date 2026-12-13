@@ -67,7 +67,7 @@ const FORBIDDEN_HOST_API_PATTERNS: Array<{ label: string; re: RegExp }> = [
   { label: 'process global', re: /\bprocess\b/ },
   { label: 'Deno global', re: /\bDeno\b/ },
   { label: 'fetch/network', re: /\b(?:fetch|WebSocket|XMLHttpRequest)\b/ },
-  { label: 'eval/Function', re: /\b(?:eval|Function)\s*\(/ },
+  { label: 'eval/Function', re: /\b(?:eval|Function)\b/ },
   { label: 'constructor/prototype escape', re: /(?:\.\s*|\[\s*['"`]\s*)(?:constructor|prototype|__proto__)\b/ },
   { label: 'globalThis/Reflect', re: /\b(?:globalThis|Reflect)\b/ },
   { label: 'node builtin string', re: /['"`]node:[a-z0-9_/-]+['"`]/i },
@@ -107,9 +107,10 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
     } catch {
       // Syntax errors will fail cleanly during Bun execution after static regex check
     }
-    const stripped = code
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/\/\/[^\n]*/g, ' ');
+    const stripped = code.replace(
+      /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+      (m) => (m.startsWith('//') || m.startsWith('/*') ? ' ' : m),
+    );
     for (const rule of FORBIDDEN_HOST_API_PATTERNS) {
       if (rule.re.test(stripped)) {
         return { ok: false, violation: `SANDBOX_VIOLATION: disallowed host API (${rule.label}) in ${filePath}` };
