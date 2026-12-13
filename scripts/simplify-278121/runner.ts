@@ -184,7 +184,9 @@ function summarizeUsageForKey(lines: readonly UsageLine[], key: string): {
     requests: mine.filter((l) => l.outcome === 'forwarded' || l.outcome === 'failed').length,
     failed: mine.filter((l) => l.outcome === 'failed').length,
     refused: mine.filter((l) => l.outcome === 'refused').length,
-    input_tokens: mine.reduce((s, l) => s + (l.input_tokens ?? 0), 0),
+    // Proxy usage log normalizes input_tokens = uncached + cached_tokens + cache_write_tokens.
+    // Store uncached input tokens here so scorer's (input + cache_read + cache_write) equals total prompt tokens without double-counting.
+    input_tokens: mine.reduce((s, l) => s + Math.max(0, (l.input_tokens ?? 0) - (l.cached_tokens ?? 0) - (l.cache_write_tokens ?? 0)), 0),
     output_tokens: mine.reduce((s, l) => s + (l.output_tokens ?? 0), 0),
     cache_read_tokens: mine.reduce((s, l) => s + (l.cached_tokens ?? 0), 0),
     cache_write_tokens: mine.reduce((s, l) => s + (l.cache_write_tokens ?? 0), 0),
