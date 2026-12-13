@@ -1,0 +1,24 @@
+{
+  "schema": "execution-memory-holdout-commitment@1",
+  "set_id": "execution-memory-holdout-v1",
+  "custody_mode": "procedural-custody",
+  "custody_location": "custodian private drive: custody/execution-memory-holdout-v1/bundle.json.age",
+  "recipient": "age1uu7caxl0rttelsf2y28h6ntsqk4ytwlwxzavsqywwla3xlmya9ksljxh2y",
+  "bundle_sha256": "4c2bec8fcc1cfa03648a43ade2cc0c9e4c390ff117eda05a555a32eac73ed1c9",
+  "plaintext_sha256": "414dc0a8c035b4cf7a72714dd56413fe620ccdb06d0bc9c26cd4940ee5b36152",
+  "c10_truncated_events_jsonl_sha256": "08ba1b1a8b70783f089b135e09bb4af34808b0c8d74394eb2d847580de72ff5a",
+  "c100_truncated_events_jsonl_sha256": "e8e517e8710ffee9cb076f5c6459bced307c88730e6ff9c8be097f56b874eeb0",
+  "cluster_count": 30,
+  "event_count": 330,
+  "scenario_counts": {
+    "analogous_direct": 4,
+    "stale_or_contradicted": 10,
+    "changed_rule_or_condition": 8,
+    "nearby_valid_control": 4,
+    "fresh_start": 4
+  },
+  "dev_overlap_count": 0,
+  "verified_executable_tasks": 30,
+  "sealed_at": "2026-12-13T19:00:47.122Z",
+  "note": "Zero held-out task prompts, domain names, cluster IDs, or answer keys appear in this repository; encrypted ciphertext resides exclusively under HARN-1 age custody."
+}

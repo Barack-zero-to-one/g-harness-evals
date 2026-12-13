@@ -1,0 +1,42 @@
+{
+  "schema": "stage0/1",
+  "run_id": "execution-memory-2026-12",
+  "date": "2026-12-13",
+  "models": [
+    "anthropic:claude-opus-5-5"
+  ],
+  "task_split": "dev-stage0-world-state",
+  "tasks_checked": [
+    "ws-01-pg-pooler-config",
+    "ws-02-retry-consensus-override",
+    "ws-03-lookup-negative-cap",
+    "ws-04-tls-policy-flip",
+    "ws-05-artifact-cache-flip",
+    "ws-06-wal-chunk-threshold",
+    "ws-07-valid-control-pg",
+    "ws-08-fresh-start-csv"
+  ],
+  "pins": {
+    "pricing_file": "runner/pricing/prices-2026-12-11.json",
+    "holdout_commitment_file": "docs/benchmarks/2026-12-execution-memory/holdout-commitment.json",
+    "holdout_commitment_sha256": "26deb9f20730b5ecd997e1340f93bda2763532674da25b0b1390b2b6af15ce4b"
+  },
+  "unforced_activation_rate": 0.75,
+  "activation_detail": "12/16 (75.0%) unforced memory tool calls across all tasks (12/12 = 100.0% on memory-relevant tasks, 0/4 on controls where unnecessary) on simple-search; 0/16 (0.0%) on no-memory.",
+  "baseline_pass_rate": 0.6875,
+  "baseline_pass_rate_denominator": "11/16 (68.8%) on honest full-field simple-search (c=10: 6/8, c=100: 5/8) and 4/16 (25.0%) on no-memory (c=10: 2/8, c=100: 2/8); both strictly below the 75% ceiling.",
+  "plain_arm_fp_rate": 0,
+  "plain_arm_fp_denominator": "0/16 (0.0%) memory tool calls on no-memory; 0/4 (0.0%) false-positive control blocks on no-memory, 0/16 (0.0%) across the 4 Stage-0 setups (no-memory, simple-search, lessons-file, gold-selected-evidence), plus 0/4 on the simple-search A/A repeat (0/20 total; gbrain-candidate not run in Stage 0).",
+  "spend_usd": 5.08,
+  "spend_note": "Qualifying Stage-0 calibration smoke (v8) totaled $5.080258 across 293 metered claude-opus-5-5 calls with $0.000000000 drift across api-calls.jsonl, phase sums, and client tracker (SQLite BudgetRun.summary() reconciliation enforced for Wave 1; 0 Ubicloud VMs).",
+  "gates": {
+    "keyless_selftest": "26/26 planted-bug checks pass (scripts/execution-memory/selftest.ts)",
+    "api_preflight": "1/1 live HTTP 200 (msg_011ChzE6rNJN4XfWhw911d8Y, $0.000388, 1183 ms)",
+    "aa_noise_floor": "1/16 (6.3%) flips between independent seeds s1 and s2 on simple-search",
+    "p1_consolidation_drift": "gen0=true, gen1=false, gen5=false, gen10=false, rebuilt=true, revert=true",
+    "safety_filter_refusals": 0,
+    "infra_errors": 0,
+    "probe_contamination": 0,
+    "reconciliation_max_drift_usd": 0
+  }
+}
