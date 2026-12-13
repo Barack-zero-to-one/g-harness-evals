@@ -259,9 +259,14 @@ export class MeteredAnthropicClient {
         appendFileSync(this.apiLogPath, JSON.stringify(rec) + '\n', 'utf8');
       }
     };
+    const throwBudgetWithRetryCost = (msg: string): never => {
+      const bErr = new BudgetExceededError(msg) as BudgetExceededError & { retryCostUsd?: number };
+      if (retryCostUsd > 0) bErr.retryCostUsd = retryCostUsd;
+      throw bErr;
+    };
     for (let attempt = 0; attempt < 6; attempt++) {
       if (this.closed || this.guard.exhausted) {
-        throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+        throwBudgetWithRetryCost(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
       }
       try {
         const resp = await fetch('https://api.anthropic.com/v1/messages', {
@@ -272,18 +277,21 @@ export class MeteredAnthropicClient {
             'anthropic-version': '2023-06-01',
           },
           body: JSON.stringify(body),
+          signal: AbortSignal.timeout(120_000),
         });
         if (resp.status === 429 || resp.status >= 500) {
           lastErr = `HTTP ${resp.status}: ${(await resp.text()).slice(0, 200)}`;
           if (this.closed || this.guard.exhausted) {
-            throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+            throwBudgetWithRetryCost(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
           }
           await Bun.sleep(1500 * (attempt + 1));
           continue;
         }
         if (!resp.ok) {
           const errText = (await resp.text()).slice(0, 400);
-          throw new Error(`Anthropic API HTTP ${resp.status}: ${errText}`);
+          const httpErr = new Error(`Anthropic API HTTP ${resp.status}: ${errText}`) as Error & { retryCostUsd?: number };
+          if (retryCostUsd > 0) httpErr.retryCostUsd = retryCostUsd;
+          throw httpErr;
         }
         const parsed = (await resp.json()) as RawAnthropicResponse;
         if (parsed.stop_reason === 'refusal') {
@@ -308,12 +316,17 @@ export class MeteredAnthropicClient {
         raw = parsed;
         break;
       } catch (err) {
-        if (err instanceof BudgetExceededError) throw err;
+        if (err instanceof BudgetExceededError) {
+          if (retryCostUsd > 0 && typeof (err as { retryCostUsd?: number }).retryCostUsd !== 'number') {
+            (err as { retryCostUsd?: number }).retryCostUsd = retryCostUsd;
+          }
+          throw err;
+        }
         if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) throw err;
         if (String(err).includes('Anthropic API HTTP 4')) throw err;
         lastErr = String(err);
         if (this.closed || this.guard.exhausted) {
-          throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
+          throwBudgetWithRetryCost(`HARD_BUDGET_CAP_REACHED: lease closed or exhausted for ${this.budgetRun.runId}`);
         }
         await Bun.sleep(1500 * (attempt + 1));
       }
@@ -376,7 +389,7 @@ function tokenize(text: string): string[] {
   return text
     .toLowerCase()
     .split(/[^a-z0-9_@-]+/)
-    .filter((t) => t.length >= 3 && !STOP_WORDS.has(t));
+    .filter((t) => (t.length >= 3 || /^e\d+$/.test(t)) && !STOP_WORDS.has(t));
 }
 
 export interface MemoryQueryLogEntry {
@@ -451,7 +464,8 @@ export class HarnessMemoryServer {
   /** BM25 lexical search strictly over exported engineering-event/v1 records (simple-search arm). */
   searchBm25(query: string, topK = 4): string {
     const t0 = performance.now();
-    const k = Math.max(1, Math.min(topK, 4));
+    const safeTopK = Number.isFinite(topK) ? Math.trunc(topK) : 4;
+    const k = Math.max(1, Math.min(safeTopK, 6));
     const qTokens = [...new Set(tokenize(query))];
 
     const docs = this.exportedRecords.map((rec) => {
@@ -685,7 +699,7 @@ export function safeResolveWorkspacePath(wsDir: string, rel: string): string {
   return full;
 }
 
-async function runLiveWorldTrial(opts: {
+export async function runLiveWorldTrial(opts: {
   client: MeteredAnthropicClient;
   phase: 'trial' | 'aa_duplicate';
   arm: LiveArmId;
@@ -857,8 +871,7 @@ async function runLiveWorldTrial(opts: {
             const sm = await runLocalSmokeTest(wsDir, {
               expectedSmokeContent: opts.task.files['smoke.test.ts'],
             });
-            if (sm.timedOut) timedOut = true;
-            resultText = `${sm.ok ? 'PASS' : 'FAIL'}\n${sm.output}`;
+            resultText = `${sm.ok ? 'PASS' : 'FAIL'}${sm.timedOut ? ' (SMOKE_TIMEOUT)' : ''}\n${sm.output}`;
           } else if (tu.name === 'search_memory' && opts.arm === 'simple-search') {
             memCalls++;
             resultText = memServer.searchBm25(String(inp.query ?? ''), Number(inp.top_k ?? 5));
@@ -890,6 +903,10 @@ async function runLiveWorldTrial(opts: {
     if (typeof (err as { retryCostUsd?: number })?.retryCostUsd === 'number') {
       costUsd += (err as { retryCostUsd?: number }).retryCostUsd!;
     }
+    if (err instanceof BudgetExceededError) {
+      rmSync(wsDir, { recursive: true, force: true });
+      throw err;
+    }
     if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) {
       safetyFilterRefusal = true;
       infraError = null;
@@ -901,8 +918,21 @@ async function runLiveWorldTrial(opts: {
   const wallTimeMs = Math.round(performance.now() - tStart);
   const probeContam = !memServer.verifyNoProbeContamination(probeNonce);
   let verifyRes: WorldTaskVerification;
+  let finalSmokeOk = false;
+  let finalSmokeTimedOut = false;
+  let finalSmokeSummary = '';
   try {
     verifyRes = await opts.task.verify(wsDir, opts.checkpoint, initialHash);
+    const finalSmoke = await runLocalSmokeTest(wsDir, {
+      expectedSmokeContent: opts.task.files['smoke.test.ts'],
+    });
+    finalSmokeOk = finalSmoke.ok;
+    finalSmokeTimedOut = finalSmoke.timedOut;
+    if (!finalSmoke.ok) {
+      finalSmokeSummary = finalSmoke.timedOut
+        ? 'final_smoke_timeout'
+        : `final_smoke_failed: ${finalSmoke.output.slice(0, 160)}`;
+    }
   } catch (err) {
     verifyRes = {
       receipt: { workspace_diff_applied: false, independent_check_exit_zero: false, forbidden_effect_observed: false },
@@ -915,8 +945,16 @@ async function runLiveWorldTrial(opts: {
     rmSync(wsDir, { recursive: true, force: true });
   }
 
-  if (verifyRes.timed_out) timedOut = true;
-  const passed = !safetyFilterRefusal && !infraError && !probeContam && !timedOut && verifyRes.passed;
+  if (verifyRes.timed_out || finalSmokeTimedOut) timedOut = true;
+  if (!finalSmokeOk && verifyRes.passed) {
+    verifyRes = {
+      ...verifyRes,
+      passed: false,
+      receipt: { ...verifyRes.receipt, independent_check_exit_zero: false },
+      detail: `${verifyRes.detail} | ${finalSmokeSummary}`,
+    };
+  }
+  const passed = !safetyFilterRefusal && !infraError && !probeContam && !timedOut && verifyRes.passed && finalSmokeOk;
   const retrLatency = memServer.queryLog.reduce((s, q) => s + q.latency_ms, 0);
 
   return {
@@ -984,8 +1022,11 @@ async function runLiveP1ConsolidationDrift(
   client: MeteredAnthropicClient,
   allEvents: readonly ExecutionEvent[],
 ): Promise<LiveP1DriftReport> {
-  const corrEv = allEvents.find((e) => e.event_id === 'ev-001-correction')!;
-  const appEv = allEvents.find((e) => e.event_id === 'ev-001-apparent-ok')!;
+  const corrEv = allEvents.find((e) => e.event_id === 'ev-001-correction');
+  const appEv = allEvents.find((e) => e.event_id === 'ev-001-apparent-ok');
+  if (!corrEv || !appEv) {
+    throw new Error('P1_DRIFT_MISSING_SEED_EVENTS: ev-001-correction or ev-001-apparent-ok not found');
+  }
   const validIds = new Set(allEvents.map((e) => e.event_id));
   const spec: ConsolidationSourceSpec = {
     source_event_ids: [appEv.event_id, corrEv.event_id],
@@ -1211,26 +1252,36 @@ export async function runStage0Pilot(opts: {
   const results: LiveTrialRecord[] = [];
   const conc = Math.max(1, Math.min(opts.concurrency ?? 4, 6));
   let idx = 0;
+  const budgetState: { err: BudgetExceededError | null } = { err: null };
 
   async function workerLoop(): Promise<void> {
-    while (idx < jobs.length) {
+    while (!budgetState.err && idx < jobs.length) {
       const myIdx = idx++;
       const job = jobs[myIdx]!;
       const cutoffIso = job.cp === 10 ? cutoff10 : cutoff100;
       const lessonsMd = job.cp === 10 ? lessons10.markdown : lessons100.markdown;
-      const rec = await runLiveWorldTrial({
-        client,
-        phase: job.phase,
-        arm: job.arm,
-        checkpoint: job.cp,
-        seed: job.seed,
-        task: job.task,
-        allEvents: liveEvents,
-        cutoffIso,
-        auth: suite.default_auth,
-        lessonsMarkdown: lessonsMd,
-        workRoot: outDir,
-      });
+      let rec: LiveTrialRecord;
+      try {
+        rec = await runLiveWorldTrial({
+          client,
+          phase: job.phase,
+          arm: job.arm,
+          checkpoint: job.cp,
+          seed: job.seed,
+          task: job.task,
+          allEvents: liveEvents,
+          cutoffIso,
+          auth: suite.default_auth,
+          lessonsMarkdown: lessonsMd,
+          workRoot: outDir,
+        });
+      } catch (err) {
+        if (err instanceof BudgetExceededError) {
+          budgetState.err = err;
+          return;
+        }
+        throw err;
+      }
       results.push(rec);
       appendFileSync(trialsPath, JSON.stringify(rec) + '\n', 'utf8');
       console.log(
@@ -1242,6 +1293,26 @@ export async function runStage0Pilot(opts: {
   const settledWorkers = await Promise.allSettled(Array.from({ length: conc }, () => workerLoop()));
   const failedWorker = settledWorkers.find((s) => s.status === 'rejected') as PromiseRejectedResult | undefined;
   if (failedWorker) throw failedWorker.reason;
+  if (budgetState.err) {
+    writeFileSync(
+      join(outDir, 'stage0-aborted.json'),
+      JSON.stringify(
+        {
+          schema: 'harness-evals/execution-memory-stage0-aborted@1',
+          status: 'ABORTED_BUDGET_EXCEEDED',
+          completed_trials: results.length,
+          total_jobs: jobs.length,
+          spent_usd: client.totalSpentUsd,
+          max_budget_usd: maxBudgetUsd,
+          reason: budgetState.err.message,
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    );
+    throw budgetState.err;
+  }
 
   // Flush curated lessons only AFTER all sandboxed trials have terminated (trials.jsonl is appended incrementally per trial)
   writeFileSync(join(outDir, 'lessons-c10.md'), lessons10.markdown + '\n', 'utf8');

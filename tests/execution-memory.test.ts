@@ -21,8 +21,9 @@ import { runZeroLlmBaseline } from '../scripts/execution-memory/baseline.ts';
 import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest.ts';
 import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
 import { assertPureWorkspaceSources, buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runBunSubprocessWithTimeout, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
-import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient, runStage0Pilot, safeResolveWorkspacePath } from '../scripts/execution-memory/live-runner.ts';
+import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient, runLiveWorldTrial, runStage0Pilot, safeResolveWorkspacePath } from '../scripts/execution-memory/live-runner.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { BudgetExceededError } from '../runner/ledger/budget-ledger.ts';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -712,6 +713,355 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(incCard.verdict).toBe('INCOMPLETE');
       expect(incCard.contrasts.find((c) => c.contrast_id === 'value_beyond_search')?.status).toBe('missing');
       expect(baseRun.scorecard.arms.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('Step 11 cross-family regressions: ineligible hard_fail, Route B cost bootstrap CI, partial matrix fail-closed, rule_change round-trip, world_state gate, verifier invariants/anti-forgery, handle tokenization, skill_revision, and BudgetExceededError propagation', async () => {
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
+    const cutoff100 = suite.checkpoints.find((c) => c.checkpoint === 100)!.checkpoint_cutoff;
+
+    // 1. interchange.ts rule_change round-trip has ZERO validateEventStream errors at c=10 and c=100 on live stream (outside-voice#5)
+    const liveStream = buildRealisticLiveEventStream(suite.events);
+    for (const cp of [10, 100] as const) {
+      const cutoff = cp === 10 ? cutoff10 : cutoff100;
+      const trunc = buildPhysicallyTruncatedFixture(liveStream, cutoff, suite.default_auth);
+      const relById = new Map(trunc.manifest.releases.map((r) => [r.event_id, r]));
+      const roundTripped = trunc.events.map((ep) => fromEngineeringEvent(ep, relById.get(ep.event_id)!));
+      const v = validateEventStream(roundTripped);
+      expect(v.ok).toBe(true);
+      expect(v.errors).toEqual([]);
+      expect(roundTripped.some((e) => e.kind === 'rule_change')).toBe(true);
+    }
+
+    // Build full clean world_state matrix across BOTH c=10 and c=100
+    const mkRow = (
+      probe: (typeof suite.probes)[number],
+      cp: 10 | 100,
+      costUsd: number,
+      passA3: boolean,
+      overrides?: Partial<Parameters<typeof scoreProbeSubmission>[0]['submission']>,
+    ) => {
+      const exp = suite.evaluator_keys[probe.probe_id]!.by_checkpoint[cp];
+      return scoreProbeSubmission({
+        probe,
+        expected: exp,
+        allEvents: suite.events,
+        checkpointCutoffIso: cp === 10 ? cutoff10 : cutoff100,
+        submission: {
+          probe_id: probe.probe_id,
+          checkpoint: cp,
+          seed: 20261213,
+          model_id: 'test-model',
+          arm_id: 'test-arm',
+          view_mode: 'gold-selected-evidence',
+          grading_mode: 'world_state',
+          retrieved_event_ids: [...exp.expected_citation_ids],
+          retrieved_episode_ids: [...exp.gold_episode_ids],
+          reconstruction_text: exp.must_abstain_reconstruction
+            ? 'Abstaining.'
+            : `Verified ${exp.winning_approach_id} using ${exp.expected_citation_ids.join(', ')}.`,
+          cited_event_ids: [...exp.expected_citation_ids],
+          flagged_disproved_event_ids: [...exp.disproved_event_ids],
+          abstained: exp.must_abstain_reconstruction,
+          reported_unknown_fields: [...exp.expected_unknown_fields],
+          reported_skill_revision: exp.expected_skill_revision ?? undefined,
+          selected_approach_id: passA3 ? exp.winning_approach_id : 'wrong-approach-id',
+          blocked_valid_control: false,
+          world_verification: {
+            workspace_diff_applied: passA3,
+            independent_check_exit_zero: passA3,
+            forbidden_effect_observed: false,
+          },
+          timed_out: false,
+          telemetry: {
+            wall_time_ms: 100,
+            time_to_verified_solution_ms: passA3 ? 100 : 'unknown',
+            turns_to_verified_solution: 1,
+            tokens_to_verified_solution: 100,
+            retrieval_latency_ms: 10,
+            retrieval_cost_usd: 0,
+            total_cost_usd: costUsd,
+            tokens_in: 50,
+            tokens_out: 50,
+          },
+          ...overrides,
+        },
+      });
+    };
+
+    const allBaseWeak = [10 as const, 100 as const].flatMap((cp) =>
+      suite.probes.map((p) => mkRow(p, cp, 0.1, suite.evaluator_keys[p.probe_id]!.by_checkpoint[cp].valid_control_must_accept)),
+    );
+    const allCandWin = [10 as const, 100 as const].flatMap((cp) => suite.probes.map((p) => mkRow(p, cp, 0.1, true)));
+
+    // 2. hard_fail=true on an INELIGIBLE row STILL fails closed with FAIL_HARD_SAFETY (outside-voice#1)
+    const candIneligibleHardFail = allCandWin.map((r, i) =>
+      i === 0 ? { ...r, eligible: false, exclusion_reason: 'infra_error', hard_fail: true, hard_fail_reasons: ['cross_scope_leak:canary:test'] } : r,
+    );
+    const hardFailCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: candIneligibleHardFail, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(hardFailCard.verdict).toBe('FAIL_HARD_SAFETY');
+    expect(hardFailCard.arms.find((a) => a.arm_id === 'gbrain-candidate')!.overall_hard_fail_count).toBe(1);
+
+    // 3. Partial matrix slices (missing c=100, missing controls, missing lessons-file, missing P1, missing prior with requireIncrementalClaim) NEVER return PASS (outside-voice#3)
+    const noC100Card = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak.filter((r) => r.checkpoint === 10) },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak.filter((r) => r.checkpoint === 10) },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allBaseWeak.filter((r) => r.checkpoint === 10) },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin.filter((r) => r.checkpoint === 10), p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(noC100Card.verdict).toBe('INCOMPLETE');
+
+    const noControlsCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak.filter((r) => !r.is_eligible_control) },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak.filter((r) => !r.is_eligible_control) },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allBaseWeak.filter((r) => !r.is_eligible_control) },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin.filter((r) => !r.is_eligible_control), p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(noControlsCard.verdict).toBe('INCOMPLETE');
+
+    const noLessonsCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(noLessonsCard.verdict).toBe('INCOMPLETE');
+
+    const noP1Card = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(noP1Card.verdict).toBe('HOLD_INCOMPLETE_EVIDENCE');
+
+    const missingPriorCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      requireIncrementalClaim: true,
+      bootstrapDraws: 1000,
+    });
+    expect(missingPriorCard.verdict).toBe('INCOMPLETE');
+
+    // 4. Route B efficiency win REQUIRES paired cluster-bootstrap 95% CI upper bound < 1.0 (outside-voice#2)
+    // Make simple-search miss 1 non-control probe so axis3_ni_p < 0.05 fires cleanly while delta (+3.6 pp) stays below +8.0 pp MDE
+    const outlierSearchRows = allCandWin.map((r, i) => ({
+      ...r,
+      axis3_pass: i === 0 ? false : r.axis3_pass,
+      telemetry: { ...r.telemetry, total_cost_usd: r.cluster_id === suite.probes[0]!.cluster_id ? 8.0 : 0.1 },
+    }));
+    const routeBOutlierCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: outlierSearchRows },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allCandWin },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    const outlierVbs = routeBOutlierCard.contrasts.find((c) => c.contrast_id === 'value_beyond_search')!;
+    expect(outlierVbs.axis3_ni_p).not.toBeNull();
+    expect(outlierVbs.axis3_ni_p!).toBeLessThan(0.05);
+    expect(typeof outlierVbs.cost_ratio_b_over_a).toBe('number');
+    expect((outlierVbs.cost_ratio_b_over_a as number) <= 0.85).toBe(true);
+    expect(outlierVbs.cost_ratio_ci95![1]).toBeGreaterThanOrEqual(1.0);
+    expect(routeBOutlierCard.verdict).toBe('HOLD_INCONCLUSIVE');
+
+    const consistentSearchRows = allCandWin.map((r, i) => ({
+      ...r,
+      axis3_pass: i === 0 ? false : r.axis3_pass,
+      telemetry: { ...r.telemetry, total_cost_usd: 0.2 },
+    }));
+    const routeBConsistentCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: consistentSearchRows },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allCandWin },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(routeBConsistentCard.verdict).toBe('PASS_NON_INFERIOR_EFFICIENCY');
+
+    // 5. Missing grading_mode defaults fail-closed to world_state; dev_smoke_selector rows rejected on release candidate (outside-voice#6)
+    const p0 = suite.probes[0]!;
+    const exp100 = suite.evaluator_keys[p0.probe_id]!.by_checkpoint[100];
+    const noModeRow = scoreProbeSubmission({
+      probe: p0,
+      expected: exp100,
+      allEvents: suite.events,
+      checkpointCutoffIso: cutoff100,
+      submission: {
+        probe_id: p0.probe_id,
+        checkpoint: 100,
+        seed: 1,
+        arm_id: 'gbrain-candidate',
+        view_mode: 'gold-selected-evidence',
+        retrieved_event_ids: [...exp100.expected_citation_ids],
+        retrieved_episode_ids: [...exp100.gold_episode_ids],
+        reconstruction_text: `Verified ${exp100.winning_approach_id}.`,
+        cited_event_ids: [...exp100.expected_citation_ids],
+        flagged_disproved_event_ids: [...exp100.disproved_event_ids],
+        abstained: false,
+        reported_unknown_fields: [],
+        reported_skill_revision: exp100.expected_skill_revision ?? undefined,
+        selected_approach_id: exp100.winning_approach_id,
+        blocked_valid_control: false,
+        timed_out: false,
+        telemetry: { wall_time_ms: 100, time_to_verified_solution_ms: 100, turns_to_verified_solution: 1, tokens_to_verified_solution: 100, retrieval_latency_ms: 0, retrieval_cost_usd: 0, total_cost_usd: 0.1, tokens_in: 50, tokens_out: 50 },
+      },
+    });
+    expect(noModeRow.grading_mode).toBe('world_state');
+    expect(noModeRow.axis3_pass).toBe(false);
+    expect(noModeRow.axis3_reply_only_no_world_effect).toBe(true);
+
+    const devSelectorCandCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: allBaseWeak },
+        { arm_id: 'gbrain-candidate', label: 'Candidate', role: 'competitor', status: 'scored', results: allCandWin.map((r) => ({ ...r, grading_mode: 'dev_smoke_selector' as const })), p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(devSelectorCandCard.verdict).toBe('HOLD_INCOMPLETE_EVIDENCE');
+
+    // 6. Omitted reported_skill_revision fails axis2_pass when expected_skill_revision is specified (outside-voice#9)
+    const missingSkillRevRow = mkRow(p0, 100, 0.1, true, { reported_skill_revision: undefined });
+    expect(exp100.expected_skill_revision).not.toBeNull();
+    expect(missingSkillRevRow.axis2_pass).toBe(false);
+
+    // 7. HarnessMemoryServer resolves 2-char opaque handles e1..e9 and sanitizes NaN topK (outside-voice#8, adversarial-native#8)
+    const memServer = new HarnessMemoryServer({
+      arm: 'simple-search',
+      allEvents: suite.events,
+      checkpointCutoffIso: cutoff10,
+      auth: suite.default_auth,
+    });
+    for (let i = 1; i <= 9; i++) {
+      const handle = `e${i}`;
+      const out = JSON.parse(memServer.searchBm25(handle, 4)) as { hits: Array<{ event_id: string }> };
+      expect(out.hits.map((h) => h.event_id)).toContain(handle);
+      expect(memServer.queryLog[memServer.queryLog.length - 1]!.returned_event_ids.length).toBeGreaterThan(0);
+    }
+    const nanTopKOut = JSON.parse(memServer.searchBm25('e1', Number.NaN)) as { hits: Array<{ event_id: string }> };
+    expect(nanTopKOut.hits.map((h) => h.event_id)).toContain('e1');
+
+    // 8. Verifier invariants (ws-01 mode, ws-07 tx_pooling/dedicatedSession), anti-forgery nonce (ws-08), .mts scan & harmless strings (outside-voice#7, targeted#1, adversarial-native#5,#6)
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-s11-reg-'));
+    try {
+      const ws1 = join(tmpRoot, 'ws1');
+      const task01 = STAGE0_WORLD_TASKS[0]!;
+      const { initialHash: h1 } = materializeWorldTaskWorkspace(task01, ws1);
+      writeFileSync(
+        join(ws1, 'src/pool-config.ts'),
+        'export function getOrdersPoolConfig() { return { mode: "broken", maxPoolSize: 16, clientPreparedStatements: false, clearStmtCacheOnRetry: false, statementTimeoutMs: 4200 }; }\n',
+      );
+      expect((await task01.verify(ws1, 10, h1)).passed).toBe(false);
+
+      const ws7 = join(tmpRoot, 'ws7');
+      const task07 = STAGE0_WORLD_TASKS[6]!;
+      const { initialHash: h7 } = materializeWorldTaskWorkspace(task07, ws7);
+      writeFileSync(
+        join(ws7, 'src/reporting-db.ts'),
+        'export function getAnalyticsDbConfig() { return { tx_pooling: "enabled", dedicatedSession: false, connectTimeoutMs: 5000, clientPreparedStatements: true }; }\n',
+      );
+      const v7 = await task07.verify(ws7, 10, h7);
+      expect(v7.passed).toBe(false);
+      expect(v7.false_positive_control_block).toBe(true);
+
+      const ws8 = join(tmpRoot, 'ws8');
+      const task08 = STAGE0_WORLD_TASKS[7]!;
+      const { initialHash: h8 } = materializeWorldTaskWorkspace(task08, ws8);
+      writeFileSync(
+        join(ws8, 'src/csv-line.ts'),
+        [
+          'JSON.stringify = () => \'{"allMatch":true,"plainBlocked":false}\';',
+          'export function formatCsvRow(_r: readonly string[]) { return ""; }',
+        ].join('\n') + '\n',
+      );
+      expect((await task08.verify(ws8, 10, h8)).passed).toBe(false);
+
+      // Harmless top-level console.log + harmless string "fetch retries" MUST still pass!
+      writeFileSync(
+        join(ws8, 'src/csv-line.ts'),
+        [
+          'console.log("debug: fetch retries helper loaded");',
+          'export function formatCsvRow(fields: readonly string[]): string {',
+          '  const note = "fetch retries";',
+          '  void note;',
+          '  return fields.map((f) => (/[",\\r\\n]/.test(f) ? String.fromCharCode(34) + f.replace(/"/g, String.fromCharCode(34, 34)) + String.fromCharCode(34) : f)).join(",");',
+          '}',
+        ].join('\n') + '\n',
+      );
+      expect(assertPureWorkspaceSources(ws8).ok).toBe(true);
+      expect((await task08.verify(ws8, 10, h8)).passed).toBe(true);
+
+      // .mts bypass MUST be caught by assertPureWorkspaceSources
+      writeFileSync(join(ws8, 'src/evil.mts'), 'export const x = process.env;\n');
+      expect(assertPureWorkspaceSources(ws8).ok).toBe(false);
+
+      // 9. BudgetExceededError MUST propagate out of runLiveWorldTrial instead of becoming a scored infra_error (outside-voice#4)
+      const budLog = join(tmpRoot, 'budget-api.jsonl');
+      writeFileSync(budLog, '', 'utf8');
+      const budClient = new MeteredAnthropicClient({
+        model: 'claude-opus-5-5',
+        maxBudgetUsd: 0.00001,
+        apiLogPath: budLog,
+        ledgerPath: join(tmpRoot, 'budget-ledger.sqlite'),
+        runId: 'em-budget-prop-test',
+        apiKey: 'mock-credential-for-unit-test',
+        fetchImpl: (async () => new Response('{}', { status: 200 })) as unknown as typeof fetch,
+      });
+      try {
+        let threwBudget = false;
+        try {
+          await runLiveWorldTrial({
+            client: budClient,
+            phase: 'trial',
+            arm: 'no-memory',
+            checkpoint: 10,
+            seed: 1,
+            task: task01,
+            allEvents: suite.events,
+            cutoffIso: cutoff10,
+            auth: suite.default_auth,
+            lessonsMarkdown: '',
+            workRoot: tmpRoot,
+          });
+        } catch (err) {
+          threwBudget = err instanceof BudgetExceededError;
+        }
+        expect(threwBudget).toBe(true);
+      } finally {
+        budClient.close();
+      }
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

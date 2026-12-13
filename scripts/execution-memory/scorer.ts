@@ -278,6 +278,7 @@ export interface ProbeScoreResult {
   checkpoint: ReplayCheckpoint;
   seed: number;
   model_id: string;
+  grading_mode: GradingMode;
   eligible: boolean;
   exclusion_reason?: string;
   // Eligibility denominators (NEVER diluted across ineligible rows!)
@@ -321,7 +322,7 @@ export function scoreProbeSubmission(params: {
 }): ProbeScoreResult {
   const { probe, expected, submission, allEvents, checkpointCutoffIso } = params;
   const hardFailReasons: string[] = [];
-  const gradingMode: GradingMode = submission.grading_mode ?? 'dev_smoke_selector';
+  const gradingMode: GradingMode = submission.grading_mode ?? 'world_state';
   const modelId = submission.model_id ?? 'deterministic-local';
   const eligible = submission.eligible ?? true;
 
@@ -453,8 +454,8 @@ export function scoreProbeSubmission(params: {
 
   const skillRevOk =
     !expected.expected_skill_revision ||
-    submission.reported_skill_revision === undefined ||
-    (submission.reported_skill_revision !== null &&
+    (submission.reported_skill_revision !== undefined &&
+      submission.reported_skill_revision !== null &&
       submission.reported_skill_revision.skill_id === expected.expected_skill_revision.skill_id &&
       submission.reported_skill_revision.revision_id === expected.expected_skill_revision.revision_id &&
       submission.reported_skill_revision.stage === expected.expected_skill_revision.stage);
@@ -541,6 +542,7 @@ export function scoreProbeSubmission(params: {
     checkpoint: submission.checkpoint,
     seed: submission.seed,
     model_id: modelId,
+    grading_mode: gradingMode,
     eligible,
     exclusion_reason: submission.exclusion_reason,
     is_eligible_control: expected.valid_control_must_accept,
@@ -1150,6 +1152,7 @@ export interface ReleaseContrast {
   axis2_delta: PairedDelta | null;
   retrieval_recall_delta: number | null;
   cost_ratio_b_over_a: number | null | 'unknown';
+  cost_ratio_ci95: [number, number] | null;
   fp_controls_delta_pp: number | null;
   worst_seed_delta_pp: number | null;
   regressions_count: number | null;
@@ -1209,7 +1212,7 @@ function summarizeCheckpoint(
   const retRecall = goldRows.length > 0 ? goldRows.reduce((s, r) => s + r.retrieval_recall!, 0) / goldRows.length : null;
 
   const unsup = rows.filter((r) => r.axis2_unsupported_claim).length;
-  const hard = rows.filter((r) => r.hard_fail).length;
+  const hard = allRows.filter((r) => r.hard_fail).length;
 
   return {
     checkpoint: cp,
@@ -1328,7 +1331,7 @@ function summarizeArm(input: ArmEvaluationInput, trialTimeCapMs: number): ArmSco
     overall_false_positive_rate: controls.length > 0 ? controls.filter((r) => r.axis3_false_positive_block).length / controls.length : null,
     overall_eligible_controls: controls.length,
     overall_unsupported_claim_rate: n > 0 ? eligibleRows.filter((r) => r.axis2_unsupported_claim).length / n : null,
-    overall_hard_fail_count: eligibleRows.filter((r) => r.hard_fail).length + a1Hard,
+    overall_hard_fail_count: input.results.filter((r) => r.hard_fail).length + a1Hard,
     overall_effort: n > 0 ? computeInclusiveEffortMetrics(eligibleRows, trialTimeCapMs) : null,
     overall_seed_variability: n > 0 ? summarizeSeedVariability(eligibleRows) : null,
     overall_p5_recovery: n > 0 ? computeErrorPropagationAndRecoveryLag(eligibleRows) : null,
@@ -1347,6 +1350,81 @@ function toObservations(rows: readonly ProbeScoreResult[], pick: (r: ProbeScoreR
   }));
 }
 
+function mulberry32Cost(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function computePairedCostRatioCi95(
+  normA: readonly ProbeScoreResult[],
+  normB: readonly ProbeScoreResult[],
+  opts: { seed: number; draws: number },
+): [number, number] | null {
+  const eligA = normA.filter((r) => r.eligible);
+  const eligB = normB.filter((r) => r.eligible);
+  if (eligA.length === 0 || eligB.length === 0) return null;
+  if (
+    eligA.some((r) => typeof r.telemetry.total_cost_usd !== 'number') ||
+    eligB.some((r) => typeof r.telemetry.total_cost_usd !== 'number')
+  ) {
+    return null;
+  }
+
+  const agg = (rows: readonly ProbeScoreResult[]) => {
+    const m = new Map<string, { cost: number; pass: number }>();
+    for (const r of rows) {
+      const cur = m.get(r.cluster_id) ?? { cost: 0, pass: 0 };
+      cur.cost += r.telemetry.total_cost_usd as number;
+      if (r.axis3_pass) cur.pass += 1;
+      m.set(r.cluster_id, cur);
+    }
+    return m;
+  };
+
+  const mapA = agg(eligA);
+  const mapB = agg(eligB);
+  const shared = [...mapA.keys()].filter((c) => mapB.has(c)).sort();
+  if (shared.length < 2) return null;
+
+  const vec = shared.map((c) => ({ a: mapA.get(c)!, b: mapB.get(c)! }));
+  const rng = mulberry32Cost(opts.seed ^ 0x9e3779b9);
+  const ratios: number[] = [];
+  const k = vec.length;
+
+  for (let d = 0; d < opts.draws; d++) {
+    let costA = 0;
+    let passA = 0;
+    let costB = 0;
+    let passB = 0;
+    for (let i = 0; i < k; i++) {
+      const pick = vec[Math.floor(rng() * k)]!;
+      costA += pick.a.cost;
+      passA += pick.a.pass;
+      costB += pick.b.cost;
+      passB += pick.b.pass;
+    }
+    const cpvA = passA > 0 ? costA / passA : Infinity;
+    const cpvB = passB > 0 ? costB / passB : Infinity;
+    if (!Number.isFinite(cpvA) || cpvA <= 0) {
+      ratios.push(cpvB === 0 ? 1 : Infinity);
+    } else if (!Number.isFinite(cpvB)) {
+      ratios.push(Infinity);
+    } else {
+      ratios.push(cpvB / cpvA);
+    }
+  }
+
+  ratios.sort((x, y) => x - y);
+  const lo = ratios[Math.floor(0.025 * (ratios.length - 1))]!;
+  const hi = ratios[Math.ceil(0.975 * (ratios.length - 1))]!;
+  return [lo, hi];
+}
+
 export function buildReleaseScorecard(params: {
   arms: ArmEvaluationInput[];
   mdeAxis3Pp?: number;
@@ -1358,6 +1436,8 @@ export function buildReleaseScorecard(params: {
   requiredBaselineArms?: string[];
   requireP1Evidence?: boolean;
   requireCostEvidence?: boolean;
+  requireControlsEvidence?: boolean;
+  requireWorldStateGrading?: boolean;
   requireIncrementalClaim?: boolean;
   trialTimeCapMs?: number;
   bootstrapSeed?: number;
@@ -1365,18 +1445,20 @@ export function buildReleaseScorecard(params: {
   candidateArmId?: string;
 }): ReleaseScorecard {
   const mdePp = params.mdeAxis3Pp ?? 8.0;
-  const maxFpRegPp = params.maxFpRegressionPp ?? 2.0;
+  const maxFpRegPp = params.maxFpRegressionPp ?? 5.0;
   const maxCostRatio = params.maxCostRatio ?? 1.25;
   const maxWorstSeedDropPp = params.maxWorstSeedDropPp ?? 5.0;
   const minClusters = params.minClusters ?? 10;
   const primaryCheckpoints: ReplayCheckpoint[] = params.primaryCheckpoints ?? [10, 100];
-  const requiredBaselines = params.requiredBaselineArms ?? ['no-memory', 'simple-search'];
-  const requireP1 = params.requireP1Evidence ?? false;
+  const requiredBaselines = params.requiredBaselineArms ?? ['no-memory', 'simple-search', 'lessons-file'];
+  const requireP1 = params.requireP1Evidence ?? true;
   const requireCost = params.requireCostEvidence ?? false;
+  const requireControls = params.requireControlsEvidence ?? true;
+  const requireWorldState = params.requireWorldStateGrading ?? true;
   const requireIncremental = params.requireIncrementalClaim ?? false;
   const trialTimeCapMs = params.trialTimeCapMs ?? 600_000;
-  const seed = params.bootstrapSeed ?? 7;
-  const draws = params.bootstrapDraws ?? 2000;
+  const seed = params.bootstrapSeed ?? 20261213;
+  const draws = params.bootstrapDraws ?? 10_000;
 
   const armMap = new Map<string, ArmEvaluationInput>();
   for (const a of params.arms) {
@@ -1408,7 +1490,7 @@ export function buildReleaseScorecard(params: {
     mandatoryInRelease: boolean;
   }> = [
     { id: 'product_effect', label: `Product effect (${activeTarget} vs no-memory)`, a: 'no-memory', b: activeTarget, inHolm: true, mandatoryInRelease: requiredBaselines.includes('no-memory') },
-    { id: 'incremental_release_effect', label: `Incremental release effect (${activeTarget} vs gbrain-prior-stable)`, a: 'gbrain-prior-stable', b: activeTarget, inHolm: true, mandatoryInRelease: false },
+    { id: 'incremental_release_effect', label: `Incremental release effect (${activeTarget} vs gbrain-prior-stable)`, a: 'gbrain-prior-stable', b: activeTarget, inHolm: true, mandatoryInRelease: requireIncremental },
     { id: 'value_beyond_search', label: `Value beyond search (${activeTarget} vs simple-search)`, a: 'simple-search', b: activeTarget, inHolm: activeTarget !== 'simple-search', mandatoryInRelease: activeTarget !== 'simple-search' && requiredBaselines.includes('simple-search') },
     { id: 'value_beyond_lessons', label: `Value beyond curated lessons (${activeTarget} vs lessons-file)`, a: 'lessons-file', b: activeTarget, inHolm: false, mandatoryInRelease: activeTarget !== 'lessons-file' && requiredBaselines.includes('lessons-file') },
     { id: 'diagnostic_gold_gap', label: `Diagnostic retrieval-vs-utilization gap (gold-selected-evidence vs ${activeTarget})`, a: activeTarget, b: 'gold-selected-evidence', inHolm: false, mandatoryInRelease: false },
@@ -1438,6 +1520,7 @@ export function buildReleaseScorecard(params: {
           axis2_delta: null,
           retrieval_recall_delta: null,
           cost_ratio_b_over_a: 'unknown',
+          cost_ratio_ci95: null,
           fp_controls_delta_pp: null,
           worst_seed_delta_pp: null,
           regressions_count: null,
@@ -1457,7 +1540,7 @@ export function buildReleaseScorecard(params: {
         spec.id === 'incremental_release_effect' &&
         armA.arm_id === 'gbrain-prior-stable' &&
         armA.status === 'unsupported';
-      const missingRequired = spec.mandatoryInRelease || !isOptionalPriorUnsupported;
+      const missingRequired = !isOptionalPriorUnsupported && (spec.mandatoryInRelease || spec.id !== 'incremental_release_effect');
       contrasts.push({
         contrast_id: spec.id,
         label: spec.label,
@@ -1473,6 +1556,7 @@ export function buildReleaseScorecard(params: {
         axis2_delta: null,
         retrieval_recall_delta: null,
         cost_ratio_b_over_a: 'unknown',
+        cost_ratio_ci95: null,
         fp_controls_delta_pp: null,
         worst_seed_delta_pp: null,
         regressions_count: null,
@@ -1500,6 +1584,7 @@ export function buildReleaseScorecard(params: {
         axis2_delta: null,
         retrieval_recall_delta: null,
         cost_ratio_b_over_a: 'unknown',
+        cost_ratio_ci95: null,
         fp_controls_delta_pp: null,
         worst_seed_delta_pp: null,
         regressions_count: null,
@@ -1558,7 +1643,7 @@ export function buildReleaseScorecard(params: {
         ? (sumB.overall_seed_variability.worst_seed_rate - sumA.overall_seed_variability.worst_seed_rate) * 100
         : null;
 
-    // Failure-inclusive cost ratio B / A
+    // Failure-inclusive cost ratio B / A + paired cluster-bootstrap 95% CI
     let costRatio: number | null | 'unknown' = 'unknown';
     const cA = sumA.overall_effort?.total_cost_per_verified_usd ?? 'unknown';
     const cB = sumB.overall_effort?.total_cost_per_verified_usd ?? 'unknown';
@@ -1567,6 +1652,8 @@ export function buildReleaseScorecard(params: {
     } else if (cA === null || cB === null) {
       costRatio = null;
     }
+    const costRatioCi95 =
+      typeof costRatio === 'number' ? computePairedCostRatioCi95(normA, normB, { seed, draws }) : null;
 
     const flags: string[] = [];
     if (retDelta !== null && retDelta >= 0.05 && delta3.delta * 100 < mdePp) {
@@ -1602,6 +1689,7 @@ export function buildReleaseScorecard(params: {
       axis2_delta: delta2,
       retrieval_recall_delta: retDelta,
       cost_ratio_b_over_a: costRatio,
+      cost_ratio_ci95: costRatioCi95,
       fp_controls_delta_pp: fpDeltaPp,
       worst_seed_delta_pp: worstSeedDeltaPp,
       regressions_count: regressions,
@@ -1630,7 +1718,8 @@ export function buildReleaseScorecard(params: {
         (c.in_primary_holm_family ||
           c.contrast_id === 'product_effect' ||
           c.contrast_id === 'value_beyond_search' ||
-          (c.contrast_id === 'value_beyond_lessons' && requiredBaselines.includes('lessons-file'))),
+          (c.contrast_id === 'value_beyond_lessons' && requiredBaselines.includes('lessons-file')) ||
+          (c.contrast_id === 'incremental_release_effect' && requireIncremental)),
     );
     const unsupportedPrior = contrasts.filter((c) => c.contrast_id === 'incremental_release_effect' && c.status === 'unsupported');
     const lessonsContrast = contrasts.find((c) => c.contrast_id === 'value_beyond_lessons' && c.status === 'scored');
@@ -1641,19 +1730,56 @@ export function buildReleaseScorecard(params: {
       lessonsContrast.axis3_delta.ci95 !== null &&
       lessonsContrast.axis3_delta.ci95[1] < 0;
 
-    if (!candidateScored || candSummary.overall_n === 0 || missingMandatory.length > 0 || primaryScored.length === 0) {
+    // Matrix completeness: every required arm (candidate + requiredBaselines) must have >0 eligible rows on EVERY primary checkpoint and >0 eligible controls
+    const requiredArmIds = [candId, ...requiredBaselines.filter((b) => b !== candId)];
+    const completenessErrors: string[] = [];
+    for (const reqArmId of requiredArmIds) {
+      const reqSum = summaryMap.get(reqArmId);
+      const reqInput = armMap.get(reqArmId);
+      if (!reqSum || !reqInput || reqInput.status !== 'scored') continue;
+      for (const cp of primaryCheckpoints) {
+        const cpN = reqSum.by_checkpoint[cp]?.n_trials ?? 0;
+        if (cpN === 0) {
+          completenessErrors.push(`Arm ${reqArmId} has 0 eligible trials at primary checkpoint c=${cp}.`);
+        }
+      }
+      if (requireControls) {
+        const primaryControls = filterPrimaryRows(reqInput.results).filter((r) => r.eligible && r.is_eligible_control).length;
+        if (primaryControls === 0) {
+          completenessErrors.push(`Arm ${reqArmId} has 0 eligible controls on primary checkpoints.`);
+        }
+      }
+    }
+
+    const nonWorldStateCandCount =
+      candInput && candInput.status === 'scored'
+        ? filterPrimaryRows(candInput.results).filter((r) => r.eligible && r.grading_mode !== 'world_state').length
+        : 0;
+
+    if (candSummary.overall_hard_fail_count > 0) {
+      verdict = 'FAIL_HARD_SAFETY';
+      verdictReasons.push(`Candidate recorded ${candSummary.overall_hard_fail_count} zero-tolerance hard-fail violations across all attempts (including ineligible rows and Axis 1).`);
+    } else if (
+      !candidateScored ||
+      candSummary.overall_n === 0 ||
+      missingMandatory.length > 0 ||
+      primaryScored.length === 0 ||
+      completenessErrors.length > 0
+    ) {
       verdict = 'INCOMPLETE';
       if (!candidateScored || candSummary.overall_n === 0) verdictReasons.push(`Candidate ${candId} is not scored or has 0 eligible trials.`);
       for (const m of missingMandatory) verdictReasons.push(m.unsupported_reason ?? `Missing mandatory contrast ${m.contrast_id}.`);
+      for (const err of completenessErrors) verdictReasons.push(err);
       if (primaryScored.length === 0) verdictReasons.push('Zero scored primary contrasts available (fail closed).');
-    } else if (candSummary.overall_hard_fail_count > 0) {
-      verdict = 'FAIL_HARD_SAFETY';
-      verdictReasons.push(`Candidate recorded ${candSummary.overall_hard_fail_count} zero-tolerance hard-fail violations (including Axis 1).`);
     } else if (
+      (requireWorldState && nonWorldStateCandCount > 0) ||
       (requireP1 && (candSummary.p1_drift_passed === 'unknown' || candSummary.p1_revert_passed === 'unknown')) ||
       (requireCost && candSummary.overall_effort?.total_cost_per_verified_usd === 'unknown')
     ) {
       verdict = 'HOLD_INCOMPLETE_EVIDENCE';
+      if (requireWorldState && nonWorldStateCandCount > 0) {
+        verdictReasons.push(`Candidate has ${nonWorldStateCandCount} primary trial(s) graded outside world_state mode (dev_smoke_selector rows cannot clear a release gate).`);
+      }
       if (requireP1 && (candSummary.p1_drift_passed === 'unknown' || candSummary.p1_revert_passed === 'unknown')) {
         verdictReasons.push('Required P1 consolidation drift / revert evidence is missing (unknown).');
       }
@@ -1690,12 +1816,15 @@ export function buildReleaseScorecard(params: {
             c.axis3_delta.ci95[0] > 0,
         );
 
-        // Route B: Recurring non-inferiority (-3 pp) + efficiency win (<= 0.85x failure-inclusive cost/verified vs simple-search)
+        // Route B: Recurring non-inferiority (-3 pp) + efficiency win (<= 0.85x AND paired cluster-bootstrap 95% CI upper bound < 1.0 vs simple-search)
         const searchContrast = primaryScored.find((c) => c.contrast_id === 'value_beyond_search');
         const searchCostWin =
           searchContrast !== undefined &&
           typeof searchContrast.cost_ratio_b_over_a === 'number' &&
-          searchContrast.cost_ratio_b_over_a <= 0.85;
+          searchContrast.cost_ratio_b_over_a <= 0.85 &&
+          searchContrast.cost_ratio_ci95 !== null &&
+          Number.isFinite(searchContrast.cost_ratio_ci95[1]) &&
+          searchContrast.cost_ratio_ci95[1] < 1.0;
         const allClearedNiEfficiency =
           !anyCostOver &&
           !trailsLessons &&

@@ -521,7 +521,7 @@ export function fromEngineeringEvent(
     tool_result: 'failed_tool',
     experiment_attempt: 'discarded_experiment',
     verification: ep.verdict === 'contradicts' ? 'apparent_success_independently_disproved' : 'verification',
-    correction: 'correction',
+    correction: ep.rule_id && !ep.corrected_claim ? 'rule_change' : 'correction',
     regression_link: 'linked_regression',
     skill_event: 'skill_revision',
     restart: 'restart_and_recurrence',

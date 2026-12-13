@@ -596,13 +596,23 @@ export function runExecutionMemorySelftest(): SelftestReport {
     `candOnly=${cardCandOnly.verdict}, emptyCand=${cardEmptyCand.verdict}`,
   );
 
-  // --- Planted 19: Full clean PASS matrix, then flip ONE bar at a time -> each blocks PASS! ---
-  const baseWeakRows = cleanPassingRows.map((r) => ({
+  // --- Planted 19: Full clean PASS matrix ([10, 100] + lessons-file + world_state), then flip ONE bar at a time -> each blocks PASS! ---
+  const cleanPassingRowsC10 = suite.probes.map((p) =>
+    scoreProbeSubmission({
+      probe: p,
+      expected: suite.evaluator_keys[p.probe_id]!.by_checkpoint[10],
+      submission: makeOracleSub(p.probe_id, 10),
+      allEvents: suite.events,
+      checkpointCutoffIso: c10.checkpoint_cutoff,
+    }),
+  );
+  const fullCleanPassingRows = [...cleanPassingRowsC10, ...cleanPassingRows];
+  const baseWeakRows = fullCleanPassingRows.map((r) => ({
     ...r,
     axis3_pass: r.is_eligible_control ? true : false, // Baselines pass controls (0% FP) and fail transfer (0% transfer)
     telemetry: okTelemetry(120, 0.1),
   }));
-  const candWinRows = cleanPassingRows.map((r) => ({ ...r, telemetry: okTelemetry(120, 0.1) }));
+  const candWinRows = fullCleanPassingRows.map((r) => ({ ...r, telemetry: okTelemetry(120, 0.1) }));
 
   const makeFullMatrix = (overrides?: {
     p1Drift?: boolean;
@@ -616,11 +626,19 @@ export function runExecutionMemorySelftest(): SelftestReport {
       axis3_false_positive_block: overrides?.fpBlockOneControl && r.probe_id === 'probe-11-valid-control-pg-session' ? true : r.axis3_false_positive_block,
       telemetry: okTelemetry(120, overrides?.costUsd ?? 0.1),
     }));
-    const slice = overrides?.limitClusters ? (rows: ProbeScoreResult[]) => rows.slice(0, overrides.limitClusters) : (rows: ProbeScoreResult[]) => rows;
+    const keepClusterSet = overrides?.limitClusters
+      ? new Set([
+          ...suite.probes.filter((p) => p.probe_id === 'probe-11-valid-control-pg-session').map((p) => p.cluster_id),
+          ...suite.probes.map((p) => p.cluster_id),
+        ].slice(0, overrides.limitClusters))
+      : null;
+    const slice = (rows: ProbeScoreResult[]) =>
+      keepClusterSet ? rows.filter((r) => keepClusterSet.has(r.cluster_id)) : rows;
     return buildReleaseScorecard({
       arms: [
         { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: slice(baseWeakRows) },
         { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: slice(baseWeakRows) },
+        { arm_id: 'lessons-file', label: 'Lessons File', role: 'baseline', status: 'scored', results: slice(baseWeakRows) },
         { arm_id: 'gbrain-prior-stable', label: 'Prior Stable', role: 'competitor', status: 'scored', results: slice(baseWeakRows) },
         {
           arm_id: 'gbrain-candidate',
