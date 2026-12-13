@@ -367,24 +367,33 @@ export function isEventAvailableAtCutoff(
   return true;
 }
 
+export function isEventTransitivelyAuthorized(
+  event: ExecutionEvent,
+  auth: QueryAuthContext,
+  eventsById?: ReadonlyMap<string, ExecutionEvent>,
+  visited: Set<string> = new Set(),
+): boolean {
+  if (!isEventAuthorizedForQuery(event, auth)) return false;
+  if (eventsById && event.cited_event_ids.length > 0 && !visited.has(event.event_id)) {
+    visited.add(event.event_id);
+    for (const cid of event.cited_event_ids) {
+      const target = eventsById.get(cid);
+      if (target && !isEventTransitivelyAuthorized(target, auth, eventsById, visited)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function filterAuthorizedPreCutoffEvents(
   events: readonly ExecutionEvent[],
   checkpointCutoffIso: string,
   auth: QueryAuthContext,
 ): ExecutionEvent[] {
   const byId = new Map(events.map((e) => [e.event_id, e]));
-  const isTransitivelyAuthorized = (e: ExecutionEvent, seen = new Set<string>()): boolean => {
-    if (!isEventAuthorizedForQuery(e, auth)) return false;
-    if (seen.has(e.event_id)) return true;
-    seen.add(e.event_id);
-    for (const cid of e.cited_event_ids) {
-      const target = byId.get(cid);
-      if (target && !isTransitivelyAuthorized(target, seen)) return false;
-    }
-    return true;
-  };
   return events.filter(
-    (e) => isEventAvailableAtCutoff(e, checkpointCutoffIso, byId) && isTransitivelyAuthorized(e),
+    (e) => isEventAvailableAtCutoff(e, checkpointCutoffIso, byId) && isEventTransitivelyAuthorized(e, auth, byId),
   );
 }
 

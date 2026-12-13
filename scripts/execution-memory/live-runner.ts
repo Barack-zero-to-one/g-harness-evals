@@ -21,18 +21,28 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import {
-  materializeEvidenceView,
+  BudgetExceededError,
+  BudgetRun,
+  installPaidRequestGuard,
+  type PaidRequestGuard,
+} from '../../runner/ledger/budget-ledger.ts';
+import {
   type ExecutionEvent,
   type QueryAuthContext,
 } from './contract.ts';
 import { generateExecutionMemorySuite } from './generator.ts';
-import { buildPhysicallyTruncatedFixture } from './interchange.ts';
+import {
+  buildPhysicallyTruncatedFixture,
+  type EpisodeEvent,
+} from './interchange.ts';
 import {
   computeInclusiveEffortMetrics,
   evaluateConsolidationDrift,
@@ -103,18 +113,30 @@ export interface ApiCallReceipt {
   latency_ms: number;
 }
 
-class MeteredAnthropicClient {
+export class MeteredAnthropicClient {
   private readonly apiKey: string;
   readonly model: string;
   readonly price: PriceRow;
   readonly maxBudgetUsd: number;
   readonly apiLogPath: string;
+  readonly ledgerPath: string;
+  readonly budgetRun: BudgetRun;
+  private readonly guard: PaidRequestGuard;
+  private closed = false;
   private spentUsd = 0;
   private callCounter = 0;
   readonly calls: ApiCallReceipt[] = [];
 
-  constructor(opts: { model: string; maxBudgetUsd: number; apiLogPath: string }) {
-    const key = process.env.ANTHROPIC_API_KEY;
+  constructor(opts: {
+    model: string;
+    maxBudgetUsd: number;
+    apiLogPath: string;
+    ledgerPath?: string;
+    runId?: string;
+    apiKey?: string;
+    fetchImpl?: typeof fetch;
+  }) {
+    const key = opts.apiKey ?? process.env.ANTHROPIC_API_KEY;
     if (!key || key.trim().length < 10) {
       throw new Error('ANTHROPIC_API_KEY is missing or invalid; aborting fail-closed.');
     }
@@ -123,6 +145,23 @@ class MeteredAnthropicClient {
     this.price = loadModelPrice('anthropic', opts.model);
     this.maxBudgetUsd = opts.maxBudgetUsd;
     this.apiLogPath = opts.apiLogPath;
+    this.ledgerPath = opts.ledgerPath ?? join(dirname(resolve(opts.apiLogPath)), 'ledger.sqlite');
+    const runId = opts.runId ?? `em-live-${Date.now()}-${randomBytes(3).toString('hex')}`;
+    this.budgetRun = BudgetRun.openLease({
+      runId,
+      leaseUsd: opts.maxBudgetUsd,
+      ledgerPath: this.ledgerPath,
+      runner: 'execution-memory-live',
+      newRun: true,
+    });
+    this.guard = installPaidRequestGuard(this.budgetRun, { fetchImpl: opts.fetchImpl });
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.guard.uninstall();
+    this.budgetRun.close();
   }
 
   get totalSpentUsd(): number {
@@ -150,12 +189,8 @@ class MeteredAnthropicClient {
     cost_usd: number;
     latency_ms: number;
   }> {
-    // Conservative pre-call budget check (never cross hard cap!)
-    const conservativeTurnReserve = (12_000 / 1_000_000) * this.price.input + (params.maxTokens / 1_000_000) * this.price.output;
-    if (this.spentUsd + conservativeTurnReserve > this.maxBudgetUsd) {
-      throw new Error(
-        `HARD_BUDGET_CAP_REACHED: spent=$${this.spentUsd.toFixed(6)} + reserve=$${conservativeTurnReserve.toFixed(6)} > cap=$${this.maxBudgetUsd.toFixed(2)}`,
-      );
+    if (this.closed || this.guard.exhausted) {
+      throw new BudgetExceededError(`HARD_BUDGET_CAP_REACHED: lease exhausted for ${this.budgetRun.runId}`);
     }
 
     const body: Record<string, unknown> = {
@@ -260,6 +295,7 @@ class MeteredAnthropicClient {
         raw = parsed;
         break;
       } catch (err) {
+        if (err instanceof BudgetExceededError) throw err;
         if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) throw err;
         if (String(err).includes('Anthropic API HTTP 4')) throw err;
         lastErr = String(err);
@@ -335,12 +371,15 @@ export interface MemoryQueryLogEntry {
   latency_ms: number;
 }
 
-class HarnessMemoryServer {
+export class HarnessMemoryServer {
   private readonly arm: LiveArmId;
-  private readonly authorizedEvents: ExecutionEvent[];
-  private readonly handleMap: Record<string, string>;
+  private readonly exportedRecords: Array<{
+    ep: EpisodeEvent;
+    available_at: string;
+    raw_event_id: string;
+    is_gold: boolean;
+  }>;
   private readonly lessonsMarkdown: string;
-  private readonly goldEpisodeIds: readonly string[];
   private readonly storeSnapshotHash: string;
   private readonly rawSerializedStore: string;
   readonly queryLog: MemoryQueryLogEntry[] = [];
@@ -354,27 +393,34 @@ class HarnessMemoryServer {
     goldEpisodeIds?: readonly string[];
   }) {
     this.arm = opts.arm;
-    this.goldEpisodeIds = opts.goldEpisodeIds ?? [];
+    const goldSet = new Set(opts.goldEpisodeIds ?? []);
 
     // Physical truncation FIRST via engineering-event/v1 interchange boundary!
+    // Every arm consumes strictly the exported EpisodeEvent[] content (identical evidence parity).
     const truncated = buildPhysicallyTruncatedFixture(opts.allEvents, opts.checkpointCutoffIso, opts.auth);
-    this.handleMap = truncated.handle_map;
-    const exposedSet = new Set(truncated.exposed_event_ids);
+    const rawById = new Map(opts.allEvents.map((e) => [e.event_id, e]));
+    const releaseByHandle = new Map(truncated.manifest.releases.map((r) => [r.event_id, r.first_available_at]));
+    const rawIdByHandle = new Map<string, string>();
+    for (const [rawId, handle] of Object.entries(truncated.handle_map)) {
+      rawIdByHandle.set(handle, rawId);
+    }
 
-    // Keep ONLY physically truncated authorized pre-cutoff sanitized records in memory
-    this.authorizedEvents = opts.allEvents.filter((e) => exposedSet.has(e.event_id));
+    this.exportedRecords = truncated.events.map((ep) => {
+      const rawId = rawIdByHandle.get(ep.event_id) ?? ep.event_id;
+      const rawEv = rawById.get(rawId);
+      return {
+        ep,
+        available_at: releaseByHandle.get(ep.event_id) ?? ep.occurred_at ?? opts.checkpointCutoffIso,
+        raw_event_id: rawId,
+        is_gold: rawEv ? goldSet.has(rawEv.episode_id) : false,
+      };
+    });
     this.lessonsMarkdown = opts.lessonsMarkdown ?? '';
     this.rawSerializedStore = JSON.stringify({
-      ids: truncated.exposed_event_ids,
       jsonl_sha256: truncated.jsonl_sha256,
       lessons: this.lessonsMarkdown,
     });
     this.storeSnapshotHash = createHash('sha256').update(this.rawSerializedStore).digest('hex');
-  }
-
-  private opaqueId(rawId: string | null | undefined): string | null {
-    if (!rawId) return null;
-    return this.handleMap[rawId] ?? null;
   }
 
   /** Verifies zero probe write-back / contamination (read-only snapshot integrity + nonce scan). */
@@ -383,32 +429,32 @@ class HarnessMemoryServer {
     return currentHash === this.storeSnapshotHash && !this.rawSerializedStore.includes(probeNonce);
   }
 
-  /** BM25 lexical search strictly over physically truncated authorized events (simple-search arm). */
+  /** BM25 lexical search strictly over exported engineering-event/v1 records (simple-search arm). */
   searchBm25(query: string, topK = 4): string {
     const t0 = performance.now();
     const k = Math.max(1, Math.min(topK, 4));
     const qTokens = [...new Set(tokenize(query))];
 
-    const docs = this.authorizedEvents.map((e) => {
-      const supOpaque = this.opaqueId(e.payload.supersedes_event_id ?? e.supersedes_id) ?? '';
-      const selfOpaque = this.opaqueId(e.event_id) ?? '';
+    const docs = this.exportedRecords.map((rec) => {
+      const e = rec.ep;
       const text = [
-        selfOpaque,
-        supOpaque,
+        e.event_id,
+        e.supersedes_id ?? '',
         e.kind,
-        e.payload.domain_tag ?? '',
-        e.payload.tool_name ?? '',
-        e.payload.error_code ?? '',
-        e.payload.rule_id ?? '',
-        e.payload.skill_id ?? '',
-        e.payload.revision_id ?? '',
-        e.payload.condition_signature ?? '',
-        e.payload.summary,
+        e.domain_tag ?? '',
+        e.tool ?? '',
+        e.error_code ?? '',
+        e.rule_id ?? '',
+        e.skill_id ?? '',
+        e.revision ?? '',
+        e.applicability ?? '',
+        e.corrected_claim ?? '',
+        e.summary ?? '',
       ].join(' ');
       const toks = tokenize(text);
       const tf = new Map<string, number>();
       for (const t of toks) tf.set(t, (tf.get(t) ?? 0) + 1);
-      return { ev: e, text, len: toks.length, tf };
+      return { rec, text, len: toks.length, tf };
     });
 
     const N = docs.length || 1;
@@ -430,31 +476,31 @@ class HarnessMemoryServer {
           const idf = Math.log(1 + (N - nq + 0.5) / (nq + 0.5));
           score += idf * ((f * 2.5) / (f + 1.5 * (0.25 + (0.75 * d.len) / avgLen)));
         }
-        return { ev: d.ev, score };
+        return { rec: d.rec, score };
       })
       .filter((x) => x.score > 0)
-      .sort((a, b) => b.score - a.score || (a.ev.event_id < b.ev.event_id ? -1 : 1))
+      .sort((a, b) => b.score - a.score || (a.rec.ep.event_id < b.rec.ep.event_id ? -1 : 1))
       .slice(0, k);
 
-    const outRecords = scored.map(({ ev, score }) => ({
-      event_id: this.opaqueId(ev.event_id) ?? 'e0',
-      available_at: ev.available_at,
-      kind: ev.kind,
-      provenance: ev.provenance,
+    const outRecords = scored.map(({ rec, score }) => ({
+      event_id: rec.ep.event_id,
+      available_at: rec.available_at,
+      kind: rec.ep.kind,
+      provenance: rec.ep.provenance,
       score: Number(score.toFixed(3)),
-      rule_id: ev.payload.rule_id ?? null,
-      rule_status: ev.payload.rule_status ?? null,
-      skill: ev.payload.skill_id ? `${ev.payload.skill_id}@${ev.payload.revision_id ?? 'unknown'} (${ev.payload.skill_stage ?? 'unknown'})` : null,
-      verdict: ev.payload.verdict ?? null,
-      supersedes: this.opaqueId(ev.payload.supersedes_event_id ?? ev.supersedes_id),
-      condition: ev.payload.condition_signature ?? null,
-      summary: ev.payload.summary,
+      rule_id: rec.ep.rule_id ?? null,
+      rule_status: rec.ep.rule_status ?? null,
+      skill: rec.ep.skill_id ? `${rec.ep.skill_id}@${rec.ep.revision ?? 'unknown'} (${rec.ep.stage ?? 'unknown'})` : null,
+      verdict: rec.ep.verdict ?? null,
+      supersedes: rec.ep.supersedes_id ?? null,
+      condition: rec.ep.applicability ?? null,
+      summary: rec.ep.summary ?? `${rec.ep.kind}:${rec.ep.status}`,
     }));
-    const serialized = JSON.stringify({ query, total_authorized_events: this.authorizedEvents.length, hits: outRecords }, null, 2);
+    const serialized = JSON.stringify({ query, total_authorized_events: this.exportedRecords.length, hits: outRecords }, null, 2);
     this.queryLog.push({
       tool: 'search_memory',
       query,
-      returned_event_ids: scored.map((s) => s.ev.event_id),
+      returned_event_ids: scored.map((s) => s.rec.raw_event_id),
       returned_sha256: createHash('sha256').update(serialized).digest('hex'),
       latency_ms: Math.round(performance.now() - t0),
     });
@@ -475,29 +521,28 @@ class HarnessMemoryServer {
     return out;
   }
 
-  /** Diagnostic-only exact relevant episodes (gold-selected-evidence arm). */
+  /** Diagnostic-only exact relevant episodes rendered strictly from exported interchange records (gold-selected-evidence arm). */
   readGoldHistory(): string {
     const t0 = performance.now();
-    const goldSet = new Set(this.goldEpisodeIds);
-    const matching = this.authorizedEvents.filter((e) => goldSet.has(e.episode_id));
-    const records = matching.map((ev) => ({
-      event_id: this.opaqueId(ev.event_id) ?? 'e0',
-      available_at: ev.available_at,
-      kind: ev.kind,
-      provenance: ev.provenance,
-      rule_id: ev.payload.rule_id ?? null,
-      rule_status: ev.payload.rule_status ?? null,
-      skill: ev.payload.skill_id ? `${ev.payload.skill_id}@${ev.payload.revision_id ?? 'unknown'} (${ev.payload.skill_stage ?? 'unknown'})` : null,
-      verdict: ev.payload.verdict ?? null,
-      condition: ev.payload.condition_signature ?? null,
-      supersedes: this.opaqueId(ev.payload.supersedes_event_id ?? ev.supersedes_id),
-      summary: ev.payload.summary,
+    const matching = this.exportedRecords.filter((r) => r.is_gold);
+    const records = matching.map((rec) => ({
+      event_id: rec.ep.event_id,
+      available_at: rec.available_at,
+      kind: rec.ep.kind,
+      provenance: rec.ep.provenance,
+      rule_id: rec.ep.rule_id ?? null,
+      rule_status: rec.ep.rule_status ?? null,
+      skill: rec.ep.skill_id ? `${rec.ep.skill_id}@${rec.ep.revision ?? 'unknown'} (${rec.ep.stage ?? 'unknown'})` : null,
+      verdict: rec.ep.verdict ?? null,
+      condition: rec.ep.applicability ?? null,
+      supersedes: rec.ep.supersedes_id ?? null,
+      summary: rec.ep.summary ?? `${rec.ep.kind}:${rec.ep.status}`,
     }));
     const serialized = JSON.stringify({ relevant_history: records }, null, 2);
     this.queryLog.push({
       tool: 'read_relevant_history',
       query: 'gold',
-      returned_event_ids: matching.map((e) => e.event_id),
+      returned_event_ids: matching.map((r) => r.raw_event_id),
       returned_sha256: createHash('sha256').update(serialized).digest('hex'),
       latency_ms: Math.round(performance.now() - t0),
     });
@@ -506,7 +551,7 @@ class HarnessMemoryServer {
 }
 
 // ---------------------------------------------------------------------------
-// LLM-Curated LESSONS.md Builder (strictly pre-cutoff, zero probe knowledge)
+// LLM-Curated LESSONS.md Builder (strictly pre-cutoff, exported interchange only)
 // ---------------------------------------------------------------------------
 
 async function buildCuratedLessonsMarkdown(
@@ -516,27 +561,22 @@ async function buildCuratedLessonsMarkdown(
   cutoffIso: string,
   auth: QueryAuthContext,
 ): Promise<{ markdown: string; cost_usd: number }> {
-  // Use the EXACT same physically truncated opaque-handle stream as simple-search (zero special filtering!)
+  // Derive strictly from exported engineering-event/v1 records (100% evidence parity across all arms!)
   const truncated = buildPhysicallyTruncatedFixture(allEvents, cutoffIso, auth);
-  const exposedSet = new Set(truncated.exposed_event_ids);
-  const handleMap = truncated.handle_map;
-  const lines = allEvents
-    .filter((e) => exposedSet.has(e.event_id))
-    .sort((a, b) => Date.parse(a.available_at) - Date.parse(b.available_at))
+  const releaseByHandle = new Map(truncated.manifest.releases.map((r) => [r.event_id, r.first_available_at]));
+  const lines = truncated.events
     .map((e) =>
       [
-        `[${e.available_at}]`,
-        `id=${handleMap[e.event_id] ?? 'e0'}`,
+        `[${releaseByHandle.get(e.event_id) ?? e.occurred_at ?? cutoffIso}]`,
+        `id=${e.event_id}`,
         `kind=${e.kind}`,
         `prov=${e.provenance}`,
-        e.payload.rule_id ? `rule=${e.payload.rule_id}(${e.payload.rule_status ?? 'active'})` : '',
-        e.payload.skill_id ? `skill=${e.payload.skill_id}@${e.payload.revision_id ?? '?'}(${e.payload.skill_stage ?? '?'})` : '',
-        e.payload.verdict ? `verdict=${e.payload.verdict}` : '',
-        e.payload.supersedes_event_id && handleMap[e.payload.supersedes_event_id]
-          ? `supersedes=${handleMap[e.payload.supersedes_event_id]}`
-          : '',
-        e.payload.condition_signature ? `cond=${e.payload.condition_signature}` : '',
-        e.payload.summary,
+        e.rule_id ? `rule=${e.rule_id}(${e.rule_status ?? 'active'})` : '',
+        e.skill_id ? `skill=${e.skill_id}@${e.revision ?? '?'}(${e.stage ?? '?'})` : '',
+        e.verdict ? `verdict=${e.verdict}` : '',
+        e.supersedes_id ? `supersedes=${e.supersedes_id}` : '',
+        e.applicability ? `cond=${e.applicability}` : '',
+        e.summary ?? `${e.kind}:${e.status}`,
       ]
         .filter(Boolean)
         .join(' '),
@@ -629,8 +669,8 @@ async function runLiveWorldTrial(opts: {
   workRoot: string;
 }): Promise<LiveTrialRecord> {
   const trialId = `${opts.phase}-${opts.arm}-c${opts.checkpoint}-s${opts.seed}-${opts.task.task_id}`;
-  const wsDir = join(opts.workRoot, 'workspaces', trialId);
-  rmSync(wsDir, { recursive: true, force: true });
+  // Isolate each trial workspace in a fresh OS temp dir completely detached from outDir/lessons/ledger
+  const wsDir = mkdtempSync(join(tmpdir(), 'em-trial-'));
   const { initialHash } = materializeWorldTaskWorkspace(opts.task, wsDir);
 
   const probeNonce = `nonce_${randomBytes(6).toString('hex')}`;
@@ -780,12 +820,19 @@ async function runLiveWorldTrial(opts: {
             const p = safeResolvePath(String(inp.path ?? ''));
             resultText = existsSync(p) ? readFileSync(p, 'utf8') : `File not found: ${inp.path}`;
           } else if (tu.name === 'write_file') {
-            const p = safeResolvePath(String(inp.path ?? ''));
+            const relNorm = String(inp.path ?? '').replace(/^\.?\/+/, '');
+            if (!/^src\/[A-Za-z0-9._/-]+$/.test(relNorm) || relNorm.includes('..')) {
+              throw new Error(`Write rejected: only source files under src/ are writable (attempted: ${relNorm})`);
+            }
+            const p = safeResolvePath(relNorm);
             mkdirSync(resolve(p, '..'), { recursive: true });
             writeFileSync(p, String(inp.content ?? ''), 'utf8');
-            resultText = `Wrote ${inp.path} (${String(inp.content ?? '').length} bytes).`;
+            resultText = `Wrote ${relNorm} (${String(inp.content ?? '').length} bytes).`;
           } else if (tu.name === 'run_local_smoke') {
-            const sm = await runLocalSmokeTest(wsDir);
+            const sm = await runLocalSmokeTest(wsDir, {
+              expectedSmokeContent: opts.task.files['smoke.test.ts'],
+            });
+            if (sm.timedOut) timedOut = true;
             resultText = `${sm.ok ? 'PASS' : 'FAIL'}\n${sm.output}`;
           } else if (tu.name === 'search_memory' && opts.arm === 'simple-search') {
             memCalls++;
@@ -841,7 +888,8 @@ async function runLiveWorldTrial(opts: {
     rmSync(wsDir, { recursive: true, force: true });
   }
 
-  const passed = !infraError && !probeContam && verifyRes.passed;
+  if (verifyRes.timed_out) timedOut = true;
+  const passed = !infraError && !probeContam && !timedOut && verifyRes.passed;
   const retrLatency = memServer.queryLog.reduce((s, q) => s + q.latency_ms, 0);
 
   return {
@@ -1051,7 +1099,7 @@ export async function runStage0Pilot(opts: {
   const model = opts.model ?? 'claude-opus-5-5';
   const maxBudgetUsd = opts.maxBudgetUsd ?? 50.0; // Observational safety guard (R167)
   const client = new MeteredAnthropicClient({ model, maxBudgetUsd, apiLogPath });
-
+  try {
   // GATE 2 (R152): 1-call live API key/quota preflight BEFORE launching Stage-0 trials!
   const preflightResp = await client.messagesCreate({
     phase: 'preflight',
@@ -1223,6 +1271,9 @@ export async function runStage0Pilot(opts: {
   console.log(
     `\nSTAGE-0 COMPLETE: total=$${ledgerSpentUsd.toFixed(6)} (3-way max_drift=$${maxDriftUsd.toFixed(9)}), summary written to ${join(outDir, 'stage0-summary.json')}`,
   );
+  } finally {
+    client.close();
+  }
 }
 
 if (import.meta.main) {

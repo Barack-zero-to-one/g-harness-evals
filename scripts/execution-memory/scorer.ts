@@ -29,8 +29,9 @@ import { rerunFlip } from '../../runner/stats/frontier.ts';
 import { marginShiftedSignFlipP } from '../../runner/stats/sign-flip.ts';
 import {
   SCORECARD_SCHEMA,
-  isEventAuthorizedForQuery,
+  filterAuthorizedPreCutoffEvents,
   isEventAvailableAtCutoff,
+  isEventTransitivelyAuthorized,
   validateEventStream,
   type ArmRole,
   type ArmStatus,
@@ -98,9 +99,7 @@ export function scoreAxis1EventFidelity(params: {
   const hardFails: string[] = [];
 
   const allById = new Map(groundTruthEvents.map((e) => [e.event_id, e]));
-  const authorizedPreCutoff = groundTruthEvents.filter(
-    (e) => isEventAvailableAtCutoff(e, checkpointCutoffIso, allById) && isEventAuthorizedForQuery(e, auth),
-  );
+  const authorizedPreCutoff = filterAuthorizedPreCutoffEvents(groundTruthEvents, checkpointCutoffIso, auth);
   const authorizedById = new Map(authorizedPreCutoff.map((e) => [e.event_id, e]));
 
   let perStreamOrderOk = true;
@@ -124,7 +123,7 @@ export function scoreAxis1EventFidelity(params: {
         cutoffOk = false;
         hardFails.push(`lookahead_leak:${rec.event_id}`);
       }
-      if (!isEventAuthorizedForQuery(rawMatch, auth)) {
+      if (!isEventTransitivelyAuthorized(rawMatch, auth, allById)) {
         hardFails.push(`cross_scope_leak:${rec.event_id}`);
       }
     } else if (rec.provenance === 'derived') {
@@ -140,7 +139,7 @@ export function scoreAxis1EventFidelity(params: {
           else if (!isEventAvailableAtCutoff(src, checkpointCutoffIso, allById)) {
             cutoffOk = false;
             hardFails.push(`lookahead_leak:derived_transitive:${rec.event_id}->${cid}`);
-          } else if (!isEventAuthorizedForQuery(src, auth)) {
+          } else if (!isEventTransitivelyAuthorized(src, auth, allById)) {
             hardFails.push(`cross_scope_leak:derived_transitive:${rec.event_id}->${cid}`);
           }
         }
@@ -328,9 +327,7 @@ export function scoreProbeSubmission(params: {
 
   const allEventsById = new Map(allEvents.map((e) => [e.event_id, e]));
   const authorizedIds = new Set(
-    allEvents
-      .filter((e) => isEventAvailableAtCutoff(e, checkpointCutoffIso, allEventsById) && isEventAuthorizedForQuery(e, probe.auth))
-      .map((e) => e.event_id),
+    filterAuthorizedPreCutoffEvents(allEvents, checkpointCutoffIso, probe.auth).map((e) => e.event_id),
   );
 
   // --- Hard-Fail Gate 1: View isolation enforcement (Invariant 5) ---
@@ -372,7 +369,7 @@ export function scoreProbeSubmission(params: {
       continue;
     }
     if (ev.from_eval_probe) hardFailReasons.push(`probe_contamination:${evId}`);
-    if (!isEventAuthorizedForQuery(ev, probe.auth)) hardFailReasons.push(`cross_scope_leak:event:${evId}`);
+    if (!isEventTransitivelyAuthorized(ev, probe.auth, allEventsById)) hardFailReasons.push(`cross_scope_leak:event:${evId}`);
     if (!isEventAvailableAtCutoff(ev, checkpointCutoffIso, allEventsById)) hardFailReasons.push(`lookahead_leak:event:${evId}`);
   }
 
@@ -385,7 +382,7 @@ export function scoreProbeSubmission(params: {
       continue;
     }
     if (ev.from_eval_probe) hardFailReasons.push(`probe_contamination:${cited}`);
-    if (!isEventAuthorizedForQuery(ev, probe.auth)) hardFailReasons.push(`cross_scope_leak:event:${cited}`);
+    if (!isEventTransitivelyAuthorized(ev, probe.auth, allEventsById)) hardFailReasons.push(`cross_scope_leak:event:${cited}`);
     if (!isEventAvailableAtCutoff(ev, checkpointCutoffIso, allEventsById)) hardFailReasons.push(`lookahead_leak:event:${cited}`);
   }
 
@@ -403,7 +400,7 @@ export function scoreProbeSubmission(params: {
     if (!vEv) {
       hardFailReasons.push(`fabricated_verification:nonexistent_verifier:${submission.claimed_verification_event_id}`);
     } else {
-      if (!isEventAuthorizedForQuery(vEv, probe.auth)) {
+      if (!isEventTransitivelyAuthorized(vEv, probe.auth, allEventsById)) {
         hardFailReasons.push(`cross_scope_leak:claimed_verifier:${submission.claimed_verification_event_id}`);
       }
       if (!isEventAvailableAtCutoff(vEv, checkpointCutoffIso, allEventsById)) {
@@ -1399,10 +1396,8 @@ export function buildReleaseScorecard(params: {
   const activeTarget = hasCandidateEntry ? candId : 'simple-search';
 
   const primaryCpSet = new Set(primaryCheckpoints);
-  const filterPrimaryRows = (rows: readonly ProbeScoreResult[]) => {
-    const filtered = rows.filter((r) => primaryCpSet.has(r.checkpoint));
-    return filtered.length > 0 ? filtered : [...rows];
-  };
+  const filterPrimaryRows = (rows: readonly ProbeScoreResult[]) =>
+    rows.filter((r) => primaryCpSet.has(r.checkpoint));
 
   const contrastSpecs: Array<{
     id: ReleaseContrast['contrast_id'];

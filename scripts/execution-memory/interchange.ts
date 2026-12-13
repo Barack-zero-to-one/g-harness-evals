@@ -23,8 +23,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   FIXTURE_CONTRACT_SCHEMA,
-  isEventAuthorizedForQuery,
-  isEventAvailableAtCutoff,
+  filterAuthorizedPreCutoffEvents,
   type EventKind,
   type ExecutionEvent,
   type QueryAuthContext,
@@ -129,6 +128,12 @@ export interface EpisodeEvent extends EpisodeScope {
   verdict?: 'supports' | 'contradicts' | 'unknown';
   applicability?: string;
   valid_until?: string;
+  summary?: string;
+  domain_tag?: string;
+  rule_id?: string;
+  rule_status?: 'active' | 'superseded' | 'repealed';
+  corrected_claim?: string;
+  supersedes_id?: string;
   cited_event_ids: string[];
   unknown_fields: string[];
 }
@@ -241,7 +246,8 @@ export function toEngineeringEvent(
   const opaqueEventId = handles.eventId(ev.event_id);
   const verdict = mapVerdict(ev.payload.verdict);
   const firstHash = ev.payload.artifact_hashes ? Object.values(ev.payload.artifact_hashes)[0] : undefined;
-  const validSha256 = firstHash && /^[0-9a-f]{64}$/.test(firstHash) ? firstHash : undefined;
+  const bareHash = firstHash?.startsWith('sha256:') ? firstHash.slice('sha256:'.length) : firstHash;
+  const validSha256 = bareHash && /^[0-9a-f]{64}$/.test(bareHash) ? bareHash : undefined;
   const commit40 = ev.payload.introduced_commit && /^[0-9a-f]{40}$/.test(ev.payload.introduced_commit)
     ? ev.payload.introduced_commit
     : undefined;
@@ -294,6 +300,15 @@ export function toEngineeringEvent(
   if (ev.payload.verifier_id) ep.verifier_id = toKebabToken(ev.payload.verifier_id);
   if (verdict) ep.verdict = verdict;
 
+  // Preserve purely operational evidence fields (zero eval/oracle metadata) so all arms read identical content
+  if (ev.payload.summary) ep.summary = ev.payload.summary;
+  if (ev.payload.domain_tag) ep.domain_tag = ev.payload.domain_tag;
+  if (ev.payload.rule_id) ep.rule_id = ev.payload.rule_id;
+  if (ev.payload.rule_status) ep.rule_status = ev.payload.rule_status;
+  if (ev.payload.corrected_claim) ep.corrected_claim = ev.payload.corrected_claim;
+  const supRaw = ev.payload.supersedes_event_id ?? ev.supersedes_id;
+  if (supRaw) ep.supersedes_id = handles.eventId(supRaw);
+
   // Enforce expiry != retention: emit semantic applicability & valid_until distinctly from retention_policy
   const app = ev.applicability_scope ?? ev.payload.condition_signature;
   if (app) ep.applicability = toKebabToken(app);
@@ -315,13 +330,8 @@ export function buildPhysicallyTruncatedFixture(
   auth: QueryAuthContext,
   outDir?: string,
 ): TruncatedFixtureResult {
-  const byId = new Map(allEvents.map((e) => [e.event_id, e]));
-  const eligible = allEvents.filter(
-    (e) =>
-      !e.from_eval_probe &&
-      isEventAvailableAtCutoff(e, checkpointCutoffIso, byId) &&
-      isEventAuthorizedForQuery(e, auth),
-  );
+  // Enforce transitive pre-cutoff availability AND transitive scope authorization fail-closed
+  const eligible = filterAuthorizedPreCutoffEvents(allEvents, checkpointCutoffIso, auth);
 
   // Deterministic opaque handle tables (zero eval case/episode/cluster names exposed!)
   const makeTable = (prefix: string) => {
@@ -363,6 +373,7 @@ export function buildPhysicallyTruncatedFixture(
     const sanitizedEvent: ExecutionEvent = {
       ...e,
       parent_event_id: e.parent_event_id && eligibleSet.has(e.parent_event_id) ? e.parent_event_id : null,
+      supersedes_id: e.supersedes_id && eligibleSet.has(e.supersedes_id) ? e.supersedes_id : null,
       cited_event_ids: e.cited_event_ids.filter((id) => eligibleSet.has(id)),
       payload: {
         ...e.payload,
@@ -554,21 +565,29 @@ export function fromEngineeringEvent(
     },
     cited_event_ids: [...ep.cited_event_ids],
     unknown_fields: [...ep.unknown_fields],
+    supersedes_id: ep.supersedes_id ?? null,
     applicability_scope: ep.applicability ?? null,
     valid_until: ep.valid_until ?? null,
     payload: {
-      summary: `${ep.kind}:${ep.status}`,
+      summary: ep.summary ?? `${ep.kind}:${ep.status}`,
+      domain_tag: ep.domain_tag,
       tool_name: ep.tool,
       tool_status: toolStatus,
       tool_exit_ok: ep.tool_exit_ok,
       task_verified_ok: ep.task_verified_ok,
       blocked_or_waiting: ep.status === 'pending' || ep.status === 'waiting' || ep.status === 'blocked',
       error_code: ep.error_code,
+      rule_id: ep.rule_id,
+      rule_status: ep.rule_status,
+      corrected_claim: ep.corrected_claim,
+      supersedes_event_id: ep.supersedes_id,
       skill_id: ep.skill_id,
       revision_id: ep.revision,
       skill_stage: ep.stage,
       artifact_refs: ep.artifact_ref ? [ep.artifact_ref] : undefined,
-      artifact_hashes: ep.artifact_hash ? { [ep.artifact_ref ?? "artifact"]: ep.artifact_hash } : undefined,
+      artifact_hashes: ep.artifact_hash
+        ? { [ep.artifact_ref ?? 'artifact']: ep.artifact_hash.startsWith('sha256:') ? ep.artifact_hash : `sha256:${ep.artifact_hash}` }
+        : undefined,
       regressed_check: ep.test_id,
       introduced_commit: ep.after_commit,
       objective: ep.objective,
@@ -577,7 +596,22 @@ export function fromEngineeringEvent(
       recorded_reason: ep.reason ?? null,
       target_event_id: ep.target_id,
       verifier_id: ep.verifier_id,
-      verdict: ep.verdict === 'supports' ? 'confirmed' : ep.verdict === 'contradicts' ? 'disproved' : ep.verdict === 'unknown' ? 'unknown' : undefined,
+      verdict:
+        ep.verdict === 'supports'
+          ? 'confirmed'
+          : ep.verdict === 'contradicts'
+            ? 'disproved'
+            : ep.verdict === 'unknown'
+              ? 'unknown'
+              : ep.kind === 'correction'
+                ? 'confirmed'
+                : undefined,
+      counterevidence:
+        ep.kind === 'verification' && ep.verdict === 'contradicts'
+          ? (ep.summary ?? ep.reason ?? 'independently disproved')
+          : undefined,
+      demonstrable_evidence_event_ids:
+        ep.stage === 'applied' && ep.cited_event_ids.length > 0 ? [...ep.cited_event_ids] : undefined,
       condition_signature: ep.applicability,
       recurred: ep.kind === 'recurrence' ? true : ep.kind === 'restart' ? false : undefined,
     },

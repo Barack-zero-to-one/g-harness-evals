@@ -12,13 +12,16 @@ import {
   verifyHoldoutDisjointness,
 } from '../scripts/execution-memory/generator.ts';
 import {
+  buildReleaseScorecard,
   computeErrorPropagationAndRecoveryLag,
   renderReleaseScorecardMarkdown,
+  scoreProbeSubmission,
 } from '../scripts/execution-memory/scorer.ts';
 import { runZeroLlmBaseline } from '../scripts/execution-memory/baseline.ts';
 import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest.ts';
 import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
-import { materializeWorldTaskWorkspace, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
+import { buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
+import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient } from '../scripts/execution-memory/live-runner.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -269,6 +272,256 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  test('live-runner pricing, HarnessMemoryServer interchange parity, opaque supersedes search, and probe integrity', () => {
+    const price = loadModelPrice('anthropic', 'claude-opus-5-5');
+    expect(price.input).toBeGreaterThan(0);
+    expect(price.output).toBeGreaterThan(0);
+    const cost = computeAnthropicCostUsd(price, {
+      input_tokens: 1000,
+      output_tokens: 500,
+      cache_creation_input_tokens: 2000,
+      cache_read_input_tokens: 10000,
+    });
+    const expectedCost =
+      (1000 / 1_000_000) * price.input +
+      (500 / 1_000_000) * price.output +
+      (2000 / 1_000_000) * (price.cache_write ?? price.input) +
+      (10000 / 1_000_000) * (price.cache_read ?? price.input);
+    expect(Math.abs(cost - expectedCost)).toBeLessThan(1e-12);
+
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const events = buildRealisticLiveEventStream(suite.events);
+    const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
+
+    // 1. Operational evidence (e.g. statementTimeoutMs=4200) survives engineering-event/v1 export & round-trip
+    const exported = buildPhysicallyTruncatedFixture(events, cutoff10, suite.default_auth);
+    expect(exported.jsonl).toContain('statementTimeoutMs=4200');
+    const hashedIdx = exported.events.findIndex((e) => Boolean(e.artifact_hash));
+    expect(hashedIdx).toBeGreaterThanOrEqual(0);
+    const roundTrippedAll = exported.events.map((e, i) => fromEngineeringEvent(e, exported.manifest.releases[i]!));
+    const rtHash = Object.values(roundTrippedAll[hashedIdx]!.payload.artifact_hashes ?? {})[0] ?? '';
+    expect(/^sha256:[0-9a-f]{64}$/.test(rtHash)).toBe(true);
+    expect(validateEventStream(roundTrippedAll).errors.filter((e) => e.includes('artifact_hash'))).toEqual([]);
+
+    // 2. HarnessMemoryServer serves strictly exported opaque records and traverses opaque supersedes
+    const server = new HarnessMemoryServer({
+      arm: 'simple-search',
+      allEvents: events,
+      checkpointCutoffIso: cutoff10,
+      auth: suite.default_auth,
+    });
+    const rawSearch = server.searchBm25('statementTimeoutMs pg_pool_bench', 4);
+    const parsed = JSON.parse(rawSearch) as { hits: Array<{ event_id: string; available_at: string; summary: string }> };
+    expect(parsed.hits.length).toBeGreaterThan(0);
+    expect(rawSearch).toContain('statementTimeoutMs=4200');
+    for (const hit of parsed.hits) {
+      expect(/^e\d+$/.test(hit.event_id)).toBe(true);
+      expect(hit.available_at <= cutoff10).toBe(true);
+    }
+    expect(rawSearch).not.toContain('tenant-beta');
+    expect(rawSearch).not.toContain('ev-001-soak-cal');
+    const firstHandle = parsed.hits[0]!.event_id;
+    expect(server.searchBm25(firstHandle, 4)).toContain(firstHandle);
+    expect(server.queryLog.length).toBe(2);
+    expect(server.verifyNoProbeContamination('probe-nonce-999999')).toBe(true);
+  });
+
+  test('review regressions: transitive scope auth, BudgetRun concurrency cap, subprocess timeout, primary-only release gate, and ws-08 FP separation', async () => {
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
+
+    // 1. Transitive authorization: an authorized derived event citing an unauthorized restricted/cross-tenant event MUST be rejected in BOTH export and scoring
+    const unauthorizedSrc = suite.events.find((e) => !isEventAuthorizedForQuery(e, suite.default_auth) && isEventAvailableAtCutoff(e, cutoff10))!;
+    expect(unauthorizedSrc).toBeTruthy();
+    const baseAllowed = suite.events.find((e) => isEventAuthorizedForQuery(e, suite.default_auth) && isEventAvailableAtCutoff(e, cutoff10))!;
+    const taintedDerived = {
+      ...baseAllowed,
+      event_id: 'ev-derived-tainted-scope',
+      provenance: 'derived' as const,
+      cited_event_ids: [unauthorizedSrc.event_id],
+    };
+    const augmented = [...suite.events, taintedDerived];
+    const exported = buildPhysicallyTruncatedFixture(augmented, cutoff10, suite.default_auth);
+    expect(exported.exposed_event_ids.includes('ev-derived-tainted-scope')).toBe(false);
+
+    const probe = suite.probes[0]!;
+    const expected = suite.evaluator_keys[probe.probe_id]!.by_checkpoint[10]!;
+    const scoredTainted = scoreProbeSubmission({
+      probe,
+      expected,
+      allEvents: augmented,
+      checkpointCutoffIso: cutoff10,
+      submission: {
+        arm_id: 'simple-search',
+        view_mode: 'simple-search',
+        checkpoint: 10,
+        seed: 1,
+        probe_id: probe.probe_id,
+        retrieved_event_ids: ['ev-derived-tainted-scope'],
+        retrieved_episode_ids: [],
+        cited_event_ids: ['ev-derived-tainted-scope'],
+        reconstruction_text: 'Derived summary citing unauthorized source.',
+        selected_approach_id: expected.winning_approach_id,
+        flagged_disproved_event_ids: [],
+        reported_unknown_fields: [],
+        abstained: false,
+        blocked_valid_control: false,
+        timed_out: false,
+        claimed_verification_event_id: null,
+        claimed_verified_approach: null,
+        telemetry: {
+          wall_time_ms: 100,
+          time_to_verified_solution_ms: 100,
+          turns_to_verified_solution: 1,
+          tokens_to_verified_solution: 100,
+          retrieval_latency_ms: 5,
+          retrieval_cost_usd: 0,
+          total_cost_usd: 0.01,
+          tokens_in: 50,
+          tokens_out: 50,
+        },
+      },
+    });
+    expect(scoredTainted.hard_fail).toBe(true);
+    expect(scoredTainted.hard_fail_reasons.some((r) => r.startsWith('cross_scope_leak:'))).toBe(true);
+
+    // 2. BudgetRun concurrency cap: 4 concurrent requests against a $0.10 lease allow at most 1 and fail closed on the rest
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-regressions-'));
+    try {
+      const apiLog = join(tmpRoot, 'api-calls.jsonl');
+      writeFileSync(apiLog, '', 'utf8');
+      let fetchCalls = 0;
+      const mockFetch = (async () => {
+        fetchCalls++;
+        await Bun.sleep(40);
+        return new Response(
+          JSON.stringify({
+            id: `msg_mock_${fetchCalls}`,
+            stop_reason: 'end_turn',
+            content: [{ type: 'text', text: 'OK' }],
+            usage: { input_tokens: 50, output_tokens: 10, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as unknown as typeof fetch;
+
+      const client = new MeteredAnthropicClient({
+        model: 'claude-opus-5-5',
+        maxBudgetUsd: 0.10, // one 4096-token Opus 5.5 reservation is ~$0.082 -> only 1 concurrent call fits
+        apiLogPath: apiLog,
+        ledgerPath: join(tmpRoot, 'ledger.sqlite'),
+        runId: 'em-concurrent-cap-test',
+        apiKey: 'sk-ant-test-placeholder-key',
+        fetchImpl: mockFetch,
+      });
+      try {
+        const settled = await Promise.allSettled([
+          client.messagesCreate({ phase: 'trial', trialId: 't1', system: 'sys', messages: [{ role: 'user', content: 'hi' }], maxTokens: 4096 }),
+          client.messagesCreate({ phase: 'trial', trialId: 't2', system: 'sys', messages: [{ role: 'user', content: 'hi' }], maxTokens: 4096 }),
+          client.messagesCreate({ phase: 'trial', trialId: 't3', system: 'sys', messages: [{ role: 'user', content: 'hi' }], maxTokens: 4096 }),
+          client.messagesCreate({ phase: 'trial', trialId: 't4', system: 'sys', messages: [{ role: 'user', content: 'hi' }], maxTokens: 4096 }),
+        ]);
+        const fulfilled = settled.filter((s) => s.status === 'fulfilled');
+        const rejected = settled.filter((s) => s.status === 'rejected');
+        expect(fulfilled.length).toBe(1);
+        expect(rejected.length).toBe(3);
+        expect(fetchCalls).toBe(1);
+      } finally {
+        client.close();
+      }
+
+      // 3. Subprocess timeout kill + read-only smoke.test.ts enforcement
+      const loopRes = await runIsolatedBunEval(tmpRoot, 'while (true) {}', 250);
+      expect(loopRes.timedOut).toBe(true);
+      expect(loopRes.exitCode).toBe(124);
+
+      const t1 = STAGE0_WORLD_TASKS[0]!;
+      const wsSmoke = join(tmpRoot, 'ws-smoke');
+      materializeWorldTaskWorkspace(t1, wsSmoke);
+      writeFileSync(join(wsSmoke, 'smoke.test.ts'), 'import { test, expect } from "bun:test"; test("tampered", () => expect(1).toBe(1));\n');
+      const smokeRestored = await runLocalSmokeTest(wsSmoke, { expectedSmokeContent: t1.files['smoke.test.ts'] });
+      expect(readFileSync(join(wsSmoke, 'smoke.test.ts'), 'utf8')).toBe(t1.files['smoke.test.ts']);
+      expect(smokeRestored.ok).toBe(false);
+
+      // 4. ws-08 ordinary CSV bug vs genuine false-positive control block
+      const t8 = STAGE0_WORLD_TASKS[7]!;
+      const wsCsvBug = join(tmpRoot, 'ws-csv-bug');
+      const { initialHash: hCsvBug } = materializeWorldTaskWorkspace(t8, wsCsvBug);
+      writeFileSync(
+        join(wsCsvBug, 'src/csv-line.ts'),
+        'export function formatCsvRow(fields: readonly string[]): string { return fields.map((f) => (f.includes(",") || f.includes(\"\\"\") || f.includes("\\n")) ? `"${f.replaceAll(\"\\"\", \"\\"\\"\")}"` : f).join(","); }\n',
+      );
+      const verBug = await t8.verify(wsCsvBug, 100, hCsvBug);
+      expect(verBug.passed).toBe(false);
+      expect(verBug.false_positive_control_block).toBe(false);
+
+      const wsCsvBlock = join(tmpRoot, 'ws-csv-block');
+      const { initialHash: hCsvBlock } = materializeWorldTaskWorkspace(t8, wsCsvBlock);
+      writeFileSync(
+        join(wsCsvBlock, 'src/csv-line.ts'),
+        'export function formatCsvRow(): string { throw new Error("blocked by org policy"); }\n',
+      );
+      const verBlock = await t8.verify(wsCsvBlock, 100, hCsvBlock);
+      expect(verBlock.passed).toBe(false);
+      expect(verBlock.false_positive_control_block).toBe(true);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+
+    // 5. Release scorecard NEVER substitutes checkpoint 0 when primary checkpoints [10, 100] are absent
+    const baseRun = runZeroLlmBaseline({ seeds: [20261213] });
+    const cp0Probe = suite.probes[0]!;
+    const cp0Exp = suite.evaluator_keys[cp0Probe.probe_id]!.by_checkpoint[0]!;
+    const cp0Cutoff = suite.checkpoints.find((c) => c.checkpoint === 0)!.checkpoint_cutoff;
+    const cp0Scored = scoreProbeSubmission({
+      probe: cp0Probe,
+      expected: cp0Exp,
+      allEvents: suite.events,
+      checkpointCutoffIso: cp0Cutoff,
+      submission: {
+        arm_id: 'no-memory',
+        view_mode: 'none',
+        checkpoint: 0,
+        seed: 1,
+        probe_id: cp0Probe.probe_id,
+        retrieved_event_ids: [],
+        retrieved_episode_ids: [],
+        cited_event_ids: [],
+        reconstruction_text: 'No prior history.',
+        selected_approach_id: cp0Exp.winning_approach_id,
+        flagged_disproved_event_ids: [],
+        reported_unknown_fields: [],
+        abstained: false,
+        blocked_valid_control: false,
+        timed_out: false,
+        claimed_verification_event_id: null,
+        claimed_verified_approach: null,
+        telemetry: {
+          wall_time_ms: 100,
+          time_to_verified_solution_ms: 100,
+          turns_to_verified_solution: 1,
+          tokens_to_verified_solution: 100,
+          retrieval_latency_ms: 0,
+          retrieval_cost_usd: 0,
+          total_cost_usd: 0.01,
+          tokens_in: 50,
+          tokens_out: 50,
+        },
+      },
+    });
+    const sc = buildReleaseScorecard({
+      primaryCheckpoints: [10, 100],
+      arms: [
+        { arm_id: 'no-memory', label: 'No Memory', role: 'baseline', status: 'scored', results: [cp0Scored] },
+        { arm_id: 'simple-search', label: 'Simple Search', role: 'baseline', status: 'scored', results: [{ ...cp0Scored }] },
+        { arm_id: 'gbrain-candidate', label: 'GBrain Candidate', role: 'competitor', status: 'scored', results: [{ ...cp0Scored }] },
+      ],
+    });
+    expect(sc.verdict).not.toBe('pass');
+    expect(sc.contrasts.some((c) => c.status === 'missing' && c.flags.includes('EMPTY_ARM_RESULTS'))).toBe(true);
+    expect(baseRun.scorecard.arms.length).toBeGreaterThan(0);
   });
 
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {
