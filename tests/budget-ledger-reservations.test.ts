@@ -62,6 +62,32 @@ describe('budget-ledger reservation split and strict sum-inflight admission', ()
     expect(cost(50)!.usd).toBeGreaterThan(0);
     expect(cost(101)).toBeNull();
     expect(cost(10_000)).toBeNull();
+    expect(usageCost(price, { usage: { input_tokens: 100, prompt_tokens: -90, output_tokens: 1 } })).toBeNull();
+    expect(usageCost({ ...price, provider: 'gemini' }, { usageMetadata: { promptTokenCount: 100, toolUsePromptTokenCount: -90, candidatesTokenCount: 1 } })).toBeNull();
+  });
+
+  test('zero-cost settlements cancel concurrent holds without negative balances or stranded allowances', () => {
+    const ledgerPath = join(tmp, 'roundoff.sqlite');
+    const run = BudgetRun.openLease({ runId: 'roundoff', leaseUsd: 5, ledgerPath });
+    const amounts = [0.809019, 0.541615, 0.008339];
+    const ids = amounts.map((usd) => run.reserve(usd, 'hold'));
+    for (const id of ids) run.settle(id, { usd: 0 });
+    expect(run.leaseState().committed_usd).toBe(0);
+    expect(run.leaseState().program_committed_usd).toBe(0);
+    expect(verifyLedger(ledgerPath).ok).toBe(true);
+    const allowance = run.allowance(2, 'group');
+    for (const usd of amounts) allowance.hold(usd, 'hold');
+    for (const usd of amounts) allowance.charge(usd, { usd: 0 });
+    expect(allowance.close().usd).toBe(0);
+    expect(run.reservation(allowance.id).actual_usd).toBe(0);
+    expect(verifyLedger(ledgerPath).ok).toBe(true);
+    const db = new Database(ledgerPath);
+    try {
+      db.exec('UPDATE runs SET committed_usd=-1e-16');
+      expect(verifyLedger(ledgerPath).ok).toBe(true);
+      db.exec('UPDATE runs SET committed_usd=-1e-8');
+      expect(verifyLedger(ledgerPath).ok).toBe(false);
+    } finally { db.close(); }
   });
 
   test('rollover fences both old handles but accepts in-flight settlements', () => {

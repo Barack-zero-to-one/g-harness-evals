@@ -1,8 +1,10 @@
 import { afterAll, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { safetyStop, UNSPECIFIED_BLOCK } from '../runner/proxy/stops.ts';
+import { RunnerError } from '../runner/errors.ts';
 import { analyzeFrontier, unrecordedSpend } from '../scripts/frontier-harbor/analyze.ts';
 import { checkShard, doneSpendUsd, doneTrials, loadPlan, planTrials } from '../scripts/frontier-harbor/plan.ts';
 import { isProxySafetyStop } from '../scripts/frontier-harbor/refusals.ts';
@@ -97,10 +99,61 @@ for (const [key, reserved] of [['first', false], ['other', false], ['other', tru
     }
     write(join(out, 'analysis.json'), { cells: [{ id: cell.id, cost: { unrecorded_usd: 3 } }] });
     expect(published()).toBe(5);
+    write(join(out, 'analysis.json'), { cells: [{ id: cell.id, cost: { unrecorded: { usd: 3 } } }] });
+    expect(published()).toBe(5);
     write(join(out, 'recovery.json'), { spend: { not_in_a_recovered_record_usd: 3, debit: null } });
     expect(() => doneSpendUsd([file], [cell.id])).toThrow(/ambiguous recovery/);
   });
 }
+
+test('multi-cell recovery debits one whole shard but does not guess a publication cell', () => {
+  const { opts, out, log, file } = shard();
+  const cells = [cell.id, 'opus-pi'];
+  expect(journal({ ...opts, prereg: join(import.meta.dir, 'fixtures/frontier-harbor/prereg.json'), shard: 's1' })).toBe(1);
+  appendFileSync(log, JSON.stringify({ ...usage, key: 'unfinished', actual_usd: 5 }) + '\n');
+  const { records, summary } = recover(out);
+  write(file, records[0]);
+  write(join(out, 'recovery.json'), summary);
+  expect(summary.spend).toMatchObject({ debit: { cells, stage: null, shard: 's1' } });
+  expect(doneSpendUsd([file, file], cells)).toBe(7);
+  expect(doneSpendUsd([file], ['sol-codex'])).toBe(0);
+  expect(() => unrecordedSpend(out, records)).toThrow('cannot be given to one cell');
+});
+
+test('a crash before the first main record uses the active stage, never the prior half', () => {
+  const { out, journalPath, file, log } = shard();
+  writeFileSync(journalPath, '');
+  write(file, { trial_id: 'prior', cell: cell.id, usage: { usd: 2 }, frontier: { harbor_trial: 'first', stage: 'half' } });
+  appendFileSync(log, JSON.stringify({ ...usage, key: 'unfinished', actual_usd: 5 }) + '\n');
+  const dir = mkdtempSync(join(tmp, 'empty-'));
+  const done = join(dir, 'trials.jsonl');
+  writeFileSync(done, '');
+  write(join(dir, 'recovery.json'), recover(out).summary);
+  expect(() => doneSpendUsd([done], [cell.id])).toThrow(RunnerError);
+  const scope = { name: 's', cells: [cell.id], stage: null };
+  write(join(out, 'recovery-scope.json'), scope);
+  const { records, summary } = recover(out);
+  expect(records).toEqual([]);
+  expect(summary.spend).toMatchObject({ debit: { stage: null, shard: 's' } });
+  write(join(dir, 'recovery.json'), summary);
+  expect(doneSpendUsd([done], [cell.id])).toBe(5);
+});
+
+test('vm-run refuses copied metered records without a ledger but accepts local unmetered Cursor rows', () => {
+  const run = (cursor: boolean, summary?: string) => {
+    const out = mkdtempSync(join(tmp, 'vm-'));
+    writeFileSync(join(out, 'trials.jsonl'), '');
+    if (summary) write(join(out, summary), {});
+    const r = spawnSync('bash', ['scripts/frontier-harbor/vm-run.sh', '--prereg', cursor ? 'scripts/frontier-harbor/cursor-smoke-prereg.json' : prereg,
+      '--name', cursor ? 'cursor-smoke' : 's', '--out', out, '--lease-usd', cursor ? '1' : '95', '--fake-upstream', '--uncounted', 'fixture'],
+    { env: { PATH: process.env.PATH, HOME: tmp }, encoding: 'utf8' });
+    expect(r.status).toBe(2);
+    return r.stdout + r.stderr;
+  };
+  expect(run(false)).toContain('metered trials without ledger.sqlite');
+  for (const marker of ['recovery.json', 's.recovery.json']) expect(run(false, marker)).toContain('belong to another ledger');
+  expect(run(true)).toContain('shard cursor-smoke: cells cursor-opus');
+});
 
 test('a legacy unsplit record consumes its charged reservation once', () => {
   const { opts } = shard();

@@ -561,8 +561,8 @@ export function doneTrials(files: string[]): Set<string> {
 
 /** Recorded USD of the given cells' trials in the given trials.jsonl files, each trial id counted once per stage, so a
  *  rerun's spend adds to its first run's (a rerun keeps its first run's trial id). With own (the
- *  results directory's trials.jsonl and the stage being checked, null for the main stage), own's records of that stage
- *  are left out: they ran under the stage's lease in that directory's ledger, which a resume reopens with them charged. */
+ *  results directory's trials.jsonl and the stage being checked, null for the main stage), only that stage's local
+ *  records are left out. Recovered trials and residual debits belong to another ledger. */
 export function doneSpendUsd(files: string[], cells: string[], own?: { files: string[]; stage: string | null }): number {
   return shardSpend(files, cells, own);
 }
@@ -575,7 +575,7 @@ function shardSpend(files: string[], cells: string[], own?: { files: string[]; s
     if (!existsSync(file)) continue;
     const dir = dirname(file), summaries = recoveryFiles(dir);
     const isOwn = (stage?: string | null) => own?.files.includes(file) && stage === own.stage;
-    const local = new Map<string, { cell: string; stage: string | null }>();
+    const local = new Map<string, { cells: string[]; stage: string | null }>();
     for (const f of summaries) {
       const recovery = readDebit(join(dir, f), debits);
       if (!recovery) continue;
@@ -585,14 +585,14 @@ function shardSpend(files: string[], cells: string[], own?: { files: string[]; s
       }
       const d = recovery.debit;
       local.set(d.id, d);
-      if (cells.includes(d.cell) && (!first || d.stage === first.name)) seen.set('recovery:' + d.id, recovery.usd);
+      if (d.cells.some((c) => cells.includes(c)) && (!first || d.stage === first.name)) seen.set('recovery:' + d.id, recovery.usd);
     }
     for (const r of doneRecords([file])) {
       if (!cells.includes(r.cell)) continue;
       if (r.recovered && !summaries.length) fail(file + ': recovered records need the adjacent recovery.json for lease accounting');
       if (r.recovered?.debit_id) {
         const d = local.get(r.recovered.debit_id);
-        if (!d || d.cell !== r.cell || d.stage !== r.stage) fail(file + ': missing or mismatched recovery debit');
+        if (!d || !d.cells.includes(r.cell) || d.stage !== r.stage) fail(file + ': missing or mismatched recovery debit');
       }
       if (first && (!first.ids.has(r.trial_id) || (r.stage !== undefined && r.stage !== first.name))) continue;
       const id = key(r.trial_id, first?.name ?? r.stage);

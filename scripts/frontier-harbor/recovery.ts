@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import type { TrialRecord } from '../../runner/contracts.ts';
+import { RunnerError } from '../../runner/errors.ts';
 import type { UsageLine } from './to-trials.ts';
 
 type Charge = { usd: number; usd_reserved: number };
 type Residual = Charge & { key: string };
-type Debit = { id: string; shard: string; cell: string; stage: string | null; residuals: Residual[] };
+export type RecoveryScope = { name: string; cells: string[]; stage?: string | null };
+type Debit = { id: string; shard: string; cells: string[]; stage: string | null; residuals: Residual[] };
 type Metered = TrialRecord & { frontier?: { harbor_trial?: string; stage?: string | null } };
 
 export function residuals(lines: UsageLine[], records: Metered[]): Residual[] {
@@ -34,19 +36,18 @@ export function residuals(lines: UsageLine[], records: Metered[]): Residual[] {
   return out;
 }
 
-export function recoverySpend(lines: UsageLine[], prior: Metered[], recovered: Metered[], attestation: unknown, shard?: { name: string; cells: string[] }) {
+export function recoverySpend(lines: UsageLine[], prior: Metered[], recovered: Metered[], attestation: unknown, shard?: RecoveryScope) {
   const records = [...prior, ...recovered];
   const remaining = residuals(lines, records);
   const unkeyed = records.filter((r) => !r.frontier?.harbor_trial).reduce((n, r) => n + (r.usage?.usd ?? 0), 0);
   const usd = Math.max(0, remaining.reduce((n, r) => n + r.usd, 0) - unkeyed);
-  const current = recovered.length ? recovered : prior;
-  const cells = shard?.cells ?? [...new Set(current.map((r) => r.cell))];
-  const stages = [...new Set(current.map((r) => r.frontier?.stage))];
-  const stage = stages[0], cell = cells[0];
-  const name = shard?.name ?? cell;
-  const id = createHash('sha256').update(JSON.stringify([attestation, name, stage, current[0]?.usage?.meter_id?.split('#')[0]])).digest('hex');
-  const debit: Debit | null = !unkeyed && name && cell && cells.length === 1 && stages.length === 1 && stage !== undefined && current.every((r) => r.cell === cell)
-    ? { id, shard: name, cell, stage, residuals: remaining } : null;
+  const cells = shard?.cells ?? [...new Set(recovered.map((r) => r.cell))];
+  const stage = shard?.stage !== undefined ? shard.stage : recovered[0]?.frontier?.stage;
+  const name = shard?.name ?? (cells.length === 1 ? cells[0] : undefined);
+  const id = createHash('sha256').update(JSON.stringify([attestation, name, stage])).digest('hex');
+  const debit: Debit | null = !unkeyed && name && cells.length && stage !== undefined &&
+    recovered.every((r) => cells.includes(r.cell) && r.frontier?.stage === stage)
+    ? { id, shard: name, cells, stage, residuals: remaining } : null;
   return { not_in_a_recovered_record_usd: +usd.toFixed(6), debit };
 }
 
@@ -55,22 +56,28 @@ export function recoveryFiles(dir: string) {
 }
 
 export function readDebit(path: string, seen: Map<string, string>) {
+  try { return parseDebit(path, seen); }
+  catch (e) { throw new RunnerError('HE-FRONTIER-005', `${path}: ${(e as Error).message}`); }
+}
+
+function parseDebit(path: string, seen: Map<string, string>) {
   const { spend } = JSON.parse(readFileSync(path, 'utf8')) as { spend?: { debit?: Debit | null; not_in_a_recovered_record_usd?: number } };
   const usd = spend?.not_in_a_recovered_record_usd ?? 0;
-  if (!Number.isFinite(usd) || usd < 0) throw new Error(`${path}: invalid recovery spend`);
+  if (!Number.isFinite(usd) || usd < 0) throw new Error('invalid recovery spend');
   if (spend?.debit === undefined) return { usd };
   const d = spend.debit;
   if (!d) {
-    if (usd) throw new Error(`${path}: ambiguous recovery shard, cell, stage or meter key`);
+    if (usd) throw new Error('ambiguous recovery shard, cell, stage or meter key');
     return null;
   }
   const sum = d.residuals.reduce((n, r) => n + r.usd, 0);
-  if (!d.id || !d.shard || !d.cell || !(d.stage === null || typeof d.stage === 'string') ||
+  if (!d.id || !d.shard || !Array.isArray(d.cells) || !d.cells.length || d.cells.some((c) => !c || typeof c !== 'string') ||
+    !(d.stage === null || typeof d.stage === 'string') ||
     d.residuals.some((r) => !r.key || !Number.isFinite(r.usd) || !Number.isFinite(r.usd_reserved) || r.usd_reserved < 0 || r.usd < r.usd_reserved) ||
-    +sum.toFixed(6) !== usd) throw new Error(`${path}: invalid recovery debit`);
+    +sum.toFixed(6) !== usd) throw new Error('invalid recovery debit');
   const previous = seen.get(d.id);
   const content = JSON.stringify(d);
-  if (previous && previous !== content) throw new Error(`${path}: conflicting recovery debit ${d.id}`);
+  if (previous && previous !== content) throw new Error(`conflicting recovery debit ${d.id}`);
   seen.set(d.id, content);
   return { debit: d, duplicate: !!previous, usd: sum, usd_reserved: d.residuals.reduce((n, r) => n + r.usd_reserved, 0) };
 }

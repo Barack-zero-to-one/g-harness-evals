@@ -99,7 +99,7 @@ export function entryRecords(root: string, entry: Entry): { records: TrialRecord
 
 interface AnalysisCell {
   id: string;
-  cost?: { unrecorded_usd?: number; unrecorded?: { usd: number; usd_reserved: number } };
+  cost?: { unrecorded_usd?: number; unrecorded?: { usd: number; usd_reserved?: number } };
   safety_stops?: { trial_ids?: string[] };
 }
 
@@ -112,8 +112,9 @@ function analysedCosts(root: string, entry: Entry, records: TrialRecord[], looku
   const stops = new Set(analysed.flatMap((c) => c.safety_stops?.trial_ids ?? []));
   const cells = perTaskCosts(entry.cells, records, lookups, pc.extra_usd ?? [], stops);
   for (const c of analysed) {
-    const tasks = Object.values(cells[c.id] ?? []), nested = c.cost?.unrecorded;
-    const u = nested ? nested.usd - nested.usd_reserved : c.cost?.unrecorded_usd;
+    const tasks = Object.values(cells[c.id] ?? {}), nested = c.cost?.unrecorded;
+    const u = nested ? nested.usd - (nested.usd_reserved ?? 0) : c.cost?.unrecorded_usd;
+    if (u !== undefined && (!Number.isFinite(u) || u < 0)) throw new Error(`${entry.run_id}: invalid unrecorded cost for ${c.id}`);
     if (!tasks.length || !u) continue;
     const total = tasks.reduce((s, t) => s + t.usd, 0);
     for (const t of tasks) t.usd += u * (total > 0 ? t.usd / total : 1 / tasks.length);

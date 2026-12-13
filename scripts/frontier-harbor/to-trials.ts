@@ -145,7 +145,7 @@ import { agentLoopRequests, exposureError, GSTACK_HOSTS, loadLocks, measureGstac
 import { checkSpec } from '../canary/gstack/spec.ts';
 import { isProxySafetyStop } from './refusals.ts';
 import { trialDir } from './trial-dir.ts';
-import { recoverySpend } from './recovery.ts';
+import { recoverySpend, type RecoveryScope } from './recovery.ts';
 import { capturedTools, webReason } from './web-tools-check.ts';
 
 const CODE = 'HE-FRONTIER-006';
@@ -991,7 +991,9 @@ function recoverFrom(dir: string, mirror: string): { records: FrontierTrialRecor
   const { rows: usageRows, torn: usageTorn } = readTolerantJsonl<UsageLine>(join(res, 'proxy-usage.ndjson'));
   const usageUsd = usageRows.reduce((a, l) => a + (l.outcome === 'estimated' ? 0 : l.actual_usd ?? 0), 0);
   const recoveredUsd = records.reduce((a, r) => a + (r.usage?.usd ?? 0), 0);
-  const spend = recoverySpend(usageRows, recordedRows, records, att, rows.at(-1)?.shard);
+  const scopePath = join(res, 'recovery-scope.json');
+  const scope = existsSync(scopePath) ? readJson<RecoveryScope>(scopePath) ?? fail('invalid recovery-scope.json') : rows.at(-1)?.shard;
+  const spend = recoverySpend(usageRows, recordedRows, records, att, scope);
   if (spend.debit) for (const r of records) r.frontier.recovered!.debit_id = spend.debit.id;
   return { records, summary: {
     mirror: resolve(mirror), recovered_at: new Date().toISOString(), preregistration_attestation: att,

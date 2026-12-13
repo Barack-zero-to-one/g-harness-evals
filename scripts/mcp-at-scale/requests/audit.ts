@@ -392,7 +392,7 @@ export async function collectStage(o: { out: string; stage: Stage; fetch: FetchL
     if (!answers || !sameIds(answers.map((a) => a.custom_id), i.request_ids)) { open++; continue; }
     const cost = measuredUsage(spec, answers);
     if (!cost) { open++; continue; }
-    if (entry?.actual_usd != null && (entry.status !== 'reconciled' || entry.actual_usd !== cost.usd)) {
+    if (entry?.actual_usd != null && (entry.status !== 'reconciled' || !(Math.abs(entry.actual_usd - cost.usd) <= 1e-9))) {
       throw new Error('HE-MCP-025 settlement mismatch for intent ' + i.intent_id);
     }
     writeAnswers(o.out, o.stage, i, answers);

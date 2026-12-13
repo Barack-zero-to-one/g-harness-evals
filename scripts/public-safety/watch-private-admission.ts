@@ -49,7 +49,12 @@ export async function check(gh: GitHub, pull: OpenPull, now: number, dryRun: boo
 
 export async function watch(gh: GitHub, now: number, dryRun = false): Promise<Verdict[]> {
   const out: Verdict[] = [];
-  for (const pull of await gh.openPulls()) out.push(await check(gh, pull, now, dryRun));
+  const failures: number[] = [];
+  for (const pull of await gh.openPulls()) {
+    try { out.push(await check(gh, pull, now, dryRun)); }
+    catch { failures.push(pull.number); }
+  }
+  if (failures.length) throw new Error(`could not check pull requests ${failures.join(', ')}`);
   return out;
 }
 

@@ -22,7 +22,7 @@ const CATALOG = join(ROOT, 'tasks', 'mcp-at-scale', 'catalog');
 const ladder = loadLadder(), twins = twinsOf();
 const sets = syntheticSets(ladder, twins);
 const tmp = mkdtempSync(join(tmpdir(), 'mcp-req-'));
-for (const cut of ['answers', 'settlement', 'journal', 'mismatch'] as const) {
+for (const cut of ['answers', 'settlement', 'journal', 'mismatch', 'roundoff'] as const) {
   test(`batch collection interrupted after ${cut} reconciles the same reservation and answer`, async () => {
     const out = join(tmp, cut), dir = join(out, 'label');
     mkdirSync(dir, { recursive: true });
@@ -40,7 +40,7 @@ for (const cut of ['answers', 'settlement', 'journal', 'mismatch'] as const) {
     if (cut === 'journal') await collect(lease);
     else {
       await expect(collect({ reserve: () => { throw new Error('unexpected reserve'); }, settle: (key, cost) => {
-        if (cut !== 'answers') lease.settle(key, cut === 'mismatch' ? { usd: 0.75 } : cost);
+        if (cut !== 'answers') lease.settle(key, cut === 'mismatch' ? { usd: 0.75 } : cut === 'roundoff' ? { usd: cost!.usd + 1e-12 } : cost);
         throw new Error('interrupted');
       } })).rejects.toThrow('interrupted');
       expect(JSON.parse(readFileSync(journal, 'utf8')).intents[0].state).toBe('submitted');

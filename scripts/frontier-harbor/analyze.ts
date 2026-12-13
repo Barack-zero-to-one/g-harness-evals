@@ -531,9 +531,9 @@ export function unrecordedSpend(results: string, records: TrialRecord[]): Record
   const seen = new Map<string, string>();
   for (const f of files.sort(byKey)) {
     const recovery = readDebit(join(results, f), seen);
-    if (!recovery || recovery.duplicate) continue;
+    if (!recovery || recovery.duplicate || (recovery.debit && !recovery.usd)) continue;
     const shard = f === 'recovery.json' ? null : f.slice(0, -'.recovery.json'.length);
-    const cells = recovery.debit ? [recovery.debit.cell] : shard ? shards[shard]?.cells ?? [] : Object.keys(shards).length === 1 ? Object.values(shards)[0]!.cells ?? [] : [...new Set(records.map((t) => t.cell))];
+    const cells = recovery.debit ? recovery.debit.cells : shard ? shards[shard]?.cells ?? [] : Object.keys(shards).length === 1 ? Object.values(shards)[0]!.cells ?? [] : [...new Set(records.map((t) => t.cell))];
     if (cells.length !== 1) throw new SpecError(f + ': its shard has ' + cells.length + ' cells (' + cells.join(', ') + '), so the spend no record holds cannot be given to one cell');
     const log = join(results, shard ? shard + '.proxy-usage.ndjson' : 'proxy-usage.ndjson');
     let spend: UnrecordedSpend;

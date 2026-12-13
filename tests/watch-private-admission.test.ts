@@ -37,6 +37,16 @@ describe('description', () => {
 });
 
 describe('watch', () => {
+  test('a deleted head cannot stop checks on the remaining pulls', async () => {
+    const { gh, posted } = fake([1, 2].map((number) => ({ number, head: sha(String(number)), createdAt: ago(120) })), {}, { [sha('2')]: ago(45) });
+    const post = gh.postStatus;
+    gh.postStatus = async (head, status) => {
+      if (head === sha('1')) throw new Error('head unavailable');
+      await post(head, status);
+    };
+    await expect(watch(gh, NOW)).rejects.toThrow('could not check pull requests 1');
+    expect(posted).toMatchObject([{ sha: sha('2'), state: 'error', context: CONTEXT }]);
+  });
   test('an old commit newly pushed on an old pull gets its own durable grace period', async () => {
     const { gh, posted } = fake([{ number: 1, head: sha('a'), createdAt: ago(120) }], {}, {});
     Object.assign(gh, { committedAt: async () => ago(1000) });

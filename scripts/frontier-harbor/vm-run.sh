@@ -212,15 +212,10 @@ if [ -f "$out/recovery.json" ] || compgen -G "$out/*.recovery.json" >/dev/null; 
   say "recovered trials belong to another ledger; use a fresh output directory and pass their trials.jsonl with --done"
   exit 2
 fi
-if [ -f "$out/trials.jsonl" ]; then
-  if [ -f "$out/ledger.sqlite" ]; then done_args+=(--own "$out/trials.jsonl")
-  else done_args+=(--done "$out/trials.jsonl"); fi
-fi
 for f in ${done_files[@]+"${done_files[@]}"}; do done_args+=(--done "$f"); done
 if [ "$canary" -eq 1 ]; then
   (cd "$repo" && "${safe_env[@]}" bun scripts/canary/gstack/spec.ts check --spec "$prereg" 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "the canary spec is not one scripts/canary/gstack/spec.ts renders from its own inputs (run.log); nothing ran"; exit 2; }
 fi
-(cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/plan.ts check-shard --prereg "$prereg" --name "$name" --lease-usd "$lease" ${plan_arg[@]+"${plan_arg[@]}"} ${done_args[@]+"${done_args[@]}"} 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "the shard, its stage or its lease does not match the preregistration (run.log); nothing ran"; exit 2; }
 read -r run_id ids repo_src models source source_pin <<< "$(cd "$repo" && "${safe_env[@]}" bun -e '
 const { loadPlan } = await import("./scripts/frontier-harbor/plan.ts");
 const p = loadPlan(process.argv[1]); const s = p.shards.find((x) => x.name === process.argv[2]);
@@ -229,9 +224,19 @@ const shared = [...p.order, ...p.kept_order].filter((t) => cells.some((c) => c.t
 const ids = [...shared, ...new Set(cells.flatMap((c) => c.task_ids).filter((t) => !shared.includes(t)))];
 const r = Bun.spawnSync(["python3", "-c", "import sys,json; sys.path.insert(0, sys.argv[1]); import frontier_settings as f; print(\",\".join(sorted({m for a in json.loads(sys.argv[2]) for m in f.slot_models(*a)})))", process.argv[3], JSON.stringify(cells.map((c) => [c.harness, c.model, c.ideal ?? null]))]);
 if (r.exitCode !== 0) { console.error(r.stderr.toString()); process.exit(2); }
-console.log(p.prereg.run_id, ids.join(","), p.prereg.repo_tasks?.dir ?? "-", r.stdout.toString().trim() || "-", p.source.name, p.source.file ?? "-");' "$prereg" "$name" "$here" 2>>"$out/run.log")"
+await Bun.write(process.argv[4], JSON.stringify({name:s.name, cells:s.cells, stage:process.argv[5] || null}));
+console.log(p.prereg.run_id, ids.join(","), p.prereg.repo_tasks?.dir ?? "-", r.stdout.toString().trim() || "-", p.source.name, p.source.file ?? "-");' "$prereg" "$name" "$here" "$out/recovery-scope.tmp" "$stage" 2>>"$out/run.log")"
 [ -n "${ids:-}" ] && [ -n "${repo_src:-}" ] && [ -n "${source:-}" ] || { say "could not read the shard's tasks, models and task source (run.log)"; exit 2; }
 [ "$models" != "-" ] || models=""
+[ -n "$models" ] || metered=0
+if [ -f "$out/trials.jsonl" ]; then
+  if [ "$metered" -eq 1 ] && [ ! -f "$out/ledger.sqlite" ]; then
+    say "metered trials without ledger.sqlite; use a fresh output directory and pass their trials.jsonl with --done"
+    exit 2
+  fi
+  done_args+=(--own "$out/trials.jsonl")
+fi
+(cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/plan.ts check-shard --prereg "$prereg" --name "$name" --lease-usd "$lease" ${plan_arg[@]+"${plan_arg[@]}"} ${done_args[@]+"${done_args[@]}"} 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "the shard, its stage or its lease does not match the preregistration (run.log); nothing ran"; exit 2; }
 [ "$repo_src" != "-" ] || case $source in
   terminal-bench-2.1) [ -n "$tb21" ] && [ -z "$tasks_src" ] || { say "the preregistration runs Terminal-Bench 2.1 tasks: give --tb21, not --tasks-src"; exit 2; } ;;
   swe-rebench-07-2026) [ -n "$tasks_src" ] && [ -z "$tb21" ] || { say "the preregistration runs the $source source ($source_pin): give --tasks-src, not --tb21"; exit 2; } ;;
@@ -239,7 +244,6 @@ console.log(p.prereg.run_id, ids.join(","), p.prereg.repo_tasks?.dir ?? "-", r.s
 esac
 # Cursor cells: no slot models (frontier_settings.py slot_models), so a shard of Cursor cells only has none and runs no proxy.
 harnesses=$(python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); s=next(x for x in p["shards"] if x["name"] == sys.argv[2]); print(" ".join(sorted({c["harness"] for c in p["cells"] if c["id"] in s["cells"]})))' "$prereg" "$name")
-[ -n "${models:-}" ] || metered=0
 # The OpenRouter fallback is Gemini CLI's alone (the preregistration's named fallback); a Gemini cell of any other harness stays
 # on Google's Gemini API (amendment 2 of frontier-shootout-2026-11), and the flag would send every google request of the shard.
 if [ "$gemini_route" != native ]; then
@@ -293,6 +297,8 @@ fi
 (cd "$repo" && "${safe_env[@]}" bash scripts/sandbox-hygiene/check-sandbox.sh --skip-git --skip-egress --out "$out/preflight-sandbox-hygiene.json" >/dev/null 2>>"$out/run.log") || { say "sandbox-hygiene preflight failed ($out/preflight-sandbox-hygiene.json); nothing ran"; exit 2; }
 (cd "$repo" && "${safe_env[@]}" bun scripts/eval-rigor/selftest.ts --json --out "$out/preflight-selftest.json" >/dev/null 2>>"$out/run.log") || { say "HE-EVAL-001 eval-rigor selftest failed ($out/preflight-selftest.json); nothing ran"; exit 2; }
 lease_run="$run_id:$name${stage:+:$stage}"
+mv "$out/recovery-scope.tmp" "$out/recovery-scope.json"
+touch "$out/trials.journal.jsonl"
 pin_max_output_tokens=$(python3 -c 'import json,sys; print(max(m["max_output_tokens"] for m in json.load(open(sys.argv[1]))["models"].values()))' "$here/pin.json")
 if [ "$fake" -eq 0 ] && [ "$metered" -eq 1 ]; then
   (
