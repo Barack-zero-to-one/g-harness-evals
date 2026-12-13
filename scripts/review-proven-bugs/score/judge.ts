@@ -23,7 +23,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { dirname, join, resolve } from 'node:path';
 import { seededRandom } from '../../../runner/stats/paired.ts';
 import { priceRequest, reservationUsd } from '../../../runner/ledger/budget-ledger.ts';
-import { appendDurable, judgeFor, metered, parseModel, requestBody, sha256, startProxy, stopProxy, toolLoop, withRetry, type LoopResult, type Model, type Send, type ToolSpec } from './llm.ts';
+import { appendDurable, judgeForCells, metered, parseModel, requestBody, sha256, startProxy, stopProxy, toolLoop, withRetry, type LoopResult, type Model, type Send, type ToolSpec } from './llm.ts';
 import { fail, judgeItems, loadSuite, readJsonl, ScoreError, type Located } from './score.ts';
 import { VERDICTS, type Arm, type BugUnit, type CellConfig, type JudgeRow, type MatchVerdict, type SessionRecord, type Suite, type Unit } from './types.ts';
 
@@ -203,8 +203,10 @@ function main(argv: string[]): Promise<number> | number {
     const suitePath = one('--suite');
     const suite = loadSuite(suitePath);
     const sessions = (f.get('--sessions') ?? fail('judge needs --sessions')).flatMap((p) => readJsonl<SessionRecord>(p));
-    const models = cellModels(JSON.parse(readFileSync(one('--cells'), 'utf8')) as CellConfig[]);
-    const packets = buildPackets(suite, dirname(resolve(suitePath)), judgeItems(suite, sessions), (l) => judgeFor(models.get(l.cell) ?? fail('no cell ' + l.cell + ' in --cells')), Number(f.get('--seed')?.[0] ?? 1));
+    const cells = JSON.parse(readFileSync(one('--cells'), 'utf8')) as CellConfig[];
+    const models = cellModels(cells);
+    const pickJudge = judgeForCells(cells, f.get('--judge-model')?.[0]);
+    const packets = buildPackets(suite, dirname(resolve(suitePath)), judgeItems(suite, sessions), (l) => pickJudge(models.get(l.cell) ?? fail('no cell ' + l.cell + ' in --cells')), Number(f.get('--seed')?.[0] ?? 1));
     writeFileSync(join(out, 'packets.jsonl'), packets.map((p) => JSON.stringify(p)).join('\n') + (packets.length ? '\n' : ''));
     const worst = packets.reduce((s, p) => s + worstFirstTurn(p), 0);
     const readers = [...new Set(packets.map((p) => p.reader))].map((r) => r + ' ' + packets.filter((p) => p.reader === r).length).join(', ');

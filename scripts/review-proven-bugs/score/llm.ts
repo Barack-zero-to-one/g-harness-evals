@@ -45,10 +45,32 @@ export const GROK = 'xai:grok-4.7';
 /** The other frontier family for a model under test: Opus 5.5 for GPT cells, Astra for the rest. The clean-PR
  *  adjudicator uses it, and the pilot's matching judge did. */
 export const crossFamilyFor = (modelUnderTest: string) => (family(modelUnderTest) === 'openai' ? OPUS : ASTRA);
-/** The counted matching judge: Gemini 4 Neon for every cell. Told arms call gstack /review's second-model reader (Codex
- *  on Astra on the Claude Code hosts, Claude Code on the Codex host), so Astra or Opus would judge output its own family
- *  helped write; no arm or reader uses a Google model. */
-export const judgeFor = (_modelUnderTest: string) => NEON;
+/** The default matching judge for a single cell model: Gemini 4 Neon when no Google model is under test (Wave 1's
+ *  Opus/Sol/particle-1 cells), and GPT-6.3 Astra (R160) when the model under test is a Google model. */
+export const judgeFor = (modelUnderTest: string) => (family(modelUnderTest) === 'google' ? ASTRA : NEON);
+
+/** The blind cross-family matching judge across a run's cells. Wave 2 cells (Claude Opus 5.5 + Gemini 4 Neon, no OpenAI
+ *  cell) default uniformly to openai:gpt-6.3-astra (ASTRA) so all arms share one blind judge per bug packet; Wave 1's
+ *  frozen non-Google cells stay on google:gemini-4-neon (NEON). An explicit override is checked against every cell family. */
+export function judgeForCells(cells: ReadonlyArray<{ model: string }>, override?: string): (modelUnderTest: string) => string {
+  if (override) {
+    const m = parseModel(override);
+    const judgeFam = family(m.id);
+    for (const c of cells) {
+      if (family(c.model) === judgeFam) {
+        throw new Error('judge ' + m.id + ' shares family ' + judgeFam + ' with cell model ' + c.model);
+      }
+    }
+    return () => m.id;
+  }
+  const fams = new Set(cells.map((c) => family(c.model)));
+  if (fams.has('google')) {
+    if (!fams.has('openai')) return () => ASTRA;
+    if (!fams.has('anthropic')) return () => OPUS;
+    return crossFamilyFor;
+  }
+  return judgeFor;
+}
 
 export interface ToolSpec { name: string; description: string; parameters: Record<string, unknown> }
 export interface Usage { input: number; cached: number; output: number }

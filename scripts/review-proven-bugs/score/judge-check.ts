@@ -56,7 +56,7 @@ import { bootKappa } from '../../review-bugs/third-model-score.ts';
 import type { BreakRow } from './decoy-break.ts';
 import { bugMaterial, buildPackets, cellModels, OUTPUT_CHARS, runPackets, TEST_CHARS, worstFirstTurn, type Packet, type ReadRow } from './judge.ts';
 import { familyWeightedMajority } from './family-majority.ts';
-import { ASTRA, CARBON, family, GROK, judgeFor, NEON, OPUS, sha256 } from './llm.ts';
+import { ASTRA, CARBON, family, GROK, judgeForCells, NEON, OPUS, sha256 } from './llm.ts';
 import { allItems, fail, isExcludedStatus, judgeIndex, judgeItems, loadSuite, readJsonl, ScoreError, type Item, type Located } from './score.ts';
 import { findingKey, SESSION_STATUSES, type CellConfig, type CleanUnit, type JudgeRow, type MatchVerdict, type SessionRecord, type Suite, type Unit } from './types.ts';
 
@@ -117,7 +117,7 @@ const perArmMin = (arms: number, o: { min: number; perArm: number }) => Math.max
 const perArmTarget = (arms: number, o: { min: number; perArm: number }) => Math.ceil(perArmMin(arms, o) * (1 + SPARE) - 1e-9);
 
 /** Which judge scores which arm, with its panel and targets; refuses a judge from the family of a model it scores. */
-export function judgePlan(cells: CellConfig[], judgeOf: (model: string) => string = judgeFor, o = { min: MIN_OUTPUTS, perArm: PER_ARM_MIN }): JudgePlan[] {
+export function judgePlan(cells: CellConfig[], judgeOf: (model: string) => string = judgeForCells(cells), o = { min: MIN_OUTPUTS, perArm: PER_ARM_MIN }): JudgePlan[] {
   const arms = new Map<string, string[]>();
   for (const c of cells) {
     const judge = judgeOf(c.model);
@@ -587,7 +587,8 @@ function main(argv: string[]): Promise<number> | number {
     return 0;
   }
   if (cmd === 'plan') {
-    for (const p of judgePlan(JSON.parse(readFileSync(one('--cells'), 'utf8')) as CellConfig[])) console.log(p.judge + ' judges ' + p.arms.join(', ') + '; panel ' + p.panel.join(', ') + '; needs ' + PER_ARM_MIN + ' labelled outputs per arm and ' + p.min_outputs + ' in all (' + p.per_arm_min + ' per arm reaches that evenly); samples ' + p.per_arm_target + ' per arm');
+    const cells = JSON.parse(readFileSync(one('--cells'), 'utf8')) as CellConfig[];
+    for (const p of judgePlan(cells, judgeForCells(cells, f.get('--judge-model')?.[0]))) console.log(p.judge + ' judges ' + p.arms.join(', ') + '; panel ' + p.panel.join(', ') + '; needs ' + PER_ARM_MIN + ' labelled outputs per arm and ' + p.min_outputs + ' in all (' + p.per_arm_min + ' per arm reaches that evenly); samples ' + p.per_arm_target + ' per arm');
     return 0;
   }
   if (cmd !== 'sample' && cmd !== 'label') fail('usage: judge-check.ts plan|sample|label|score ... (see the file head)');
@@ -599,13 +600,14 @@ function main(argv: string[]): Promise<number> | number {
     const suite = loadSuite(suitePath);
     const cells = JSON.parse(readFileSync(one('--cells'), 'utf8')) as CellConfig[];
     const models = cellModels(cells);
-    const judgeOf = (cell: string) => judgeFor(models.get(cell) ?? fail('no cell ' + cell + ' in --cells'));
+    const pickJudge = judgeForCells(cells, f.get('--judge-model')?.[0]);
+    const judgeOf = (cell: string) => pickJudge(models.get(cell) ?? fail('no cell ' + cell + ' in --cells'));
     const seed = Number(one('--seed'));
     const scope = f.get('--scope')?.[0] ?? 'located';
     if (scope !== 'located' && scope !== 'all') fail('--scope is located or all, not ' + JSON.stringify(scope));
     if (scope === 'all') {
       const { sessions: all, sources } = loadSources(f.get('--sessions') ?? fail('judge-check needs --sessions'), suite);
-      const plan = judgePlan(cells);
+      const plan = judgePlan(cells, pickJudge);
       const planned = new Set(plan.flatMap((p) => p.arms));
       const skippedArms: Record<string, number> = {};
       const items = allItems(suite, all).filter((x) => planned.has(armOf(x)) || ((skippedArms[armOf(x)] = (skippedArms[armOf(x)] ?? 0) + 1), false));
@@ -632,7 +634,7 @@ function main(argv: string[]): Promise<number> | number {
       return 0;
     }
     const located = judgeItems(suite, (f.get('--sessions') ?? fail('judge-check needs --sessions')).flatMap((p) => readJsonl<SessionRecord>(p)));
-    const samples = drawSample(located, readJsonl<JudgeRow>(one('--judge')), judgeOf, seed, { min: MIN_OUTPUTS, perArm: PER_ARM_MIN, plan: judgePlan(cells) });
+    const samples = drawSample(located, readJsonl<JudgeRow>(one('--judge')), judgeOf, seed, { min: MIN_OUTPUTS, perArm: PER_ARM_MIN, plan: judgePlan(cells, pickJudge) });
     const byKey = new Map(located.map((l) => [l.key, l]));
     const packets: Packet[] = samples.flatMap((s) => s.panel.flatMap((m) => buildPackets(suite, dirname(resolve(suitePath)), s.items.map((x) => byKey.get(x.key)!), () => m, seed).map((p) => ({ ...p, id: 'check-' + s.judge + '/' + p.id }))));
     writeFileSync(join(out, 'sample.json'), JSON.stringify({ record: 'review-proven-bugs-judge-sample', seed, samples }, null, 2) + '\n');

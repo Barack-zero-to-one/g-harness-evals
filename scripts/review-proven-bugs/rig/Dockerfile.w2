@@ -1,0 +1,137 @@
+# review-proven-bugs Wave 2 multi-target container image (M1 container runtime parity).
+# Both claude-code and gemini-cli targets inherit the exact same runtime-base stage so python3,
+# go, node, git, bun, ripgrep, and jq are byte-identical across harnesses and gh is absent.
+#
+# Build examples (context: scripts/review-proven-bugs/rig):
+#   docker build -f scripts/review-proven-bugs/rig/Dockerfile.w2 --target claude-code \
+#     --build-arg GSTACK_COMMIT=none -t harness-eval/claude-code:rpb-w2-none scripts/review-proven-bugs/rig
+#   docker build -f scripts/review-proven-bugs/rig/Dockerfile.w2 --target claude-code \
+#     --build-arg GSTACK_COMMIT=f1f2864c8d2a... -t harness-eval/claude-code:rpb-w2-f1f2864c scripts/review-proven-bugs/rig
+#   docker build -f scripts/review-proven-bugs/rig/Dockerfile.w2 --target gemini-cli \
+#     --build-arg GSTACK_COMMIT=none -t harness-eval/gemini-cli:rpb-w2-none scripts/review-proven-bugs/rig
+#   docker build -f scripts/review-proven-bugs/rig/Dockerfile.w2 --target gemini-cli \
+#     --build-arg GSTACK_COMMIT=f1f2864c8d2a... -t harness-eval/gemini-cli:rpb-w2-f1f2864c scripts/review-proven-bugs/rig
+
+ARG GO_IMAGE=golang:1.27-bookworm
+ARG NODE_IMAGE=node:24-bookworm-slim
+ARG BUN_VERSION=1.4.4
+ARG CLAUDE_CODE_VERSION=2.1.312
+ARG CLAUDE_CODE_SHA256=4f4178ce41d83e23341ebfbaecdbcf8ea6bf7baea0690025abe49eeec3a5d01d
+ARG GEMINI_CLI_VERSION=0.68.0
+ARG GSTACK_COMMIT=none
+ARG GSTACK_REF=main
+
+FROM ${GO_IMAGE} AS go-toolchain
+
+FROM ${NODE_IMAGE} AS runtime-base
+ARG BUN_VERSION
+USER root
+ENV BUN_INSTALL=/opt/bun \
+    GOROOT=/usr/local/go \
+    GOTOOLCHAIN=local \
+    PATH="/opt/bun/bin:/usr/local/go/bin:/opt/harness/bin:${PATH}" \
+    HOME=/harness-state \
+    CI=1 \
+    TERM=dumb \
+    NO_COLOR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates git curl ripgrep procps unzip jq python3 bubblewrap \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=go-toolchain /usr/local/go /usr/local/go
+
+RUN curl -fsSL https://bun.sh/install | bash -s "bun-v${BUN_VERSION}" \
+    && rm -rf /opt/bun/install/cache && chmod -R a+rwX /opt/bun \
+    && python3 --version && go version && node --version && git --version && bun --version \
+    && ! command -v gh
+
+RUN mkdir -p /opt/harness /workspace /harness-state /etc/profile.d \
+    && ln -sf /usr/local/go/bin/go /usr/local/bin/go \
+    && ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
+    && ln -sf /opt/bun/bin/bun /usr/local/bin/bun \
+    && printf 'export BUN_INSTALL=/opt/bun GOROOT=/usr/local/go GOTOOLCHAIN=local PATH="/opt/bun/bin:/usr/local/go/bin:/opt/harness/bin:$PATH"\n' > /etc/profile.d/rpb-w2-path.sh \
+    && chmod 0644 /etc/profile.d/rpb-w2-path.sh \
+    && /bin/sh -lc 'python3 --version && go version && node --version && git --version && bun --version && ! command -v gh'
+LABEL org.harness-eval.rpb.runtime-parity="v1"
+
+# ---- Claude Code target ---------------------------------------------------------------------
+FROM runtime-base AS claude-code
+ARG CLAUDE_CODE_VERSION
+ARG CLAUDE_CODE_SHA256
+ARG GSTACK_COMMIT
+ARG GSTACK_REF
+ENV GSTACK_DIR=/opt/gstack \
+    GSTACK_IMAGE_COMMIT=${GSTACK_COMMIT} \
+    CLAUDE_CODE_VERSION=${CLAUDE_CODE_VERSION} \
+    CLAUDE_CONFIG_DIR=/harness-state/claude \
+    HE_HARNESS=claude-code
+
+RUN npm install -g --prefix /opt/harness --allow-scripts=@anthropic-ai/claude-code "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+    && npm cache clean --force \
+    && test "$(/opt/harness/bin/claude --version)" = "${CLAUDE_CODE_VERSION} (Claude Code)" \
+    && echo "${CLAUDE_CODE_SHA256}  /opt/harness/lib/node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-linux-x64/claude" | sha256sum -c - \
+    && echo "${CLAUDE_CODE_SHA256}  /opt/harness/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe" | sha256sum -c - \
+    && rm -rf /root/.claude /root/.claude.json \
+    && ln -sf /opt/harness/bin/claude /usr/local/bin/claude \
+    && test -z "$(find / -xdev -name .credentials.json -print -quit)"
+
+RUN if [ "${GSTACK_COMMIT}" = none ]; then \
+      echo "gstack: none (GSTACK_COMMIT=none)"; \
+    else \
+      git init -q /opt/gstack && cd /opt/gstack \
+      && git remote add origin https://github.com/garrytan/gstack \
+      && git fetch --depth 1 origin "${GSTACK_COMMIT}" && git checkout -q FETCH_HEAD \
+      && test "$(git rev-parse HEAD)" = "${GSTACK_COMMIT}" \
+      && echo "gstack checkout $(git rev-parse HEAD) version $(cat VERSION) (${GSTACK_REF})" \
+      && bun install --frozen-lockfile && git config --system --add safe.directory /opt/gstack \
+      && mkdir -p /tmp/gstack-scratch/claude \
+      && HOME=/tmp/gstack-scratch CLAUDE_CONFIG_DIR=/tmp/gstack-scratch/claude ./setup --host claude --no-browser \
+      && rm -rf /tmp/gstack-scratch /opt/bun/install/cache && chmod -R a+rwX /opt/gstack /opt/bun; \
+    fi
+
+COPY w2-entrypoint.sh /opt/harness/entrypoint.sh
+RUN chmod 0555 /opt/harness/entrypoint.sh
+WORKDIR /workspace
+LABEL org.harness-eval.gstack.commit="${GSTACK_COMMIT}" \
+      org.harness-eval.gstack.ref="${GSTACK_REF}" \
+      org.harness-eval.gstack.overlay="claude-code" \
+      org.harness-eval.rpb.runtime-parity="v1"
+ENTRYPOINT ["/opt/harness/entrypoint.sh"]
+
+# ---- Gemini CLI target ----------------------------------------------------------------------
+FROM runtime-base AS gemini-cli
+ARG GEMINI_CLI_VERSION
+ARG GSTACK_COMMIT
+ARG GSTACK_REF
+ENV GSTACK_DIR=/opt/gstack \
+    GSTACK_IMAGE_COMMIT=${GSTACK_COMMIT} \
+    GEMINI_CLI_VERSION=${GEMINI_CLI_VERSION} \
+    HE_HARNESS=gemini-cli
+
+RUN npm install -g --no-audit --no-fund "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
+    && npm cache clean --force \
+    && test "$(gemini --version)" = "${GEMINI_CLI_VERSION}"
+
+RUN if [ "${GSTACK_COMMIT}" = none ]; then \
+      echo "gstack: none (GSTACK_COMMIT=none)"; \
+    else \
+      git init -q /opt/gstack && cd /opt/gstack \
+      && git remote add origin https://github.com/garrytan/gstack \
+      && git fetch --depth 1 origin "${GSTACK_COMMIT}" && git checkout -q FETCH_HEAD \
+      && test "$(git rev-parse HEAD)" = "${GSTACK_COMMIT}" \
+      && echo "gstack checkout $(git rev-parse HEAD) version $(cat VERSION) (${GSTACK_REF})" \
+      && bun install --frozen-lockfile && git config --system --add safe.directory /opt/gstack \
+      && mkdir -p /tmp/gstack-scratch \
+      && HOME=/tmp/gstack-scratch ./setup --host gemini --no-browser \
+      && rm -rf /tmp/gstack-scratch /opt/bun/install/cache && chmod -R a+rwX /opt/gstack /opt/bun; \
+    fi
+
+COPY w2-entrypoint.sh /opt/harness/entrypoint.sh
+RUN chmod 0555 /opt/harness/entrypoint.sh
+WORKDIR /workspace
+LABEL org.harness-eval.gstack.commit="${GSTACK_COMMIT}" \
+      org.harness-eval.gstack.ref="${GSTACK_REF}" \
+      org.harness-eval.gstack.overlay="gemini-cli" \
+      org.harness-eval.rpb.runtime-parity="v1"
+ENTRYPOINT ["/opt/harness/entrypoint.sh"]
