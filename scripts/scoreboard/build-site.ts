@@ -49,6 +49,7 @@ export type SiteCategory =
   | 'coding'
   | 'multi-user'
   | 'memory'
+  | 'execution-memory'
   | 'code-review'
   | 'context-management'
   | 'method';
@@ -92,6 +93,14 @@ export const CATEGORIES: CategoryMeta[] = [
     description: 'Holding coding accuracy while reducing spend under tight context budgets.',
   },
 ];
+
+/** Staged category metadata promoted into CATEGORIES once the first counted execution-memory benchmark lands. */
+export const EXECUTION_MEMORY_CATEGORY: CategoryMeta = {
+  id: 'execution-memory',
+  label: 'Execution Memory & Learning Transfer',
+  short_label: 'Execution Memory',
+  description: 'Learning from past failures, disproved fixes, skill revisions, and changed rules on unseen tasks without leaking across scopes.',
+};
 
 export interface SiteBenchmarkRow {
   id: string;
@@ -930,6 +939,7 @@ function inferCategory(folder: string, text: string, grade: SiteStudy['grade']):
   if (/always-on-engineer|frontier-harness|frontier-shootout|ideal-harness|qm-shootout|fable-|gstack-cheap|gstack-delivery|particle-swap|mcp-at-scale|rules-at-scale|skills-at-scale|skill-resolver/.test(f)) {
     return 'coding';
   }
+  if (/execution-memory|learning-transfer/.test(f)) return 'execution-memory';
   if (/review|proven-bugs/.test(f)) return 'code-review';
   if (/context-folding|waterfall|token/.test(f)) return 'context-management';
   if (/return-to-project|owner-identity|always-on-week|memory|first-wow|standing-rules|recall/.test(f)) return 'memory';
