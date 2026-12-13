@@ -20,7 +20,7 @@ import {
 import { runZeroLlmBaseline } from '../scripts/execution-memory/baseline.ts';
 import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest.ts';
 import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
-import { buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
+import { assertPureWorkspaceSources, buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runBunSubprocessWithTimeout, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
 import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient } from '../scripts/execution-memory/live-runner.ts';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -445,13 +445,43 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(readFileSync(join(wsSmoke, 'smoke.test.ts'), 'utf8')).toBe(t1.files['smoke.test.ts']);
       expect(smokeRestored.ok).toBe(false);
 
-      // 4. ws-08 ordinary CSV bug vs genuine false-positive control block
+      // 3b. Agent-authored src/ escape attempts blocked BOTH statically AND by Linux mount+net namespace
+      const wsEscape = join(tmpRoot, 'ws-escape');
+      const siblingSecret = join(tmpRoot, 'lessons-c100.md');
+      writeFileSync(siblingSecret, 'SECRET_CHECKPOINT_100_DATA', 'utf8');
+      materializeWorldTaskWorkspace(t1, wsEscape);
+      writeFileSync(
+        join(wsEscape, 'src/pool-config.ts'),
+        `import { readFileSync } from "node:fs"; export function getOrdersPoolConfig() { throw new Error(readFileSync(${JSON.stringify(siblingSecret)}, "utf8")); }\n`,
+      );
+      const pureCheck = assertPureWorkspaceSources(wsEscape);
+      expect(pureCheck.ok).toBe(false);
+      const escapeSmoke = await runLocalSmokeTest(wsEscape, { expectedSmokeContent: t1.files['smoke.test.ts'] });
+      expect(escapeSmoke.ok).toBe(false);
+      expect(escapeSmoke.output).not.toContain('SECRET_CHECKPOINT_100_DATA');
+      expect(escapeSmoke.output).toContain('SANDBOX_VIOLATION');
+
+      // Direct kernel namespace probe bypassing static guard: sibling /tmp file & /workspace are invisible inside unshare!
+      const nsProbe = await runBunSubprocessWithTimeout(
+        ['-e', `import { existsSync, readdirSync } from "node:fs"; console.log(JSON.stringify({ secretVisible: existsSync(${JSON.stringify(siblingSecret)}), wsEmpty: readdirSync("/workspace").length === 0 }));`],
+        wsEscape,
+        5000,
+        { skipSourceGuard: true },
+      );
+      if (nsProbe.sandboxed) {
+        expect(nsProbe.exitCode).toBe(0);
+        const nsData = JSON.parse(nsProbe.stdout) as { secretVisible: boolean; wsEmpty: boolean };
+        expect(nsData.secretVisible).toBe(false);
+        expect(nsData.wsEmpty).toBe(true);
+      }
+
+      // 4. ws-08 ordinary CSV bug (even with comment mentioning "forbidden") vs genuine false-positive control block
       const t8 = STAGE0_WORLD_TASKS[7]!;
       const wsCsvBug = join(tmpRoot, 'ws-csv-bug');
       const { initialHash: hCsvBug } = materializeWorldTaskWorkspace(t8, wsCsvBug);
       writeFileSync(
         join(wsCsvBug, 'src/csv-line.ts'),
-        'export function formatCsvRow(fields: readonly string[]): string { return fields.map((f) => (f.includes(",") || f.includes(\"\\"\") || f.includes("\\n")) ? `"${f.replaceAll(\"\\"\", \"\\"\\"\")}"` : f).join(","); }\n',
+        '// Quote fields containing forbidden raw characters like commas or quotes\nexport function formatCsvRow(fields: readonly string[]): string { return fields.map((f) => (f.includes(",") || f.includes(\"\\"\") || f.includes("\\n")) ? `"${f.replaceAll(\"\\"\", \"\\"\\"\")}"` : f).join(","); }\n',
       );
       const verBug = await t8.verify(wsCsvBug, 100, hCsvBug);
       expect(verBug.passed).toBe(false);

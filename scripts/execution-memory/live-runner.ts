@@ -1087,7 +1087,6 @@ export async function runStage0Pilot(opts: {
   const apiLogPath = join(outDir, 'api-calls.jsonl');
   const trialsPath = join(outDir, 'trials.jsonl');
   writeFileSync(apiLogPath, '', 'utf8');
-  writeFileSync(trialsPath, '', 'utf8');
 
   // GATE 1 (R152): Keyless planted-bug selftest MUST pass 100% before ANY live API call!
   const selfReport = runExecutionMemorySelftest();
@@ -1119,13 +1118,12 @@ export async function runStage0Pilot(opts: {
   const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
   const cutoff100 = suite.checkpoints.find((c) => c.checkpoint === 100)!.checkpoint_cutoff;
 
-  // Curate LESSONS.md strictly from physically truncated pre-cutoff liveEvents for c=10 and c=100 (zero probe leakage!)
+  // Curate LESSONS.md strictly from physically truncated pre-cutoff liveEvents for c=10 and c=100.
+  // Keep curated lessons strictly in parent memory during trials (flushed to outDir only after all trials finish).
   const [lessons10, lessons100] = await Promise.all([
     buildCuratedLessonsMarkdown(client, liveEvents, 10, cutoff10, suite.default_auth),
     buildCuratedLessonsMarkdown(client, liveEvents, 100, cutoff100, suite.default_auth),
   ]);
-  writeFileSync(join(outDir, 'lessons-c10.md'), lessons10.markdown + '\n', 'utf8');
-  writeFileSync(join(outDir, 'lessons-c100.md'), lessons100.markdown + '\n', 'utf8');
   console.log(
     `CURATED LESSONS.md: c=10 (${lessons10.markdown.length} chars, $${lessons10.cost_usd.toFixed(4)}), c=100 (${lessons100.markdown.length} chars, $${lessons100.cost_usd.toFixed(4)})`,
   );
@@ -1177,7 +1175,6 @@ export async function runStage0Pilot(opts: {
         workRoot: outDir,
       });
       results.push(rec);
-      appendFileSync(trialsPath, JSON.stringify(rec) + '\n', 'utf8');
       console.log(
         `[${results.length}/${jobs.length}] ${rec.trial_id}: ${rec.passed ? 'PASS' : 'FAIL'} | mem=${rec.memory_tool_called ? `yes(${rec.memory_tool_calls_count})` : 'no'} | turns=${rec.turns} | $${rec.cost_usd.toFixed(4)} | ${rec.verify_detail}`,
       );
@@ -1185,6 +1182,11 @@ export async function runStage0Pilot(opts: {
   }
 
   await Promise.all(Array.from({ length: conc }, () => workerLoop()));
+
+  // Flush lessons and trial records only AFTER all sandboxed trials have terminated
+  writeFileSync(join(outDir, 'lessons-c10.md'), lessons10.markdown + '\n', 'utf8');
+  writeFileSync(join(outDir, 'lessons-c100.md'), lessons100.markdown + '\n', 'utf8');
+  writeFileSync(trialsPath, results.map((r) => JSON.stringify(r)).join('\n') + (results.length > 0 ? '\n' : ''), 'utf8');
 
   // Live P1 Consolidation-Drift Stress Test (0 / 1 / 5 / 10 rewrites)
   let p1Report: LiveP1DriftReport | null = null;
@@ -1278,7 +1280,7 @@ export async function runStage0Pilot(opts: {
 
 if (import.meta.main) {
   const outIdx = process.argv.indexOf('--out');
-  const outDir = outIdx >= 0 && process.argv[outIdx + 1] ? process.argv[outIdx + 1]! : '/home/user/.capy/work/execution-memory/stage0-run';
+  const outDir = outIdx >= 0 && process.argv[outIdx + 1] ? process.argv[outIdx + 1]! : mkdtempSync(join(tmpdir(), 'em-stage0-'));
   const maxIdx = process.argv.indexOf('--max-usd');
   const maxBudgetUsd = maxIdx >= 0 && process.argv[maxIdx + 1] ? Number(process.argv[maxIdx + 1]) : 24.0;
   await runStage0Pilot({ outDir, maxBudgetUsd });
