@@ -1,0 +1,509 @@
+{
+ "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+ "method": {
+  "estimator": "task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p",
+  "seed": 7,
+  "draws": 10000,
+  "alpha": 0.05,
+  "ni_margin": 0.15,
+  "saturated_at": 0.95,
+  "min_paired_tasks": 10,
+  "drift_threshold": 0.1,
+  "wall_time": "median over scored trials, contended (trials of a shard may overlap)",
+  "cost": "recorded USD of every trial record of the cell (excluded ones included; a run a rerun replaced is not a record) over scored passes; metered dollars only: the dollars the proxy charged at a full reservation because a request carried no usage (usage.usd_reserved) are left out of usd_total, cost per solve and its interval, and reported as usd_reserved"
+ },
+ "verdict_rules": {
+  "home": "the model's home harness; every other cell of the model is compared with it",
+  "incomplete": "the cell or its home cell has a planned trial with no record, or the pair has fewer than min_paired_tasks (10 by default) tasks with an attempt scored in both cells: reported from what exists, no claim",
+  "descriptive": "an extension cell (descriptive in the spec, for example one attempt per task): estimate and intervals only, no test and no non-inferiority claim",
+  "behind": "a primary pair whose two-sided task-level sign-flip p, Holm-adjusted across the model's primary pairs, is at or below alpha with the cell below its home",
+  "no-room": "can't tell: no room to improve: a primary pair that is not behind and would be within-15, but fewer than min_paired_tasks of its paired tasks are ones the run can tell apart (a task every main cell passed on every attempt, or every main cell failed on every attempt, can't), or on those tasks the home cell's passes leave the cell less than 15 points to fall",
+  "within-15": "a primary pair that is not behind and whose one-sided non-inferiority p at a 15-point margin (the share of task-bootstrap draws of cell minus home at or below -15 points), Holm-adjusted across the model's primary pairs, is at or below alpha",
+  "saturated": "a primary pair that is neither behind nor within-15 and whose home cell averages at least saturated_at (95% by default) on the paired tasks, or where no paired task differs: a ceiling, not a tie",
+  "inconclusive": "every other primary pair: the data show neither that the cell is within 15 points of its home nor that it is behind"
+ },
+ "trials_planned": 468,
+ "trials_recorded": 468,
+ "trials_outside_spec": 0,
+ "trials_unstarted": 0,
+ "complete": true,
+ "lookup_fails": 0,
+ "tasks": {
+  "total": 52,
+  "passed_every_attempt_in_every_cell": [
+   "adaptive-rejection-sampler",
+   "bn-fit-modify",
+   "build-cython-ext",
+   "caffe-cifar-10",
+   "cancel-async-tasks",
+   "chess-best-move",
+   "cobol-modernization",
+   "code-from-image",
+   "compile-compcert",
+   "extract-moves-from-video",
+   "financial-document-processor",
+   "gpt2-codegolf",
+   "headless-terminal",
+   "install-windows-3.11",
+   "large-scale-text-editing",
+   "llm-inference-batching-scheduler",
+   "make-mips-interpreter",
+   "mcmc-sampling-stan",
+   "modernize-scientific-stack",
+   "nginx-request-logging",
+   "overfull-hbox",
+   "path-tracing",
+   "path-tracing-reverse",
+   "protein-assembly",
+   "pytorch-model-recovery",
+   "regex-chess",
+   "sam-cell-seg",
+   "schemelike-metacircular-eval",
+   "sqlite-db-truncate",
+   "torch-pipeline-parallelism",
+   "torch-tensor-parallelism",
+   "train-fasttext",
+   "tune-mjcf",
+   "video-processing",
+   "winning-avg-corewars",
+   "write-compressor"
+  ],
+  "never_passed_in_any_cell": [
+   "configure-git-webserver",
+   "feal-differential-cryptanalysis",
+   "filter-js-from-html",
+   "mailman",
+   "make-doom-for-mips",
+   "pytorch-model-cli"
+  ]
+ },
+ "models": [
+  {
+   "id": "astra",
+   "label": "GPT-6.3 Astra",
+   "home": "astra-codex",
+   "primary_cells": [
+    "astra-codex",
+    "astra-openclaw",
+    "astra-qm"
+   ],
+   "noise": {
+    "rerun_flip": {
+     "estimate": 0.059829,
+     "ci95": [
+      0.025641,
+      0.102564
+     ],
+     "tasks": 52
+    },
+    "harness_flip": {
+     "estimate": 0.074074,
+     "ci95": [
+      0.032764,
+      0.121083
+     ],
+     "tasks": 52
+    },
+    "harness_minus_rerun": 0.014245
+   },
+   "drift": {
+    "cell": "astra-codex",
+    "tasks": 52,
+    "attempt_1": 0.769231,
+    "attempt_2": 0.807692,
+    "delta": 0.038462,
+    "ci95": [
+     0,
+     0.096154
+    ],
+    "threshold": 0.1,
+    "exceeds": false
+   }
+  }
+ ],
+ "cells": [
+  {
+   "id": "astra-codex",
+   "label": "Codex",
+   "model": "astra",
+   "harness": "codex",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 156,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 0,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 4,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 152,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 4,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.794872,
+    "ci95": [
+     0.685897,
+     0.897436
+    ],
+    "tasks": 52,
+    "scored_trials": 156,
+    "passes": 124
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.769231,
+     "ci95": [
+      0.653846,
+      0.884615
+     ],
+     "tasks": 52
+    },
+    "pass_at_k": {
+     "estimate": 0.826923,
+     "ci95": [
+      0.730769,
+      0.923077
+     ],
+     "tasks": 52
+    },
+    "tasks_with_fewer_than_k": 0
+   },
+   "rerun_flip": {
+    "estimate": 0.038462,
+    "ci95": [
+     0,
+     0.089744
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 104.24456,
+    "usd_reserved": 5.47888,
+    "solves": 124,
+    "usd_per_solve": 0.840682,
+    "ci95": [
+     0.618464,
+     1.150174
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 201.7,
+   "verdict": "home",
+   "reason": "home harness of GPT-6.3 Astra"
+  },
+  {
+   "id": "astra-openclaw",
+   "label": "OpenClaw",
+   "model": "astra",
+   "harness": "openclaw",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 156,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 0,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 2,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 154,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 2,
+    "model_error": 0,
+    "infra_error": 0,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.762821,
+    "ci95": [
+     0.653846,
+     0.865385
+    ],
+    "tasks": 52,
+    "scored_trials": 156,
+    "passes": 119
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.711538,
+     "ci95": [
+      0.576923,
+      0.826923
+     ],
+     "tasks": 52
+    },
+    "pass_at_k": {
+     "estimate": 0.846154,
+     "ci95": [
+      0.75,
+      0.942308
+     ],
+     "tasks": 52
+    },
+    "tasks_with_fewer_than_k": 0
+   },
+   "rerun_flip": {
+    "estimate": 0.089744,
+    "ci95": [
+     0.038462,
+     0.153846
+    ],
+    "tasks": 52
+   },
+   "cost": {
+    "usd_total": 104.245528,
+    "usd_reserved": 0,
+    "solves": 119,
+    "usd_per_solve": 0.876013,
+    "ci95": [
+     0.711283,
+     1.096407
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 225.2,
+   "verdict": "no-room",
+   "reason": "can't tell: no room to improve: 10 of 52 paired tasks can tell the arms of this run apart (the other 42 passed in every arm on every try, or failed in every arm on every try), and on them the pass rate can move by at most 10.3 points, less than the 15-point smallest difference the preregistration named"
+  },
+  {
+   "id": "astra-qm",
+   "label": "QM",
+   "model": "astra",
+   "harness": "qm",
+   "attempts": 3,
+   "descriptive": false,
+   "trials": {
+    "planned": 156,
+    "recorded": 156,
+    "scored": 153,
+    "excluded": {
+     "model_error": 0,
+     "infra_error": 3,
+     "exam_fault": 0
+    },
+    "harness_error_as_fail": 4,
+    "lookup_fails": 0,
+    "cap_stop": 0,
+    "unstarted": []
+   },
+   "terminations": {
+    "completed": 149,
+    "timeout": 0,
+    "approval_stop": 0,
+    "harness_error": 4,
+    "model_error": 0,
+    "infra_error": 3,
+    "exam_fault": 0
+   },
+   "pass_rate": {
+    "estimate": 0.801282,
+    "ci95": [
+     0.698718,
+     0.897436
+    ],
+    "tasks": 52,
+    "scored_trials": 153,
+    "passes": 122
+   },
+   "reliability": {
+    "k": 3,
+    "pass_hat_k": {
+     "estimate": 0.74,
+     "ci95": [
+      0.62,
+      0.86
+     ],
+     "tasks": 50
+    },
+    "pass_at_k": {
+     "estimate": 0.82,
+     "ci95": [
+      0.7,
+      0.92
+     ],
+     "tasks": 50
+    },
+    "tasks_with_fewer_than_k": 2
+   },
+   "rerun_flip": {
+    "estimate": 0.052288,
+    "ci95": [
+     0.013072,
+     0.104575
+    ],
+    "tasks": 51
+   },
+   "cost": {
+    "usd_total": 116.38027,
+    "usd_reserved": 5.83526,
+    "solves": 122,
+    "usd_per_solve": 0.953937,
+    "ci95": [
+     0.687535,
+     1.31268
+    ],
+    "note": null
+   },
+   "wall_s_median_contended": 165.7,
+   "verdict": "no-room",
+   "reason": "can't tell: no room to improve: 10 of 52 paired tasks can tell the arms of this run apart (the other 42 passed in every arm on every try, or failed in every arm on every try), and on them the pass rate can move by at most 10.3 points, less than the 15-point smallest difference the preregistration named"
+  }
+ ],
+ "pairs": [
+  {
+   "id": "astra-openclaw vs astra-codex",
+   "model": "astra",
+   "cell": "astra-openclaw",
+   "home": "astra-codex",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 0,
+   "mean_home": 0.794872,
+   "mean_cell": 0.762821,
+   "delta": -0.032051,
+   "ci95": [
+    -0.076923,
+    0.00641
+   ],
+   "lower_bound_90": -0.070513,
+   "p_two_sided": 0.2749725,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.00009999,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.064163,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0642; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.025,
+    "mde": 0.070609,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.025 test has 80% power for an absolute change of about 0.0706; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.070513,
+    "ci95": [
+     0.025641,
+     0.121795
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.042,
+    "ci95": [
+     0.9151,
+     1.2129
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 10,
+    "both_passed": 37,
+    "both_failed": 7,
+    "room_above_a": 0.089744,
+    "room_below_a": 0.102564,
+    "room_above_b": 0.121795
+   },
+   "no_room_reason": "can't tell: no room to improve: 10 of 52 paired tasks can tell the arms of this run apart (the other 42 passed in every arm on every try, or failed in every arm on every try), and on them the pass rate can move by at most 10.3 points, less than the 15-point smallest difference the preregistration named",
+   "holm_p": 0.549945,
+   "holm_p_noninferiority": 0.00019998
+  },
+  {
+   "id": "astra-qm vs astra-codex",
+   "model": "astra",
+   "cell": "astra-qm",
+   "home": "astra-codex",
+   "family": "primary",
+   "tasks_paired": 52,
+   "tasks_dropped": 0,
+   "dropped": [],
+   "attempts_dropped_pairwise": 3,
+   "mean_home": 0.794872,
+   "mean_cell": 0.801282,
+   "delta": 0.00641,
+   "ci95": [
+    -0.038462,
+    0.064103
+   ],
+   "lower_bound_90": -0.032051,
+   "p_two_sided": 1,
+   "p_method": "monte-carlo-sign-flip",
+   "ni_margin": 0.15,
+   "p_noninferiority": 0.00009999,
+   "tested": true,
+   "untested_reason": null,
+   "power": {
+    "alpha": 0.05,
+    "mde": 0.074726,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0747; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "power_first_holm_step": {
+    "alpha": 0.025,
+    "mde": 0.082233,
+    "note": "with 52 pairs in 52 clusters, a two-sided 0.025 test has 80% power for an absolute change of about 0.0822; the observed delta is below that size, so a null result here is not evidence of no effect"
+   },
+   "harness_flip": {
+    "estimate": 0.066239,
+    "ci95": [
+     0.019231,
+     0.121795
+    ],
+    "tasks": 52
+   },
+   "cost_per_solve_ratio": {
+    "tasks": 52,
+    "ratio": 1.1347,
+    "ci95": [
+     0.9925,
+     1.3069
+    ],
+    "undefined_draws": 0,
+    "note": null
+   },
+   "home_saturated": false,
+   "headroom": {
+    "tasks": 52,
+    "run_can_tell_apart": 10,
+    "both_passed": 38,
+    "both_failed": 7,
+    "room_above_a": 0.089744,
+    "room_below_a": 0.102564,
+    "room_above_b": 0.083333
+   },
+   "no_room_reason": "can't tell: no room to improve: 10 of 52 paired tasks can tell the arms of this run apart (the other 42 passed in every arm on every try, or failed in every arm on every try), and on them the pass rate can move by at most 10.3 points, less than the 15-point smallest difference the preregistration named",
+   "holm_p": 1,
+   "holm_p_noninferiority": 0.00019998
+  }
+ ]
+}

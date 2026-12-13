@@ -77,12 +77,12 @@ describe('scoreboard', () => {
       }
     }
     expect(correctedCount).toBe(8);
-    expect(rows).toEqual({ 'frontier-harness-2026-11': 8, 'gemini-neon-scoreboard-2026-12': 4, 'gpt-6.3-astra-scoreboard-2026-12': 5, 'matrix-mu-2026-11': 7, 'frontier-shootout-2026-11-tb': 33, 'frontier-shootout-2026-11-qm': 5 });
+    expect(rows).toEqual({ 'frontier-harness-2026-11': 8, 'gemini-neon-scoreboard-2026-12': 4, 'gpt-6.3-astra-scoreboard-2026-12': 5, 'openclaw-2026-12-10-astra-refresh-2026-12': 3, 'matrix-mu-2026-11': 7, 'frontier-shootout-2026-11-tb': 33, 'frontier-shootout-2026-11-qm': 5 });
   });
 
   test('the README has exactly one generated ranking table per main entry and model', () => {
     const shootout = ['Claude Fable 5.2', 'Claude Opus 5.5', 'DeepSeek V4.1 Flash 1017', 'GLM 5.3 on Novita fp8 host', 'GPT-6 Astra', 'GPT-6.1 Sol', 'Gemini 4 Carbon', 'Gemini 4 Hydrogen', 'Grok 4.7', 'Kimi K3.1 Pro', 'Muse Wonder'].map((m) => `frontier-shootout-2026-11-tb:${m}`);
-    expect(blocks().map(([, r, m]) => `${r}:${m}`).sort()).toEqual(['frontier-harness-2026-11:GPT-6.1 Sol', 'frontier-harness-2026-11:Opus 5.5', 'frontier-shootout-2026-11-qm:Claude Opus 5.5', ...shootout, 'gemini-neon-scoreboard-2026-12:Gemini 4 Neon', 'gpt-6.3-astra-scoreboard-2026-12:GPT-6.3 Astra', 'matrix-mu-2026-11:GPT-6.1 Sol', 'matrix-mu-2026-11:Opus 5.5'].sort());
+    expect(blocks().map(([, r, m]) => `${r}:${m}`).sort()).toEqual(['frontier-harness-2026-11:GPT-6.1 Sol', 'frontier-harness-2026-11:Opus 5.5', 'frontier-shootout-2026-11-qm:Claude Opus 5.5', ...shootout, 'gemini-neon-scoreboard-2026-12:Gemini 4 Neon', 'gpt-6.3-astra-scoreboard-2026-12:GPT-6.3 Astra', 'openclaw-2026-12-10-astra-refresh-2026-12:GPT-6.3 Astra', 'matrix-mu-2026-11:GPT-6.1 Sol', 'matrix-mu-2026-11:Opus 5.5'].sort());
   });
 
   test('a model with one cell has nothing to rank, so it needs no README table', () => {
@@ -310,6 +310,15 @@ describe('scoreboard', () => {
     const corrected = structuredClone(frontierHarness());
     corrected.paired_cost!.trials = ['results/merged/trials.jsonl'];
     expect(() => validateEntry(corrected, 'fixture')).toThrow(/paired_cost.correction needs a single trials file/);
+  });
+
+  test('claim_check must be null or { pr, reader } and docs/scoreboard.md never renders undefined', () => {
+    const bad = structuredClone(readJson('docs/scoreboard/entries/openclaw-2026-12-10-astra-refresh-2026-12.json'));
+    bad.claim_check = 'reader on #80';
+    expect(() => validateEntry(bad, 'fixture')).toThrow(/claim_check/);
+    bad.claim_check = { pr: '', reader: 'reader' };
+    expect(() => validateEntry(bad, 'fixture')).toThrow(/claim_check/);
+    expect(page).not.toContain('undefined');
   });
 
   test('a family naming a cell the entry does not list is refused', () => {

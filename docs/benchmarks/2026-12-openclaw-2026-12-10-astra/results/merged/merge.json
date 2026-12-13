@@ -1,0 +1,36 @@
+{
+ "shards": [
+  "s01-openclaw:half1",
+  "s01-openclaw:half2",
+  "s02-qm:half1",
+  "s02-qm:half2",
+  "s03-codex:half1",
+  "s03-codex:half2"
+ ],
+ "accepted_prereg_sha256": [],
+ "reruns": [],
+ "excluded": 0,
+ "by_cell": {
+  "astra-openclaw": {
+   "records": 156,
+   "replaced_by_rerun": 0,
+   "rerun_unavailable": 0,
+   "rerun_lease_stopped": 0,
+   "excluded_no_rerun": 0
+  },
+  "astra-qm": {
+   "records": 156,
+   "replaced_by_rerun": 0,
+   "rerun_unavailable": 0,
+   "rerun_lease_stopped": 0,
+   "excluded_no_rerun": 0
+  },
+  "astra-codex": {
+   "records": 156,
+   "replaced_by_rerun": 0,
+   "rerun_unavailable": 0,
+   "rerun_lease_stopped": 0,
+   "excluded_no_rerun": 0
+  }
+ }
+}

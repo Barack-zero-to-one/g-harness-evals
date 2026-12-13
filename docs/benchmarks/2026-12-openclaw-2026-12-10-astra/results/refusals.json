@@ -1,0 +1,37 @@
+{
+ "markers": {
+  "claude-code, codex (Harbor exception)": "AgentSafetyRefusalError",
+  "hermes": "safety filter refused this request",
+  "openclaw": "The provider refused this request",
+  "pi": "\"rawStopReason\":\"refusal\""
+ },
+ "trial_ids": [
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a3",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a1",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a2",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a3",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a1",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a3",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/largest-eigenval/a2",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a1",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a2",
+  "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a3"
+ ],
+ "by_cell": {
+  "astra-openclaw": {
+   "trials": 2,
+   "pass": 1,
+   "fail": 1
+  },
+  "astra-qm": {
+   "trials": 4,
+   "pass": 1,
+   "fail": 0
+  },
+  "astra-codex": {
+   "trials": 4,
+   "pass": 0,
+   "fail": 4
+  }
+ }
+}

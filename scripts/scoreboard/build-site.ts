@@ -262,6 +262,10 @@ const prettifyHarness = (raw: string): string => {
 };
 
 const BENCHMARK_TITLES: Record<string, { title: string; short_title: string }> = {
+  'openclaw-2026-12-10-astra-refresh-2026-12': {
+    title: 'Coding harness refresh: 52 Terminal-Bench 2.1 tasks (GPT-6.3 Astra, OpenClaw 2026.12.10 & QM)',
+    short_title: 'TB 2.1 Astra Refresh',
+  },
   'gpt-6.3-astra-scoreboard-2026-12': {
     title: 'Coding harness comparison: 52 Terminal-Bench 2.1 tasks (GPT-6.3 Astra)',
     short_title: 'TB 2.1 GPT-6.3 Astra',

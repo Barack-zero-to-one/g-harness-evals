@@ -88,6 +88,7 @@ export function validateEntry(e: unknown, where: string): Entry {
   const x = e as Entry;
   if (x?.schema !== 'harness-evals/scoreboard-entry@1') errors.push(`${where}: schema must be harness-evals/scoreboard-entry@1`);
   for (const k of ['run_id', 'report', 'results_pr', 'lead_note'] as const) if (typeof x?.[k] !== 'string' || !x[k]) errors.push(`${where}: ${k} is required`);
+  if (x?.claim_check !== null && (!x?.claim_check || typeof x.claim_check !== 'object' || Array.isArray(x.claim_check) || typeof x.claim_check.pr !== 'string' || !x.claim_check.pr.trim() || typeof x.claim_check.reader !== 'string' || !x.claim_check.reader.trim())) errors.push(`${where}: claim_check must be null or { pr, reader } with non-empty strings`);
   if (x?.role !== 'main' && x?.role !== 'other') errors.push(`${where}: role must be main or other`);
   if (!USE_CASES.some(([id]) => id === x?.use_case)) errors.push(`${where}: use_case must be one of ${USE_CASES.map(([id]) => id).join(', ')}`);
   const checkEffort = (ef: EffortSetting | undefined, at: string) => {

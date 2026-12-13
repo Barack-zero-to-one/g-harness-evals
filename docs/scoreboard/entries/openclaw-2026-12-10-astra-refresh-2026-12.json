@@ -1,0 +1,156 @@
+{
+  "schema": "harness-evals/scoreboard-entry@1",
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "report": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md",
+  "role": "main",
+  "results_pr": "#80",
+  "claim_check": {
+    "pr": "#80",
+    "reader": "claim-check + cross-family review (Opus 5.5 + GPT-6.3 Astra)"
+  },
+  "task_set": {
+    "id": "terminal-bench-2.1-dev-public",
+    "label": "52 public Terminal-Bench 2.1 dev tasks",
+    "split": "dev",
+    "public": true
+  },
+  "use_case": "codegen",
+  "effort": {
+    "mode": "effort-pinned",
+    "label": "effort-pinned: high"
+  },
+  "tasks": {
+    "file": "results/analysis/analysis.json",
+    "path": "cells[id=astra-codex].pass_rate.tasks"
+  },
+  "same_everywhere": [
+    {
+      "file": "results/analysis/analysis.json",
+      "path": "tasks.passed_every_attempt_in_every_cell"
+    },
+    {
+      "file": "results/analysis/analysis.json",
+      "path": "tasks.never_passed_in_any_cell"
+    }
+  ],
+  "mdd": {
+    "file": "results/analysis/analysis.json",
+    "path": "pairs[*].power.mde"
+  },
+  "mdd_holm": {
+    "file": "results/analysis/analysis.json",
+    "path": "pairs[*].power_first_holm_step.mde"
+  },
+  "family": {
+    "file": "results/analysis/analysis.json",
+    "path": "pairs",
+    "label": "preregistered primary family, OpenClaw 2026.12.10 and QM main@cca4ad07 against contemporaneous Codex 0.165.0 on GPT-6.3 Astra, Holm-adjusted across the two pairs",
+    "a": "cell",
+    "b": "home",
+    "verdict": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].verdict"
+    },
+    "words": {
+      "within-15": "within 15 points",
+      "no-room": "can't tell: no room to improve",
+      "behind": "behind",
+      "inconclusive": "can't tell apart"
+    }
+  },
+  "paired_cost": {
+    "trials": "results/merged/trials.jsonl",
+    "lookup_fails": "results/lookup-fails.json",
+    "extra_usd": [
+      "frontier.first_run_usd",
+      "-frontier.first_run_usd_reserved"
+    ],
+    "seed": {
+      "file": "results/analysis/analysis.json",
+      "path": "method.seed"
+    },
+    "draws": {
+      "file": "results/analysis/analysis.json",
+      "path": "method.draws"
+    }
+  },
+  "lead_note": "Contemporaneous 3-harness refresh on OpenAI GPT-6.3 Astra at reasoning_effort=high (8,442/8,442 agent-loop calls) across three tries per task comparing OpenClaw 2026.12.10 and QM main@cca4ad07 against Codex 0.165.0. Codex keeps the lowest metered cost point estimate ($0.84, 79.5% pass rate; cost intervals overlap with both challengers) and stays the recommended GPT-6.3 Astra harness; OpenClaw 2026.12.10 (76.3%, $0.88 metered and billed, 0 container OOM kills) avoided its earlier memory and daemon failures, and QM main@cca4ad07 (80.1%, $0.95 metered / $1.00 billed) posted the highest pass-rate point estimate (+0.6 pts [-3.8, +6.4]) and ran fastest (165.7 s median). Neither challenger demonstrated a pass-rate win or lower paired cost than Codex, and both primary pairs carry no-room because 42 of 52 tasks behaved identically across all three setups. Auditing all 468 trajectories caught an observed shift in refusals across live endpoints: Codex had 8 silent HTTP 200 refusals plus 1 explicit cyber_policy error on the four biology and cryptanalysis tasks (vs 0 silent refusals on December 12), alongside OpenClaw (10 silent) and QM (8 silent).",
+  "fields": {
+    "passes": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.passes"
+    },
+    "scored": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.scored_trials"
+    },
+    "pass_rate": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.estimate"
+    },
+    "pass_ci95": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].pass_rate.ci95"
+    },
+    "usd_per_solved": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].cost.usd_per_solve"
+    },
+    "usd_per_solved_ci95": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].cost.ci95"
+    },
+    "usd_per_trial": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].cost.usd_total",
+      "per": {
+        "file": "results/analysis/analysis.json",
+        "path": "cells[id={cell}].trials.recorded"
+      }
+    },
+    "wall_median_s": {
+      "file": "results/analysis/analysis.json",
+      "path": "cells[id={cell}].wall_s_median_contended"
+    }
+  },
+  "cells": [
+    {
+      "id": "astra-codex",
+      "harness": "Codex",
+      "version": "0.165.0",
+      "model": "GPT-6.3 Astra",
+      "caveats": [
+        "156 of 156 tries scored (0 infra_errors; 0 cap stops); explicit API cyber_policy stops 4/156 (2.6%, accounting for all 4 harness errors) plus 8 silent HTTP 200 in-text refusals on 4 biology and cryptanalysis tasks (12/156 = 7.7% total); billed cost per solve including 1 unfinished-stream reservation ($5.48 on feal-differential-cryptanalysis/a3) is $0.88; 94.75% cache-read share; 85.8% ($0.84/solve) on the frozen 47-task ordinary coding slice"
+      ]
+    },
+    {
+      "id": "astra-openclaw",
+      "harness": "OpenClaw",
+      "version": "2026.12.10",
+      "model": "GPT-6.3 Astra",
+      "caveats": [
+        "156 of 156 tries scored (0 container OOM kills, 0 infra_errors, 0 cap stops, 0 unfinished-stream reservations so billed cost matches metered $0.88/solve); explicit API cyber_policy stops 2/156 (1.3%, accounting for both harness errors; model-extraction-relu-logits/a3 achieved reward=1 before stopping and counting it as pass gives 76.9%, $0.87/solve) plus 10 silent HTTP 200 in-text refusals on 4 bio/crypto tasks (12/156 = 7.7% total); 12 zero-dollar HTTP 403 media-helper probes to gpt-6-astra refused by proxy; 86.29% cache-read share; 82.3% ($0.87/solve) on the frozen 47-task ordinary coding slice"
+      ]
+    },
+    {
+      "id": "astra-qm",
+      "harness": "QM",
+      "version": "main@cca4ad07",
+      "model": "GPT-6.3 Astra",
+      "caveats": [
+        "153 of 156 tries scored across 52 tasks (3 infra_errors: 2 container_oom on extract-moves-from-video/a1,a3 and 1 zero-request no_model_response infra error on make-mips-interpreter/a3 (HE-FRONTIER-006 in trials.jsonl; HE-QM-002 /healthz startup timeout in private Harbor logs); worst-case OOM-as-fail bound 78.8%, all-infra-as-fail 78.2%); explicit API cyber_policy stops 4/156 (2.6%: 3 model-extraction-relu-logits failed plus largest-eigenval/a2 which recovered and passed) plus 1 mid-stream HTTP 200 usage-policy invalid_request_error (gcode-to-text/a3, $5.84 reservation; billed cost $1.00/solve) and 8 silent HTTP 200 in-text refusals on 4 bio/crypto tasks (13/156 = 8.3% total); includes 155 shipped-default gpt-5.6-luna housekeeping calls ($0.0318) and 1 low-effort context-compaction call ($0.8662); 94.80% cache-read share; 85.8% ($0.96/solve) on the frozen 47-task ordinary coding slice"
+      ]
+    }
+  ],
+  "caveats": [
+    "Public Terminal-Bench 2.1 development tasks (52 tasks, 3 attempts each, 2 concurrent tries per machine, 468 planned tries; 0 spending-cap stops, 0 unstarted tries, 0 plan amendments).",
+    "Metered cost per solve excludes non-token proxy reservation charges on 2 unfinished streams (1 Codex cyber_policy stream error $5.48 and 1 QM usage-policy stream error $5.84; 0 upstream 900 s timeouts); billed cost per solve including both reservations is $0.88 Codex, $0.88 OpenClaw, and $1.00 QM, reconciling trial-only shard ledger entries to proxy-usage.ndjson and trials.jsonl to $0.000000 after separating each shard's single preflight call ($0.000008-$0.000320/shard, $0.001176 total).",
+    "Explicit API cyber_policy stops hit 10 of 468 tries (2.1%: Codex 2.6%, QM 2.6% including 1 recovered pass, OpenClaw 1.3%; plus 1 QM mid-stream usage-policy error on gcode-to-text/a3). Auditing all 468 trajectories uncovered 26 silent HTTP 200 in-text refusals across the four biology and cryptanalysis tasks (Codex 8, QM 8, OpenClaw 10; 0 across all 423 tries of the frozen 47-task ordinary coding slice). On the 47 ordinary coding tasks, Codex scored 85.8% ($0.84/solve), QM 85.8% ($0.96/solve), and OpenClaw 82.3% ($0.87/solve).",
+    "Both primary pairs carry the no-room headroom label because 42 of 52 tasks behaved identically across all three setups (36 always passed, 6 always failed), leaving 10.3 points of room below Codex against the 15-point non-inferiority margin. Counting QM's 2 container_oom kills as failures moves QM to 78.8% (-0.6 pts vs Codex); counting all 3 QM infra errors as failures moves QM to 78.2% (-1.3 pts vs Codex); neither changes any verdict or recommendation."
+  ],
+  "disclosures": [
+    "OpenAI",
+    "OpenClaw",
+    "QM"
+  ]
+}

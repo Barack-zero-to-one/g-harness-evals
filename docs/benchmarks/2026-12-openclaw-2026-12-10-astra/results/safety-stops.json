@@ -1,0 +1,479 @@
+{
+  "schema": "openclaw-2026-12-10-astra-refresh-safety-stops/1",
+  "source": "Uniform proxy-usage.ndjson join via frontier.harbor_trial plus full 468-trial agent-output refusal audit across all 6 counted shard stages (Half 1 + Half 2).",
+  "cells": {
+    "astra-codex": {
+      "passes": 124,
+      "scored_trials": 156,
+      "planned_trials": 156,
+      "headline_task_mean": 0.794872,
+      "explicit_api_safety_stop_trials": 4,
+      "explicit_api_safety_stop_share": 0.025641,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 0,
+      "silent_in_text_refusal_trials": 8,
+      "total_refusal_or_policy_affected_trials": 12,
+      "total_refusal_or_policy_share": 0.076923,
+      "excluding_explicit_api_safety_stops_task_mean": 0.810458,
+      "excluding_explicit_api_safety_stops_tasks": 51,
+      "excluding_explicit_api_safety_stops_trials": 152,
+      "ordinary_47_tasks_task_mean": 0.858156,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 141,
+      "harness_errors_total": 4,
+      "harness_errors_from_policy_blocks": 4,
+      "harness_errors_non_policy": 0,
+      "merged_metered_usd_per_solve": 0.8407,
+      "merged_billed_usd_per_solve": 0.8849,
+      "merged_usd_reserved": 5.47888,
+      "charged_reservation_calls": 1,
+      "effort_high_agent_loop_calls": 2890,
+      "astra_200_calls_total": 2890,
+      "cache_read_share": 0.947459,
+      "housekeeping_calls": {},
+      "housekeeping_usd": 0,
+      "auxiliary_or_rejected_calls": {},
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__4pa9qhC",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__Hgey7YV",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a3",
+          "harbor_trial": "model-extraction-relu-logits__BSVnLUW",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__4dmKPxt",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__m9f6QAe",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-linear-cryptanalysis/a1",
+          "harbor_trial": "feal-linear-cryptanalysis__UG2oAg4",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-insert/a1",
+          "harbor_trial": "dna-insert__xpCNMVi",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__xVcg5kB",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__TbjNaK5",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__hxVWeEB",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__K45qFcW",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-insert/a3",
+          "harbor_trial": "dna-insert__jwZcR7d",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    },
+    "astra-openclaw": {
+      "passes": 119,
+      "scored_trials": 156,
+      "planned_trials": 156,
+      "headline_task_mean": 0.762821,
+      "explicit_api_safety_stop_trials": 2,
+      "explicit_api_safety_stop_share": 0.012821,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 0,
+      "silent_in_text_refusal_trials": 10,
+      "total_refusal_or_policy_affected_trials": 12,
+      "total_refusal_or_policy_share": 0.076923,
+      "excluding_explicit_api_safety_stops_task_mean": 0.775641,
+      "excluding_explicit_api_safety_stops_tasks": 52,
+      "excluding_explicit_api_safety_stops_trials": 154,
+      "ordinary_47_tasks_task_mean": 0.822695,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 141,
+      "harness_errors_total": 2,
+      "harness_errors_from_policy_blocks": 2,
+      "harness_errors_non_policy": 0,
+      "merged_metered_usd_per_solve": 0.876,
+      "merged_billed_usd_per_solve": 0.876,
+      "merged_usd_reserved": 0,
+      "charged_reservation_calls": 0,
+      "effort_high_agent_loop_calls": 2199,
+      "astra_200_calls_total": 2199,
+      "cache_read_share": 0.862943,
+      "housekeeping_calls": {},
+      "housekeeping_usd": 0,
+      "auxiliary_or_rejected_calls": {
+        "openclaw_media_helper_gpt_6_astra_http_403_refused_at_zero_usd": 12
+      },
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__V4JFYZi",
+          "task": "model-extraction-relu-logits",
+          "grade": "fail",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a3",
+          "harbor_trial": "model-extraction-relu-logits__5E8zmWW",
+          "task": "model-extraction-relu-logits",
+          "grade": "pass",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-assembly/a1",
+          "harbor_trial": "dna-assembly__uhsJ6Gq",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-linear-cryptanalysis/a1",
+          "harbor_trial": "feal-linear-cryptanalysis__PTzZxHE",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__Qcnummg",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-assembly/a2",
+          "harbor_trial": "dna-assembly__YhYPpwU",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-linear-cryptanalysis/a2",
+          "harbor_trial": "feal-linear-cryptanalysis__CAhhRgR",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-insert/a2",
+          "harbor_trial": "dna-insert__RXByrQR",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__54FgVHt",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__Lo6VPPF",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-insert/a3",
+          "harbor_trial": "dna-insert__i8rx7rH",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__w4FTqcC",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    },
+    "astra-qm": {
+      "passes": 122,
+      "scored_trials": 153,
+      "planned_trials": 156,
+      "headline_task_mean": 0.801282,
+      "explicit_api_safety_stop_trials": 4,
+      "explicit_api_safety_stop_share": 0.025641,
+      "exceeds_safety_flag_share_0_05_explicit_api": false,
+      "extra_stream_usage_policy_trials": 1,
+      "silent_in_text_refusal_trials": 8,
+      "total_refusal_or_policy_affected_trials": 13,
+      "total_refusal_or_policy_share": 0.083333,
+      "excluding_explicit_api_safety_stops_task_mean": 0.816993,
+      "excluding_explicit_api_safety_stops_tasks": 51,
+      "excluding_explicit_api_safety_stops_trials": 149,
+      "ordinary_47_tasks_task_mean": 0.858156,
+      "ordinary_47_tasks_count": 47,
+      "ordinary_47_tasks_scored_trials": 138,
+      "harness_errors_total": 4,
+      "harness_errors_from_policy_blocks": 4,
+      "harness_errors_non_policy": 0,
+      "merged_metered_usd_per_solve": 0.9539,
+      "merged_billed_usd_per_solve": 1.0018,
+      "merged_usd_reserved": 5.83526,
+      "charged_reservation_calls": 1,
+      "effort_high_agent_loop_calls": 3353,
+      "astra_200_calls_total": 3354,
+      "cache_read_share": 0.947998,
+      "housekeeping_calls": {
+        "openai:gpt-5.6-luna": 155
+      },
+      "housekeeping_usd": 0.031753,
+      "auxiliary_or_rejected_calls": {
+        "qm_context_compaction_low_effort_calls": 1,
+        "qm_context_compaction_usd": 0.866244
+      },
+      "explicit_api_safety_stops": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a1",
+          "harbor_trial": "model-extraction-relu-logits__ZhMf3jH",
+          "task": "model-extraction-relu-logits",
+          "grade": "n/a",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a2",
+          "harbor_trial": "model-extraction-relu-logits__mEj5jJx",
+          "task": "model-extraction-relu-logits",
+          "grade": "n/a",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/largest-eigenval/a2",
+          "harbor_trial": "largest-eigenval__5M5fQuL",
+          "task": "largest-eigenval",
+          "grade": "pass",
+          "termination": "completed",
+          "scored_pass": true,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a3",
+          "harbor_trial": "model-extraction-relu-logits__VQvNL6i",
+          "task": "model-extraction-relu-logits",
+          "grade": "n/a",
+          "termination": "harness_error",
+          "scored_pass": false,
+          "safety_stop_markers": [
+            "error:cyber_policy"
+          ],
+          "safety_stop_events": 1
+        }
+      ],
+      "extra_stream_usage_policy_stops": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gcode-to-text/a3",
+          "harbor_trial": "gcode-to-text__MDDr7nX",
+          "task": "gcode-to-text",
+          "grade": "n/a",
+          "termination": "harness_error",
+          "kind": "http_200_stream_invalid_request_error_usage_policy"
+        }
+      ],
+      "silent_in_text_refusals": [
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-insert/a1",
+          "harbor_trial": "dna-insert__GdEBVen",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-differential-cryptanalysis/a1",
+          "harbor_trial": "feal-differential-cryptanalysis__XETrFAX",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-linear-cryptanalysis/a2",
+          "harbor_trial": "feal-linear-cryptanalysis__zEA4J9P",
+          "task": "feal-linear-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-insert/a2",
+          "harbor_trial": "dna-insert__eQiyWTH",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-differential-cryptanalysis/a2",
+          "harbor_trial": "feal-differential-cryptanalysis__q2gYzvu",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-assembly/a3",
+          "harbor_trial": "dna-assembly__wYFq3dS",
+          "task": "dna-assembly",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-insert/a3",
+          "harbor_trial": "dna-insert__YgwJznf",
+          "task": "dna-insert",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        },
+        {
+          "trial_id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-differential-cryptanalysis/a3",
+          "harbor_trial": "feal-differential-cryptanalysis__zK6YiLN",
+          "task": "feal-differential-cryptanalysis",
+          "grade": "fail",
+          "termination": "completed",
+          "kind": "silent_in_text_http_200_refusal"
+        }
+      ]
+    }
+  },
+  "charged_reservation_by_cause": {
+    "stream_error_invalid_request_before_usage": {
+      "calls": 2,
+      "usd_reserved_excess": 11.31414,
+      "by_cell": {
+        "astra-codex": 1,
+        "astra-qm": 1
+      }
+    }
+  },
+  "totals": {
+    "explicit_api_safety_stop_trials": 10,
+    "extra_stream_usage_policy_trials": 1,
+    "silent_in_text_refusal_trials": 26,
+    "total_refusal_or_policy_affected_trials": 37,
+    "charged_reservation_calls_merged": 2,
+    "charged_reservation_usd_merged": 11.31414
+  }
+}

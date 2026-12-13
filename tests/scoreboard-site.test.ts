@@ -105,7 +105,7 @@ describe('scoreboard site generator', () => {
     }
 
     const { tables } = buildAll(ROOT);
-    for (const runId of ['frontier-harness-2026-11', 'gemini-neon-scoreboard-2026-12', 'gpt-6.3-astra-scoreboard-2026-12', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
+    for (const runId of ['frontier-harness-2026-11', 'gemini-neon-scoreboard-2026-12', 'gpt-6.3-astra-scoreboard-2026-12', 'openclaw-2026-12-10-astra-refresh-2026-12', 'matrix-mu-2026-11', 'frontier-shootout-2026-11-tb']) {
       const src = tables.find((t) => t.entry.run_id === runId)!;
       const dst = data.benchmarks.find((b) => b.id === runId)!;
       expect(dst.rows.length).toBe(src.rows.length);
@@ -159,8 +159,8 @@ describe('scoreboard site generator', () => {
     }
 
     // Distinct run count accounts for the 4 reused shootout Opus comparators in frontier-shootout-2026-11-qm
-    expect(data.stats.setup_count).toBe(96);
-    expect(data.stats.distinct_setup_count).toBe(92);
+    expect(data.stats.setup_count).toBe(99);
+    expect(data.stats.distinct_setup_count).toBe(95);
 
     // Regression guard: gemini-neon-scoreboard-2026-12 ranks Pi #1 at $1.1584/solve with Gemini CLI on the Pareto frontier
     const neon = data.benchmarks.find((b) => b.id === 'gemini-neon-scoreboard-2026-12')!;
@@ -187,6 +187,25 @@ describe('scoreboard site generator', () => {
     expect(astraPi.rank).toBe(2);
     expect(astraPi.pass_guarded).toBe(true);
     expect(computeParetoIds(astra.rows)).toEqual(['astra-codex']);
+
+    // Regression guard: openclaw-2026-12-10-astra-refresh-2026-12 has Codex cheapest ($0.8407, 79.5%) and QM highest pass (80.1%, $0.9539) on Pareto frontier, all 3 sharing rank 1
+    const astraRefresh = data.benchmarks.find((b) => b.id === 'openclaw-2026-12-10-astra-refresh-2026-12')!;
+    expect(astraRefresh).toBeDefined();
+    expect(astraRefresh.rows.length).toBe(3);
+    const refCodex = astraRefresh.rows.find((r) => r.id === 'astra-codex')!;
+    const refQm = astraRefresh.rows.find((r) => r.id === 'astra-qm')!;
+    const refOc = astraRefresh.rows.find((r) => r.id === 'astra-openclaw')!;
+    expect(refCodex.rank).toBe(1);
+    expect(refCodex.cheapest).toBe(true);
+    expect(refCodex.pass_rate).toBeCloseTo(0.7949, 4);
+    expect(refCodex.usd_per_solved!).toBeCloseTo(0.8407, 4);
+    expect(refQm.rank).toBe(1);
+    expect(refQm.pass_rate).toBeCloseTo(0.8013, 4);
+    expect(refQm.usd_per_solved!).toBeCloseTo(0.9539, 4);
+    expect(refOc.rank).toBe(1);
+    expect(refOc.pass_rate).toBeCloseTo(0.7628, 4);
+    expect(refOc.usd_per_solved!).toBeCloseTo(0.8760, 4);
+    expect(computeParetoIds(astraRefresh.rows)).toEqual(['astra-codex', 'astra-qm']);
 
     // Regression guard: INCONCLUSIVE planned verdict stays INCONCLUSIVE, distinct from Descriptive / null
     const rev = data.studies.find((s) => s.folder === '2026-12-review-proven-bugs');

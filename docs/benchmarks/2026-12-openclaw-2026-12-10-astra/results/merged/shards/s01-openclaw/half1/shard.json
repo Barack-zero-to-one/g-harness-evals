@@ -1,0 +1,7 @@
+{
+ "name": "s01-openclaw",
+ "machine": "vmeds6gf",
+ "commit": "68dfce0fdd25ba8e38656852e82983a32c04b729",
+ "images": null,
+ "workload": "frontier-harbor"
+}
