@@ -560,13 +560,15 @@ function attachHolm(
   });
 }
 
-function decideModel(
-  modelId: ModelId,
+export function decideModel(
+  modelId: ModelId | string,
   betterSingle: string,
   contrasts: readonly SolveContrast[],
-  cells: Record<string, ReturnType<typeof summarizeCell>>,
+  cells: Record<string, { cache: { delta_pp_vs_plain: number } }>,
 ) {
   const plainId = `${modelId}-plain`;
+  const sgId = `${modelId}-stop-gate`;
+  const mrId = `${modelId}-mem-review`;
   const byId = new Map(contrasts.map((c) => [c.id, c]));
   const clears = (c: SolveContrast) => {
     const solveWin = c.delta > 0 && c.p_sign_flip_holm < ALPHA && c.p_boot_holm < ALPHA;
@@ -578,8 +580,8 @@ function decideModel(
     return { solve_win: solveWin, cost_efficiency_win: niOk && cpsWin, qualifies: solveWin || (niOk && cpsWin) };
   };
 
-  const sgC = byId.get(`${modelId}-stop-gate vs ${plainId}`)!;
-  const mrC = byId.get(`${modelId}-mem-review vs ${plainId}`)!;
+  const sgC = byId.get(`${sgId} vs ${plainId}`)!;
+  const mrC = byId.get(`${mrId} vs ${plainId}`)!;
   const fullPlainC = byId.get(`${modelId}-ideal-full vs ${plainId}`)!;
   const fullSingleC = byId.get(`${modelId}-ideal-full vs ${betterSingle}`)!;
 
@@ -590,15 +592,26 @@ function decideModel(
   };
 
   const cacheHitDeltaPp = cells[`${modelId}-ideal-full`]!.cache.delta_pp_vs_plain;
+  const fullAddsCostWithoutLift =
+    fullSingleC.delta <= 0 &&
+    fullSingleC.cps.ratio.ratio !== null &&
+    fullSingleC.cps.ratio.ratio > 1 &&
+    fullSingleC.cps.p_holm < ALPHA;
+
   let recommendation: string;
   if (
     checks.ideal_full_vs_plain.qualifies &&
     fullSingleC.delta >= 0 &&
+    !fullAddsCostWithoutLift &&
     cacheHitDeltaPp >= -15
   ) {
     recommendation = `SHIP ${modelId}-ideal-full`;
-  } else if (checks.stop_gate_vs_plain.qualifies || checks.mem_review_vs_plain.qualifies) {
+  } else if (checks.stop_gate_vs_plain.qualifies && checks.mem_review_vs_plain.qualifies) {
     recommendation = `SHIP ${betterSingle}`;
+  } else if (checks.stop_gate_vs_plain.qualifies) {
+    recommendation = `SHIP ${sgId}`;
+  } else if (checks.mem_review_vs_plain.qualifies) {
+    recommendation = `SHIP ${mrId}`;
   } else {
     recommendation = `KEEP ${plainId}`;
   }
@@ -654,13 +667,14 @@ export function classifyHeadroom(
     const plainCell = row[plainCellId] as { solves: number; trials: number };
     if (plainCell.solves === plainCell.trials) plainBothPass += 1;
     const solves = cellIds.map((cid) => (row[cid] as { solves: number; trials: number }).solves);
-    const maxSolves = cellIds.reduce((s, cid) => s + (row[cid] as { solves: number; trials: number }).trials, 0);
+    const trialsList = cellIds.map((cid) => (row[cid] as { solves: number; trials: number }).trials);
+    const maxSolves = trialsList.reduce((s, n) => s + n, 0);
     const sum = solves.reduce((a, b) => a + b, 0);
     if (sum === maxSolves) {
       allPassTasks.push(task);
     } else if (sum === 0) {
       allFailTasks.push(task);
-    } else if (new Set(solves).size === 1) {
+    } else if (new Set(trialsList).size === 1 && new Set(solves).size === 1) {
       uniformMixedTasks.push(task);
     } else {
       discriminatingTasks.push(task);
@@ -703,7 +717,12 @@ export function runAnalysis(args: {
   const refusalSet = new Set(refusalsDoc.trial_ids);
 
   const telById = new Map<string, TelemetryRow>();
-  for (const t of telemetryRows) telById.set(t.trial_id, t);
+  for (const t of telemetryRows) {
+    if (telById.has(t.trial_id)) {
+      throw new Error(`duplicate telemetry trial_id: ${t.trial_id}`);
+    }
+    telById.set(t.trial_id, t);
+  }
   if (telById.size !== records.length) {
     throw new Error(`telemetry count ${telById.size} != trials count ${records.length}`);
   }
@@ -712,6 +731,16 @@ export function runAnalysis(args: {
   for (const rec of records) {
     const tel = telById.get(rec.trial_id);
     if (!tel) throw new Error(`missing telemetry for ${rec.trial_id}`);
+    if (tel.cell !== rec.cell || tel.task !== rec.task) {
+      throw new Error(`telemetry coordinate mismatch on ${rec.trial_id}: tel=(${tel.cell},${tel.task}) vs trial=(${rec.cell},${rec.task})`);
+    }
+    const recAttempt = (rec as unknown as { frontier?: { attempt?: number } }).frontier?.attempt;
+    if (recAttempt !== undefined && tel.attempt !== recAttempt) {
+      throw new Error(`telemetry attempt mismatch on ${rec.trial_id}: tel=${tel.attempt} vs trial=${recAttempt}`);
+    }
+    if (tel.timed_out !== (rec.termination === 'timeout')) {
+      throw new Error(`telemetry timeout mismatch on ${rec.trial_id}: tel=${tel.timed_out} vs trial=${rec.termination}`);
+    }
     const tv = trialValue(rec);
     if (tv === null) throw new Error(`unexpected excluded termination for ${rec.trial_id}: ${rec.termination}`);
     if (!rec.usage || typeof rec.usage.usd !== 'number') {
@@ -782,7 +811,16 @@ export function runAnalysis(args: {
         }),
       ),
     );
+    const hasAnyProviderSafety = (r: JoinedTrial) =>
+      r.telemetry.safety.any_main_safety_marker || r.telemetry.proxy.observer_refusal_requests > 0;
     const sensExclAnySafety = attachHolm(
+      pairDefs.map(([id, a, b]) =>
+        buildContrast(id, a, b, byCell.get(a)!, byCell.get(b)!, {
+          filterFn: (x, y) => !hasAnyProviderSafety(x) && !hasAnyProviderSafety(y),
+        }),
+      ),
+    );
+    const sensExclAnyMainSafety = attachHolm(
       pairDefs.map(([id, a, b]) =>
         buildContrast(id, a, b, byCell.get(a)!, byCell.get(b)!, {
           filterFn: (x, y) => !x.telemetry.safety.any_main_safety_marker && !y.telemetry.safety.any_main_safety_marker,
@@ -827,6 +865,7 @@ export function runAnalysis(args: {
       primary_contrasts: primary,
       sensitivity_excluding_terminal_safety: sensExclTerminalSafety,
       sensitivity_excluding_any_safety: sensExclAnySafety,
+      sensitivity_excluding_any_main_safety: sensExclAnyMainSafety,
       sensitivity_timeout_as_fail: sensTimeoutAsFail,
       attempt_drift: drift,
     };
@@ -889,6 +928,7 @@ export function runAnalysis(args: {
     total_folding_compactions: joined.reduce((s, j) => s + j.telemetry.exposure.folding_compactions, 0),
     total_folding_prefix_preserved: joined.reduce((s, j) => s + j.telemetry.exposure.folding_prefix_preserved, 0),
     total_refusal_trials: refusalSet.size,
+    total_any_provider_refusal_trials: joined.filter((j) => j.telemetry.safety.any_main_safety_marker || j.telemetry.proxy.observer_refusal_requests > 0).length,
   };
 
   const analysis = {

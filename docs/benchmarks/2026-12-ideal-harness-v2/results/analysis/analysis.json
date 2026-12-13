@@ -28,7 +28,8 @@
     "total_stop_gate_observer_refusals": 4,
     "total_folding_compactions": 11,
     "total_folding_prefix_preserved": 1999,
-    "total_refusal_trials": 43
+    "total_refusal_trials": 43,
+    "total_any_provider_refusal_trials": 47
   },
   "headroom": {
     "opus": {
@@ -1799,6 +1800,264 @@
           }
         }
       ],
+      "sensitivity_excluding_any_main_safety": [
+        {
+          "id": "opus-stop-gate vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-stop-gate",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.833333,
+          "delta": 0.1,
+          "ci95": [
+            -0.033333,
+            0.266667
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.305869,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.066093,
+          "se_cluster": 0.087287,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.244542,
+          "mde_holm_first": 0.29148,
+          "tasks_better": 3,
+          "tasks_worse": 1,
+          "tasks_tied": 11,
+          "harness_flip": 0.2,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 5,
+            "both_pass": 20,
+            "both_fail": 3,
+            "discordant": 7,
+            "p_two_sided": 0.453125
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.943504,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 0.787615,
+            "diff_usd": -0.170352,
+            "diff_ci95": [
+              -0.739028,
+              0.190332
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 0.822174,
+              "ci95": [
+                0.533767,
+                1.409765
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": -17.783,
+            "pct_change_ci95": [
+              -46.623,
+              40.977
+            ],
+            "p_boot_two_sided": 0.460254,
+            "p_holm": 0.510548
+          }
+        },
+        {
+          "id": "opus-mem-review vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-mem-review",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.766667,
+          "delta": 0.033333,
+          "ci95": [
+            -0.166667,
+            0.233333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.879612,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.291871,
+          "se_cluster": 0.103126,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.288916,
+          "mde_holm_first": 0.344371,
+          "tasks_better": 2,
+          "tasks_worse": 1,
+          "tasks_tied": 12,
+          "harness_flip": 0.233333,
+          "mcnemar_attempts": {
+            "losses": 3,
+            "wins": 4,
+            "both_pass": 19,
+            "both_fail": 4,
+            "discordant": 7,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 1.893718,
+            "diff_usd": 0.935751,
+            "diff_ci95": [
+              -0.053986,
+              3.209047
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.97681,
+              "ci95": [
+                0.946208,
+                3.521092
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 97.681,
+            "pct_change_ci95": [
+              -5.379,
+              252.109
+            ],
+            "p_boot_two_sided": 0.079892,
+            "p_holm": 0.239676
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-plain",
+          "a": "opus-plain",
+          "b": "opus-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.733333,
+          "rate_b": 0.833333,
+          "delta": 0.1,
+          "ci95": [
+            0,
+            0.266667
+          ],
+          "p_sign_flip": 0.5,
+          "p_boot_two_sided": 0.235876,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.072375,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.202764,
+          "mde_holm_first": 0.241683,
+          "tasks_better": 2,
+          "tasks_worse": 0,
+          "tasks_tied": 13,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 4,
+            "both_pass": 21,
+            "both_fail": 4,
+            "discordant": 5,
+            "p_two_sided": 0.375
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 0.943504,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.957966,
+            "cps_b": 1.151125,
+            "diff_usd": 0.193158,
+            "diff_ci95": [
+              -0.223107,
+              0.452889
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.201634,
+              "ci95": [
+                0.862469,
+                1.949153
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 20.163,
+            "pct_change_ci95": [
+              -13.753,
+              94.915
+            ],
+            "p_boot_two_sided": 0.255274,
+            "p_holm": 0.510548
+          }
+        },
+        {
+          "id": "opus-ideal-full vs opus-stop-gate",
+          "a": "opus-stop-gate",
+          "b": "opus-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 30,
+          "rate_a": 0.833333,
+          "rate_b": 0.833333,
+          "delta": 0,
+          "ci95": [
+            -0.133333,
+            0.133333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 1,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.413659,
+          "se_cluster": 0.069007,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.193328,
+          "mde_holm_first": 0.230435,
+          "tasks_better": 2,
+          "tasks_worse": 2,
+          "tasks_tied": 11,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 2,
+            "both_pass": 23,
+            "both_fail": 3,
+            "discordant": 4,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 0.787615,
+            "cps_b": 1.151125,
+            "diff_usd": 0.36351,
+            "diff_ci95": [
+              0.150858,
+              0.616916
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.461533,
+              "ci95": [
+                1.18232,
+                1.821697
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 46.153,
+            "pct_change_ci95": [
+              18.232,
+              82.17
+            ],
+            "p_boot_two_sided": 0.0007,
+            "p_holm": 0.0028
+          }
+        }
+      ],
       "sensitivity_timeout_as_fail": [
         {
           "id": "opus-stop-gate vs opus-plain",
@@ -2644,6 +2903,264 @@
         }
       ],
       "sensitivity_excluding_any_safety": [
+        {
+          "id": "neon-stop-gate vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-stop-gate",
+          "n_tasks": 14,
+          "n_pairs": 25,
+          "rate_a": 0.642857,
+          "rate_b": 0.714286,
+          "delta": 0.071429,
+          "ci95": [
+            0,
+            0.214286
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.69703,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.0001,
+          "se_cluster": 0.071429,
+          "design_effect": 1,
+          "effective_n": 14,
+          "mde_alpha05": 0.200113,
+          "mde_holm_first": 0.238523,
+          "tasks_better": 1,
+          "tasks_worse": 0,
+          "tasks_tied": 13,
+          "harness_flip": 0.142857,
+          "mcnemar_attempts": {
+            "losses": 1,
+            "wins": 2,
+            "both_pass": 15,
+            "both_fail": 7,
+            "discordant": 3,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 14,
+            "cps_a": 1.8903,
+            "cps_b": 2.139399,
+            "diff_usd": 0.249099,
+            "diff_ci95": [
+              -0.171623,
+              0.709355
+            ],
+            "ratio": {
+              "tasks": 14,
+              "ratio": 1.131778,
+              "ci95": [
+                0.927136,
+                1.323306
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 13.178,
+            "pct_change_ci95": [
+              -7.286,
+              32.331
+            ],
+            "p_boot_two_sided": 0.19508,
+            "p_holm": 0.58524
+          }
+        },
+        {
+          "id": "neon-mem-review vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-mem-review",
+          "n_tasks": 15,
+          "n_pairs": 27,
+          "rate_a": 0.666667,
+          "rate_b": 0.7,
+          "delta": 0.033333,
+          "ci95": [
+            -0.1,
+            0.2
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.917608,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.267773,
+          "se_cluster": 0.076636,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.214701,
+          "mde_holm_first": 0.255911,
+          "tasks_better": 1,
+          "tasks_worse": 1,
+          "tasks_tied": 13,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 2,
+            "both_pass": 16,
+            "both_fail": 7,
+            "discordant": 4,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 1.77135,
+            "cps_b": 2.051722,
+            "diff_usd": 0.280372,
+            "diff_ci95": [
+              -0.079004,
+              0.702995
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.158282,
+              "ci95": [
+                0.962001,
+                1.341682
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 15.828,
+            "pct_change_ci95": [
+              -3.8,
+              34.168
+            ],
+            "p_boot_two_sided": 0.10489,
+            "p_holm": 0.41956
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-plain",
+          "a": "neon-plain",
+          "b": "neon-ideal-full",
+          "n_tasks": 15,
+          "n_pairs": 28,
+          "rate_a": 0.666667,
+          "rate_b": 0.7,
+          "delta": 0.033333,
+          "ci95": [
+            -0.133333,
+            0.233333
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.872013,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.290771,
+          "se_cluster": 0.090851,
+          "design_effect": 1,
+          "effective_n": 15,
+          "mde_alpha05": 0.254528,
+          "mde_holm_first": 0.303382,
+          "tasks_better": 2,
+          "tasks_worse": 2,
+          "tasks_tied": 11,
+          "harness_flip": 0.166667,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 3,
+            "both_pass": 16,
+            "both_fail": 7,
+            "discordant": 5,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 15,
+            "cps_a": 1.994902,
+            "cps_b": 2.429776,
+            "diff_usd": 0.434874,
+            "diff_ci95": [
+              -0.582544,
+              1.541072
+            ],
+            "ratio": {
+              "tasks": 15,
+              "ratio": 1.217993,
+              "ci95": [
+                0.787147,
+                1.717918
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 21.799,
+            "pct_change_ci95": [
+              -21.285,
+              71.792
+            ],
+            "p_boot_two_sided": 0.331667,
+            "p_holm": 0.663334
+          }
+        },
+        {
+          "id": "neon-ideal-full vs neon-stop-gate",
+          "a": "neon-stop-gate",
+          "b": "neon-ideal-full",
+          "n_tasks": 14,
+          "n_pairs": 26,
+          "rate_a": 0.714286,
+          "rate_b": 0.678571,
+          "delta": -0.035714,
+          "ci95": [
+            -0.142857,
+            0.071429
+          ],
+          "p_sign_flip": 1,
+          "p_boot_two_sided": 0.780222,
+          "p_method": "exact-sign-flip",
+          "p_non_inferiority_3pp": 0.609939,
+          "se_cluster": 0.063425,
+          "design_effect": 1,
+          "effective_n": 14,
+          "mde_alpha05": 0.177691,
+          "mde_holm_first": 0.211798,
+          "tasks_better": 1,
+          "tasks_worse": 2,
+          "tasks_tied": 11,
+          "harness_flip": 0.107143,
+          "mcnemar_attempts": {
+            "losses": 2,
+            "wins": 1,
+            "both_pass": 16,
+            "both_fail": 7,
+            "discordant": 3,
+            "p_two_sided": 1
+          },
+          "p_sign_flip_holm": 1,
+          "p_boot_holm": 1,
+          "cps": {
+            "tasks": 14,
+            "cps_a": 2.056912,
+            "cps_b": 2.327489,
+            "diff_usd": 0.270577,
+            "diff_ci95": [
+              -0.318926,
+              1.23065
+            ],
+            "ratio": {
+              "tasks": 14,
+              "ratio": 1.131545,
+              "ci95": [
+                0.875365,
+                1.506702
+              ],
+              "undefined_draws": 0,
+              "note": null
+            },
+            "pct_change": 13.155,
+            "pct_change_ci95": [
+              -12.463,
+              50.67
+            ],
+            "p_boot_two_sided": 0.360064,
+            "p_holm": 0.663334
+          }
+        }
+      ],
+      "sensitivity_excluding_any_main_safety": [
         {
           "id": "neon-stop-gate vs neon-plain",
           "a": "neon-plain",
