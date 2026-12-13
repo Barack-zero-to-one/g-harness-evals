@@ -33,6 +33,7 @@ cd "$(dirname "$0")/../.."
 # CANARY_DEFAULT_DEST names the production results folder gbrain reads (only runs targeting it without --harness post
 # commit statuses); pass --dest DIR for test or scratch runs so they never post statuses.
 norm_dir() { local p=$1; while [ "$p" != "/" ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done; printf %s "$p"; }
+same_dir() { [ "$1" = "$2" ] && return 0; [ -d "$1" ] && [ -d "$2" ] && [ "$(cd -P "$1" && pwd)" = "$(cd -P "$2" && pwd)" ]; }
 is_nonneg_num() { [[ "$1" =~ ^([0-9]+([.][0-9]+)?|[.][0-9]+)$ ]]; }
 is_pos_num() { is_nonneg_num "$1" && [[ "$1" =~ [1-9] ]]; }
 default_dest=$(norm_dir "${CANARY_DEFAULT_DEST:-}")
@@ -96,7 +97,7 @@ cleanup() {
   [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
   rm -f "$plan"
   [ -z "$claimed" ] || [ ! -e "$claimed" ] || requeue "$claimed"
-  if [ -n "$locked_dest" ] || { [ -n "$interrupted" ] && [ "$dest" != "$queue_dest" ]; }; then
+  if [ -n "$locked_dest" ] || { [ -n "$interrupted" ] && ! same_dir "$dest" "$queue_dest"; }; then
     bun $c unlock --dest "$dest" --run-id "$run_id" >/dev/null 2>&1 || true
   fi
   if [ -n "$locked_queue" ] || [ -n "$interrupted" ]; then
@@ -145,13 +146,11 @@ if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
   if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$(norm_dir "$rdest"); harness=$rharness
   else requeue "$claimed"; claimed=; fi
 fi
-if [ "$dest" != "$queue_dest" ]; then
-  # Never wait on a second lock while holding queue_dest/.lock (prevents blocking production and lock-order inversion).
+if ! same_dir "$dest" "$queue_dest"; then
+  # Never wait on a second lock while holding queue_dest/.lock (prevents lock-order inversion and stalling on a busy target).
+  # Keep queue_dest/.lock until claimed request.args lines are requeued or cleared before dropping locks in cleanup().
   run_lock "$dest" 300 --no-wait || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
   locked_dest=1
-  # Hand off to dest/.lock so redirected test runs do not hold the queue folder's lock.
-  bun $c unlock --dest "$queue_dest" --run-id "$run_id" >/dev/null 2>&1 || true
-  locked_queue=
 fi
 post_status=1
 if [ -n "$harness" ]; then post_status=; echo "[canary] commit status: none posted (a --harness check is no verdict on the release)"

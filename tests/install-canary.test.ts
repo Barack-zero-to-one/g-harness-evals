@@ -953,7 +953,7 @@ describe('shell scripts', () => {
     expect(existsSync(join(dest, '.lock'))).toBe(false);
     expect(JSON.parse(readFileSync(join(altDest, '.lock'), 'utf8')).run_id).toBe('alt-holder');
 
-    // 5. request.args --dest redirect when target dest is free: releases queue lock before select while holding target dest lock
+    // 5. request.args --dest redirect when target dest is free: keeps queue lock until request.args requeue completes, and releases both locks on exit (success and failure)
     expect(dropLock(altDest, 'alt-holder')).toBe(true);
     writeFileSync(join(altDest, 'index.jsonl'), JSON.stringify(line('v0.60.846.0', 'pass', { run_id: 'prior' })) + '\n');
     const lockStateLog = join(root, 'redirect-locks.log');
@@ -971,10 +971,23 @@ describe('shell scripts', () => {
     ].join('\n') + '\n', { mode: 0o755 });
     const redirOk = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh'), '--dest', dest, '--no-wait'], { env: runEnv, encoding: 'utf8' });
     expect(redirOk.status).toBe(0);
-    expect(readFileSync(lockStateLog, 'utf8').trim()).toBe('queue_lock=no alt_lock=yes');
+    expect(readFileSync(lockStateLog, 'utf8').trim()).toBe('queue_lock=yes alt_lock=yes');
     expect(existsSync(join(dest, '.lock'))).toBe(false);
     expect(existsSync(join(altDest, '.lock'))).toBe(false);
     expect(readFileSync(join(dest, 'request.args'), 'utf8')).toBe('--tag v0.60.848.0\n');
+
+    // Redirected run that fails during select requeues every claimed line under queue lock and drops both locks
+    writeFileSync(join(dest, 'request.args'), '--dest ' + altDest + '\n--tag v0.60.849.0\n');
+    writeFileSync(join(bin, 'bun'), [
+      '#!/bin/sh',
+      'if [ "$2" = "select" ]; then exit 5; fi',
+      'exec "' + process.execPath + '" "$@"',
+    ].join('\n') + '\n', { mode: 0o755 });
+    const redirFail = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh'), '--dest', dest, '--no-wait'], { env: runEnv, encoding: 'utf8' });
+    expect(redirFail.status).toBe(5);
+    expect(readFileSync(join(dest, 'request.args'), 'utf8')).toBe('--dest ' + altDest + '\n--tag v0.60.849.0\n');
+    expect(existsSync(join(dest, '.lock'))).toBe(false);
+    expect(existsSync(join(altDest, '.lock'))).toBe(false);
   }, 25000);
 });
 
