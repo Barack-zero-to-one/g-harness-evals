@@ -4,17 +4,18 @@
  * head; when it is down, the status would stay pending (or never appear) and the pull request could not merge without
  * anyone being told why. Every 10 minutes the public workflow .github/workflows/private-admission-watch.yml runs this
  * script, which posts state `error` with the PS-PRIV-UNAVAILABLE description on every open pull request head that has no
- * final private-admission status (success, failure or error) and whose newest pending status, or failing that its head
- * push, is older than 30 minutes. A later run of the private lane replaces the error with its own verdict.
+ * final private-admission status (success, failure or error) and whose newest pending status, or failing that its first
+ * observation, is older than 30 minutes. A later run of the private lane replaces the error with its own verdict.
  *
  *   GITHUB_TOKEN=<token> bun scripts/public-safety/watch-private-admission.ts --repo <owner/name> [--dry-run]
  *
- * GitHub records no push time for a pull request head, so the head push time is the later of the head commit's
- * committer date and the pull request's creation. Exit 0 when every head was checked, 2 on a usage error, 3 when a
+ * A separate clock status records first sight of a SHA without racing the admission verdict.
+ * Exit 0 when every head was checked, 2 on a usage error, 3 when a
  * GitHub call failed. The token is read from the environment and never printed.
  */
 
 export const CONTEXT = 'private-admission';
+export const CLOCK = 'admission-watch/first-seen';
 export const STALE_MS = 30 * 60_000;
 export const MAX_DESCRIPTION = 140;
 
@@ -24,8 +25,7 @@ export interface Status { context: string; state: State; createdAt: string }
 export interface GitHub {
   openPulls(): Promise<OpenPull[]>;
   statuses(sha: string): Promise<Status[]>;
-  committedAt(sha: string): Promise<string>;
-  postStatus(sha: string, status: { state: 'error'; context: string; description: string }): Promise<void>;
+  postStatus(sha: string, status: { state: 'error' | 'success'; context: string; description: string }): Promise<void>;
 }
 export interface Verdict { number: number; head: string; action: 'posted' | 'final' | 'waiting'; since?: string }
 
@@ -35,10 +35,13 @@ export const DESCRIPTION = 'PS-PRIV-UNAVAILABLE: private lane unavailable; maint
 
 /** One open pull request: post the error, or say why not. */
 export async function check(gh: GitHub, pull: OpenPull, now: number, dryRun: boolean): Promise<Verdict> {
-  const ours = (await gh.statuses(pull.head)).filter((s) => s.context === CONTEXT).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  const statuses = await gh.statuses(pull.head);
+  const ours = statuses.filter((s) => s.context === CONTEXT).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   const newest = ours[0];
   if (newest && newest.state !== 'pending') return { number: pull.number, head: pull.head, action: 'final' };
-  const since = newest ? newest.createdAt : [await gh.committedAt(pull.head), pull.createdAt].sort((a, b) => Date.parse(b) - Date.parse(a))[0]!;
+  const first = statuses.find((s) => s.context === CLOCK);
+  if (!newest && !first && !dryRun) await gh.postStatus(pull.head, { state: 'success', context: CLOCK, description: 'Recorded first observation of this head, not an admission verdict' });
+  const since = newest?.createdAt ?? new Date(Math.max(Date.parse(pull.createdAt), first ? Date.parse(first.createdAt) : now)).toISOString();
   if (!(now - Date.parse(since) >= STALE_MS)) return { number: pull.number, head: pull.head, action: 'waiting', since };
   if (!dryRun) await gh.postStatus(pull.head, { state: 'error', context: CONTEXT, description: DESCRIPTION });
   return { number: pull.number, head: pull.head, action: 'posted', since };
@@ -46,13 +49,18 @@ export async function check(gh: GitHub, pull: OpenPull, now: number, dryRun: boo
 
 export async function watch(gh: GitHub, now: number, dryRun = false): Promise<Verdict[]> {
   const out: Verdict[] = [];
-  for (const pull of await gh.openPulls()) out.push(await check(gh, pull, now, dryRun));
+  const failures: number[] = [];
+  for (const pull of await gh.openPulls()) {
+    try { out.push(await check(gh, pull, now, dryRun)); }
+    catch { failures.push(pull.number); }
+  }
+  if (failures.length) throw new Error(`could not check pull requests ${failures.join(', ')}`);
   return out;
 }
 
 type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
-/** The REST client the workflow uses: open pulls, the combined status (newest per context), the head commit, and a new status. */
+/** The REST client the workflow uses: open pulls, the combined status (newest per context), and a new status. */
 export function restClient(repo: string, token: string, api = 'https://api.github.com', fetcher: Fetch = fetch as unknown as Fetch): GitHub {
   const call = async (method: string, path: string, body?: unknown) => {
     const r = await fetcher(api + '/repos/' + repo + path, {
@@ -79,9 +87,6 @@ export function restClient(repo: string, token: string, api = 'https://api.githu
         out.push(...combined.statuses.map((s: any) => ({ context: s.context, state: s.state, createdAt: s.created_at })));
         if (combined.statuses.length < 100) return out;
       }
-    },
-    async committedAt(sha) {
-      return (await call('GET', '/commits/' + sha)).commit.committer.date;
     },
     async postStatus(sha, status) {
       await call('POST', '/statuses/' + sha, status);

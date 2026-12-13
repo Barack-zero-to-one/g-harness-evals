@@ -865,6 +865,18 @@ export function verifyLedger(ledgerPath: string): VerifyReport {
     if (!(integrity.length === 1 && integrity[0] === 'ok')) problems.push(...integrity.slice(0, 20).map(x => `integrity: ${x}`));
     const format = db.query(`SELECT value FROM ledger_meta WHERE key = 'format'`).get() as { value: string } | null;
     if (format?.value !== LEDGER_FORMAT) problems.push(`not a ${LEDGER_FORMAT} file`);
+    for (const [table, fields] of Object.entries({
+      entries: ['reserved_usd', 'actual_usd'], runs: ['budget_usd', 'estimate_usd', 'committed_usd', 'overshoot_usd'],
+      program: ['committed_usd', 'overshoot_usd'], caps: ['program_cap_usd'],
+    })) {
+      const invalid = fields.map((f) => {
+        const nullable = f === 'estimate_usd' || f === 'actual_usd';
+        const min = f === 'committed_usd' ? -1e-9 : 0;
+        return `${nullable ? '' : `${f} IS NULL OR `}${f} NOT BETWEEN ${min} AND ${Number.MAX_VALUE}`;
+      }).join(' OR ');
+      if (db.query(`SELECT 1 FROM ${table} WHERE ${invalid} LIMIT 1`).get()) problems.push(`${table}: negative or non-finite USD amount`);
+    }
+    if (db.query("SELECT 1 FROM entries WHERE actual_usd IS NULL AND status != 'reserved' LIMIT 1").get()) problems.push('entries: settled entry has no USD amount');
     const runs = db.query(`SELECT r.run_id, r.committed_usd AS stored, COALESCE(SUM(COALESCE(e.actual_usd, e.reserved_usd)), 0) AS summed
       FROM runs r LEFT JOIN entries e ON e.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; stored: number; summed: number }>;
     for (const r of runs) if (Math.abs(r.stored - r.summed) > 1e-6) problems.push(`run ${r.run_id}: stored committed $${r.stored.toFixed(6)} but its entries sum to $${r.summed.toFixed(6)}`);
@@ -1173,8 +1185,9 @@ export class BudgetRun {
     if (!Number.isFinite(usd) || usd < 0) throw new BudgetExceededError(`cannot reserve a non-finite or negative cost for ${description}`);
     const id = randomUUID();
     write(this.ledgerPath, description, db => {
-      const run = db.query('SELECT budget_usd, committed_usd FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number; committed_usd: number } | null;
+      const run = db.query('SELECT budget_usd, committed_usd, finished_at FROM runs WHERE run_id = ?').get(this.runId) as { budget_usd: number; committed_usd: number; finished_at: string | null } | null;
       if (!run) throw new BudgetExceededError(`${description}: budget run ${this.runId} is not in ${this.ledgerPath}`);
+      if (run.finished_at !== null) throw new BudgetExceededError(`${description}: budget run ${this.runId} is closed`);
       const cap = currentCap(db);
       const programCommitted = programRow(db).committed_usd;
       ledgerTestHooks.afterCapCheck?.();
@@ -1192,6 +1205,13 @@ export class BudgetRun {
     return id;
   }
 
+  reservation(id: string) {
+    const entry = connect(this.ledgerPath).db.query('SELECT reserved_usd, actual_usd, status, description FROM entries WHERE id = ? AND run_id = ?').get(id, this.runId) as
+      { reserved_usd: number; actual_usd: number | null; status: string; description: string } | null;
+    if (!entry) throw new LedgerUsageError(`unknown budget reservation ${id}`);
+    return entry;
+  }
+
   /**
    * Settle a reservation. With a measured cost the entry is reconciled; with
    * null the reservation itself is charged (usage unknown: never undercount).
@@ -1205,13 +1225,15 @@ export class BudgetRun {
       const entry = db.query('SELECT reserved_usd, actual_usd FROM entries WHERE id = ? AND run_id = ?').get(id, this.runId) as { reserved_usd: number; actual_usd: number | null } | null;
       if (!entry) throw new LedgerUsageError(`unknown budget reservation ${id}`);
       if (entry.actual_usd !== null) throw new LedgerUsageError(`budget reservation ${id} already settled`);
+      if (actual && (!Number.isFinite(actual.usd) || actual.usd < 0)) throw new LedgerUsageError(`non-finite or negative settlement for ${id}`);
       const cost = !actual ? entry.reserved_usd : actual.unfinished ? Math.max(entry.reserved_usd, actual.usd) : actual.usd;
       const delta = cost - entry.reserved_usd;
       const over = Math.max(0, delta);
       db.query('UPDATE entries SET actual_usd = ?, status = ?, input_tokens = ?, output_tokens = ?, settled_at = ? WHERE id = ?')
         .run(cost, actual && !actual.unfinished ? 'reconciled' : 'charged-reservation', actual?.input_tokens ?? null, actual?.output_tokens ?? null, now(), id);
-      db.query('UPDATE runs SET committed_usd = committed_usd + ?, overshoot_usd = overshoot_usd + ? WHERE run_id = ?').run(delta, over, this.runId);
-      db.query('UPDATE program SET committed_usd = committed_usd + ?, overshoot_usd = overshoot_usd + ? WHERE id = 1').run(delta, over);
+      const update = 'committed_usd = CASE WHEN committed_usd + ? BETWEEN -1e-9 AND 0 THEN 0 ELSE committed_usd + ? END, overshoot_usd = overshoot_usd + ?';
+      db.query(`UPDATE runs SET ${update} WHERE run_id = ?`).run(delta, delta, over, this.runId);
+      db.query(`UPDATE program SET ${update} WHERE id = 1`).run(delta, delta, over);
     });
   }
 
@@ -1320,6 +1342,7 @@ export class BudgetAllowance {
   }
   charge(held: number, cost: MeasuredCost | null) {
     this.pending_usd -= held;
+    if (this.pending_usd < 0 && this.pending_usd >= -1e-9) this.pending_usd = 0;
     this.requests++;
     if (!cost) { this.charged_reservations++; this.spent_usd += held; return; }
     if (cost.unfinished) this.charged_reservations++;
@@ -2005,31 +2028,40 @@ export function reservationUsd(price: RequestPrice): number {
   return (price.inputTokens * inputPrice + price.maxOutputTokens * rates.output) / 1e6;
 }
 
+function tokenCount(value: unknown): number {
+  if (value == null) return 0;
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : NaN;
+}
+
 /** Cost from provider-reported usage, or null when the response carries none. */
 export function usageCost(price: RequestPrice, responseBody: unknown): { usd: number; input_tokens: number; output_tokens: number; reported_usd?: number } | null {
   if (price.provider === 'gemini') return geminiUsageCost(price, responseBody);
   const usage = (responseBody as { usage?: Record<string, unknown> } | null)?.usage;
   if (!usage || typeof usage !== 'object') return null;
-  const n = (key: string) => (typeof usage[key] === 'number' ? usage[key] as number : 0);
+  const n = (key: string) => tokenCount(usage[key]);
   const inputTokens = n('input_tokens') + n('prompt_tokens') + n('cache_creation_input_tokens') + n('cache_read_input_tokens')
     + (usage.input_tokens === undefined && usage.prompt_tokens === undefined ? n('total_tokens') : 0);
   const answered = n('output_tokens') + n('completion_tokens');
   // xAI reports reasoning tokens beside completion_tokens (total_tokens counts them on top) and bills them as output; a
   // total that equals input plus answered tokens means they are already inside.
   const xaiReasoning = price.provider !== 'xai' ? 0 : [usage.completion_tokens_details, usage.output_tokens_details]
-    .reduce<number>((s, d) => s + (typeof (d as Record<string, unknown> | undefined)?.reasoning_tokens === 'number' ? (d as Record<string, number>).reasoning_tokens : 0), 0);
+    .reduce<number>((s, d) => s + tokenCount((d as Record<string, unknown> | undefined)?.reasoning_tokens), 0);
+  if (!Number.isSafeInteger(xaiReasoning)) return null;
   const outputTokens = answered + (usage.total_tokens === inputTokens + answered ? 0 : xaiReasoning);
   if (inputTokens === 0 && outputTokens === 0) return null;
   const reported = price.provider === 'openrouter' && typeof usage.cost === 'number' ? usage.cost as number : null;
-  if (reported !== null && !price.rowPriced) return { usd: reported, input_tokens: inputTokens, output_tokens: outputTokens };
+  if (reported !== null && (!Number.isFinite(reported) || reported < 0)) return null;
   // Cached input: Anthropic reports reads and writes beside input_tokens; OpenAI counts cache reads and writes inside input_tokens.
   const details = (usage.input_tokens_details ?? usage.prompt_tokens_details) as Record<string, unknown> | undefined;
-  const detail = (key: string) => (typeof details?.[key] === 'number' ? details[key] as number : 0);
+  const detail = (key: string) => tokenCount(details?.[key]);
   const cacheRead = n('cache_read_input_tokens') + detail('cached_tokens');
   const cacheWrite = n('cache_creation_input_tokens') + detail('cache_write_tokens');
+  if (![inputTokens, outputTokens, cacheRead, cacheWrite].every((n) => Number.isSafeInteger(n) && n >= 0) || cacheRead + cacheWrite > inputTokens) return null;
+  if (reported !== null && !price.rowPriced) return { usd: reported, input_tokens: inputTokens, output_tokens: outputTokens };
   // Anthropic splits its cache writes by TTL in `cache_creation`: 1-hour writes bill 2x input, the rest at the 5-minute rate.
-  const oneHour = (usage.cache_creation as Record<string, unknown> | undefined)?.ephemeral_1h_input_tokens;
-  const cacheWrite1h = Math.min(cacheWrite, typeof oneHour === 'number' && oneHour > 0 ? oneHour : 0);
+  const oneHour = tokenCount((usage.cache_creation as Record<string, unknown> | undefined)?.ephemeral_1h_input_tokens);
+  if (!Number.isSafeInteger(oneHour)) return null;
+  const cacheWrite1h = Math.min(cacheWrite, oneHour);
   const rates = price.long && inputTokens > price.long.above_input_tokens ? price.long : price;
   const usd = ((inputTokens - cacheRead - cacheWrite) * rates.input + cacheRead * (rates.cache_read ?? rates.input)
     + (cacheWrite - cacheWrite1h) * (rates.cache_write ?? rates.input) + cacheWrite1h * rates.input * ANTHROPIC_CACHE_WRITE_1H_MULT + outputTokens * rates.output) / 1e6;
@@ -2234,11 +2266,12 @@ function geminiUsageCost(request: RequestPrice, responseBody: unknown): { usd: n
   const chunks = Array.isArray(responseBody) ? responseBody : [responseBody];
   const usage = chunks.map(c => (c as { usageMetadata?: Record<string, unknown> } | null)?.usageMetadata).filter(u => u && typeof u === 'object').at(-1);
   if (!usage) return null;
-  const n = (key: string) => (typeof usage[key] === 'number' ? usage[key] as number : 0);
+  const n = (key: string) => tokenCount(usage[key]);
   const prompt = n('promptTokenCount');
   const inputTokens = prompt + n('toolUsePromptTokenCount');
-  const cached = Math.min(n('cachedContentTokenCount'), inputTokens);
+  const cached = n('cachedContentTokenCount');
   const outputTokens = n('candidatesTokenCount') + n('thoughtsTokenCount');
+  if (![inputTokens, outputTokens, cached].every((n) => Number.isSafeInteger(n) && n >= 0) || cached > inputTokens) return null;
   if (inputTokens === 0 && outputTokens === 0) return null;
   const rates = request.long && prompt > request.long.above_input_tokens ? request.long : request;
   const usd = ((inputTokens - cached) * rates.input + cached * (rates.cache_read ?? rates.input) + outputTokens * rates.output) / 1e6;

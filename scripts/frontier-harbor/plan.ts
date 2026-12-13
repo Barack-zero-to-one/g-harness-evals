@@ -120,6 +120,7 @@ import { OPENROUTER_XAI_REASONING_CEILING, XAI_REASONING_CEILING } from '../../r
 import { CANONICAL_PRICING, priceAtPromptSize, priceOnDate } from '../../runner/pricing/model-pricing.ts';
 import { loadPin, sharedOrder, SOURCE_PIN_SCHEMA, type FrontierPin, type SourcePin } from './materialize.ts';
 import { checkCellGstack, checkPin, type CellGstack, type GstackPin } from './gstack-arm.ts';
+import { readDebit, recoveryFiles } from './recovery.ts';
 
 const REPO = resolve(import.meta.dir, '../..');
 const CODE = 'HE-FRONTIER-005';
@@ -560,24 +561,56 @@ export function doneTrials(files: string[]): Set<string> {
 
 /** Recorded USD of the given cells' trials in the given trials.jsonl files, each trial id counted once per stage, so a
  *  rerun's spend adds to its first run's (a rerun keeps its first run's trial id). With own (the
- *  results directory's trials.jsonl and the stage being checked, null for the main stage), own's records of that stage
- *  are left out: they ran under the stage's lease in that directory's ledger, which a resume reopens with them charged. */
+ *  results directory's trials.jsonl and the stage being checked, null for the main stage), only that stage's local
+ *  records are left out. Recovered trials and residual debits belong to another ledger. */
 export function doneSpendUsd(files: string[], cells: string[], own?: { files: string[]; stage: string | null }): number {
+  return shardSpend(files, cells, own);
+}
+
+function shardSpend(files: string[], cells: string[], own?: { files: string[]; stage: string | null }, first?: { ids: Set<string>; name: string }) {
   const seen = new Map<string, number>();
   const key = (id: string, stage: string | null | undefined) => JSON.stringify([id, stage ?? null]);
-  for (const r of doneRecords(files)) if (cells.includes(r.cell)) seen.set(key(r.trial_id, r.stage), r.usd);
-  for (const r of doneRecords(own?.files ?? [])) if (cells.includes(r.cell)) { if (r.stage === own!.stage) seen.delete(key(r.trial_id, r.stage)); else seen.set(key(r.trial_id, r.stage), r.usd); }
+  const debits = new Map<string, string>();
+  for (const file of [...new Set(files), ...new Set(own?.files ?? [])]) {
+    if (!existsSync(file)) continue;
+    const dir = dirname(file), summaries = recoveryFiles(dir);
+    const isOwn = (stage?: string | null) => own?.files.includes(file) && stage === own.stage;
+    const local = new Map<string, { cells: string[]; stage: string | null }>();
+    for (const f of summaries) {
+      const recovery = readDebit(join(dir, f), debits);
+      if (!recovery) continue;
+      if (!recovery.debit) {
+        if (recovery.usd) fail(f + ': recovery spend has no shard and stage debit; recover the mirror again');
+        continue;
+      }
+      const d = recovery.debit;
+      local.set(d.id, d);
+      if (d.cells.some((c) => cells.includes(c)) && (!first || d.stage === first.name)) seen.set('recovery:' + d.id, recovery.usd);
+    }
+    for (const r of doneRecords([file])) {
+      if (!cells.includes(r.cell)) continue;
+      if (r.recovered && !summaries.length) fail(file + ': recovered records need the adjacent recovery.json for lease accounting');
+      if (r.recovered?.debit_id) {
+        const d = local.get(r.recovered.debit_id);
+        if (!d || !d.cells.includes(r.cell) || d.stage !== r.stage) fail(file + ': missing or mismatched recovery debit');
+      }
+      if (first && (!first.ids.has(r.trial_id) || (r.stage !== undefined && r.stage !== first.name))) continue;
+      const id = key(r.trial_id, first?.name ?? r.stage);
+      if (isOwn(r.stage) && !r.recovered) seen.delete(id);
+      else seen.set(id, r.usd);
+    }
+  }
   return Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
 }
 
-function doneRecords(files: string[]): Array<{ trial_id: string; cell: string; usd: number; stage?: string | null }> {
-  const out: Array<{ trial_id: string; cell: string; usd: number; stage?: string | null }> = [];
+function doneRecords(files: string[]) {
+  const out: Array<{ trial_id: string; cell: string; usd: number; stage?: string | null; recovered?: { debit_id?: string } }> = [];
   for (const f of files) {
     if (!existsSync(f)) continue;
     for (const l of readFileSync(f, 'utf8').split('\n')) {
       if (!l.trim()) continue;
-      const t = JSON.parse(l) as { trial_id?: string; cell?: string; usage?: { usd?: number } | null; frontier?: { stage?: string | null } };
-      out.push({ trial_id: String(t.trial_id), cell: String(t.cell), usd: Number(t.usage?.usd ?? 0), ...(t.frontier ? { stage: t.frontier.stage ?? null } : {}) });
+      const t = JSON.parse(l) as { trial_id?: string; cell?: string; usage?: { usd?: number } | null; frontier?: { stage?: string | null; recovered?: { debit_id?: string } } };
+      out.push({ trial_id: String(t.trial_id), cell: String(t.cell), usd: Number(t.usage?.usd ?? 0), ...(t.frontier ? { stage: t.frontier.stage ?? null, recovered: t.frontier.recovered } : {}) });
     }
   }
   return out;
@@ -629,6 +662,7 @@ export function checkShard(plan: Plan, name: string, leaseUsd: number, pin: Fron
   const planned = rows.find((r) => r.name === name) ?? fail('shard ' + name + ' is not a shard of the preregistration (' + rows.map((r) => r.name).join(', ') + ')');
   if (moved && stage !== undefined) fail('moved limits apply to the main stage only, not stage ' + stage);
   const row = moved ? { ...planned, lease_usd: moved.get(name)! } : planned;
+  if (!Number.isFinite(spentUsd) || spentUsd < 0) fail('invalid prior shard spend');
   if (!(leaseUsd > 0) || leaseUsd > row.lease_usd + 1e-9) fail('shard ' + name + ': lease $' + leaseUsd + ' is above its planned lease $' + row.lease_usd.toFixed(2) + ' (or not positive)');
   if (leaseUsd + spentUsd > row.lease_usd + 1e-9) fail('shard ' + name + ': lease $' + leaseUsd + ' plus the $' + spentUsd.toFixed(2) + ' its recorded trials already spent is above its planned lease $' + row.lease_usd.toFixed(2) + '; pass at most $' + Math.max(0, row.lease_usd - spentUsd).toFixed(2));
   if (leaseUsd < row.floor_usd - 1e-9) fail('shard ' + name + ': lease $' + leaseUsd + ' is below its headroom floor $' + row.floor_usd.toFixed(2) + ' (' + atOnce(plan, row.cells.length) + ' trial(s) at once x the largest per-call reservation among its cells), so a trial could be refused for room other running trials hold');
@@ -654,9 +688,7 @@ export function movedLeases(plan: Plan, files: string[], pin: FrontierPin = load
   const missing = firstTrials.filter((t) => !firstDone.has(t.id));
   if (missing.length) fail('--move-limits needs every shard\'s ' + first.name + ' trials in the --done or --own files; ' + missing.length + ' are in none (first: ' + missing[0]!.id + ')');
   const p = rows.map((r) => {
-    const seen = new Map<string, number>();
-    for (const rec of firstRecords) if (r.cells.includes(rec.cell)) seen.set(rec.trial_id, rec.usd);
-    const spent = Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
+    const spent = shardSpend(files, r.cells, undefined, { ids: firstIds, name: first.name });
     const recorded = firstTrials.filter((t) => r.cells.includes(t.cell)).length;
     const projected = recorded ? spent * r.trials / recorded : r.lease_usd;
     const minRetained = Math.min(r.lease_usd, recorded < r.trials ? Math.ceil((spent + r.floor_usd) * 100 - 1e-9) / 100 : spent);

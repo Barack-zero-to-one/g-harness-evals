@@ -15,9 +15,9 @@
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
-import { costPerSolve, pairedCostRatio, type CostPerSolve } from '../../runner/stats/frontier.ts';
+import { costPerSolve, pairedCostRatio, sharedAttempts, type CostPerSolve } from '../../runner/stats/frontier.ts';
 import { clusteredPairedDelta } from '../../runner/stats/paired.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { withLookupFails } from '../matrix-analysis.ts';
 import { CELL_FIELDS, USE_CASES, validateEntry, validateReports, type EffortSetting, type Entry, type ReportRow, type Source } from './schema.ts';
 
 export const RANKING_END = '<!-- ranking:end -->';
@@ -216,7 +216,7 @@ export function buildTable(entry: Entry, readJson: (path: string) => unknown): T
     entry.lead_note,
   ].filter(Boolean).join(' ');
   const bootOpts = { seed: num(read(pc.seed), 'paired_cost.seed'), draws: num(read(pc.draws), 'paired_cost.draws') };
-  const pairs = pairedCostRatios(entry.cells, costs.cells, bootOpts);
+  const pairs = pairedCostRatios(entry.cells, costs.cells, { ...bootOpts, legacyTaskPairing: entry.run_id === 'frontier-shootout-2026-11-tb' });
   const pass_pairs = pairedPassDeltas(entry.cells, costs.cells, bootOpts);
   const basis_cost = Object.fromEntries(entry.cells.map((c) => [c.id, costPerSolve(Object.values(costs.cells![c.id] ?? {}), bootOpts)]));
   const basis = Object.fromEntries(entry.cells.map((c) => [c.id, basis_cost[c.id]!.usd_per_solve]));
@@ -238,9 +238,9 @@ export const ATTEMPT_SUFFIX = /\/[ar](\d+)$/;
 const byLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Each task's recorded spend (usage.usd less usage.usd_reserved, plus the extra fields), scored passes and per-attempt
- *  outcomes per cell, from the trial records. A trial in lookups is a fail whatever was recorded, a trial left out as
- *  infra included, as in the run's analysis, and a lookup id with no trial record is refused, as there. */
-export function perTaskCosts(cells: { id: string }[], records: TrialRecord[], lookups: Set<string>, extraUsd: string[]): TaskCosts {
+ *  outcomes per cell. Only shootout safety stops override exclusions. */
+export function perTaskCosts(cells: { id: string }[], records: TrialRecord[], lookups: Set<string>, extraUsd: string[], safetyStops = new Set<string>()): TaskCosts {
+  const value = (t: TrialRecord) => safetyStops.has(t.trial_id) ? 0 : withLookupFails(t, lookups);
   const recordIds = new Set(records.map((t) => t.trial_id));
   const unknownLookups = [...lookups].filter((id) => !recordIds.has(id));
   if (unknownLookups.length) throw new Error(`paired_cost.lookup_fails names ${unknownLookups.length} trial(s) with no record: ${unknownLookups.slice(0, 5).join(', ')}`);
@@ -251,7 +251,7 @@ export function perTaskCosts(cells: { id: string }[], records: TrialRecord[], lo
     if (!tasks) continue;
     const s = tasks[t.task] ?? { usd: 0, solves: 0, scored: 0 };
     s.usd += (t.usage?.usd ?? 0) - (t.usage?.usd_reserved ?? 0) + extraUsd.reduce((sum, f) => { const v = f.replace(/^-/, '').split('.').reduce<unknown>((o, k) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[k] : undefined), t); return sum + (typeof v === 'number' ? (f.startsWith('-') ? -v : v) : 0); }, 0);
-    const v = lookups.has(t.trial_id) ? 0 : trialValue(t);
+    const v = value(t);
     if (v !== null) { s.scored += 1; s.solves += v; }
     tasks[t.task] = s;
     let cellTasks = grouped.get(t.cell);
@@ -269,7 +269,7 @@ export function perTaskCosts(cells: { id: string }[], records: TrialRecord[], lo
       ordered.forEach((t, i) => {
         const n = suffixed ? Number(ATTEMPT_SUFFIX.exec(t.trial_id)![1]) : i + 1;
         if (n > maxN) maxN = n;
-        byAttempt.set(n, lookups.has(t.trial_id) ? 0 : trialValue(t));
+        byAttempt.set(n, value(t));
       });
       let outcomes = '';
       for (let n = 1; n <= maxN; n++) {
@@ -294,11 +294,16 @@ export function sameEverywhere(cells: { id: string }[], costs: TaskCosts): numbe
 
 /** Every same-model pair of cells, once, in entry order, on the tasks both cells scored, through
  *  runner/stats/frontier.ts pairedCostRatio. */
-export function pairedCostRatios(cells: { id: string; model: string }[], costs: TaskCosts, opts: { seed: number; draws: number }): PairRatio[] {
+export function pairedCostRatios(cells: { id: string; model: string }[], costs: TaskCosts, opts: { seed: number; draws: number; legacyTaskPairing?: boolean }): PairRatio[] {
   const out: PairRatio[] = [];
   cells.forEach((ca, i) => cells.slice(i + 1).filter((cb) => cb.model === ca.model).forEach((cb) => {
     const A = costs[ca.id] ?? {}, B = costs[cb.id] ?? {};
-    const tasks = Object.keys(A).filter((k) => A[k]!.scored > 0 && (B[k]?.scored ?? 0) > 0).sort();
+    const tasks = Object.keys(A).filter((k) => {
+      const a = A[k]!, b = B[k];
+      if (!b) return false;
+      if (!opts.legacyTaskPairing && a.outcomes !== undefined && b.outcomes !== undefined) return sharedAttempts(a.outcomes, b.outcomes).length > 0;
+      return a.scored > 0 && b.scored > 0;
+    }).sort();
     const r = pairedCostRatio(tasks.map((task) => ({ task, usd_a: A[task]!.usd, solves_a: A[task]!.solves, usd_b: B[task]!.usd, solves_b: B[task]!.solves })), opts);
     out.push({ a: ca.id, b: cb.id, tasks: r.tasks, ratio: r.ratio, ci95: r.ci95, note: r.note });
   }));
@@ -317,17 +322,9 @@ export function pairedPassDeltas(cells: { id: string; model: string }[], costs: 
     for (const task of tasks) {
       const ta = A[task]!, tb = B[task]!;
       if (ta.outcomes !== undefined && tb.outcomes !== undefined) {
-        const limit = Math.min(ta.outcomes.length, tb.outcomes.length);
-        let kept = 0, sumA = 0, sumB = 0;
-        for (let k = 0; k < limit; k++) {
-          const oa = ta.outcomes[k], ob = tb.outcomes[k];
-          if ((oa === '0' || oa === '1') && (ob === '0' || ob === '1')) {
-            kept++;
-            if (oa === '1') sumA++;
-            if (ob === '1') sumB++;
-          }
-        }
-        if (kept > 0) items.push({ id: task, cluster: task, a: sumA / kept, b: sumB / kept });
+        const kept = sharedAttempts(ta.outcomes, tb.outcomes);
+        const rate = (s: string) => kept.filter((n) => s[n - 1] === '1').length / kept.length;
+        if (kept.length) items.push({ id: task, cluster: task, a: rate(ta.outcomes), b: rate(tb.outcomes) });
       } else if (ta.scored > 0 && tb.scored > 0) {
         items.push({ id: task, cluster: task, a: ta.solves / ta.scored, b: tb.solves / tb.scored });
       }

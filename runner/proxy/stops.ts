@@ -17,6 +17,7 @@
 
 export const GEMINI_SAFETY_FINISHES = ['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'RECITATION', 'SPII', 'IMAGE_SAFETY'] as const;
 const TOKEN = /^[A-Z_]{1,40}$/;
+export const UNSPECIFIED_BLOCK = 'blockReason:BLOCK_REASON_UNSPECIFIED';
 /** The start of the message OpenAI sends with its cybersecurity flag, as Codex showed it in the internal-task pilot (2026-11-30). */
 export const CYBER_FLAG = 'This content was flagged for possible cybersecurity risk';
 const INVALID_REQUEST = ['invalid_request', 'invalid_request_error'];
@@ -46,7 +47,7 @@ function stopIn(o: unknown): string | undefined {
     if (Array.isArray(item?.content) && item.content.some((p: any) => p?.type === 'refusal')) return 'refusal';
   }
   const block = r.promptFeedback?.blockReason ?? r.prompt_feedback?.block_reason;
-  if (typeof block === 'string' && TOKEN.test(block)) return `blockReason:${block}`;
+  if (typeof block === 'string' && TOKEN.test(block) && `blockReason:${block}` !== UNSPECIFIED_BLOCK) return `blockReason:${block}`;
   for (const c of Array.isArray(r.candidates) ? r.candidates : []) {
     const finish = c?.finishReason ?? c?.finish_reason;
     if ((GEMINI_SAFETY_FINISHES as readonly string[]).includes(finish)) return `finishReason:${finish}`;

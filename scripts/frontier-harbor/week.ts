@@ -77,7 +77,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { WeekArm, WeekGrade, WeekTicketTrial } from '../../runner/contracts.ts';
-import { auditReasoningLimits, buildTrialInfra, computeContainerResources, DEFAULT_WEEK_FLOOR_MEM_MB, type ContainerResourceSpec } from '../../runner/infra.ts';
+import { auditReasoningLimits, buildTrialInfra, computeContainerResources, DEFAULT_WEEK_FLOOR_MEM_MB, observedOom, type ContainerResourceSpec } from '../../runner/infra.ts';
+import { UNSPECIFIED_BLOCK } from '../../runner/proxy/stops.ts';
 import { buildWeekEvalAxes, buildWeekReward, computeWeekTrajectory } from '../../runner/eval-axes.ts';
 import { BudgetRun, ledgerStatus, readLedgerKeySpend, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { DEFAULT_RESERVATION_WAIT_MS, type SettlementWaitResult } from '../../runner/proxy/metering-proxy.ts';
@@ -532,7 +533,6 @@ export interface ObservedWeekContainerInfra {
 export function mergeWeekContainerInfra(
   ...receipts: Array<Record<string, unknown> | null | undefined>
 ): ObservedWeekContainerInfra {
-  let oom: boolean | null = null;
   let memLimit: number | null = null;
   let memRes: number | null = null;
   let cpus: number | null = null;
@@ -542,15 +542,13 @@ export function mergeWeekContainerInfra(
     if (!r || typeof r !== 'object') continue;
     const count = typeof r.containers_inspected === 'number' && Number.isFinite(r.containers_inspected) ? Math.max(0, Math.floor(r.containers_inspected)) : 0;
     inspected += count;
-    if (r.oom_killed === true) oom = true;
-    else if (r.oom_killed === false && oom === null) oom = false;
     if (memLimit === null && typeof r.container_mem_limit_mb === 'number' && r.container_mem_limit_mb > 0) memLimit = r.container_mem_limit_mb;
     if (memRes === null && typeof r.container_mem_reservation_mb === 'number' && r.container_mem_reservation_mb > 0) memRes = r.container_mem_reservation_mb;
     if (cpus === null && typeof r.container_cpus === 'number' && r.container_cpus > 0) cpus = r.container_cpus;
     if (typeof r.inspect_error === 'string' && r.inspect_error.trim()) errors.push(r.inspect_error.trim());
   }
   return {
-    oom_killed: oom,
+    oom_killed: observedOom(receipts),
     container_mem_limit_mb: memLimit,
     container_mem_reservation_mb: memRes,
     container_cpus: cpus,
@@ -1334,7 +1332,7 @@ export function usageOf(s: Pick<Services, 'usage'>, key: string) {
 export function safetySignals(lines: Array<{ safety_stop?: string; status?: number; error_body?: unknown; error_text?: string }>): string[] {
   const out: string[] = [];
   for (const l of lines) {
-    if (l.safety_stop) { out.push(l.safety_stop); continue; }
+    if (l.safety_stop && l.safety_stop !== UNSPECIFIED_BLOCK) { out.push(l.safety_stop); continue; }
     if (typeof l.status !== 'number' || l.status < 400) continue;
     const m = /\b(cyber_policy\w*|content_filter\w*|content_policy\w*)\b/.exec(JSON.stringify(l.error_body ?? null) + ' ' + (l.error_text ?? ''));
     if (m) out.push('error:' + m[1]);
@@ -1352,7 +1350,7 @@ export function mergeSafetyStops(fromLog: string[], fromMeter: string[]): string
     if (i >= 0) unmatched.splice(i, 1);
     else out.push(s);
   }
-  return out;
+  return out.filter((s) => s !== UNSPECIFIED_BLOCK);
 }
 
 /** A safety stop the proxy cannot see: OpenAI's cybersecurity flag arrives as an error event inside a 200 stream, and Codex
@@ -1758,7 +1756,7 @@ async function ticket(c: Ctx, o: { wr: WeekRun; win: WeekWindow; t: WeekTicket; 
   }
   const mainContainerInfra = trialDir ? readJson(join(trialDir, 'container-infra.json')) : null;
   const qmCoreInfra = trialDir ? readJson(join(trialDir, 'qm-core-infra.json')) : null;
-  const observedInfra = mergeWeekContainerInfra(mainContainerInfra, qmCoreInfra);
+  const observedInfra = mergeWeekContainerInfra(mainContainerInfra, ...(isQm || qmCoreInfra ? [qmCoreInfra] : []));
   const oomKilled = detectWeekOomKilled(observedInfra, exc);
   const metered = reconcileTicketMetering({ cls: classify(grade, t.ticket_id, exc, u.failures, u.leaseRefusals, u.safetyStops.length, oomKilled), logUsage: u.usage, fin, ledger: ledgerKey, ledgerError, logReadError: u.logReadError, settleNote });
   const cls = metered.cls;

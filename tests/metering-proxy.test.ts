@@ -43,6 +43,19 @@ function leased(lease: BudgetRun, fetchImpl: typeof fetch, extra: Partial<LeaseP
 const chat = (model = 'gpt-4.1-mini', extra: Record<string, unknown> = {}) => ({ model, messages: [{ role: 'user', content: 'hello there' }], max_completion_tokens: 100, ...extra });
 
 describe('lease mode refuses before forwarding', () => {
+  test('impossible cache usage holds the full reservation instead of creating credit', async () => {
+    const lease = BudgetRun.openLease({ runId: 'cache', leaseUsd: 3, ledgerPath: ledgerFile() });
+    const up = fakeUpstream(() => Response.json({ usage: { prompt_tokens: 100, completion_tokens: 20, prompt_tokens_details: { cached_tokens: 10_000 } } }));
+    const { proxy, post, usageLog } = leased(lease, up.fetchImpl);
+    try {
+      expect((await post('/c/openai/v1/chat/completions', chat())).status).toBe(200);
+      const line = JSON.parse(readFileSync(usageLog, 'utf8').trim());
+      expect(line.charged_reservation).toBe(true);
+      expect(line.actual_usd).toBeGreaterThan(0);
+      expect(line.actual_usd).toBe(line.reserved_usd);
+      expect(() => lease.reserve(3, 'cannot reuse hold')).toThrow();
+    } finally { proxy.stop(); }
+  });
   beforeEach(() => closeLedgers());
   test('an unpriced model, an unknown route and a missing model never reach the upstream', async () => {
     const lease = BudgetRun.openLease({ runId: 'lease-a', leaseUsd: 1, ledgerPath: ledgerFile() });
@@ -672,4 +685,3 @@ describe('free token counting (internal-task)', () => {
     expect(parseProxyArgs([...base, '--free-count-tokens']).freeCountTokens).toBe(true);
   });
 });
-

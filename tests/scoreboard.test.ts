@@ -124,7 +124,9 @@ describe('scoreboard', () => {
     const rec = (cell: string) => ({ trial_id: `${cell}/t/a1`, cell, task: 't', grade: 'pass', usage: { usd: 1 } }) as unknown as TrialRecord;
     expect(() => perTaskCosts([{ id: 'X' }, { id: 'Y' }], [rec('X')], new Set(), [])).toThrow(/no trial record for Y/);
     const infra = { trial_id: 'X/t/a2', cell: 'X', task: 't', termination: 'infra_error', grade: 'n/a', usage: { usd: 1 } } as unknown as TrialRecord;
-    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(['X/t/a1', 'X/t/a2']), []).X!.t).toEqual({ usd: 2, solves: 0, scored: 2, outcomes: '00' });
+    const lookups = new Set(['X/t/a1', 'X/t/a2']);
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], lookups, []).X!.t).toEqual({ usd: 2, solves: 0, scored: 1, outcomes: '0.' });
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], lookups, [], new Set(['X/t/a2'])).X!.t).toEqual({ usd: 2, solves: 0, scored: 2, outcomes: '00' });
     expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(), []).X!.t).toEqual({ usd: 2, solves: 1, scored: 1, outcomes: '1.' });
   });
 

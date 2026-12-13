@@ -397,6 +397,15 @@ describe('limit moves after the first stage (context-folding-2026-12 amendment 1
     const drop = stageTrials(plan, 'half').find((t) => t.cell === 'oc-opus-fold-64k')!.id;
     expect(() => movedLeases(plan, [half(drop)], pin)).toThrow('1 are in none (first: ' + drop + ')');
   });
+  test('spend recovered outside trial rows is not spare lease money', () => {
+    const f = half();
+    const summary = join(f, '..', 'recovery.json');
+    const debit = { id: 'lost', cells: ['oc-sol-api-64k'], stage: 'half', shard: 'c-sol-api', residuals: [{ key: 'late', usd: 12, usd_reserved: 3 }] };
+    writeFileSync(summary, JSON.stringify({ spend: { debit, not_in_a_recovered_record_usd: 12 } }));
+    expect(movedLeases(plan, [f, f], pin).get('c-sol-api')).toBe(120);
+    writeFileSync(summary, JSON.stringify({ spend: { debit: { ...debit, stage: null }, not_in_a_recovered_record_usd: 12 } }));
+    expect(movedLeases(plan, [f], pin).get('c-sol-api')).toBe(96);
+  });
   test('movedLeases ignores post-stage-0 trials in --own/--done so a resuming donor shard cannot reclaim moved budget', () => {
     const stage0File = half();
     const baseline = movedLeases(plan, [stage0File], pin);

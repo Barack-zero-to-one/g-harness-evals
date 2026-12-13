@@ -165,6 +165,14 @@ export function containerResourceDockerArgs(spec: Pick<ContainerResourceSpec, 'm
   ];
 }
 
+export function observedOom(receipts: Array<{ oom_killed?: unknown; containers_inspected?: unknown; inspect_error?: unknown } | null | undefined>): boolean | null {
+  if (receipts.some((r) => r?.oom_killed === true)) return true;
+  if (!receipts.length || receipts.some((r) => !r || r.oom_killed !== false ||
+    (typeof r.inspect_error === 'string' && r.inspect_error.trim()) ||
+    (typeof r.containers_inspected === 'number' && r.containers_inspected <= 0))) return null;
+  return false;
+}
+
 /** Parse stdout from docker inspect --format "{{.State.OOMKilled}}". */
 export function parseOomKilledOutput(stdout: string): boolean {
   return stdout.trim().toLowerCase() === 'true';

@@ -31,7 +31,7 @@
 // dropped, replace or pending; pilot-gates.ts reads it) and <out>/audited/<set>.jsonl with widened acceptable sets.
 // Keys are read by name at call time and never printed.
 import { createHash, randomUUID } from 'node:crypto';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boundedInputTokens, chatPrice } from '../../../runner/ledger/budget-ledger.ts';
 import { canonicalLookup, priceOnDate } from '../../../runner/pricing/model-pricing.ts';
@@ -203,7 +203,11 @@ function readBatch(out: string, manifest: Manifest, b: ManifestBatch): any[] {
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 /** The part of runner/ledger's BudgetRun the lane uses. */
-export interface Lease { reserve(usd: number, description: string): string; settle(id: string, actual: { usd: number; input_tokens?: number | null; output_tokens?: number | null } | null): void }
+export interface Lease {
+  reserve(usd: number, description: string): string;
+  settle(id: string, actual: { usd: number; input_tokens?: number | null; output_tokens?: number | null } | null): void;
+  reservation?(id: string): { reserved_usd: number; actual_usd: number | null; status: string; description: string };
+}
 export interface Intent { intent_id: string; provider: Provider; model: string; judge: string; file: string; file_sha256: string; state: 'prepared' | 'sending' | 'submitted' | 'settled' | 'abandoned' | 'unknown';
   manifest_sha256: string; request_ids: string[]; reservation_id: string | null; reserved_usd: number; batch_id: string | null; cache_name: string | null; settled_usd: number | null }
 type Journal = { schema: 'he-mcp-at-scale-audit-journal/1'; intents: Intent[] };
@@ -220,7 +224,12 @@ async function call(f: FetchLike, p: Provider, url: string, init: RequestInit = 
 
 const journalPath = (out: string, stage: Stage) => join(out, stage, 'journal.json');
 const readJournal = (out: string, stage: Stage): Journal => (existsSync(journalPath(out, stage)) ? JSON.parse(readFileSync(journalPath(out, stage), 'utf8')) : { schema: 'he-mcp-at-scale-audit-journal/1', intents: [] });
-const saveJournal = (out: string, stage: Stage, j: Journal) => writeFileSync(journalPath(out, stage), JSON.stringify(j, null, 1) + '\n');
+function replaceFile(path: string, contents: string) {
+  const tmp = path + '.' + randomUUID();
+  writeFileSync(tmp, contents, { mode: 0o600 });
+  renameSync(tmp, path);
+}
+const saveJournal = (out: string, stage: Stage, j: Journal) => replaceFile(journalPath(out, stage), JSON.stringify(j, null, 1) + '\n');
 
 const newIntent = (b: ManifestBatch, manifest: Manifest, interactive = false): Intent => ({
   intent_id: randomUUID(), provider: b.provider, model: b.model, judge: b.judge, file: b.file, file_sha256: b.sha256,
@@ -315,7 +324,12 @@ type AnswerRow = Answer & { judge: string; intent_id: string; manifest_sha256: s
 const answerPath = (out: string, stage: Stage) => join(out, stage, 'answers.jsonl');
 const answerRows = (out: string, stage: Stage) => existsSync(answerPath(out, stage)) ? readJsonl<AnswerRow>(answerPath(out, stage)) : [];
 const writeAnswers = (out: string, stage: Stage, i: Intent, answers: Answer[]) => {
-  if (answers.length) appendFileSync(answerPath(out, stage), answers.map((a) => JSON.stringify({ ...a, judge: i.judge, intent_id: i.intent_id, manifest_sha256: i.manifest_sha256 })).join('\n') + '\n');
+  const rows = answers.map((a) => ({ ...a, judge: i.judge, intent_id: i.intent_id, manifest_sha256: i.manifest_sha256 }));
+  const path = answerPath(out, stage);
+  if (!i.batch_id) return appendFileSync(path, rows.map((a) => JSON.stringify(a) + '\n').join(''));
+  const ids = new Set(answers.map((a) => a.custom_id));
+  const keep = answerRows(out, stage).filter((a) => a.intent_id !== i.intent_id || !ids.has(a.custom_id));
+  replaceFile(path, [...keep, ...rows].map((a) => JSON.stringify(a) + '\n').join(''));
 };
 
 function measuredUsage(spec: ModelSpec, answers: Answer[]) {
@@ -361,19 +375,28 @@ async function results(f: FetchLike, i: Intent): Promise<Answer[] | null> {
   return inl.map((r: any) => ({ custom_id: r.metadata?.key, text: geminiText(r.response), usage: r.response?.usageMetadata ?? null, error: r.error ? JSON.stringify(r.error).slice(0, 300) : null }));
 }
 
-/** Fetches ended batches, appends their answers and settles each reservation from usage at the batch price. */
+/** Fetches ended batches and settles each reservation from usage at the batch price. */
 export async function collectStage(o: { out: string; stage: Stage; fetch: FetchLike; lease: Lease }): Promise<{ settled: number; open: number }> {
   const journal = readJournal(o.out, o.stage);
   let settled = 0, open = journal.intents.filter((i) => i.reservation_id && (i.state === 'sending' || i.state === 'unknown')).length;
   for (const i of journal.intents.filter((x) => x.state === 'submitted')) {
     const spec = [...JUDGES, ADJUDICATOR, ...HISTORICAL_JUDGES].find((s) => s.name === i.judge && s.provider === i.provider && s.model === i.model);
     if (!spec || !i.batch_id || !i.reservation_id || !i.manifest_sha256 || !i.request_ids?.length) { open++; continue; }
-    const answers = await results(o.fetch, i);
+    const entry = o.lease.reservation?.(i.reservation_id);
+    if (entry && ((i.reserved_usd != null && entry.reserved_usd !== i.reserved_usd) ||
+      (entry.description.startsWith('mcp-at-scale audit ') && !entry.description.endsWith(' intent ' + i.intent_id)))) {
+      throw new Error('HE-MCP-025 reservation mismatch for intent ' + i.intent_id);
+    }
+    const saved = answerRows(o.out, o.stage).filter((a) => a.intent_id === i.intent_id && a.manifest_sha256 === i.manifest_sha256);
+    const answers = sameIds(saved.map((a) => a.custom_id), i.request_ids) ? saved : await results(o.fetch, i);
     if (!answers || !sameIds(answers.map((a) => a.custom_id), i.request_ids)) { open++; continue; }
     const cost = measuredUsage(spec, answers);
     if (!cost) { open++; continue; }
+    if (entry?.actual_usd != null && (entry.status !== 'reconciled' || !(Math.abs(entry.actual_usd - cost.usd) <= 1e-9))) {
+      throw new Error('HE-MCP-025 settlement mismatch for intent ' + i.intent_id);
+    }
     writeAnswers(o.out, o.stage, i, answers);
-    o.lease.settle(i.reservation_id, cost);
+    if (entry?.actual_usd == null) o.lease.settle(i.reservation_id, cost);
     Object.assign(i, { state: 'settled', settled_usd: Number(cost.usd.toFixed(6)) });
     saveJournal(o.out, o.stage, journal);
     settled++;

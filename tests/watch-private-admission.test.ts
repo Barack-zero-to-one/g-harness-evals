@@ -4,18 +4,17 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { CONTEXT, DESCRIPTION, MAX_DESCRIPTION, restClient, watch, type GitHub, type OpenPull, type Status } from '../scripts/public-safety/watch-private-admission.ts';
+import { CLOCK, CONTEXT, DESCRIPTION, MAX_DESCRIPTION, restClient, watch, type GitHub, type OpenPull, type Status } from '../scripts/public-safety/watch-private-admission.ts';
 
 const NOW = Date.parse('2026-11-08T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 const sha = (c: string) => c.repeat(40);
 
-function fake(pulls: OpenPull[], statuses: Record<string, Status[]>, committed: Record<string, string>) {
+function fake(pulls: OpenPull[], statuses: Record<string, Status[]>, firstSeen: Record<string, string>) {
   const posted: { sha: string; state: string; context: string; description: string }[] = [];
   const gh: GitHub = {
     openPulls: async () => pulls,
-    statuses: async (s) => statuses[s] ?? [],
-    committedAt: async (s) => committed[s] ?? ago(600),
+    statuses: async (s) => statuses[s] ?? (firstSeen[s] ? [{ context: CLOCK, state: 'success', createdAt: firstSeen[s] }] : []),
     postStatus: async (s, st) => { posted.push({ sha: s, ...st }); },
   };
   return { gh, posted };
@@ -38,6 +37,28 @@ describe('description', () => {
 });
 
 describe('watch', () => {
+  test('a deleted head cannot stop checks on the remaining pulls', async () => {
+    const { gh, posted } = fake([1, 2].map((number) => ({ number, head: sha(String(number)), createdAt: ago(120) })), {}, { [sha('2')]: ago(45) });
+    const post = gh.postStatus;
+    gh.postStatus = async (head, status) => {
+      if (head === sha('1')) throw new Error('head unavailable');
+      await post(head, status);
+    };
+    await expect(watch(gh, NOW)).rejects.toThrow('could not check pull requests 1');
+    expect(posted).toMatchObject([{ sha: sha('2'), state: 'error', context: CONTEXT }]);
+  });
+  test('an old commit newly pushed on an old pull gets its own durable grace period', async () => {
+    const { gh, posted } = fake([{ number: 1, head: sha('a'), createdAt: ago(120) }], {}, {});
+    Object.assign(gh, { committedAt: async () => ago(1000) });
+    expect((await watch(gh, NOW, true))[0]!.action).toBe('waiting');
+    expect(posted).toEqual([]);
+    expect((await watch(gh, NOW))[0]!.action).toBe('waiting');
+    expect(posted).toMatchObject([{ sha: sha('a'), context: CLOCK, state: 'success' }]);
+    gh.statuses = async () => [{ context: CLOCK, state: 'success', createdAt: ago(0) }];
+    expect((await watch(gh, NOW + 29 * 60_000))[0]!.action).toBe('waiting');
+    expect((await watch(gh, NOW + 30 * 60_000))[0]!.action).toBe('posted');
+    expect(posted[1]).toMatchObject({ context: CONTEXT, state: 'error' });
+  });
   test('posts error on a head with no status pushed over 30 minutes ago, and waits on a fresh one', async () => {
     const { gh, posted } = fake([{ number: 1, head: sha('1'), createdAt: ago(120) }, { number: 2, head: sha('2'), createdAt: ago(120) }], {}, { [sha('1')]: ago(31), [sha('2')]: ago(10) });
     const v = await watch(gh, NOW);
@@ -67,7 +88,7 @@ describe('watch', () => {
   });
 
   test('a dry run posts nothing', async () => {
-    const { gh, posted } = fake([{ number: 9, head: sha('9'), createdAt: ago(100) }], {}, {});
+    const { gh, posted } = fake([{ number: 9, head: sha('9'), createdAt: ago(100) }], {}, { [sha('9')]: ago(100) });
     expect((await watch(gh, NOW, true))[0]!.action).toBe('posted');
     expect(posted).toEqual([]);
   });
@@ -87,17 +108,15 @@ describe('restClient', () => {
     const gh = restClient('owner/repo', 'synthetic-token', 'https://api.example.invalid', fetcher);
     expect((await gh.openPulls()).length).toBe(101);
     expect(await gh.statuses(sha('f'))).toEqual([{ context: CONTEXT, state: 'pending', createdAt: ago(40) }]);
-    expect(await gh.committedAt(sha('f'))).toBe(ago(70));
     await gh.postStatus(sha('f'), { state: 'error', context: CONTEXT, description: 'd' });
     expect(calls.map((c) => c.method + ' ' + c.url)).toEqual([
       'GET https://api.example.invalid/repos/owner/repo/pulls?state=open&per_page=100&page=1',
       'GET https://api.example.invalid/repos/owner/repo/pulls?state=open&per_page=100&page=2',
       'GET https://api.example.invalid/repos/owner/repo/commits/' + sha('f') + '/status?per_page=100&page=1',
-      'GET https://api.example.invalid/repos/owner/repo/commits/' + sha('f'),
       'POST https://api.example.invalid/repos/owner/repo/statuses/' + sha('f'),
     ]);
     expect(calls.every((c) => c.auth === 'Bearer synthetic-token')).toBe(true);
-    expect(JSON.parse(calls[4]!.body!)).toEqual({ state: 'error', context: CONTEXT, description: 'd' });
+    expect(JSON.parse(calls[3]!.body!)).toEqual({ state: 'error', context: CONTEXT, description: 'd' });
   });
 
   test('a failed call throws without the token in the message', async () => {
