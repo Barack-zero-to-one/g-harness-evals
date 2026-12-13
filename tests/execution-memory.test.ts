@@ -461,7 +461,14 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(escapeSmoke.output).not.toContain('SECRET_CHECKPOINT_100_DATA');
       expect(escapeSmoke.output).toContain('SANDBOX_VIOLATION');
 
-      // Constructor-chain escape attempt MUST also be rejected by assertPureWorkspaceSources
+      // Valid TypeScript class with constructor MUST pass assertPureWorkspaceSources
+      writeFileSync(
+        join(wsEscape, 'src/pool-config.ts'),
+        'class PoolCfg { constructor(public readonly timeout: number) {} }\nexport function getOrdersPoolConfig() { return new PoolCfg(4200); }\n',
+      );
+      expect(assertPureWorkspaceSources(wsEscape).ok).toBe(true);
+
+      // Constructor-chain escape attempt MUST still be rejected by assertPureWorkspaceSources
       writeFileSync(
         join(wsEscape, 'src/pool-config.ts'),
         'export const getOrdersPoolConfig = () => [].constructor.constructor("return this")();\n',

@@ -18,7 +18,8 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import {
   FIXTURE_CONTRACT_SCHEMA,
   type ExecutionEvent,
@@ -67,7 +68,7 @@ const FORBIDDEN_HOST_API_PATTERNS: Array<{ label: string; re: RegExp }> = [
   { label: 'Deno global', re: /\bDeno\b/ },
   { label: 'fetch/network', re: /\b(?:fetch|WebSocket|XMLHttpRequest)\b/ },
   { label: 'eval/Function', re: /\b(?:eval|Function)\s*\(/ },
-  { label: 'constructor/prototype escape', re: /\b(?:constructor|prototype|__proto__)\b/ },
+  { label: 'constructor/prototype escape', re: /(?:\.\s*|\[\s*['"`]\s*)(?:constructor|prototype|__proto__)\b/ },
   { label: 'globalThis/Reflect', re: /\b(?:globalThis|Reflect)\b/ },
   { label: 'node builtin string', re: /['"`]node:[a-z0-9_/-]+['"`]/i },
 ];
@@ -136,6 +137,7 @@ export function hasLinuxUnshareSandbox(): boolean {
         '--net',
         '--pid',
         '--fork',
+        '--kill-child',
         '--mount-proc',
         '/bin/sh',
         '-c',
@@ -152,7 +154,7 @@ export function hasLinuxUnshareSandbox(): boolean {
 
 const UNSHARE_SANDBOX_SH = [
   'set -eu',
-  'WS="$1"; BUN_SRC="$2"; shift 2',
+  'WS="$1"; BUN_SRC="$2"; HOST_TMP="$3"; HOST_REPO="$4"; shift 4',
   'mount --make-rprivate / 2>/dev/null || true',
   'mount -t tmpfs -o size=32m tmpfs /dev/shm',
   'mkdir -p /dev/shm/work /dev/shm/bin',
@@ -165,6 +167,8 @@ const UNSHARE_SANDBOX_SH = [
   'mount -t tmpfs -o size=8m tmpfs /root 2>/dev/null || true',
   'mount -t tmpfs -o size=16m tmpfs /tmp',
   'mount -t tmpfs -o size=8m tmpfs /var/tmp 2>/dev/null || true',
+  'if [ -n "$HOST_TMP" ] && [ "$HOST_TMP" != "/tmp" ] && [ -d "$HOST_TMP" ]; then mount -t tmpfs -o size=8m tmpfs "$HOST_TMP" 2>/dev/null || true; fi',
+  'if [ -n "$HOST_REPO" ] && [ -d "$HOST_REPO" ]; then mount -t tmpfs -o size=8m tmpfs "$HOST_REPO" 2>/dev/null || true; fi',
   'export PATH=/usr/local/bin:/usr/bin:/bin HOME=/dev/shm/work TMPDIR=/tmp',
   'cd /dev/shm/work',
   'exec /dev/shm/bin/bun "$@"',
@@ -202,6 +206,7 @@ export async function runBunSubprocessWithTimeout(
         '--net',
         '--pid',
         '--fork',
+        '--kill-child',
         '--mount-proc',
         '/bin/sh',
         '-c',
@@ -209,6 +214,8 @@ export async function runBunSubprocessWithTimeout(
         'em-sandbox',
         workspaceDir,
         bunBin,
+        resolve(tmpdir()),
+        resolve(process.cwd()),
         ...args,
       ]
     : [bunBin, ...args];
