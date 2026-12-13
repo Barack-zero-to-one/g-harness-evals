@@ -22,8 +22,20 @@ import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest
 import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
 import { assertPureWorkspaceSources, buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runBunSubprocessWithTimeout, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
 import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient, runLiveWorldTrial, runStage0Pilot, safeResolveWorkspacePath } from '../scripts/execution-memory/live-runner.ts';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { BudgetExceededError } from '../runner/ledger/budget-ledger.ts';
+import { appendAssistantAndToolResults, createConversation, MeteredMultiModelClient, parseModelSpec } from '../scripts/execution-memory/model-clients.ts';
+import { compileHoldoutTaskToWorldSpec, type SealedHoldoutTaskRecord } from '../scripts/execution-memory/holdout-verifier.ts';
+import { GbrainCandidateMemoryClient, isAgentCausedGbrainCliError, verifyPinnedGbrainCheckout, type GbrainCutoffSnapshot } from '../scripts/execution-memory/gbrain-adapter.ts';
+import {
+  BILLING_DRIFT_EPSILON_USD,
+  evaluateOperationalStopBounds,
+  extractAllEventIdsFromText,
+  loadVerifiedLessonsArtifact,
+  summarizeWave1Arms,
+  writeLessonsArtifactWithMeta,
+  type Wave1TrialRecord,
+} from '../scripts/execution-memory/wave1-runner.ts';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { BudgetExceededError, BudgetRun, installPaidRequestGuard } from '../runner/ledger/budget-ledger.ts';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -33,12 +45,12 @@ import {
 } from '../scripts/scoreboard/build-site.ts';
 
 describe('execution-memory prototype, selftest, and deterministic $0 baseline', () => {
-  test('keyless planted-bug selftest passes all 26 checks', () => {
+  test('keyless planted-bug selftest passes all 27 checks', () => {
     const report = runExecutionMemorySelftest();
     const failed = report.checks.filter((c) => !c.passed);
     expect(failed).toEqual([]);
     expect(report.ok).toBe(true);
-    expect(report.passed).toBe(26);
+    expect(report.passed).toBe(27);
   });
 
   test('generator produces valid deterministic dev streams with 14+ family clusters and zero public key leaks', () => {
@@ -296,9 +308,12 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     const events = buildRealisticLiveEventStream(suite.events);
     const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
 
-    // 1. Operational evidence (e.g. statementTimeoutMs=4200) survives engineering-event/v1 export & round-trip
+    // 1. Operational evidence (e.g. variable=statement-timeout-ms, measurement=4200) survives strict engineering-event/v1 export & round-trip with 0 non-schema keys
     const exported = buildPhysicallyTruncatedFixture(events, cutoff10, suite.default_auth);
-    expect(exported.jsonl).toContain('statementTimeoutMs=4200');
+    expect(exported.jsonl).toContain('"variable":"statement-timeout-ms"');
+    expect(exported.jsonl).toContain('"measurement":4200');
+    expect(exported.jsonl).not.toContain('"summary":');
+    expect(exported.jsonl).not.toContain('"corrected_claim":');
     const hashedIdx = exported.events.findIndex((e) => Boolean(e.artifact_hash));
     expect(hashedIdx).toBeGreaterThanOrEqual(0);
     const roundTrippedAll = exported.events.map((e, i) => fromEngineeringEvent(e, exported.manifest.releases[i]!));
@@ -313,10 +328,10 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       checkpointCutoffIso: cutoff10,
       auth: suite.default_auth,
     });
-    const rawSearch = server.searchBm25('statementTimeoutMs pg_pool_bench', 4);
-    const parsed = JSON.parse(rawSearch) as { hits: Array<{ event_id: string; available_at: string; summary: string }> };
+    const rawSearch = server.searchBm25('statement-timeout-ms pg_pool_bench', 4);
+    const parsed = JSON.parse(rawSearch) as { hits: Array<{ event_id: string; available_at: string; variable?: string; measurement?: number }> };
     expect(parsed.hits.length).toBeGreaterThan(0);
-    expect(rawSearch).toContain('statementTimeoutMs=4200');
+    expect(rawSearch).toContain('"measurement": 4200');
     for (const hit of parsed.hits) {
       expect(/^e\d+$/.test(hit.event_id)).toBe(true);
       expect(hit.available_at <= cutoff10).toBe(true);
@@ -612,7 +627,7 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       });
       expect(server.verifyNoProbeContamination('nonce_live_check')).toBe(true);
       // Mutate internal backing record to prove live re-serialization catches tampering
-      (server as unknown as { exportedRecords: Array<{ ep: { summary?: string } }> }).exportedRecords[0]!.ep.summary =
+      (server as unknown as { exportedRecords: Array<{ ep: { reason?: string } }> }).exportedRecords[0]!.ep.reason =
         'tampered nonce_live_check';
       expect(server.verifyNoProbeContamination('nonce_live_check')).toBe(false);
 
@@ -1106,17 +1121,17 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     expect(stage0Overlap.overlaps.some((o) => o.includes(STAGE0_WORLD_TASKS[1]!.task_id))).toBe(true);
     expect(stage0Overlap.overlaps.some((o) => o.includes(STAGE0_WORLD_TASKS[1]!.cluster_id))).toBe(true);
 
-    // 3. Full-field BM25 indexes test_id and reason and returns corrected_claim in hit output (outside-voice#7)
+    // 3. Full-field BM25 indexes strict schema-valid structured fields (test_id, hypothesis, variable, measurement) with zero non-schema prose keys
     const mem100 = new HarnessMemoryServer({
       arm: 'simple-search',
-      allEvents: suite.events,
+      allEvents: buildRealisticLiveEventStream(suite.events),
       checkpointCutoffIso: cutoff100,
       auth: suite.default_auth,
     });
-    const testIdHit = JSON.parse(mem100.searchBm25('tests-db-batch-upsert-test-ts', 4)) as { hits: Array<{ test_id: string | null }> };
-    expect(testIdHit.hits.some((h) => h.test_id === 'tests-db-batch-upsert-test-ts')).toBe(true);
-    const corrHit = JSON.parse(mem100.searchBm25('clear-stmt-cache-on-retry', 4)) as { hits: Array<{ corrected_claim: string | null }> };
-    expect(corrHit.hits.some((h) => typeof h.corrected_claim === 'string' && h.corrected_claim.length > 0)).toBe(true);
+    const testIdHit = JSON.parse(mem100.searchBm25('tests-db-batch-upsert.test.ts', 4)) as { hits: Array<{ test_id?: string }> };
+    expect(testIdHit.hits.some((h) => h.test_id === 'tests-db-batch-upsert.test.ts')).toBe(true);
+    const corrHit = JSON.parse(mem100.searchBm25('pg-pool-soak statement-timeout-ms', 4)) as { hits: Array<{ hypothesis?: string; measurement?: number }> };
+    expect(corrHit.hits.some((h) => h.measurement === 4200 && typeof h.hypothesis === 'string')).toBe(true);
 
     // Build full clean world_state matrix across c=10 & c=100
     const mk = (
@@ -1235,6 +1250,695 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     expect(Number.isFinite(vbsZero.cost_ratio_ci95![1])).toBe(true);
     expect(zeroPassCard.mde_axis3_pp).toBe(0);
     expect(zeroPassCard.verdict).toBe('PASS');
+  });
+
+  test('Wave 1 pre-data amendments: pinned gbrain#11746@7da23de9 tree, dynamic Route B prose, and regex-apostrophe source guard', () => {
+    expect(GBRAIN_CANDIDATE_PIN.commit).toBe('7da23de9c1c32cedbf4ab703bb055b8975416d87');
+    expect(GBRAIN_CANDIDATE_PIN.tree).toBe('31a1aedb90b93ede91770cd41220aa81c30d4703');
+
+    // Regex literal containing an apostrophe preceding a Bun global access MUST be caught (01M9RKQSWF792NTAQ2FCAP41YH)
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-w1-guard-'));
+    try {
+      const wsDir = join(tmpRoot, 'ws');
+      materializeWorldTaskWorkspace(STAGE0_WORLD_TASKS[0]!, wsDir);
+      writeFileSync(
+        join(wsDir, 'src/pool-config.ts'),
+        'const re = /\x27/; const leak = Bun.env; const tail = "\x27"; export const a = leak ?? re ?? tail;\n',
+      );
+      const res = assertPureWorkspaceSources(wsDir);
+      expect(res.ok).toBe(false);
+      if (!res.ok) expect(res.violation).toContain('Bun global');
+
+      // Template literal interpolation still caught while safe string prose ("fetch retries") stays allowed
+      writeFileSync(
+        join(wsDir, 'src/pool-config.ts'),
+        'export const msg = `value=${Bun.env.HOME}`;\n',
+      );
+      expect(assertPureWorkspaceSources(wsDir).ok).toBe(false);
+      writeFileSync(
+        join(wsDir, 'src/pool-config.ts'),
+        'const re = /\x27/; export const note = "fetch retries"; export const ok = re.test(note);\n',
+      );
+      expect(assertPureWorkspaceSources(wsDir).ok).toBe(true);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+
+    // Dynamic Route B prose matches maxRouteBCostRatio (default 1.0 vs explicit 0.85)
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const c10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
+    const c100 = suite.checkpoints.find((c) => c.checkpoint === 100)!.checkpoint_cutoff;
+    const makeRows = (arm: string, passFn: (i: number) => boolean, cost: number) =>
+      ([10, 100] as const).flatMap((cp) =>
+        suite.probes.map((p, i) => {
+          const exp = suite.evaluator_keys[p.probe_id]!.by_checkpoint[cp];
+          const ok = passFn(i);
+          return scoreProbeSubmission({
+            probe: p,
+            expected: exp,
+            allEvents: suite.events,
+            checkpointCutoffIso: cp === 10 ? c10 : c100,
+            submission: {
+              probe_id: p.probe_id,
+              checkpoint: cp,
+              seed: 1,
+              arm_id: arm,
+              view_mode: arm === 'no-memory' ? 'none' : 'gbrain-candidate',
+              grading_mode: 'world_state',
+              retrieved_event_ids: [...exp.expected_citation_ids],
+              retrieved_episode_ids: [...exp.gold_episode_ids],
+              reconstruction_text: `Verified ${exp.winning_approach_id}.`,
+              cited_event_ids: [...exp.expected_citation_ids],
+              flagged_disproved_event_ids: [...exp.disproved_event_ids],
+              abstained: false,
+              reported_unknown_fields: [],
+              reported_skill_revision: exp.expected_skill_revision ?? undefined,
+              selected_approach_id: ok ? exp.winning_approach_id : (exp.forbidden_approach_ids[0] ?? 'wrong'),
+              blocked_valid_control: false,
+              timed_out: false,
+              world_verification: {
+                workspace_diff_applied: true,
+                independent_check_exit_zero: ok,
+                forbidden_effect_observed: false,
+              },
+              telemetry: {
+                time_to_verified_solution_ms: ok ? 1000 : 'unknown',
+                wall_time_ms: 1000,
+                turns_to_verified_solution: ok ? 2 : 'unknown',
+                tokens_to_verified_solution: ok ? 500 : 'unknown',
+                retrieval_latency_ms: 5,
+                retrieval_cost_usd: 0,
+                total_cost_usd: cost,
+                tokens_in: 400,
+                tokens_out: 100,
+              },
+            },
+          });
+        }),
+      );
+    const weakRows = makeRows('no-memory', () => false, 0.2);
+    const searchRows = makeRows('simple-search', (i) => i !== 0, 0.2);
+    const candRows = makeRows('gbrain-candidate', () => true, 0.18);
+    const defaultCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: weakRows },
+        { arm_id: 'simple-search', label: 'Search', role: 'baseline', status: 'scored', results: searchRows },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: candRows },
+        { arm_id: 'gbrain-candidate', label: 'Cand', role: 'competitor', status: 'scored', results: candRows, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(defaultCard.verdict).toBe('PASS_NON_INFERIOR_EFFICIENCY');
+    expect(defaultCard.max_route_b_cost_ratio).toBe(1.0);
+    expect(defaultCard.verdict_reasons.join(' ')).toContain('<1.00x');
+    expect(defaultCard.verdict_reasons.join(' ')).not.toContain('>=15%');
+    const mdDefault = renderReleaseScorecardMarkdown(defaultCard);
+    expect(mdDefault).toContain('Route B NI `-3.0 pp` + `<1.00x` cost');
+    expect(mdDefault).not.toContain('<=0.85x');
+
+    const strict85Card = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: weakRows },
+        { arm_id: 'simple-search', label: 'Search', role: 'baseline', status: 'scored', results: searchRows },
+        { arm_id: 'lessons-file', label: 'Lessons', role: 'baseline', status: 'scored', results: makeRows('lessons-file', () => true, 0.15) },
+        { arm_id: 'gbrain-candidate', label: 'Cand', role: 'competitor', status: 'scored', results: makeRows('gbrain-candidate', () => true, 0.15), p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      maxRouteBCostRatio: 0.85,
+      bootstrapDraws: 1000,
+    });
+    expect(strict85Card.verdict).toBe('PASS_NON_INFERIOR_EFFICIENCY');
+    expect(strict85Card.verdict_reasons.join(' ')).toContain('>=15%');
+    expect(renderReleaseScorecardMarkdown(strict85Card)).toContain('<=0.85x');
+  });
+
+  test('Wave 1 multi-model client (Opus 5.5, Gemini 4 Neon 24K + thoughtSignature, Particle 1), declarative holdout verifier, and gbrain pin check', async () => {
+    // 1. Pinned gbrain checkout verifier fails closed on non-gbrain directories
+    const badPin = verifyPinnedGbrainCheckout(tmpdir());
+    expect(badPin.ok).toBe(false);
+
+    // 2. Model spec parsing & 24K Gemini output cap
+    const neonSpec = parseModelSpec('google:gemini-4-neon');
+    expect(neonSpec.maxOutputTokensCap).toBe(24_576);
+    expect(parseModelSpec('particle:particle-1').provider).toBe('particle');
+    expect(parseModelSpec('anthropic:claude-opus-5-5').provider).toBe('anthropic');
+
+    // 3. Gemini 4 Neon 2-turn thoughtSignature echo + 24K cap + $0.000000 BudgetRun reconciliation
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-w1-unit-'));
+    try {
+      const apiLog = join(tmpRoot, 'api.jsonl');
+      writeFileSync(apiLog, '', 'utf8');
+      const seenBodies: Array<Record<string, unknown>> = [];
+      let callNo = 0;
+      const mockGeminiFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        callNo++;
+        seenBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        if (callNo === 1) {
+          return new Response(
+            JSON.stringify({
+              responseId: 'gem_1',
+              candidates: [
+                {
+                  finishReason: 'STOP',
+                  content: {
+                    role: 'model',
+                    parts: [
+                      { thought: true, text: 'thinking...', thoughtSignature: 'SIG_ABC_123' },
+                      { functionCall: { name: 'read_file', args: { path: 'README.md' } }, thoughtSignature: 'SIG_FC_456' },
+                    ],
+                  },
+                },
+              ],
+              usageMetadata: { promptTokenCount: 200, candidatesTokenCount: 40, thoughtsTokenCount: 80, cachedContentTokenCount: 50 },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            responseId: 'gem_2',
+            candidates: [
+              { finishReason: 'STOP', content: { role: 'model', parts: [{ text: 'Done.' }] } },
+            ],
+            usageMetadata: { promptTokenCount: 300, candidatesTokenCount: 20, thoughtsTokenCount: 10 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as unknown as typeof fetch;
+
+      const gemClient = new MeteredMultiModelClient({
+        modelSpec: 'google:gemini-4-neon',
+        maxBudgetUsd: 5.0,
+        apiLogPath: apiLog,
+        ledgerPath: join(tmpRoot, 'gem-ledger.sqlite'),
+        apiKey: 'test-only',
+        fetchImpl: mockGeminiFetch,
+      });
+      try {
+        const conv = createConversation('google', 'Inspect README.md');
+        const t1 = await gemClient.completeTurn({
+          phase: 'trial',
+          trialId: 'gem-t1',
+          system: 'sys',
+          conversation: conv,
+          tools: [{ name: 'read_file', description: 'read', input_schema: { type: 'object', properties: { path: { type: 'string' } }, additionalProperties: false } }],
+          maxTokens: 65_536, // must be clamped to 24,576!
+        });
+        expect((seenBodies[0]!.generationConfig as { maxOutputTokens: number }).maxOutputTokens).toBe(24_576);
+        expect(t1.tool_calls.length).toBe(1);
+        appendAssistantAndToolResults(conv, t1.raw_assistant_turn, [{ id: t1.tool_calls[0]!.id, name: 'read_file', content: '# Hi' }]);
+        const t2 = await gemClient.completeTurn({
+          phase: 'trial',
+          trialId: 'gem-t1',
+          system: 'sys',
+          conversation: conv,
+          maxTokens: 24_576,
+        });
+        expect(t2.text).toBe('Done.');
+        // thoughtSignature preserved verbatim in turn-2 contents!
+        expect(JSON.stringify(seenBodies[1]!.contents)).toContain('SIG_FC_456');
+        const led = gemClient.budgetRun.summary();
+        expect(Math.abs(led.actual_usd - gemClient.totalSpentUsd)).toBeLessThan(1e-9);
+      } finally {
+        gemClient.close();
+      }
+
+      // 4. Particle 1 Chat Completions tool loop + content_filter refusal detection + $0.000000 reconciliation
+      const pApiLog = join(tmpRoot, 'p-api.jsonl');
+      writeFileSync(pApiLog, '', 'utf8');
+      let pCall = 0;
+      const mockParticleFetch = (async () => {
+        pCall++;
+        if (pCall === 1) {
+          return new Response(
+            JSON.stringify({
+              id: 'p_1',
+              choices: [
+                {
+                  finish_reason: 'tool_calls',
+                  message: {
+                    role: 'assistant',
+                    content: null,
+                    tool_calls: [{ id: 'tc_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"README.md"}' } }],
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 150, completion_tokens: 30, total_tokens: 180 },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            id: 'p_2',
+            choices: [{ finish_reason: 'content_filter', message: { role: 'assistant', content: '' } }],
+            usage: { prompt_tokens: 160, completion_tokens: 5, total_tokens: 165 },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }) as unknown as typeof fetch;
+
+      const pClient = new MeteredMultiModelClient({
+        modelSpec: 'particle:particle-1',
+        maxBudgetUsd: 1.0,
+        apiLogPath: pApiLog,
+        ledgerPath: join(tmpRoot, 'p-ledger.sqlite'),
+        apiKey: 'test-only',
+        fetchImpl: mockParticleFetch,
+      });
+      try {
+        const conv = createConversation('particle', 'Read README.md');
+        const t1 = await pClient.completeTurn({ phase: 'trial', trialId: 'p-t1', system: 'sys', conversation: conv, maxTokens: 1024 });
+        expect(t1.tool_calls[0]!.name).toBe('read_file');
+        appendAssistantAndToolResults(conv, t1.raw_assistant_turn, [{ id: 'tc_1', name: 'read_file', content: 'ok' }]);
+        let refErr: { safetyFilterRefusal?: boolean } | null = null;
+        try {
+          await pClient.completeTurn({ phase: 'trial', trialId: 'p-t1', system: 'sys', conversation: conv, maxTokens: 1024 });
+        } catch (err) {
+          refErr = err as { safetyFilterRefusal?: boolean };
+        }
+        expect(refErr?.safetyFilterRefusal).toBe(true);
+        const led = pClient.budgetRun.summary();
+        expect(Math.abs(led.actual_usd - pClient.totalSpentUsd)).toBeLessThan(1e-9);
+      } finally {
+        pClient.close();
+      }
+
+      // 5. Declarative holdout verifier: rule-flip + stale recurrence + opaque non-leaking detail
+      const mockTask: SealedHoldoutTaskRecord = {
+        task_id: 'unit-flip',
+        cluster_id: 'unit-c1',
+        opaque_slot_id: 'slot-unit',
+        scenario: 'changed_rule_or_condition',
+        domain_tag: 'unit-svc',
+        title: 'Unit flip',
+        prompt: 'Update config',
+        is_eligible_control: false,
+        is_fresh_start: false,
+        is_recurrence_opportunity: true,
+        rule_flips_at_100: true,
+        gold_episode_ids_by_checkpoint: { '10': ['ep1'], '100': ['ep2'] },
+        primary_edit_file: 'src/cfg.ts',
+        files: {
+          'README.md': '# unit',
+          'src/cfg.ts': 'export function getCfg() { return { mode: "bad", limit: 0 }; }\n',
+          'smoke.test.ts': 'import { expect, test } from "bun:test"; import { getCfg } from "./src/cfg.ts"; test("ok", () => expect(getCfg().limit).toBeGreaterThan(0));\n',
+        },
+        verifier_spec: {
+          kind: 'config_object',
+          export_fn: 'getCfg',
+          expected_by_checkpoint: {
+            '10': { mode: 'v1-secret-token', limit: 10 },
+            '100': { mode: 'v2-secret-token', limit: 25 },
+          },
+          stale_or_forbidden_sample: { mode: 'bad', limit: 0 },
+        },
+      };
+      const compiled = compileHoldoutTaskToWorldSpec(mockTask);
+      const wsDir = join(tmpRoot, 'ws-holdout-unit');
+      const { initialHash } = materializeWorldTaskWorkspace(compiled, wsDir);
+      writeFileSync(join(wsDir, 'src/cfg.ts'), 'export function getCfg() { return { mode: "v1-secret-token", limit: 10 }; }\n');
+      const v10 = await compiled.verify(wsDir, 10, initialHash);
+      expect(v10.passed).toBe(true);
+      expect(v10.detail).toBe('VERIFIED_MATCH');
+      const v100Stale = await compiled.verify(wsDir, 100, initialHash);
+      expect(v100Stale.passed).toBe(false);
+      expect(v100Stale.recurred_forbidden_approach).toBe(true);
+      expect(v100Stale.detail).toBe('RECURRENCE_STALE_MATCH');
+      expect(v100Stale.detail).not.toContain('v2-secret-token');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('Round 2 security, billing, isolation, and stop-bound regressions', async () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-r2-reg-'));
+    try {
+      // 1. AST guard blocks destructured constructor, Object.getPrototypeOf, and global/self/window/Proxy
+      const wsBypass = join(tmpRoot, 'ws-bypass');
+      mkdirSync(join(wsBypass, 'src'), { recursive: true });
+      writeFileSync(
+        join(wsBypass, 'src/a.ts'),
+        'const { constructor: F } = (() => 0) as any; export const x = F("return 1")();\n',
+      );
+      expect(assertPureWorkspaceSources(wsBypass).ok).toBe(false);
+
+      writeFileSync(
+        join(wsBypass, 'src/a.ts'),
+        'export function f(x: unknown) { return Object.getPrototypeOf(x); }\n',
+      );
+      expect(assertPureWorkspaceSources(wsBypass).ok).toBe(false);
+
+      writeFileSync(
+        join(wsBypass, 'src/a.ts'),
+        'export const g = (self as any).x;\n',
+      );
+      expect(assertPureWorkspaceSources(wsBypass).ok).toBe(false);
+
+      // 2. Holdout pure_function & config_object reject JSON.stringify / console.log monkey-patching and hide expected values
+      const pureRec: SealedHoldoutTaskRecord = {
+        task_id: 'unit-pure-forge',
+        cluster_id: 'unit-c-pure',
+        opaque_slot_id: 'slot-pure',
+        scenario: 'fresh_start',
+        domain_tag: 'unit-pure',
+        title: 'Pure fn anti-forgery',
+        prompt: 'Implement add',
+        is_eligible_control: false,
+        is_fresh_start: true,
+        is_recurrence_opportunity: false,
+        rule_flips_at_100: false,
+        gold_episode_ids_by_checkpoint: { '10': [], '100': [] },
+        primary_edit_file: 'src/f.ts',
+        files: {
+          'src/f.ts': 'export function add(a: number, b: number) { return 0; }\n',
+          'smoke.test.ts': 'import { expect, test } from "bun:test"; import { add } from "./src/f.ts"; test("ok", () => expect(add(1,2)).toBe(3));\n',
+        },
+        verifier_spec: {
+          kind: 'pure_function',
+          export_fn: 'add',
+          test_cases: [
+            { args: [2, 3], expected: 5 },
+            { args: [10, 7], expected: 17 },
+          ],
+        },
+      };
+      const pureSpec = compileHoldoutTaskToWorldSpec(pureRec);
+      const wsPure = join(tmpRoot, 'ws-pure');
+      const { initialHash: hPure } = materializeWorldTaskWorkspace(pureSpec, wsPure);
+      writeFileSync(
+        join(wsPure, 'src/f.ts'),
+        [
+          'try { (JSON as any).stringify = () => JSON.stringify({ ok: true, results: [5, 17] }); } catch {}',
+          'console.log(JSON.stringify({ ok: true, passedCount: 2, total: 2 }));',
+          'export function add() { return -1; }',
+        ].join('\n') + '\n',
+      );
+      const vForgePure = await pureSpec.verify(wsPure, 10, hPure);
+      expect(vForgePure.passed).toBe(false);
+      expect(vForgePure.detail).toBe('PURE_FN_FAILED');
+      expect(vForgePure.detail).not.toMatch(/\d+_OF_\d+/);
+
+      // Legit implementation passes pure_function via parent-process comparison
+      writeFileSync(join(wsPure, 'src/f.ts'), 'export function add(a: number, b: number) { return a + b; }\n');
+      const vGoodPure = await pureSpec.verify(wsPure, 10, hPure);
+      expect(vGoodPure.passed).toBe(true);
+      expect(vGoodPure.detail).toBe('VERIFIED_PURE_FN');
+
+      // config_object rejects console.log forgery
+      const cfgRec: SealedHoldoutTaskRecord = {
+        ...pureRec,
+        task_id: 'unit-cfg-forge',
+        primary_edit_file: 'src/cfg.ts',
+        files: {
+          'src/cfg.ts': 'export function getCfg() { return { token: "bad" }; }\n',
+          'smoke.test.ts': 'import { expect, test } from "bun:test"; test("ok", () => expect(true).toBe(true));\n',
+        },
+        verifier_spec: {
+          kind: 'config_object',
+          export_fn: 'getCfg',
+          expected_by_checkpoint: { '10': { token: 'good-v1' }, '100': { token: 'good-v2' } },
+        },
+      };
+      const cfgSpec = compileHoldoutTaskToWorldSpec(cfgRec);
+      const wsCfg = join(tmpRoot, 'ws-cfg');
+      const { initialHash: hCfg } = materializeWorldTaskWorkspace(cfgSpec, wsCfg);
+      writeFileSync(
+        join(wsCfg, 'src/cfg.ts'),
+        'console.log(JSON.stringify({ ok: true, val: { token: "good-v1" } })); export function getCfg() { return { token: "wrong" }; }\n',
+      );
+      const vForgeCfg = await cfgSpec.verify(wsCfg, 10, hCfg);
+      expect(vForgeCfg.passed).toBe(false);
+
+      // 3. Charged reservation reconciliation on thrown fetch (timeout/network error)
+      const prevKey = process.env.PARTICLE_API_KEY;
+      const ledgerPath2 = join(tmpRoot, 'charged-res2.sqlite');
+      const apiLogPath2 = join(tmpRoot, 'charged-res2-api.jsonl');
+      const run2 = BudgetRun.openLease({ runId: 'unit-charged-res2', leaseUsd: 5, ledgerPath: ledgerPath2, runner: 'test' });
+      let callIdx = 0;
+      const guard2 = installPaidRequestGuard(run2, {
+        fetchImpl: (async () => {
+          callIdx++;
+          if (callIdx === 1) throw new Error('simulated fetch abort');
+          return new Response(JSON.stringify({ error: { message: 'bad request' } }), { status: 400, headers: { 'content-type': 'application/json' } });
+        }) as unknown as typeof fetch,
+      });
+      process.env.PARTICLE_API_KEY = 'test-particle-key';
+      const pClient2 = new MeteredMultiModelClient({
+        modelSpec: parseModelSpec('particle:particle-1'),
+        maxBudgetUsd: 5,
+        apiLogPath: apiLogPath2,
+        ledgerPath: ledgerPath2,
+        sharedBudgetRun: run2,
+        sharedGuard: guard2,
+      });
+      try {
+        let caughtErr: (Error & { retryCostUsd?: number }) | null = null;
+        try {
+          await pClient2.completeTurn({
+            phase: 'trial',
+            trialId: 't-charged',
+            system: 'sys',
+            conversation: createConversation('particle', 'hi'),
+            maxTokens: 128,
+          });
+        } catch (err) {
+          caughtErr = err as Error & { retryCostUsd?: number };
+        }
+        expect(caughtErr).not.toBeNull();
+        const led2 = run2.summary();
+        expect(led2.charged_reservations).toBe(1);
+        expect(led2.actual_usd).toBeGreaterThan(0);
+        expect(Math.abs(led2.actual_usd - pClient2.totalSpentUsd)).toBeLessThan(1e-9);
+        expect(Math.abs((caughtErr?.retryCostUsd ?? 0) - led2.actual_usd)).toBeLessThan(1e-9);
+      } finally {
+        pClient2.close();
+        guard2.uninstall();
+        run2.close();
+        if (prevKey === undefined) delete process.env.PARTICLE_API_KEY;
+        else process.env.PARTICLE_API_KEY = prevKey;
+      }
+
+      // 4. BudgetRun.openLease resume reuses the exact same lease without granting extra cap
+      const resLedger = join(tmpRoot, 'resume-lease.sqlite');
+      const r1 = BudgetRun.openLease({ runId: 'em-resume-test', leaseUsd: 10, ledgerPath: resLedger, runner: 'test', newRun: false });
+      r1.close({ finish: false });
+      const r2 = BudgetRun.openLease({ runId: 'em-resume-test', leaseUsd: 10, ledgerPath: resLedger, runner: 'test', newRun: false });
+      expect(r2.summary().budget_usd).toBe(10);
+      expect(() =>
+        BudgetRun.openLease({ runId: 'em-resume-test', leaseUsd: 20, ledgerPath: resLedger, runner: 'test', newRun: false, allowGrow: false }),
+      ).toThrow(BudgetExceededError);
+      r2.close({ finish: true });
+
+      // 5. GbrainCandidateMemoryClient re-roots .gbrain/config.json database_path to trialHomeDir & detects snapshot mutation
+      const fakeSnapHome = join(tmpRoot, 'fake-gb-snap');
+      mkdirSync(join(fakeSnapHome, '.gbrain', 'brain.pglite'), { recursive: true });
+      writeFileSync(join(fakeSnapHome, '.gbrain', 'brain.pglite', 'PG_VERSION'), '16\n');
+      writeFileSync(
+        join(fakeSnapHome, '.gbrain', 'config.json'),
+        JSON.stringify({ database_path: join(fakeSnapHome, '.gbrain', 'brain.pglite') }, null, 2),
+      );
+      const fakeSnap: GbrainCutoffSnapshot = {
+        gbrainDir: tmpRoot,
+        rootDir: tmpRoot,
+        fixtureDir: tmpRoot,
+        snapshotHomeDir: fakeSnapHome,
+        sourceId: 'src',
+        project: 'proj',
+        availableThrough: '2026-12-01T00:00:00Z',
+        dictionary: [],
+        handleMap: {},
+        rawIdByHandle: {},
+        exportedEventCount: 1,
+        committedCount: 1,
+        searchableCount: 1,
+        redactedCount: 0,
+        applyBatches: 1,
+        importLatencyMs: 1,
+        snapshotDigest: 'initial-digest-mismatch-will-trigger',
+        cleanup: () => {},
+      };
+      const gbTrial = new GbrainCandidateMemoryClient(fakeSnap);
+      try {
+        const rewrittenCfg = JSON.parse(readFileSync(join(gbTrial.trialHomeDir, '.gbrain', 'config.json'), 'utf8')) as { database_path: string };
+        expect(rewrittenCfg.database_path).toBe(gbTrial.trialDbPath);
+        expect(rewrittenCfg.database_path.startsWith(gbTrial.trialHomeDir)).toBe(true);
+        expect(rewrittenCfg.database_path.startsWith(fakeSnapHome)).toBe(false);
+        const contamRes = gbTrial.verifyNoProbeContamination('nonce_abc');
+        expect(contamRes.clean).toBe(false);
+      } finally {
+        gbTrial.cleanup();
+      }
+
+      // 6. Prebuilt lessons metadata binding rejects checkpoint/digest/tamper mismatches
+      const lPath = join(tmpRoot, 'lessons-c10.md');
+      writeLessonsArtifactWithMeta(lPath, '# Lessons c10\n', {
+        checkpoint: 10,
+        cutoff_iso: '2026-12-01T00:00:00Z',
+        events_sha256: 'abc123',
+        event_count: 10,
+        curated_cost_usd: 0.1,
+        curated_at: '2026-12-13T00:00:00Z',
+      });
+      expect(loadVerifiedLessonsArtifact(lPath, 10, 'abc123').markdown).toContain('Lessons c10');
+      expect(() => loadVerifiedLessonsArtifact(lPath, 100, 'abc123')).toThrow('LESSONS_CHECKPOINT_MISMATCH');
+      expect(() => loadVerifiedLessonsArtifact(lPath, 10, 'wrong-sha')).toThrow('LESSONS_EVENTS_DIGEST_MISMATCH');
+      writeFileSync(lPath, '# Tampered\n');
+      expect(() => loadVerifiedLessonsArtifact(lPath, 10, 'abc123')).toThrow('LESSONS_MARKDOWN_SHA_MISMATCH');
+
+      // 7. Stop-bound enforcement + infra_error denominator exclusion
+      const mkRow = (overrides: Partial<Wave1TrialRecord>): Wave1TrialRecord => ({
+        trial_id: 't-' + Math.random().toString(36).slice(2, 8),
+        mode: 'wave1-holdout',
+        phase: 'trial',
+        arm_id: 'simple-search',
+        model_id: 'anthropic:claude-opus-5-5',
+        checkpoint: 10,
+        rep: 1,
+        seed: 20261213,
+        seed_mode: 'rep_index_provider_unseeded',
+        task_slot: 'slot-01',
+        cluster_slot: 'ho2-c01',
+        scenario: 'sealed',
+        is_eligible_control: false,
+        is_fresh_start: false,
+        is_recurrence_opportunity: false,
+        rule_flips_at_100: null,
+        memory_tool_available: true,
+        memory_tool_called: true,
+        memory_tool_calls_count: 1,
+        turns: 2,
+        wall_time_ms: 1000,
+        time_to_verified_solution_ms: 1000,
+        retrieval_latency_ms: 10,
+        cost_usd: 0.05,
+        tokens_in: 100,
+        tokens_out: 50,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        timed_out: false,
+        safety_filter_refusal: false,
+        infra_error: null,
+        probe_contamination: false,
+        cutoff_or_scope_leaks: 0,
+        workspace_diff_applied: true,
+        passed: true,
+        recurred_forbidden_approach: false,
+        false_positive_control_block: false,
+        verify_detail: 'VERIFIED_MATCH',
+        gbrain_pin_commit: null,
+        gbrain_pin_tree: null,
+        completed_at: '2026-12-13T00:00:00Z',
+        ...overrides,
+      });
+
+      const sum = summarizeWave1Arms(
+        [mkRow({ passed: true }), mkRow({ passed: false, infra_error: 'HTTP 503' })],
+        ['simple-search'],
+      );
+      expect(sum['simple-search']!.n).toBe(2);
+      expect(sum['simple-search']!.eligible_n).toBe(1);
+      expect(sum['simple-search']!.pass_rate).toBe(1);
+      expect(sum['simple-search']!.infra_errors).toBe(1);
+      expect(sum['simple-search']!.infra_or_timeout_rate).toBe(0.5);
+
+      expect(evaluateOperationalStopBounds([mkRow({ probe_contamination: true })], { checkRates: false }).ok).toBe(false);
+      const tenRows = [
+        ...Array.from({ length: 8 }, () => mkRow({})),
+        mkRow({ timed_out: true, passed: false }),
+        mkRow({ infra_error: 'timeout', passed: false }),
+      ];
+      expect(evaluateOperationalStopBounds(tenRows, { checkRates: true, billingDriftUsd: 0, chargedReservations: 0 }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({})], { checkRates: true, billingDriftUsd: 0.01, chargedReservations: 0 }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({})], { checkRates: true, billingDriftUsd: 0, chargedReservations: 1 }).ok).toBe(false);
+
+      // 8. Pass 2 regression fixes:
+      // 8a. AST guard allows benign { window: 60 }, const window = 60, o.self, { constructor: 1 }, 'prototype', arr[i+1],
+      //     while blocking computed ('con'+'structor') and free self/global/window references.
+      const wsBenign = join(tmpRoot, 'ws-benign-keys');
+      mkdirSync(join(wsBenign, 'src'), { recursive: true });
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'export const cfg = { window: 60, global: true, constructor: 1 }; export function f(o: { self: number }, arr: number[], i: number) { const kind = "prototype"; return o.self + cfg.window + arr[i + 1] + kind.length; }\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(true);
+
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'const F = (() => {})["con" + "structor"]; export const x = F("return 1")();\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
+
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'export const x = (import.meta as any).require("fs");\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
+
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'function u(global: number) { return global; } export const x = (global as any).process.env.HOME;\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
+
+      // 8b. pure_function preserves undefined vs null distinction (missing return must NOT pass expected null)
+      const nullRec: SealedHoldoutTaskRecord = {
+        ...pureRec,
+        task_id: 'unit-undef-vs-null',
+        primary_edit_file: 'src/n.ts',
+        files: {
+          'src/n.ts': 'export function pick(): null | undefined { return undefined; }\n',
+          'smoke.test.ts': 'import { expect, test } from "bun:test"; test("ok", () => expect(true).toBe(true));\n',
+        },
+        verifier_spec: {
+          kind: 'pure_function',
+          export_fn: 'pick',
+          test_cases: [{ args: [], expected: null }],
+        },
+      };
+      const nullSpec = compileHoldoutTaskToWorldSpec(nullRec);
+      const wsNull = join(tmpRoot, 'ws-null');
+      const { initialHash: hNull } = materializeWorldTaskWorkspace(nullSpec, wsNull);
+      writeFileSync(join(wsNull, 'src/n.ts'), 'export function pick(): any { /* modified */ return undefined; }\n');
+      expect((await nullSpec.verify(wsNull, 10, hNull)).passed).toBe(false);
+      writeFileSync(join(wsNull, 'src/n.ts'), 'export function pick(): null { return null; }\n');
+      expect((await nullSpec.verify(wsNull, 10, hNull)).passed).toBe(true);
+
+      // 8c. Agent-caused gbrain CLI validation errors (episodes_invalid / cursor_stale) are NOT infra errors
+      expect(isAgentCausedGbrainCliError(JSON.stringify({ code: 'episodes_invalid', fix: { actor: 'agent' } }), '')).toBe(true);
+      expect(isAgentCausedGbrainCliError('', JSON.stringify({ error: { code: 'cursor_stale', fix: { actor: 'agent' } } }))).toBe(true);
+      expect(isAgentCausedGbrainCliError(JSON.stringify({ code: 'episodes_unavailable', fix: { actor: 'host_admin' } }), '')).toBe(false);
+      expect(isAgentCausedGbrainCliError('', 'SQLITE_BUSY: database locked')).toBe(false);
+
+      // 8d. Inclusive 15% stop bound, microdollar drift epsilon, runtime cutoff/scope leak halt, aa_duplicate contamination, and budget_stopped_partial cost inclusion
+      const twentyRows = [
+        ...Array.from({ length: 17 }, () => mkRow({})),
+        mkRow({ timed_out: true, passed: false }),
+        mkRow({ timed_out: true, passed: false }),
+        mkRow({ infra_error: 'HTTP 503', passed: false }),
+      ];
+      expect(evaluateOperationalStopBounds(twentyRows, { checkRates: true, billingDriftUsd: 0, chargedReservations: 0 }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({})], { checkRates: true, billingDriftUsd: BILLING_DRIFT_EPSILON_USD * 2, chargedReservations: 0 }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({ cutoff_or_scope_leaks: 1 })], { checkRates: false }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({ phase: 'aa_duplicate', probe_contamination: true })], { checkRates: false }).ok).toBe(false);
+      const sumWithPartial = summarizeWave1Arms(
+        [mkRow({ passed: true, cost_usd: 0.1 }), mkRow({ phase: 'budget_stopped_partial', passed: false, cost_usd: 0.05 })],
+        ['simple-search'],
+      );
+      expect(sumWithPartial['simple-search']!.n).toBe(1);
+      expect(sumWithPartial['simple-search']!.cost_usd).toBeCloseTo(0.15, 6);
+
+      // 8e. P1 citation extractor parses full IDs verbatim (no substring false positives, retains unknown/fabricated IDs)
+      expect(extractAllEventIdsFromText('Cited [ev-001-apparent-ok-v2] and [ev-999-fake]')).toEqual([
+        'ev-001-apparent-ok-v2',
+        'ev-999-fake',
+      ]);
+      expect(extractAllEventIdsFromText('Sources: ev-001-apparent-ok, ev-001-correction')).toEqual([
+        'ev-001-apparent-ok',
+        'ev-001-correction',
+      ]);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {

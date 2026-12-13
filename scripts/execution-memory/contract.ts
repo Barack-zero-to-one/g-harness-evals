@@ -121,6 +121,19 @@ export interface EventPayload {
   recurrence_signature?: string;
   dependent_artifact_id?: string;
   invalidated_by_event_id?: string;
+  // Strict engineering-event/v1 structured evidence fields (zero prose side-channels)
+  setup?: string;
+  control?: string;
+  variable?: string;
+  measurement?: number;
+  unit?: string;
+  variant?: string;
+  test_id?: string;
+  step_id?: string;
+  experiment_id?: string;
+  args?: Record<string, boolean | number>;
+  result?: Record<string, boolean | number>;
+  is_independent_verifier?: boolean;
   // Structured normalized keys for deterministic dev-smoke indexing
   domain_tag?: string;
   approach_id?: string;

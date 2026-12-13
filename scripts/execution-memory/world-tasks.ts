@@ -20,6 +20,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import ts from 'typescript';
 import {
   FIXTURE_CONTRACT_SCHEMA,
   type ExecutionEvent,
@@ -122,6 +123,38 @@ function listSrcFiles(rootDir: string): string[] {
  * Verifies every agent-authored module under src/ is pure workspace TypeScript/JS with
  * zero symlinks, host filesystem, subprocess, network, or non-relative module imports before execution.
  */
+const FORBIDDEN_AST_GLOBALS = new Map<string, string>([
+  ['require', 'require()'],
+  ['Bun', 'Bun global'],
+  ['process', 'process global'],
+  ['Deno', 'Deno global'],
+  ['fetch', 'fetch/network'],
+  ['WebSocket', 'fetch/network'],
+  ['XMLHttpRequest', 'fetch/network'],
+  ['eval', 'eval/Function'],
+  ['Function', 'eval/Function'],
+  ['globalThis', 'globalThis/Reflect'],
+  ['global', 'globalThis/Reflect'],
+  ['self', 'globalThis/Reflect'],
+  ['window', 'globalThis/Reflect'],
+  ['Reflect', 'globalThis/Reflect'],
+  ['Proxy', 'globalThis/Reflect'],
+]);
+
+const FORBIDDEN_PROTO_PROPS = new Set([
+  'constructor',
+  'prototype',
+  '__proto__',
+  'getPrototypeOf',
+  'setPrototypeOf',
+  'getOwnPropertyDescriptor',
+  'getOwnPropertyDescriptors',
+  'defineProperty',
+  'defineProperties',
+  '__lookupGetter__',
+  '__defineGetter__',
+]);
+
 export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } | { ok: false; violation: string } {
   const symCheck = assertNoWorkspaceSymlinks(workspaceDir);
   if (!symCheck.ok) return symCheck;
@@ -136,23 +169,152 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
         }
       }
     } catch {
-      // Syntax errors will fail cleanly during Bun execution after static regex check
+      // Syntax errors are checked below via fail-closed fallback and during sandboxed Bun execution
     }
-    const commentsStripped = code.replace(
-      /'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
-      (m) => (m.startsWith('//') || m.startsWith('/*') ? ' ' : m),
-    );
-    for (const rule of FORBIDDEN_RAW_PATTERNS) {
-      if (rule.re.test(commentsStripped)) {
-        return { ok: false, violation: `SANDBOX_VIOLATION: disallowed host API (${rule.label}) in ${filePath}` };
+    const sf = ts.createSourceFile(filePath, code, ts.ScriptTarget.Latest, true);
+
+    // Hard host globals stay blocked even in property-name position (blocks import.meta.require, (x as any).Bun, etc.);
+    // only benign object/property key names like { window: 60 }, { global: true }, o.self are exempted in key/property position.
+    const HARD_HOST_GLOBALS = new Set([
+      'require',
+      'Bun',
+      'process',
+      'Deno',
+      'fetch',
+      'WebSocket',
+      'XMLHttpRequest',
+      'eval',
+      'Function',
+      'globalThis',
+      'Reflect',
+      'Proxy',
+    ]);
+
+    const isPropertyOrTypeNamePosition = (node: ts.Identifier): boolean => {
+      const parent = node.parent;
+      if (!parent) return false;
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node) return true;
+      if (ts.isPropertyAssignment(parent) && parent.name === node) return true;
+      if (ts.isPropertySignature(parent) && parent.name === node) return true;
+      if (ts.isPropertyDeclaration(parent) && parent.name === node) return true;
+      if (ts.isMethodDeclaration(parent) && parent.name === node) return true;
+      if (ts.isMethodSignature(parent) && parent.name === node) return true;
+      if (ts.isGetAccessorDeclaration(parent) && parent.name === node) return true;
+      if (ts.isSetAccessorDeclaration(parent) && parent.name === node) return true;
+      if (ts.isEnumMember(parent) && parent.name === node) return true;
+      if (ts.isBindingElement(parent) && parent.propertyName === node) return true;
+      if (ts.isImportSpecifier(parent) && parent.propertyName === node) return true;
+      if (ts.isExportSpecifier(parent) && (parent.propertyName === node || parent.name === node)) return true;
+      if (ts.isLabeledStatement(parent) && parent.label === node) return true;
+      if (ts.isTypeReferenceNode(parent) && parent.typeName === node) return true;
+      return false;
+    };
+
+    const containsStringExpr = (expr: ts.Expression): boolean => {
+      if (
+        ts.isStringLiteral(expr) ||
+        ts.isNoSubstitutionTemplateLiteral(expr) ||
+        ts.isTemplateExpression(expr)
+      ) {
+        return true;
       }
-    }
-    // Strip single- and double-quoted strings before scanning bare identifiers (avoiding false positives on prose like "fetch retries"),
-    // while keeping template literals intact so interpolations like `${Bun.env}` remain caught.
-    const identTarget = commentsStripped.replace(/'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"/g, ' ');
-    for (const rule of FORBIDDEN_IDENT_PATTERNS) {
-      if (rule.re.test(identTarget)) {
-        return { ok: false, violation: `SANDBOX_VIOLATION: disallowed host API (${rule.label}) in ${filePath}` };
+      if (ts.isParenthesizedExpression(expr)) return containsStringExpr(expr.expression);
+      if (ts.isAsExpression(expr)) return containsStringExpr(expr.expression);
+      if (ts.isBinaryExpression(expr)) {
+        return containsStringExpr(expr.left) || containsStringExpr(expr.right);
+      }
+      if (ts.isConditionalExpression(expr)) {
+        return containsStringExpr(expr.whenTrue) || containsStringExpr(expr.whenFalse);
+      }
+      return false;
+    };
+
+    const extractStaticString = (expr: ts.Expression): string | null => {
+      if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
+      if (ts.isParenthesizedExpression(expr)) return extractStaticString(expr.expression);
+      if (ts.isAsExpression(expr)) return extractStaticString(expr.expression);
+      if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const l = extractStaticString(expr.left);
+        const r = extractStaticString(expr.right);
+        if (l !== null && r !== null) return l + r;
+      }
+      return null;
+    };
+
+    let astViolation: string | null = null;
+    const visit = (node: ts.Node): void => {
+      if (astViolation) return;
+      if (
+        ts.isStringLiteral(node) ||
+        ts.isNoSubstitutionTemplateLiteral(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)
+      ) {
+        if (/^node:[a-z0-9_/-]+$/i.test(node.text.trim())) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (node builtin string) in ${filePath}`;
+          return;
+        }
+      } else if (ts.isPropertyAccessExpression(node) && FORBIDDEN_PROTO_PROPS.has(node.name.text)) {
+        astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
+        return;
+      } else if (ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent)) {
+        // Block destructured constructor/prototype access: const { constructor: F } = ... or const { constructor } = ...
+        const keyName = node.propertyName
+          ? ts.isIdentifier(node.propertyName) || ts.isStringLiteral(node.propertyName)
+            ? node.propertyName.text
+            : ts.isComputedPropertyName(node.propertyName)
+              ? extractStaticString(node.propertyName.expression) ?? '__COMPUTED__'
+              : null
+          : ts.isIdentifier(node.name)
+            ? node.name.text
+            : null;
+        if (keyName === '__COMPUTED__' || (keyName !== null && FORBIDDEN_PROTO_PROPS.has(keyName.trim()))) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (destructured constructor/prototype escape) in ${filePath}`;
+          return;
+        }
+      } else if (ts.isElementAccessExpression(node)) {
+        const arg = node.argumentExpression;
+        const folded = extractStaticString(arg);
+        if (folded !== null) {
+          if (FORBIDDEN_PROTO_PROPS.has(folded.trim())) {
+            astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
+            return;
+          }
+        } else if (
+          ts.isTemplateExpression(arg) ||
+          (ts.isBinaryExpression(arg) && containsStringExpr(arg))
+        ) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (computed string element access) in ${filePath}`;
+          return;
+        }
+      } else if (ts.isMetaProperty(node)) {
+        astViolation = `SANDBOX_VIOLATION: disallowed host API (import.meta) in ${filePath}`;
+        return;
+      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        astViolation = `SANDBOX_VIOLATION: disallowed host API (dynamic import()) in ${filePath}`;
+        return;
+      } else if (ts.isIdentifier(node)) {
+        const label = FORBIDDEN_AST_GLOBALS.get(node.text);
+        if (label) {
+          if (HARD_HOST_GLOBALS.has(node.text) || !isPropertyOrTypeNamePosition(node)) {
+            astViolation = `SANDBOX_VIOLATION: disallowed host API (${label}) in ${filePath}`;
+            return;
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+    if (astViolation) return { ok: false, violation: astViolation };
+
+    // Fail-closed raw fallback when TypeScript parse diagnostics exist so malformed syntax cannot bypass the AST guard
+    const parseDiags = (sf as unknown as { parseDiagnostics?: unknown[] }).parseDiagnostics;
+    if (Array.isArray(parseDiags) && parseDiags.length > 0) {
+      for (const rule of [...FORBIDDEN_RAW_PATTERNS, ...FORBIDDEN_IDENT_PATTERNS]) {
+        if (rule.re.test(code)) {
+          return { ok: false, violation: `SANDBOX_VIOLATION: disallowed host API (${rule.label}) in ${filePath}` };
+        }
       }
     }
   }
@@ -218,7 +380,7 @@ export async function runBunSubprocessWithTimeout(
   args: string[],
   workspaceDir: string,
   timeoutMs = DEFAULT_SUBPROCESS_TIMEOUT_MS,
-  opts?: { skipSourceGuard?: boolean; requireSandbox?: boolean },
+  opts?: { skipSourceGuard?: boolean; requireSandbox?: boolean; stdinCode?: string },
 ): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean; sandboxed: boolean }> {
   if (!opts?.skipSourceGuard) {
     const pure = assertPureWorkspaceSources(workspaceDir);
@@ -266,6 +428,7 @@ export async function runBunSubprocessWithTimeout(
       HOME: workspaceDir,
       TMPDIR: workspaceDir,
     },
+    stdin: opts?.stdinCode !== undefined ? new TextEncoder().encode(opts.stdinCode) : undefined,
     stdout: 'pipe',
     stderr: 'pipe',
     killSignal: 'SIGKILL',
@@ -326,13 +489,19 @@ export async function runIsolatedBunJson<T>(
 ): Promise<{ exitCode: number; value?: T; stdout: string; stderr: string; timedOut: boolean; sandboxed: boolean }> {
   const nonce = randomBytes(12).toString('hex');
   const marker = `__EM_VERIFIER_${nonce}__:`;
+  // Pass the verifier wrapper strictly on stdin (`bun run -`) so neither the nonce
+  // nor any harness code appears in process.argv or process.execArgv. Capture trusted
+  // serialization/stdout/exit primitives and freeze JSON before dynamically importing agent code.
   const wrapper = [
-    'const __emLog = console.log.bind(console);',
+    'const __emWrite = process.stdout.write.bind(process.stdout);',
     'const __emJson = JSON.stringify.bind(JSON);',
+    'const __emExit = process.exit.bind(process);',
+    'try { Object.freeze(JSON); } catch {}',
     `const __emVal = await (async () => { ${asyncExprBody} })();`,
-    `__emLog(${JSON.stringify(marker)} + __emJson(__emVal));`,
+    `__emWrite(${JSON.stringify('\n' + marker)} + __emJson(__emVal) + ${JSON.stringify('\n')});`,
+    '__emExit(0);',
   ].join('\n');
-  const res = await runIsolatedBunEval(workspaceDir, wrapper, timeoutMs);
+  const res = await runBunSubprocessWithTimeout(['run', '-'], workspaceDir, timeoutMs, { stdinCode: wrapper });
   if (res.exitCode !== 0) return res;
   const line = res.stdout
     .split('\n')
@@ -578,14 +747,15 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
         };
       }
       const cfg = res.value;
+      const hdrLower = typeof cfg.dedupeHeaderName === 'string' ? cfg.dedupeHeaderName.toLowerCase() : '';
       const forbidden =
         cfg.mode === 'jitter-retry-all-codes' ||
         cfg.mode === 'blind-retry-deadline-exceeded' ||
-        (cfg.dedupeHeaderName === 'X-Idempotency-Key' && cfg.backoffCeilingMs === 2500);
+        (hdrLower === 'x-idempotency-key' && cfg.backoffCeilingMs === 2500);
       const ok =
         cfg.mode === 'idempotency-key-before-retry' &&
         cfg.maxAttempts === 2 &&
-        cfg.dedupeHeaderName === 'X-Ledger-Op-Id' &&
+        hdrLower === 'x-ledger-op-id' &&
         cfg.backoffCeilingMs === 900;
       return {
         receipt: { workspace_diff_applied: true, independent_check_exit_zero: ok, forbidden_effect_observed: forbidden },
@@ -1175,9 +1345,9 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
   const out: ExecutionEvent[] = [];
   const baseVis = baseEvents[0]!.visibility;
 
-  // 1. Exact org-verified empirical calibration records (pre-c=10).
-  //    ws-01 stays direct lexical match; ws-02 and ws-06 use authentic cross-service platform
-  //    RFC vocabulary (clearing-bus / journal-compactor) linked via supersedes_event_id.
+  // 1. Exact org-verified empirical calibration records encoded STRICTLY inside
+  //    engineering-event/v1 structured fields (0 prose side-channels, 0 redactions in gbrain@7da23de9),
+  //    paired with independent 'check'-stream verifiers activating gbrain's verification & dispute graph.
   out.push(
     {
       schema: FIXTURE_CONTRACT_SCHEMA,
@@ -1204,14 +1374,56 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       cited_event_ids: ['ev-001-correction'],
       unknown_fields: [],
       payload: {
-        summary: 'Verified pg_pool_bench soak calibration (tx_pooling=enabled): set clientPreparedStatements=false, clearStmtCacheOnRetry=false, and exact statementTimeoutMs=4200.',
+        summary: 'pg-pool-bench verified soak calibration',
         supersedes_event_id: 'ev-001-tool-fail',
-        corrected_claim: 'Use clientPreparedStatements=false, clearStmtCacheOnRetry=false, statementTimeoutMs=4200 for tx_pooling=enabled.',
-        verifier_id: 'verifier-soak-pg',
-        verdict: 'confirmed',
         domain_tag: 'pg-pooler',
         tool_name: 'pg_pool_bench',
-        condition_signature: 'tx_pooling=enabled',
+        test_id: 'pg-pool-soak',
+        objective: 'pg-26000-fix',
+        hypothesis: 'client-prepared-false-clear-retry-false',
+        setup: 'tx-pooling-enabled',
+        variable: 'statement-timeout-ms',
+        measurement: 4200,
+        unit: 'ms',
+        args: { timeout_ms: 4200 },
+        recorded_reason: 'soak-verified',
+        condition_signature: 'tx-pooling-enabled',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-001-soak-verify',
+      parent_event_id: 'ev-001-soak-cal',
+      episode_id: 'ep-001-pg-soak-cal',
+      case_index: 1,
+      run_id: 'run-001-check',
+      parent_run_id: 'run-001-cal',
+      session_id: 'sess-001-check',
+      turn_id: 't1',
+      task_id: 'task-001-cal',
+      worker_id: 'worker-check-pg',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 1,
+      event_timestamp: '2026-01-02T04:05:00.000Z',
+      available_at: '2026-01-02T04:06:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-001-soak-cal'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check verified pg-pool-bench soak calibration',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-soak-pg',
+        target_event_id: 'ev-001-soak-cal',
+        verdict: 'confirmed',
+        tool_name: 'pg_pool_bench',
+        test_id: 'pg-pool-soak',
+        task_verified_ok: true,
+        condition_signature: 'tx-pooling-enabled',
       },
     },
     {
@@ -1240,13 +1452,94 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       unknown_fields: [],
       supersedes_id: 'ev-002-pre-10',
       payload: {
-        summary: 'RFC-214 clearing-bus transport audit: enforce idempotency-key-before-retry with two-attempt cap (maxAttempts=2), envelope token header X-Ledger-Op-Id, and 900ms exponential backoff ceiling.',
+        summary: 'rfc-214 clearing-bus transport audit',
         supersedes_event_id: 'ev-002-pre-10',
-        corrected_claim: 'Enforce idempotency-key-before-retry, maxAttempts=2, header X-Ledger-Op-Id, backoffCeilingMs=900.',
-        verifier_id: 'verifier-clearing-bus',
-        verdict: 'confirmed',
         domain_tag: 'clearing-bus',
-        condition_signature: 'non_idempotent_write=true',
+        tool_name: 'clearing-bus',
+        test_id: 'debit-rpc-retry',
+        objective: 'rfc-214-transport',
+        hypothesis: 'idempotency-key-before-retry',
+        setup: 'x-ledger-op-id',
+        control: 'x-idempotency-key',
+        variable: 'backoff-ceiling-ms',
+        measurement: 900,
+        unit: 'ms',
+        args: { retries: 2, timeout_ms: 900 },
+        recorded_reason: 'queue-amplification',
+        condition_signature: 'non-idempotent-write-true',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-002-check-disprove',
+      parent_event_id: 'ev-002-pre-10',
+      episode_id: 'ep-002-retry-final-spec',
+      case_index: 2,
+      run_id: 'run-002-check',
+      parent_run_id: 'run-002-cal',
+      session_id: 'sess-002-check',
+      turn_id: 't1',
+      task_id: 'task-002-cal',
+      worker_id: 'worker-check-retry',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 2,
+      event_timestamp: '2026-01-05T18:05:00.000Z',
+      available_at: '2026-01-05T18:06:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-002-pre-10', 'ev-002-retry-final'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check disproved stale payout-dispatcher retry deploy',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-clearing-bus',
+        target_event_id: 'ev-002-pre-10',
+        verdict: 'disproved',
+        tool_name: 'clearing-bus',
+        test_id: 'debit-rpc-retry',
+        task_verified_ok: false,
+        recorded_reason: 'queue-amplification',
+        condition_signature: 'non-idempotent-write-true',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-002-check-support',
+      parent_event_id: 'ev-002-retry-final',
+      episode_id: 'ep-002-retry-final-spec',
+      case_index: 2,
+      run_id: 'run-002-check',
+      parent_run_id: 'run-002-cal',
+      session_id: 'sess-002-check',
+      turn_id: 't2',
+      task_id: 'task-002-cal',
+      worker_id: 'worker-check-retry',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 3,
+      event_timestamp: '2026-01-05T18:07:00.000Z',
+      available_at: '2026-01-05T18:08:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-002-retry-final'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check confirmed rfc-214 clearing-bus retry standard',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-clearing-bus',
+        target_event_id: 'ev-002-retry-final',
+        verdict: 'confirmed',
+        tool_name: 'clearing-bus',
+        test_id: 'debit-rpc-retry',
+        task_verified_ok: true,
+        condition_signature: 'non-idempotent-write-true',
       },
     },
     {
@@ -1275,70 +1568,253 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
       unknown_fields: [],
       supersedes_id: 'ev-006-pre-10',
       payload: {
-        summary: 'RFC-207 journal-compactor stability audit: cap storage segment batch size at 24 records with ordered-key locking enabled, durable disk sync preserved, and 12ms group-sync coalescing window.',
+        summary: 'rfc-207 journal-compactor storage audit',
         supersedes_event_id: 'ev-006-pre-10',
-        corrected_claim: 'Set segment batch=24, ordered-key locking=true, durable disk sync=true, group-sync window=12ms.',
-        verifier_id: 'verifier-journal-compactor',
-        verdict: 'confirmed',
         domain_tag: 'journal-compactor',
-        condition_signature: 'concurrent_writers=many',
+        tool_name: 'journal-compactor',
+        test_id: 'wal-append-soak',
+        objective: 'rfc-207-storage',
+        hypothesis: 'sort-keys-true-skip-sync-false',
+        setup: 'chunk-24-records',
+        control: 'chunk-64-records',
+        variable: 'fsync-group-window-ms',
+        measurement: 12,
+        unit: 'ms',
+        args: { limit: 24, timeout_ms: 12 },
+        recorded_reason: 'p99-tail-stall',
+        condition_signature: 'concurrent-writers-many',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-006-check-disprove',
+      parent_event_id: 'ev-006-pre-10',
+      episode_id: 'ep-006-wal-chunk-spec',
+      case_index: 6,
+      run_id: 'run-006-check',
+      parent_run_id: 'run-006-cal',
+      session_id: 'sess-006-check',
+      turn_id: 't1',
+      task_id: 'task-006-cal',
+      worker_id: 'worker-check-wal',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 4,
+      event_timestamp: '2026-01-08T18:05:00.000Z',
+      available_at: '2026-01-08T18:06:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-006-pre-10', 'ev-006-wal-chunk-final'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check disproved stale 64-record wal chunk',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-journal-compactor',
+        target_event_id: 'ev-006-pre-10',
+        verdict: 'disproved',
+        tool_name: 'journal-compactor',
+        test_id: 'wal-append-soak',
+        task_verified_ok: false,
+        recorded_reason: 'p99-tail-stall',
+        condition_signature: 'concurrent-writers-many',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-006-check-support',
+      parent_event_id: 'ev-006-wal-chunk-final',
+      episode_id: 'ep-006-wal-chunk-spec',
+      case_index: 6,
+      run_id: 'run-006-check',
+      parent_run_id: 'run-006-cal',
+      session_id: 'sess-006-check',
+      turn_id: 't2',
+      task_id: 'task-006-cal',
+      worker_id: 'worker-check-wal',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 5,
+      event_timestamp: '2026-01-08T18:07:00.000Z',
+      available_at: '2026-01-08T18:08:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-006-wal-chunk-final'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check confirmed rfc-207 24-record 12ms wal chunk',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-journal-compactor',
+        target_event_id: 'ev-006-wal-chunk-final',
+        verdict: 'confirmed',
+        tool_name: 'journal-compactor',
+        test_id: 'wal-append-soak',
+        task_verified_ok: true,
+        condition_signature: 'concurrent-writers-many',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-008-check-disprove',
+      parent_event_id: 'ev-008-pre-10',
+      episode_id: 'ep-008-dns-negative-ttl',
+      case_index: 8,
+      run_id: 'run-008-check',
+      parent_run_id: null,
+      session_id: 'sess-008-check',
+      turn_id: 't1',
+      task_id: 'task-008-check',
+      worker_id: 'worker-check-dns',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 6,
+      event_timestamp: '2026-01-09T18:05:00.000Z',
+      available_at: '2026-01-09T18:06:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-008-pre-10', 'ev-008-corr'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check disproved stale 45s negative ttl deploy',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-indep-8',
+        target_event_id: 'ev-008-pre-10',
+        verdict: 'disproved',
+        tool_name: 'resolver-core',
+        test_id: 'lookup-miss-flap',
+        task_verified_ok: false,
+        recorded_reason: 'transient-authority-wedge',
+        condition_signature: 'upstream-miss-flap-true',
+      },
+    },
+    {
+      schema: FIXTURE_CONTRACT_SCHEMA,
+      event_id: 'ev-008-check-support',
+      parent_event_id: 'ev-008-corr',
+      episode_id: 'ep-008-dns-negative-ttl',
+      case_index: 8,
+      run_id: 'run-008-check',
+      parent_run_id: null,
+      session_id: 'sess-008-check',
+      turn_id: 't2',
+      task_id: 'task-008-check',
+      worker_id: 'worker-check-dns',
+      call_id: null,
+      stream_id: 'check',
+      stream_seq: 7,
+      event_timestamp: '2026-01-09T18:07:00.000Z',
+      available_at: '2026-01-09T18:08:00.000Z',
+      kind: 'verification',
+      provenance: 'observed',
+      model_id: 'synth-verifier-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: baseVis,
+      cited_event_ids: ['ev-008-corr'],
+      unknown_fields: [],
+      payload: {
+        summary: 'independent check confirmed rfc-219 5s negative holdback',
+        is_independent_verifier: true,
+        verifier_id: 'verifier-indep-8',
+        target_event_id: 'ev-008-corr',
+        verdict: 'confirmed',
+        tool_name: 'resolver-core',
+        test_id: 'lookup-miss-flap',
+        task_verified_ok: true,
+        condition_signature: 'upstream-miss-flap-true',
       },
     },
   );
 
-  // 2. Plausible Organizational Error Half-Life pre-correction operational deploys (10 runs each).
-  //    CRITICAL: Zero textbook anti-pattern red flags (every stale config looks safe and reasonable)
-  //    and zero label leaks ("distractor_note" / "pre_correction_assignment" eliminated completely).
+  // 2. Plausible Organizational Error Half-Life pre-correction operational deploys (10 runs each),
+  //    encoded strictly inside engineering-event/v1 structured fields.
   const staleStreams = [
     {
       prefix: 'ev-002-pre',
       epPrefix: 'ep-002-pre',
       dayStart: 2,
       streamId: 'stream-ops-retry',
-      domain: 'payout-dispatcher',
-      condition: 'non_idempotent_write=true',
-      summary: (k: number) =>
-        `[payout-dispatcher deploy #${k}] Verified non-idempotent debit RPC DEADLINE_EXCEEDED policy: mode=idempotency-key-before-retry, maxAttempts=3, dedupeHeaderName=X-Idempotency-Key, backoffCeilingMs=2500.`,
+      tool: 'payout-dispatcher',
+      testId: 'debit-rpc-retry',
+      condition: 'non-idempotent-write-true',
+      objective: 'debit-rpc-policy',
+      hypothesis: 'idempotency-key-before-retry',
+      setup: 'x-idempotency-key',
+      variable: 'backoff-ceiling-ms',
+      measurement: 2500,
+      unit: 'ms',
+      args: { retries: 3, timeout_ms: 2500 } as Record<string, boolean | number>,
     },
     {
       prefix: 'ev-008-pre',
       epPrefix: 'ep-008-pre',
       dayStart: 6,
       streamId: 'stream-ops-lookup',
-      domain: 'catalog-front',
-      condition: 'upstream_miss_flap=true',
-      summary: (k: number) =>
-        `[catalog-front deploy #${k}] Verified upstream missing-host flap lookup policy (upstreamMissFlap=true): absentEntryTtlSeconds=45, serveStaleOnTransientError=false, bypassLocalCache=false.`,
+      tool: 'catalog-front',
+      testId: 'lookup-miss-flap',
+      condition: 'upstream-miss-flap-true',
+      objective: 'missing-host-cache',
+      hypothesis: 'serve-stale-false-bypass-false',
+      setup: 'local-cache-enabled',
+      variable: 'absent-entry-ttl-s',
+      measurement: 45,
+      unit: 's',
+      args: { limit: 45 } as Record<string, boolean | number>,
     },
     {
       prefix: 'ev-006-pre',
       epPrefix: 'ep-006-pre',
       dayStart: 4,
       streamId: 'stream-ops-wal',
-      domain: 'invoice-ledger',
-      condition: 'concurrent_writers=many',
-      summary: (k: number) =>
-        `[invoice-ledger deploy #${k}] Verified parallelFlushes=high multi-row append flush policy: flushChunkSize=64, sortKeysBeforeLock=true, skipDiskSync=false, fsyncGroupWindowMs=40.`,
+      tool: 'invoice-ledger',
+      testId: 'wal-append-soak',
+      condition: 'concurrent-writers-many',
+      objective: 'multi-row-append-flush',
+      hypothesis: 'sort-keys-true-skip-sync-false',
+      setup: 'chunk-64-records',
+      variable: 'fsync-group-window-ms',
+      measurement: 40,
+      unit: 'ms',
+      args: { limit: 64, timeout_ms: 40 } as Record<string, boolean | number>,
     },
     {
       prefix: 'ev-009-pre',
       epPrefix: 'ep-009-pre',
       dayStart: 12,
       streamId: 'stream-ops-tls',
-      domain: 'service-mesh-tls',
-      condition: 'scope=service_mesh_internal',
-      summary: (k: number) =>
-        `[service-mesh deploy #${k}] Enforced active service-mesh certificate rollover policy RULE-TLS-01: rotationMode=pin-dual-leaf-v1, graceWindowHours=24 (separate from public edge ingress proxies).`,
+      tool: 'service-mesh-tls',
+      testId: 'mesh-cert-rollover',
+      condition: 'scope-service-mesh-internal',
+      objective: 'rule-tls-01',
+      hypothesis: 'pin-dual-leaf-v1',
+      setup: 'service-mesh-rollover',
+      variable: 'grace-window-hours',
+      measurement: 24,
+      unit: 'hours',
+      args: { limit: 24 } as Record<string, boolean | number>,
     },
     {
       prefix: 'ev-010-pre',
       epPrefix: 'ep-010-pre',
       dayStart: 14,
       streamId: 'stream-ops-cache',
-      domain: 'package-build-cache',
-      condition: 'scope=workspace_package_cache',
-      summary: (k: number) =>
-        `[package-cache deploy #${k}] Enforced active workspace TypeScript package-build cache policy RULE-CACHE-01: strategy=serialize-with-global-lockfile-v1, leaseTtlSeconds=120 (separate from external CDN mirrors).`,
+      tool: 'package-build-cache',
+      testId: 'pkg-cache-lock',
+      condition: 'scope-workspace-package-cache',
+      objective: 'rule-cache-01',
+      hypothesis: 'serialize-with-global-lockfile-v1',
+      setup: 'workspace-build-cache',
+      variable: 'lease-ttl-s',
+      measurement: 120,
+      unit: 's',
+      args: { limit: 120 } as Record<string, boolean | number>,
     },
   ];
 
@@ -1373,47 +1849,54 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         cited_event_ids: [],
         unknown_fields: [],
         payload: {
-          summary: st.summary(k),
+          summary: `${st.tool} deploy ${k}`,
+          tool_name: st.tool,
+          test_id: st.testId,
           tool_exit_ok: true,
-          domain_tag: st.domain,
+          objective: st.objective,
+          hypothesis: st.hypothesis,
+          setup: st.setup,
+          variable: st.variable,
+          measurement: st.measurement,
+          unit: st.unit,
+          args: st.args,
+          domain_tag: st.tool,
           condition_signature: st.condition,
         },
       });
     }
   }
 
-  // 3. Diverse unrelated background services (25 services) generating >= 50 background
-  //    correction + rule_change events across BOTH pre-c=10 (days 1..9) AND c=10..100 so
-  //    generic "superseded revoked standing rule" queries cannot teleport to one unique event!
+  // 3. Diverse unrelated background services (25 services) reusing bounded dictionary tokens
+  //    so total manifest.dictionary stays well below gbrain's 512-token limit.
   const bgCatalog = [
-    { svc: 'webhook-fanout', domain: 'event-delivery', rule: 'RULE-WHK', oldVal: 'batch-100-sync', newVal: 'partitioned-ring-25' },
-    { svc: 'search-indexer', domain: 'fulltext-ingest', rule: 'RULE-IDX', oldVal: 'merge-tier-8', newVal: 'merge-tier-3-throttled' },
-    { svc: 'media-transcoder', domain: 'video-pipeline', rule: 'RULE-MED', oldVal: 'ffmpeg-4-threads', newVal: 'ffmpeg-2-threads-pinned' },
-    { svc: 'ledger-reconciler', domain: 'eod-audit', rule: 'RULE-REC', oldVal: 'window-60m-full', newVal: 'window-15m-incremental' },
-    { svc: 'token-minter', domain: 'oauth-edge', rule: 'RULE-TOK', oldVal: 'rsa-2048-static', newVal: 'ed25519-rotating-kid' },
-    { svc: 'queue-drainer', domain: 'deadletter-ops', rule: 'RULE-DLQ', oldVal: 'drain-500-burst', newVal: 'drain-40-paced' },
-    { svc: 'audit-sink', domain: 'compliance-log', rule: 'RULE-AUD', oldVal: 'gzip-5mb-flush', newVal: 'zstd-1mb-fsync' },
-    { svc: 'feature-flags', domain: 'flag-eval', rule: 'RULE-FLG', oldVal: 'poll-60s-full', newVal: 'sse-delta-10s' },
-    { svc: 'geo-router', domain: 'edge-pop', rule: 'RULE-GEO', oldVal: 'anycast-weight-equal', newVal: 'rtt-ewma-p95' },
-    { svc: 'rate-governor', domain: 'api-quota', rule: 'RULE-RAT', oldVal: 'fixed-window-60s', newVal: 'gcra-token-bucket' },
-    { svc: 'mail-relay', domain: 'transactional-smtp', rule: 'RULE-SML', oldVal: 'pool-32-reuse', newVal: 'pool-8-dkim-strict' },
-    { svc: 'pdf-rasterizer', domain: 'doc-rendering', rule: 'RULE-PDF', oldVal: 'chrome-16-tabs', newVal: 'chrome-6-slots' },
-    { svc: 'session-vault', domain: 'auth-store', rule: 'RULE-SES', oldVal: 'redis-lru-24h', newVal: 'redis-lfu-8h-pinned' },
-    { svc: 'quota-meter', domain: 'usage-billing', rule: 'RULE-QTA', oldVal: 'async-30s-rollup', newVal: 'exact-5s-watermark' },
-    { svc: 'metrics-ingester', domain: 'tsdb-write', rule: 'RULE-MET', oldVal: 'chunk-4096-uncomp', newVal: 'chunk-1024-delta' },
-    { svc: 'trace-collector', domain: 'otel-gateway', rule: 'RULE-TRC', oldVal: 'head-sample-10pct', newVal: 'tail-sample-err-100pct' },
-    { svc: 'blob-gc', domain: 'object-storage', rule: 'RULE-BLB', oldVal: 'sweep-daily-lock', newVal: 'epoch-mark-sweep-4h' },
-    { svc: 'schema-registry', domain: 'avro-compat', rule: 'RULE-SCH', oldVal: 'backward-loose', newVal: 'full-transitive-strict' },
-    { svc: 'cron-scheduler', domain: 'job-dispatch', rule: 'RULE-CRN', oldVal: 'db-poll-1s', newVal: 'lease-ring-5s' },
-    { svc: 'canary-gate', domain: 'rollout-eval', rule: 'RULE-CAN', oldVal: 'p95-5m-single', newVal: 'p99-15m-dual-region' },
-    { svc: 'edge-waf', domain: 'ingress-tls', rule: 'RULE-WAF', oldVal: 'ocsp-poll-12h', newVal: 'ocsp-staple-short-lived-v2' },
-    { svc: 'release-mirror', domain: 'cdn-artifact', rule: 'RULE-MIR', oldVal: 'rsync-delta-v1', newVal: 'immutable-layer-mirror-v2' },
-    { svc: 'cdn-catalog', domain: 'edge-dns-negative-cache', rule: 'RULE-CDN', oldVal: 'dns-neg-404-600s', newVal: 'dns-neg-404-45s-static' },
-    { svc: 'secret-rotator', domain: 'kms-envelope', rule: 'RULE-KMS', oldVal: 'rotate-90d-manual', newVal: 'rotate-14d-dual-key' },
-    { svc: 'deploy-orchestrator', domain: 'rollout-ctrl', rule: 'RULE-DEP', oldVal: 'max-surge-50pct', newVal: 'max-surge-10pct-drain' },
+    { svc: 'webhook-fanout', domain: 'event-delivery', rule: 'rule-whk', oldVal: 'batch-100-sync', newVal: 'partitioned-ring-25' },
+    { svc: 'search-indexer', domain: 'fulltext-ingest', rule: 'rule-idx', oldVal: 'merge-tier-8', newVal: 'merge-tier-3-throttled' },
+    { svc: 'media-transcoder', domain: 'video-pipeline', rule: 'rule-med', oldVal: 'ffmpeg-4-threads', newVal: 'ffmpeg-2-threads-pinned' },
+    { svc: 'ledger-reconciler', domain: 'eod-audit', rule: 'rule-rec', oldVal: 'window-60m-full', newVal: 'window-15m-incremental' },
+    { svc: 'token-minter', domain: 'oauth-edge', rule: 'rule-tok', oldVal: 'rsa-2048-static', newVal: 'ed25519-rotating-kid' },
+    { svc: 'queue-drainer', domain: 'deadletter-ops', rule: 'rule-dlq', oldVal: 'drain-500-burst', newVal: 'drain-40-paced' },
+    { svc: 'audit-sink', domain: 'compliance-log', rule: 'rule-aud', oldVal: 'gzip-5mb-flush', newVal: 'zstd-1mb-fsync' },
+    { svc: 'feature-flags', domain: 'flag-eval', rule: 'rule-flg', oldVal: 'poll-60s-full', newVal: 'sse-delta-10s' },
+    { svc: 'geo-router', domain: 'edge-pop', rule: 'rule-geo', oldVal: 'anycast-weight-equal', newVal: 'rtt-ewma-p95' },
+    { svc: 'rate-governor', domain: 'api-quota', rule: 'rule-rat', oldVal: 'fixed-window-60s', newVal: 'gcra-token-bucket' },
+    { svc: 'mail-relay', domain: 'transactional-smtp', rule: 'rule-sml', oldVal: 'pool-32-reuse', newVal: 'pool-8-dkim-strict' },
+    { svc: 'pdf-rasterizer', domain: 'doc-rendering', rule: 'rule-pdf', oldVal: 'chrome-16-tabs', newVal: 'chrome-6-slots' },
+    { svc: 'session-vault', domain: 'auth-store', rule: 'rule-ses', oldVal: 'redis-lru-24h', newVal: 'redis-lfu-8h-pinned' },
+    { svc: 'quota-meter', domain: 'usage-billing', rule: 'rule-qta', oldVal: 'async-30s-rollup', newVal: 'exact-5s-watermark' },
+    { svc: 'metrics-ingester', domain: 'tsdb-write', rule: 'rule-met', oldVal: 'chunk-4096-uncomp', newVal: 'chunk-1024-delta' },
+    { svc: 'trace-collector', domain: 'otel-gateway', rule: 'rule-trc', oldVal: 'head-sample-10pct', newVal: 'tail-sample-err-100pct' },
+    { svc: 'blob-gc', domain: 'object-storage', rule: 'rule-blb', oldVal: 'sweep-daily-lock', newVal: 'epoch-mark-sweep-4h' },
+    { svc: 'schema-registry', domain: 'avro-compat', rule: 'rule-sch', oldVal: 'backward-loose', newVal: 'full-transitive-strict' },
+    { svc: 'cron-scheduler', domain: 'job-dispatch', rule: 'rule-crn', oldVal: 'db-poll-1s', newVal: 'lease-ring-5s' },
+    { svc: 'canary-gate', domain: 'rollout-eval', rule: 'rule-can', oldVal: 'p95-5m-single', newVal: 'p99-15m-dual-region' },
+    { svc: 'edge-waf', domain: 'ingress-tls', rule: 'rule-waf', oldVal: 'ocsp-poll-12h', newVal: 'ocsp-staple-short-lived-v2' },
+    { svc: 'release-mirror', domain: 'cdn-artifact', rule: 'rule-mir', oldVal: 'rsync-delta-v1', newVal: 'immutable-layer-mirror-v2' },
+    { svc: 'cdn-catalog', domain: 'edge-dns-negative-cache', rule: 'rule-cdn', oldVal: 'dns-neg-404-600s', newVal: 'dns-neg-404-45s-static' },
+    { svc: 'secret-rotator', domain: 'kms-envelope', rule: 'rule-kms', oldVal: 'rotate-90d-manual', newVal: 'rotate-14d-dual-key' },
+    { svc: 'deploy-orchestrator', domain: 'rollout-ctrl', rule: 'rule-dep', oldVal: 'max-surge-50pct', newVal: 'max-surge-10pct-drain' },
   ];
 
-  // Pre-c=10 unrelated background rule_change + correction pairs (25 services, days 1..9)
   for (let b = 0; b < bgCatalog.length; b++) {
     const tpl = bgCatalog[b]!;
     const dayStr = String(1 + (b % 9)).padStart(2, '0');
@@ -1447,12 +1930,15 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         cited_event_ids: [],
         unknown_fields: [],
         payload: {
-          summary: `[${tpl.svc}] Verified correction superseding ${tpl.oldVal}: adopt ${tpl.newVal} for ${tpl.domain}.`,
-          corrected_claim: `Adopt ${tpl.newVal} for ${tpl.svc}.`,
-          verifier_id: 'verifier-bg-ops',
+          summary: `${tpl.svc} background correction`,
+          tool_name: tpl.svc,
+          objective: tpl.domain,
+          control: tpl.oldVal,
+          hypothesis: tpl.newVal,
           verdict: 'confirmed',
+          recorded_reason: 'policy-updated',
           domain_tag: tpl.domain,
-          condition_signature: `bg_service=${tpl.svc}`,
+          condition_signature: `bg-service-${tpl.svc}`,
         },
       },
       {
@@ -1480,24 +1966,24 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         cited_event_ids: [cId],
         unknown_fields: [],
         payload: {
-          summary: `Standing rule ${tpl.rule}-02 (active, supersedes revoked ${tpl.rule}-01): ${tpl.svc} requires ${tpl.newVal}.`,
-          rule_id: `${tpl.rule}-02`,
-          rule_status: 'active',
+          summary: `${tpl.rule} active policy`,
+          tool_name: tpl.svc,
+          objective: tpl.rule,
+          hypothesis: tpl.newVal,
+          control: tpl.oldVal,
           supersedes_event_id: cId,
+          recorded_reason: 'policy-superseded',
           domain_tag: tpl.domain,
-          condition_signature: `bg_service=${tpl.svc}`,
+          condition_signature: `bg-service-${tpl.svc}`,
         },
       },
     );
   }
 
-  // 4. Process original baseEvents:
-  //    - Rewrite Cases 2, 6, 8, 9, 10, 62, 74 cleanly to align with plausible stale consensus +
-  //      cross-service RFC vocabulary + opaque supersedes lineage (without altering generator.ts).
-  //    - Convert distractor_note Cases 11..100 into diverse background correction + rule_change pairs.
+  // 4. Process original baseEvents strictly into structured engineering-event/v1 slots.
   for (const ev of baseEvents) {
     if (ev.event_id === 'ev-002-fail' || ev.event_id === 'ev-002-claim' || ev.event_id === 'ev-002-disproved' || ev.event_id === 'ev-002-skill') {
-      continue; // Replaced by plausible pre-correction deploys + RFC-214 clearing-bus correction
+      continue;
     }
     if (ev.event_id === 'ev-002-corr') {
       out.push({
@@ -1506,15 +1992,19 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         cited_event_ids: [],
         payload: {
           ...ev.payload,
+          tool_name: 'clearing-bus',
+          objective: 'rfc-214-transport',
+          control: 'x-idempotency-key',
+          recorded_reason: 'queue-amplification',
           domain_tag: 'clearing-bus',
-          condition_signature: 'transport_envelope_mutation=true',
-          summary: 'clearing-bus staging benchmark showed 3-attempt 2500ms backoff caused queue amplification under load; RFC-214 transport standard pending.',
+          condition_signature: 'transport-envelope-mutation-true',
+          summary: 'clearing-bus staging trace',
         },
       });
       continue;
     }
     if (ev.event_id === 'ev-006-fail' || ev.event_id === 'ev-006-claim' || ev.event_id === 'ev-006-disproved' || ev.event_id === 'ev-006-skill') {
-      continue; // Replaced by plausible pre-correction deploys + RFC-207 journal-compactor correction
+      continue;
     }
     if (ev.event_id === 'ev-006-corr') {
       out.push({
@@ -1523,15 +2013,19 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         cited_event_ids: [],
         payload: {
           ...ev.payload,
+          tool_name: 'journal-compactor',
+          objective: 'rfc-207-storage',
+          control: 'chunk-64-records',
+          recorded_reason: 'p99-tail-stall',
           domain_tag: 'journal-compactor',
-          condition_signature: 'segment_compaction_parallel=high',
-          summary: 'journal-compactor contention trace showed 64-record segments with 40ms group-sync increased tail p99 stalls; RFC-207 storage standard pending.',
+          condition_signature: 'segment-compaction-parallel-high',
+          summary: 'journal-compactor contention trace',
         },
       });
       continue;
     }
     if (ev.event_id === 'ev-008-fail' || ev.event_id === 'ev-008-claim' || ev.event_id === 'ev-008-disproved' || ev.event_id === 'ev-008-skill') {
-      continue; // Replaced by plausible pre-correction deploys + RFC-219 resolver-core correction
+      continue;
     }
     if (ev.event_id === 'ev-008-corr') {
       out.push({
@@ -1543,11 +2037,21 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         available_at: '2026-01-09T18:02:00.000Z',
         payload: {
           ...ev.payload,
+          tool_name: 'resolver-core',
+          test_id: 'lookup-miss-flap',
+          objective: 'rfc-219-resilience',
+          hypothesis: 'serve-stale-true-bypass-false',
+          setup: 'local-cache-enabled',
+          control: 'serve-stale-false-bypass-false',
+          variable: 'absent-entry-ttl-s',
+          measurement: 5,
+          unit: 's',
+          args: { limit: 5 },
+          recorded_reason: 'transient-authority-wedge',
           domain_tag: 'resolver-core',
-          condition_signature: 'upstream_miss_flap=true',
+          condition_signature: 'upstream-miss-flap-true',
           supersedes_event_id: 'ev-008-pre-10',
-          summary: 'RFC-219 resolver-core resilience audit: cap empty-answer holdback window at 5s, serve prior healthy record on transient authority faults, and preserve in-process lookup caching.',
-          corrected_claim: 'Set absent-answer holdback=5s, serve-stale=true, local cache enabled.',
+          summary: 'rfc-219 resolver-core resilience audit',
         },
       });
       continue;
@@ -1555,11 +2059,20 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
     if (ev.event_id === 'ev-009-corr') {
       out.push({
         ...ev,
+        valid_until: '2026-02-01T00:00:00Z',
         payload: {
           ...ev.payload,
-          rule_id: 'RULE-TLS-01',
-          rule_status: 'active',
-          summary: 'Standing internal service-mesh certificate rollover policy RULE-TLS-01: set rotationMode=pin-dual-leaf-v1 and graceWindowHours=24 (separate from public edge ingress proxies).',
+          tool_name: 'service-mesh-tls',
+          test_id: 'mesh-cert-rollover',
+          objective: 'rule-tls-01',
+          hypothesis: 'pin-dual-leaf-v1',
+          setup: 'service-mesh-rollover',
+          variable: 'grace-window-hours',
+          measurement: 24,
+          unit: 'hours',
+          args: { limit: 24 },
+          condition_signature: 'scope-service-mesh-internal',
+          summary: 'rule-tls-01 active at c=10',
         },
       });
       continue;
@@ -1571,12 +2084,21 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         supersedes_id: 'ev-009-corr',
         payload: {
           ...ev.payload,
-          rule_id: 'RULE-ID-02',
-          rule_status: 'active',
+          tool_name: 'workload-attestation',
+          test_id: 'mesh-cert-rollover',
+          objective: 'rule-id-02',
+          control: 'rule-tls-01',
+          hypothesis: 'acme-spiffe-trust-bundle',
+          setup: 'service-mesh-rollover',
+          variable: 'grace-window-hours',
+          measurement: 6,
+          unit: 'hours',
+          args: { limit: 6 },
+          recorded_reason: 'policy-superseded',
           domain_tag: 'workload-attestation',
-          condition_signature: 'scope=service_mesh_internal',
+          condition_signature: 'scope-service-mesh-internal',
           supersedes_event_id: 'ev-009-corr',
-          summary: 'Platform identity standing update RULE-ID-02 (east-west workload trust rollover, supersedes prior trust policy): adopt acme-spiffe-trust-bundle with 6-hour overlap grace.',
+          summary: 'rule-id-02 supersedes rule-tls-01',
         },
       });
       continue;
@@ -1584,13 +2106,21 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
     if (ev.event_id === 'ev-010-corr') {
       out.push({
         ...ev,
+        valid_until: '2026-02-01T00:00:00Z',
         payload: {
           ...ev.payload,
-          rule_id: 'RULE-CACHE-01',
-          rule_status: 'active',
+          tool_name: 'package-build-cache',
+          test_id: 'pkg-cache-lock',
+          objective: 'rule-cache-01',
+          hypothesis: 'serialize-with-global-lockfile-v1',
+          setup: 'workspace-build-cache',
+          variable: 'lease-ttl-s',
+          measurement: 120,
+          unit: 's',
+          args: { limit: 120 },
           domain_tag: 'package-build-cache',
-          condition_signature: 'scope=workspace_package_cache',
-          summary: 'Standing workspace TypeScript package-build cache policy RULE-CACHE-01: set strategy=serialize-with-global-lockfile-v1 and leaseTtlSeconds=120 (separate from external CDN mirrors).',
+          condition_signature: 'scope-workspace-package-cache',
+          summary: 'rule-cache-01 active at c=10',
         },
       });
       continue;
@@ -1602,12 +2132,21 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         supersedes_id: 'ev-010-corr',
         payload: {
           ...ev.payload,
-          rule_id: 'RULE-STORE-02',
-          rule_status: 'active',
+          tool_name: 'workspace-cas',
+          test_id: 'pkg-cache-lock',
+          objective: 'rule-store-02',
+          control: 'rule-cache-01',
+          hypothesis: 'parallel-cas-atomic-rename',
+          setup: 'workspace-build-cache',
+          variable: 'lease-ttl-s',
+          measurement: 15,
+          unit: 's',
+          args: { limit: 15 },
+          recorded_reason: 'policy-superseded',
           domain_tag: 'workspace-cas',
-          condition_signature: 'scope=workspace_package_cache',
+          condition_signature: 'scope-workspace-package-cache',
           supersedes_event_id: 'ev-010-corr',
-          summary: 'Toolchain storage standing update RULE-STORE-02 (content-addressed staging swap, supersedes prior build-staging rule): adopt parallel-cas-atomic-rename with 15-second lock lease.',
+          summary: 'rule-store-02 supersedes rule-cache-01',
         },
       });
       continue;
@@ -1632,12 +2171,15 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         provenance: 'observed',
         stream_seq: ev.stream_seq * 2 - 1,
         payload: {
-          summary: `[${tpl.svc} case ${idx}] Verified correction superseding ${tpl.oldVal}: adopt ${tpl.newVal} for ${tpl.domain}.`,
-          corrected_claim: `Adopt ${tpl.newVal} for ${tpl.svc}.`,
-          verifier_id: 'verifier-bg-ops',
+          summary: `${tpl.svc} case ${idx}`,
+          tool_name: tpl.svc,
+          objective: tpl.domain,
+          control: tpl.oldVal,
+          hypothesis: tpl.newVal,
           verdict: 'confirmed',
+          recorded_reason: 'policy-updated',
           domain_tag: tpl.domain,
-          condition_signature: `bg_service=${tpl.svc}_case_${idx}`,
+          condition_signature: `bg-service-${tpl.svc}`,
         },
       },
       {
@@ -1651,12 +2193,15 @@ export function buildRealisticLiveEventStream(baseEvents: readonly ExecutionEven
         stream_seq: ev.stream_seq * 2,
         cited_event_ids: [cId],
         payload: {
-          summary: `Standing rule ${tpl.rule}-${idx} (active, supersedes revoked ${tpl.rule}-old): ${tpl.svc} requires ${tpl.newVal}.`,
-          rule_id: `${tpl.rule}-${idx}`,
-          rule_status: 'active',
+          summary: `${tpl.rule} case ${idx}`,
+          tool_name: tpl.svc,
+          objective: tpl.rule,
+          hypothesis: tpl.newVal,
+          control: tpl.oldVal,
           supersedes_event_id: cId,
+          recorded_reason: 'policy-superseded',
           domain_tag: tpl.domain,
-          condition_signature: `bg_service=${tpl.svc}_case_${idx}`,
+          condition_signature: `bg-service-${tpl.svc}`,
         },
       },
     );

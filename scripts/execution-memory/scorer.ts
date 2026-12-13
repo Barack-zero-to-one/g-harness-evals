@@ -1184,6 +1184,7 @@ export interface ReleaseScorecard {
   mde_axis3_pp: number;
   max_fp_regression_pp: number;
   max_cost_ratio: number;
+  max_route_b_cost_ratio: number;
   max_worst_seed_drop_pp: number;
   min_clusters: number;
   primary_checkpoints: ReplayCheckpoint[];
@@ -1966,10 +1967,18 @@ export function buildReleaseScorecard(params: {
           }
         } else if (allClearedNiEfficiency && (!requireIncremental || unsupportedPrior.length === 0)) {
           verdict = 'PASS_NON_INFERIOR_EFFICIENCY';
-          verdictReasons.push('Candidate cleared Route B recurring non-inferiority (-3.0 pp NI p < 0.05) with >=15% lower failure-inclusive cost per verified solution vs simple-search.');
+          const costReductionClause =
+            maxRouteBCostRatio >= 1.0
+              ? `strictly lower failure-inclusive cost per verified solution (<${maxRouteBCostRatio.toFixed(2)}x, 95% CI upper bound < 1.00x)`
+              : `>=${((1 - maxRouteBCostRatio) * 100).toFixed(0)}% lower failure-inclusive cost per verified solution (<=${maxRouteBCostRatio.toFixed(2)}x, 95% CI upper bound < 1.00x)`;
+          verdictReasons.push(`Candidate cleared Route B recurring non-inferiority (-3.0 pp NI p < 0.05) with ${costReductionClause} vs simple-search.`);
         } else {
           verdict = 'HOLD_INCONCLUSIVE';
-          verdictReasons.push(`Candidate did not clear Route A superiority (+${mdePp.toFixed(1)} pp MDE, Holm p < 0.05) or Route B non-inferior efficiency.`);
+          const routeBCostClause =
+            maxRouteBCostRatio >= 1.0
+              ? `<${maxRouteBCostRatio.toFixed(2)}x cost`
+              : `<=${maxRouteBCostRatio.toFixed(2)}x cost`;
+          verdictReasons.push(`Candidate did not clear Route A superiority (+${mdePp.toFixed(1)} pp MDE, Holm p < 0.05) or Route B non-inferior efficiency (-3.0 pp NI + ${routeBCostClause}, 95% CI upper bound < 1.00x).`);
         }
       }
     }
@@ -1982,6 +1991,7 @@ export function buildReleaseScorecard(params: {
     mde_axis3_pp: mdePp,
     max_fp_regression_pp: maxFpRegPp,
     max_cost_ratio: maxCostRatio,
+    max_route_b_cost_ratio: maxRouteBCostRatio,
     max_worst_seed_drop_pp: maxWorstSeedDropPp,
     min_clusters: minClusters,
     primary_checkpoints: primaryCheckpoints,
@@ -2006,7 +2016,8 @@ export function renderReleaseScorecardMarkdown(card: ReleaseScorecard): string {
   lines.push(``);
   lines.push(`- **Verdict:** \`${card.verdict}\``);
   lines.push(`- **Primary checkpoints:** \`c=${card.primary_checkpoints.join(', ')}\` (cold-start \`c=0\` reported separately, never diluting contrasts)`);
-  lines.push(`- **Pre-stated bars:** Route A \`+${card.mde_axis3_pp.toFixed(1)} pp\` Axis 3 (Holm \`p < 0.05\`, \`>=${card.min_clusters}\` clusters), Route B NI \`-3.0 pp\` + \`<=0.85x\` cost, controls-only FP \`<=+${card.max_fp_regression_pp.toFixed(1)} pp\`, P4 cost \`<=${card.max_cost_ratio}x\`, P5 worst-seed \`>=-${card.max_worst_seed_drop_pp.toFixed(1)} pp\`, \`0\` hard fails`);
+  const routeBCostBar = card.max_route_b_cost_ratio >= 1.0 ? `<${card.max_route_b_cost_ratio.toFixed(2)}x` : `<=${card.max_route_b_cost_ratio.toFixed(2)}x`;
+  lines.push(`- **Pre-stated bars:** Route A \`+${card.mde_axis3_pp.toFixed(1)} pp\` Axis 3 (Holm \`p < 0.05\`, \`>=${card.min_clusters}\` clusters), Route B NI \`-3.0 pp\` + \`${routeBCostBar}\` cost, controls-only FP \`<=+${card.max_fp_regression_pp.toFixed(1)} pp\`, P4 cost \`<=${card.max_cost_ratio}x\`, P5 worst-seed \`>=-${card.max_worst_seed_drop_pp.toFixed(1)} pp\`, \`0\` hard fails`);
   for (const r of card.verdict_reasons) lines.push(`- **Reason:** ${r}`);
   lines.push(``);
   lines.push(`## 1. Per-Arm Decoupled Summary (Conditional Denominators; Failures Retained in P4 Effort)`);
