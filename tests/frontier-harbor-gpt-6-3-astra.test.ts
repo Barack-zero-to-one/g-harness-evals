@@ -550,4 +550,152 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     expect(rescored.grade).toBe('n/a');
     expect(rescored.frontier.infra_class).toBe('container_oom');
   });
+
+  test('openclaw 2026.12.10 and qm main@cca4ad07 propagate explicit version into harness_settings.json, agents.py, plan.ts, and vm-run.sh without altering defaults', async () => {
+    const pin = loadPin();
+    const ocRel = (pin.harnesses.openclaw as any).releases['2026.12.10'];
+    expect(ocRel).toMatchObject({
+      context_engine: true,
+      npm_integrity: 'sha512-oERunOShJYs4NPndCVGsui/QwZAKuDCgTC8UprOh4tC6Ifk9ZutMIqHVVHlEb8zyBKUyI+MZiyZdmE0V4WEliQ==',
+    });
+    const qmRel = (pin.harnesses.qm as any).releases['main@cca4ad07'];
+    expect(qmRel).toMatchObject({
+      commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b',
+      commit_date: '2026-12-13T07:33:46Z',
+      daemon_sha256: 'e3c27de02390c170cdb9d9dce357fd25cbb7164366593321f477d43aed8f8ba3',
+    });
+
+    // 1. frontier_settings.harness_settings propagates version across every OpenClaw route + QM while keeping defaults unchanged
+    const pyCheck = spawnSync('python3', ['-c', [
+      'import json, sys',
+      'sys.path.insert(0, sys.argv[1])',
+      'import frontier_settings as fs',
+      'out = {}',
+      'for m in ("openai:gpt-6.3-astra", "openrouter:google/gemini-4-carbon", "google:gemini-4-neon", "xai:grok-4.7"):',
+      '    s_new = fs.harness_settings("openclaw", m, version="2026.12.10")',
+      '    s_def = fs.harness_settings("openclaw", m)',
+      '    out[m] = {"new_ver": s_new["harness_version"], "new_comp": s_new["compaction"]["threshold"], "def_ver": s_def["harness_version"], "def_comp": s_def["compaction"]["threshold"]}',
+      'qm_new = fs.harness_settings("qm", "openai:gpt-6.3-astra", version="main@cca4ad07")',
+      'qm_def = fs.harness_settings("qm", "openai:gpt-6.3-astra")',
+      'out["qm"] = {"new_ver": qm_new["harness_version"], "new_commit": qm_new["qm"]["commit"], "new_image": qm_new["qm"]["image"], "def_ver": qm_def["harness_version"], "def_commit": qm_def["qm"]["commit"], "def_image": qm_def["qm"]["image"]}',
+      'print(json.dumps(out))',
+    ].join('\n'), HERE], { env: { PATH, PYTHONDONTWRITEBYTECODE: '1' }, encoding: 'utf8' });
+    expect(pyCheck.status).toBe(0);
+    const fsOut = JSON.parse(pyCheck.stdout) as Record<string, any>;
+    for (const m of [ASTRA, 'openrouter:google/gemini-4-carbon', 'google:gemini-4-neon', 'xai:grok-4.7']) {
+      expect(fsOut[m].new_ver).toBe('2026.12.10');
+      expect(fsOut[m].new_comp).toContain('OpenClaw 2026.12.10');
+      expect(fsOut[m].def_ver).toBe('2026.10.6');
+      expect(fsOut[m].def_comp).toContain('OpenClaw 2026.10.6');
+    }
+    expect(fsOut.qm).toEqual({
+      new_ver: 'main@cca4ad07',
+      new_commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b',
+      new_image: 'harness-eval/qm:cca4ad07ed56',
+      def_ver: 'main@85740a70',
+      def_commit: '85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21',
+      def_image: 'harness-eval/qm:85740a70a6be',
+    });
+
+    // 2. agents.py FrontierOpenClaw and FrontierQm propagate explicit version into harness_settings.json and reject unpinned versions
+    const stubDir = join(tmp, 'harbor-stub-' + ++seq);
+    const logsDir = join(tmp, 'agent-logs-' + ++seq);
+    const stubFiles: Record<string, string[]> = {
+      'yaml.py': ['import json', 'def safe_dump(data, sort_keys=False):', '    return json.dumps(data) + chr(10)'],
+      'harbor/__init__.py': [], 'harbor/agents/__init__.py': [], 'harbor/models/__init__.py': [], 'harbor/models/agent/__init__.py': [], 'harbor/environments/__init__.py': [],
+      'harbor/environments/base.py': ['class BaseEnvironment:', '    pass'],
+      'harbor/models/agent/context.py': ['class AgentContext:', '    n_input_tokens = n_cache_tokens = n_output_tokens = None'],
+      'harbor/agents/options.py': ['class InstalledAgentOptions:', '    pass'],
+      'harbor/agents/installed/node_install.py': ['def nvm_node_install_snippet(node_major=22):', '    return ""'],
+      'harbor/agents/installed/__init__.py': [
+        'class StubAgent:',
+        '    _SUPPORTED_PROVIDERS = frozenset({"anthropic", "openai"})',
+        '    def __init__(self, logs_dir=None, model_name=None, version=None, **kwargs):',
+        '        self.logs_dir = logs_dir',
+        '        self.model_name = model_name',
+        '        self._version = version',
+        '    def _init_model_info(self):',
+        '        pass',
+      ],
+      'harbor/agents/installed/base.py': ['from harbor.agents.installed import StubAgent as BaseInstalledAgent'],
+    };
+    for (const [m, cls] of [['claude_code', 'ClaudeCode'], ['codex', 'Codex'], ['hermes', 'Hermes'], ['mini_swe_agent', 'MiniSweAgent'], ['openclaw', 'OpenClaw'], ['pi', 'Pi'], ['gemini_cli', 'GeminiCli'], ['grok_build', 'GrokBuild'], ['muse_code', 'MuseCode']]) {
+      stubFiles['harbor/agents/installed/' + m + '.py'] = ['from harbor.agents.installed import StubAgent', 'class ' + cls + '(StubAgent):', '    pass'];
+    }
+    for (const [f, lines] of Object.entries(stubFiles)) {
+      const target = join(stubDir, f);
+      mkdirSync(resolve(target, '..'), { recursive: true });
+      writeFileSync(target, lines.join('\n') + '\n');
+    }
+    const agentCheck = spawnSync('python3', ['-c', [
+      'import json, os, sys',
+      'from pathlib import Path',
+      'import agents',
+      'logs = Path(sys.argv[1])',
+      'oc_dir = logs / "oc"; oc_dir.mkdir(parents=True)',
+      'oc = agents.FrontierOpenClaw(logs_dir=oc_dir, model_name="openai/gpt-6.3-astra", version="2026.12.10", broker_url="http://127.0.0.1:8791", cell="astra-openclaw", attempt=1)',
+      'oc._write_settings()',
+      'oc_s = json.loads((oc_dir / "harness_settings.json").read_text())',
+      'qm_dir = logs / "qm"; qm_dir.mkdir(parents=True)',
+      'qm_a = agents.FrontierQm(logs_dir=qm_dir, model_name="openai/gpt-6.3-astra", version="main@cca4ad07", broker_url="http://127.0.0.1:8791", cell="astra-qm", attempt=1)',
+      'qm_a._write_settings()',
+      'qm_s = json.loads((qm_dir / "harness_settings.json").read_text())',
+      'errs = {}',
+      'for name, cls, badv in (("openclaw", agents.FrontierOpenClaw, "2026.99.99"), ("qm", agents.FrontierQm, "main@00000000")):',
+      '    try:',
+      '        cls(logs_dir=logs / name, model_name="openai/gpt-6.3-astra", version=badv, broker_url="http://127.0.0.1:8791", cell="c", attempt=1)',
+      '    except ValueError as e:',
+      '        errs[name] = str(e)',
+      'print(json.dumps({"oc_ver": oc_s["harness_version"], "oc_comp": oc_s["compaction"]["threshold"], "qm_ver": qm_s["harness_version"], "qm_commit": qm_s["qm"]["commit"], "qm_image": qm_s["qm"]["image"], "qm_cls_commit": agents.FrontierQm.QM_COMMIT, "errs": errs}))',
+    ].join('\n'), logsDir], { env: { PATH, PYTHONDONTWRITEBYTECODE: '1', PYTHONPATH: stubDir + ':' + HERE }, encoding: 'utf8' });
+    expect(agentCheck.status).toBe(0);
+    const agOut = JSON.parse(agentCheck.stdout) as Record<string, any>;
+    expect(agOut.oc_ver).toBe('2026.12.10');
+    expect(agOut.oc_comp).toContain('OpenClaw 2026.12.10');
+    expect(agOut.qm_ver).toBe('main@cca4ad07');
+    expect(agOut.qm_commit).toBe('cca4ad07ed564a671a7fe8a3df98c7bc877d573b');
+    expect(agOut.qm_image).toBe('harness-eval/qm:cca4ad07ed56');
+    expect(agOut.qm_cls_commit).toBe('85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21');
+    expect(agOut.errs.openclaw).toContain('is not pinned');
+    expect(agOut.errs.qm).toContain('is not pinned');
+
+    // 3. plan.ts shardJobs propagates harness_versions for OpenClaw + QM and leaves Codex at default 0.165.0
+    const { loadPlan, shardJobs } = await import('../scripts/frontier-harbor/plan.ts');
+    const planDir = join(tmp, 'plan-versions-' + ++seq);
+    mkdirSync(planDir, { recursive: true });
+    const pf = join(planDir, 'prereg.json');
+    writeFileSync(pf, JSON.stringify({
+      schema: 'frontier-harbor/1',
+      run_id: 'test-versions',
+      task_list: { file: 'scripts/frontier-harbor/pin.json' },
+      shared_order_seed: 'harn50-frontier-2026-11-07',
+      cap_usd: 300,
+      reserve_usd: 0,
+      concurrency: 2,
+      harness_versions: { openclaw: '2026.12.10', qm: 'main@cca4ad07' },
+      cells: [
+        { id: 'astra-openclaw', model: ASTRA, harness: 'openclaw', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 1 },
+        { id: 'astra-qm', model: ASTRA, harness: 'qm', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 2 },
+        { id: 'astra-codex', model: ASTRA, harness: 'codex', attempts: 1, tasks: { from: 0, to: 1 }, stage: 'core', priority: 3 },
+      ],
+      shards: [{ name: 's1', cells: ['astra-openclaw', 'astra-qm', 'astra-codex'], lease_usd: 200 }],
+    }));
+    const jobs = shardJobs(loadPlan(pf), 's1', join(planDir, 'run'), 'http://127.0.0.1:8791');
+    expect((jobs.find(j => j.cell === 'astra-openclaw')!.config.agents as any)[0].kwargs.version).toBe('2026.12.10');
+    expect((jobs.find(j => j.cell === 'astra-qm')!.config.agents as any)[0].kwargs.version).toBe('main@cca4ad07');
+    expect((jobs.find(j => j.cell === 'astra-codex')!.config.agents as any)[0].kwargs.version).toBe('0.165.0');
+
+    // 4. vm-run.sh QM commit resolver honors harness_versions.qm and defaults to pin.json's base commit
+    const vmRunSrc = readFileSync(join(HERE, 'vm-run.sh'), 'utf8');
+    const match = vmRunSrc.match(/python3 -c '([^']+)' "\$here\/pin\.json" "\$prereg"/);
+    expect(match).not.toBeNull();
+    const pfDef = join(planDir, 'prereg-def.json');
+    writeFileSync(pfDef, JSON.stringify({ cells: [] }));
+    const resNew = spawnSync('python3', ['-c', match![1]!, join(HERE, 'pin.json'), pf], { env: { PATH }, encoding: 'utf8' });
+    const resDef = spawnSync('python3', ['-c', match![1]!, join(HERE, 'pin.json'), pfDef], { env: { PATH }, encoding: 'utf8' });
+    expect(resNew.status).toBe(0);
+    expect(resNew.stdout.trim().split(' ').slice(0, 2)).toEqual(['main@cca4ad07', 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b']);
+    expect(resDef.status).toBe(0);
+    expect(resDef.stdout.trim().split(' ').slice(0, 2)).toEqual(['main@85740a70', '85740a70a6be4fa58c9e5e4003ea23dfcb7c7c21']);
+  });
 });

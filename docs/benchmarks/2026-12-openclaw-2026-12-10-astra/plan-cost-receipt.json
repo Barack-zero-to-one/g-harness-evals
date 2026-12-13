@@ -1,0 +1,117 @@
+{
+  "schema": "plan-cost/1",
+  "generated_at": "2026-12-13T10:17:45.796Z",
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "verdict": "under",
+  "plan_files": [
+    {
+      "path": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/prereg-harbor.json",
+      "sha256": "91192c01bc8037bee9658dfe037f4eeb9c8dbdb279f90294eaa98ee74d5196ef"
+    }
+  ],
+  "stop_usd": 900,
+  "stop_source": "stop from PREREGISTRATION.md",
+  "inputs": {
+    "pilot": [
+      {
+        "name": "out",
+        "trials_sha256": "2276e3a02f044e833bbd5d0c3f6016fff9f07388a93c0da1b03333505fdaba84",
+        "records": 15
+      }
+    ],
+    "results": [],
+    "ledgers": [
+      {
+        "name": "preflight-api-ledger.sqlite",
+        "usd": 0.00028
+      },
+      {
+        "name": "ledger.sqlite",
+        "usd": 5.1688522
+      }
+    ],
+    "vm": [],
+    "map": {}
+  },
+  "projection": {
+    "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+    "stop_usd": 900,
+    "cells": [
+      {
+        "id": "astra-openclaw",
+        "model": "openai:gpt-6.3-astra",
+        "shard": "s01-openclaw",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.8325768,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.36651536,
+        "usd_per_unit_upper": 0.48640735999999996,
+        "units": 156,
+        "done": 0,
+        "remaining": 156,
+        "projected_usd": 57.17639616,
+        "projected_upper_usd": 75.87954816,
+        "vm_remaining_usd": 1.9978489309999998,
+        "lease_usd": 300,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "astra-qm",
+        "model": "openai:gpt-6.3-astra",
+        "shard": "s02-qm",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.8095098,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.36190196,
+        "usd_per_unit_upper": 0.5452979600000001,
+        "units": 156,
+        "done": 0,
+        "remaining": 156,
+        "projected_usd": 56.456705760000006,
+        "projected_upper_usd": 85.06648176000002,
+        "vm_remaining_usd": 0.9789461940555556,
+        "lease_usd": 270,
+        "over_lease": false,
+        "priced": true
+      },
+      {
+        "id": "astra-codex",
+        "model": "openai:gpt-6.3-astra",
+        "shard": "s03-codex",
+        "pilot_records": 5,
+        "pilot_scored": 5,
+        "pilot_usd": 1.5267656,
+        "pilot_usd_reserved": 0,
+        "unscored_share": 0,
+        "usd_per_unit": 0.30535312000000003,
+        "usd_per_unit_upper": 0.36856648,
+        "units": 156,
+        "done": 0,
+        "remaining": 156,
+        "projected_usd": 47.635086720000004,
+        "projected_upper_usd": 57.49637087999999,
+        "vm_remaining_usd": 1.6214535039444444,
+        "lease_usd": 240,
+        "over_lease": false,
+        "priced": true
+      }
+    ],
+    "unpriced": [],
+    "spent_usd": 5.1691322,
+    "vm_spent_usd": 0,
+    "own_usd": null,
+    "remaining_usd": 161.26818864,
+    "remaining_upper_usd": 218.4424008,
+    "vm_remaining_usd": 4.5982486289999995,
+    "total_usd": 171.035569469,
+    "total_upper_usd": 228.209781629,
+    "lower_bound": false,
+    "over_stop": false,
+    "upper_over_stop": false
+  }
+}

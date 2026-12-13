@@ -1246,7 +1246,8 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
                 *harbor_env,
             ])
     if harness == "openclaw":
-        compaction = {"threshold": "OpenClaw 2026.10.6 default compaction against the configured contextWindow", "set_by": "shipped default"}
+        oc_ver = harness_pin(harness, version)["version"]
+        compaction = {"threshold": f"OpenClaw {oc_ver} default compaction against the configured contextWindow", "set_by": "shipped default"}
         tools = {"hosted_web_search": "off: tools.deny group:web (web_search, x_search, web_fetch; also Harbor disable_web_search) and browser, tools.web.search.enabled and tools.web.fetch.enabled false, plus Harbor's headless deny of message", "disabled": ["group:web", "browser", "message"], "enabled": "OpenClaw default tools otherwise"}
         harbor_run = [
                     "runs through Harbor's OpenClaw class (openclaw agent --local --json after openclaw setup --baseline) instead of adapter.sh's openclaw agent exec",
@@ -1257,7 +1258,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
                     "workspace is the task's working directory (Harbor's setup baseline), not /workspace",
         ]
         if spec["provider"] == "openrouter":
-            return _record(harness, model,
+            return _record(harness, model, version,
                 context_window={"value": cw, "set_by": "models.providers.openrouter.models[0].contextWindow=%d" % cw},
                 max_output_tokens={"value": mo, "set_by": "models.providers.openrouter.models[0].maxTokens=%d, sent as max_completion_tokens (compat.maxTokensField)" % mo},
                 compaction=compaction, tools={**tools, "hosted_web_search": tools["hosted_web_search"] + "; music_generate and video_generate also denied on OpenRouter (amendment 1)", "disabled": [*tools["disabled"], *OPENCLAW_OPENROUTER_DENY]},
@@ -1270,7 +1271,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
                     "music_generate and video_generate denied (tools.deny): the bundled provider would list them in the system prompt; with them denied the prompt differs from the custom id's only in the dropped openai-whisper-api skill line and openrouter/<model> in place of openrouter-proxy/<model>",
                     *harbor_env])
         if spec["provider"] == "google":
-            return _record(harness, model,
+            return _record(harness, model, version,
                 context_window={"value": cw, "set_by": "models.providers.google.models[0].contextWindow=%d" % cw},
                 max_output_tokens={"value": mo, "set_by": "models.providers.google.models[0].maxTokens=%d; OpenClaw 2026.10.6's google transport sends no maxOutputTokens (seen keyless), so the metering proxy writes maxOutputTokens %d into every request on the google route" % (mo, mo)},
                 compaction=compaction, tools=tools,
@@ -1283,7 +1284,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
                     "contextWindow %d and maxTokens %d, the pin.json row; thinkingDefault high, utilityModel the cell model and memory.search.provider none" % (cw, mo),
                     *harbor_env])
         if spec["provider"] == "xai":
-            return _record(harness, model,
+            return _record(harness, model, version,
                 context_window={"value": cw, "set_by": "models.providers.xai.models[0].contextWindow=%d" % cw},
                 max_output_tokens={"value": mo, "set_by": "models.providers.xai.models[0].maxTokens=%d, sent as max_output_tokens" % mo},
                 compaction=compaction, tools=tools,
@@ -1295,7 +1296,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
                     "contextWindow %d and maxTokens %d, the pin.json row (OpenClaw's own catalog row for grok-4.7 has maxTokens 64,000)" % (cw, mo),
                     "thinkingDefault high, utilityModel the cell model and memory.search.provider none",
                     *harbor_env])
-        return _record(harness, model,
+        return _record(harness, model, version,
             context_window={"value": cw, "set_by": "models.providers.%s.models[0].contextWindow=%d" % (spec["provider"], cw)},
             max_output_tokens={"value": mo, "set_by": "models.providers.%s.models[0].maxTokens=%d" % (spec["provider"], mo)},
             compaction=compaction,
@@ -1526,7 +1527,7 @@ def _harness_settings(harness: str, model: str, version: str | None = None, cont
             ])
     if harness == "qm":
         import qm_harbor
-        fields = qm_harbor.settings_fields(model)
+        fields = qm_harbor.settings_fields(model, version)
         return _record(harness, model, version,
             endpoint={
                 "route": f"<metering proxy>/<trial slot>/{spec['provider']}" + ("" if anthropic else "/v1") + " in QM core's environment (ANTHROPIC_BASE_URL, OPENAI_BASE_URL, or the custom provider's baseUrl on OpenRouter)",

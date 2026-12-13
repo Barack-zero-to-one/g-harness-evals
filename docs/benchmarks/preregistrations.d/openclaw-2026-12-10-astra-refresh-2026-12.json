@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "experiments": [
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12",
+      "preregistration": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/PREREGISTRATION.md",
+      "results": [
+        ":(glob)docs/benchmarks/2026-12-openclaw-2026-12-10-astra/results/*.json",
+        ":(glob)docs/benchmarks/2026-12-openclaw-2026-12-10-astra/results/analysis*/**",
+        "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md"
+      ]
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12-harbor",
+      "preregistration": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/prereg-harbor.json",
+      "results": [
+        "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/results/merged/**"
+      ]
+    }
+  ]
+}

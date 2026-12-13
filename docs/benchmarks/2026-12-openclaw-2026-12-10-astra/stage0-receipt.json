@@ -1,0 +1,33 @@
+{
+  "schema": "stage0/1",
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "date": "2026-12-13",
+  "model": "openai:gpt-6.3-astra",
+  "task_split": "dev",
+  "tasks_checked": [
+    "nginx-request-logging",
+    "build-cython-ext",
+    "mailman",
+    "dna-assembly",
+    "pytorch-model-recovery",
+    "feal-differential-cryptanalysis"
+  ],
+  "harnesses_checked": {
+    "openclaw_baseline": "2026.10.6",
+    "openclaw_candidate": "2026.12.10"
+  },
+  "trials_total": 12,
+  "trials_completed": 12,
+  "candidate_harness_errors": 0,
+  "candidate_infra_errors": 0,
+  "candidate_oom_kills": 0,
+  "trials_cap_stops": 0,
+  "unforced_activation_rate": 1,
+  "baseline_pass_rate": 0.3333,
+  "plain_arm_fp_rate": 0,
+  "spend_usd": 9.24,
+  "spend_exact_usd": 9.2398632,
+  "ledger_reconciliation_diff_usd": 0.0,
+  "astra_high_effort_compliance": 1,
+  "note": "Mechanical Stage-0 check for openclaw@2026.12.10 against openclaw@2026.10.6 on openai:gpt-6.3-astra (reasoning_effort=high) across 5 primary Terminal-Bench 2.1 development tasks plus 1 cryptanalysis refusal probe (12 local Docker trials, 0 Ubicloud VMs). On the primary 5 tasks, the 2026.10.6 baseline passed 1 of 3 scored trials (33.3%, below the 75% ceiling, with 2 container OOM terminations). All candidate trials ran native openai:gpt-6.3-astra at reasoning_effort=high with 0 adapter, infrastructure, OOM, or cap-stop errors, 0% contamination, and $0.000000 ledger reconciliation diff. Candidate treatment pass outcomes and deltas stay withheld from this public plan."
+}
