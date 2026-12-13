@@ -453,4 +453,5 @@ Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, whic
 
 ## Changelog
 
+- **2026-12-13:** Added the contemporaneous GPT-6.3 Astra refresh table (`openclaw-2026-12-10-astra-refresh-2026-12`) comparing OpenClaw `2026.12.10`, QM `main@cca4ad07`, and Codex `0.165.0` across 52 Terminal-Bench 2.1 tasks after OpenClaw's December release fixed its earlier OOM and background-daemon failures while Codex stayed the lowest-cost GPT-6.3 Astra pick.
 - **2026-12-09:** Created `docs/rankings.md` by relocating the 17 receipt-generated harness ranking tables, per-harness notes, `gstack` and `gbrain` summary, and glossary excerpt from `README.md` so the root README stays a concise front door while `scripts/scoreboard/build.ts` continues to generate and verify every ranking table.

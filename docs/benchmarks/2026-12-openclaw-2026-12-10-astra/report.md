@@ -97,8 +97,8 @@ There were **no amendments** to [PREREGISTRATION.md](PREREGISTRATION.md). All 46
 
 ## Next time
 
-- Point OpenClaw's built-in media/image helper at the active session model rather than falling back to `gpt-6-astra`, which caused 12 unnecessary HTTP 403 allowlist rejections on image and video tasks even though OpenClaw recovered cleanly.
-- Investigate QM's 2 container OOM kills on `extract-moves-from-video` (2,048 MB container limit) and its single `HE-QM-002` daemon `/healthz` startup timeout on `make-mips-interpreter/a3`, plus its lower-cost prompt caching vs turn count (3,353 agent-loop calls vs 2,890 in Codex and 2,199 in OpenClaw).
+- Point OpenClaw's built-in media/image helper at the active session model rather than falling back to `gpt-6-astra`, because the fallback triggered 12 unnecessary HTTP 403 allowlist rejections on image and video tasks even though OpenClaw recovered cleanly.
+- Investigate QM's 2 container OOM kills on `extract-moves-from-video` (2,048 MB container limit) and its single `HE-QM-002` daemon `/healthz` startup timeout on `make-mips-interpreter/a3`, because those 3 infrastructure errors plus higher turn count (3,353 agent-loop calls vs 2,890 in Codex and 2,199 in OpenClaw) drove QM's cost premium over Codex.
 - Keep a contemporaneous home-harness anchor in every future refresh on live commercial endpoints, because a 24-hour shift in OpenAI's server-side refusal behavior moved the exact same Codex `0.165.0` binary by 8.3 percentage points across the 52-task bank.
 - Add harder discriminating coding tasks when refreshing frontier models on Terminal-Bench 2.1, because 42 of 52 tasks behaved identically across all three harnesses here and left only 10.3 points of headroom below the anchor (triggering the `no-room` gate against a 15-point non-inferiority margin).
 
