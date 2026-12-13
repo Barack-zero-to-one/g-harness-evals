@@ -212,7 +212,7 @@ if [ "$workload" = frontier-harbor ]; then
     smoke_ov_rc=0
     python3 - "$smoke_prereg" "$prereg" "$cells" "$n_qm" <<'PY' || smoke_ov_rc=$?
 import json, os, sys
-out_path, prereg_path, cells_csv, n_qm = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+out_path, prereg_path, cells_csv, n_qm = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4] or "0")
 p = json.load(open(prereg_path))
 hv = p.get("harness_versions") or {}
 if not hv:
@@ -230,6 +230,8 @@ for h in sorted({c.get("harness") for c in shard_cells}):
 if not overrides:
     sys.exit(10)
 base_file = "scripts/frontier-harbor/install-check-qm-prereg.json" if n_qm > 0 else "scripts/frontier-harbor/install-check-prereg.json"
+if not os.path.exists(base_file):
+    sys.exit(10)
 base = json.load(open(base_file))
 if n_qm == 0:
     shard_pairs = {(c.get("harness"), (c.get("model") or "").split(":")[0]) for c in shard_cells}

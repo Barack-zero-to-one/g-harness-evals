@@ -847,6 +847,11 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       expect(qmRepRun.status).toBe(1);
       const qmRep = JSON.parse(readFileSync(join(qmRepOut, 'install-check-qm.json'), 'utf8'));
       expect(qmRep.qm).toEqual({ version: 'main@cca4ad07', commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b' });
+
+      // 4. frontier_settings.py propagates explicit Codex release version (e.g. 0.172.0) for web-tools-check parity
+      const cdVer = spawnSync('python3', ['-c', 'import sys, json; sys.path.insert(0, sys.argv[1]); import frontier_settings as fs; print(fs.harness_settings("codex", "openai:gpt-6.3-astra", version="0.172.0")["harness_version"])', HERE], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      expect(cdVer.status).toBe(0);
+      expect(cdVer.stdout.trim()).toBe('0.172.0');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -613,7 +613,7 @@ class FrontierCodex(_VendoredNvm, _Frontier, Codex):
     LAUNCH = "codex exec "
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
-        if kwargs.get("week") is not None:
+        if type(self) is FrontierCodex and (kwargs.get("week") is not None or kwargs.get("version") is not None):
             self._frontier_version = kwargs.get("version")
             fs.harness_pin(self.HARNESS, self._frontier_version)
         super().__init__(*args, **kwargs)
