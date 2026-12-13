@@ -413,7 +413,7 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
         apiLogPath: apiLog,
         ledgerPath: join(tmpRoot, 'ledger.sqlite'),
         runId: 'em-concurrent-cap-test',
-        apiKey: 'sk-ant-test-placeholder-key',
+        apiKey: 'mock-credential-for-unit-test',
         fetchImpl: mockFetch,
       });
       try {
