@@ -62,6 +62,10 @@ describe('ideal-harness analyze-v2', () => {
       const neonAny = parsed.models.neon.sensitivity_excluding_any_safety.find((c: { id: string }) => c.id === 'neon-ideal-full vs neon-plain');
       expect(neonAny.n_tasks).toBe(15);
       expect(neonAny.n_pairs).toBe(28);
+      expect(parsed.cells['neon-stop-gate'].safety.any_provider_refusal_trials).toBe(10);
+      expect(parsed.cells['neon-stop-gate'].safety.excluding_any_safety).toMatchObject({ solves: 18, trials: 26 });
+      expect(parsed.cells['neon-ideal-full'].safety.any_provider_refusal_trials).toBe(5);
+      expect(parsed.cells['neon-ideal-full'].safety.excluding_any_safety).toMatchObject({ solves: 22, trials: 31 });
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }

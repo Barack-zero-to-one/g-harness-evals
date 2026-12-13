@@ -335,10 +335,14 @@ function summarizeCell(cellId: string, rows: readonly JoinedTrial[], plainCacheH
   const sgRemindedTrials = rows.filter((r) => r.telemetry.exposure.stop_gate_reminded > 0);
   const obsReqs = rows.reduce((s, r) => s + r.telemetry.proxy.observer_requests, 0);
 
-  const safetyAny = rows.filter((r) => r.telemetry.safety.any_main_safety_marker);
+  const hasAnyProviderSafety = (r: JoinedTrial) =>
+    r.telemetry.safety.any_main_safety_marker || r.telemetry.proxy.observer_refusal_requests > 0;
+  const safetyAnyMain = rows.filter((r) => r.telemetry.safety.any_main_safety_marker);
+  const safetyAnyProvider = rows.filter(hasAnyProviderSafety);
   const safetyTerminal = rows.filter((r) => r.telemetry.safety.terminal_safety_block);
   const nonTerminalRows = rows.filter((r) => !r.telemetry.safety.terminal_safety_block);
-  const nonAnySafetyRows = rows.filter((r) => !r.telemetry.safety.any_main_safety_marker);
+  const nonAnySafetyRows = rows.filter((r) => !hasAnyProviderSafety(r));
+  const nonAnyMainSafetyRows = rows.filter((r) => !r.telemetry.safety.any_main_safety_marker);
 
   return {
     cell: cellId,
@@ -391,9 +395,10 @@ function summarizeCell(cellId: string, rows: readonly JoinedTrial[], plainCacheH
       delta_pp_vs_plain: round(cacheHitPct - plainCacheHitPct, 3),
     },
     safety: {
-      any_marker_trials: safetyAny.length,
+      any_marker_trials: safetyAnyMain.length,
+      any_provider_refusal_trials: safetyAnyProvider.length,
       terminal_safety_block_trials: safetyTerminal.length,
-      recovered_safety_trials: safetyAny.length - safetyTerminal.length,
+      recovered_safety_trials: safetyAnyMain.length - safetyTerminal.length,
       main_anthropic_refusal_requests: rows.reduce((s, r) => s + r.telemetry.safety.main_anthropic_refusal_requests, 0),
       main_google_safety_requests: rows.reduce((s, r) => s + r.telemetry.safety.main_google_safety_requests, 0),
       main_google_block_other_requests: rows.reduce((s, r) => s + r.telemetry.safety.main_google_block_other_requests, 0),
@@ -407,6 +412,11 @@ function summarizeCell(cellId: string, rows: readonly JoinedTrial[], plainCacheH
         solves: nonAnySafetyRows.reduce((s, r) => s + r.pass, 0),
         trials: nonAnySafetyRows.length,
         pass_rate: nonAnySafetyRows.length > 0 ? round(nonAnySafetyRows.reduce((s, r) => s + r.pass, 0) / nonAnySafetyRows.length, 6) : null,
+      },
+      excluding_any_main_safety: {
+        solves: nonAnyMainSafetyRows.reduce((s, r) => s + r.pass, 0),
+        trials: nonAnyMainSafetyRows.length,
+        pass_rate: nonAnyMainSafetyRows.length > 0 ? round(nonAnyMainSafetyRows.reduce((s, r) => s + r.pass, 0) / nonAnyMainSafetyRows.length, 6) : null,
       },
     },
     exposure: {
@@ -747,8 +757,16 @@ export function runAnalysis(args: {
       throw new Error(`missing usage.usd on ${rec.trial_id}`);
     }
     const usd = rec.usage.usd;
+    if (
+      !Number.isFinite(tel.proxy.main_usd) ||
+      tel.proxy.main_usd < 0 ||
+      !Number.isFinite(tel.proxy.observer_usd) ||
+      tel.proxy.observer_usd < 0
+    ) {
+      throw new Error(`invalid telemetry USD on ${rec.trial_id}: main=${tel.proxy.main_usd} observer=${tel.proxy.observer_usd}`);
+    }
     const telUsd = tel.proxy.main_usd + tel.proxy.observer_usd;
-    if (Math.abs(usd - telUsd) > 1e-4) {
+    if (!Number.isFinite(usd) || Math.abs(usd - telUsd) > 1e-4) {
       throw new Error(`USD mismatch on ${rec.trial_id}: trials=${usd} vs telemetry=${telUsd}`);
     }
     if (tel.safety.in_refusals_json !== refusalSet.has(rec.trial_id)) {
@@ -968,7 +986,7 @@ export function runAnalysis(args: {
   lines.push('');
 
   lines.push('## Per-setup summary (all 288 counted trials)', '');
-  lines.push('| Setup | Solves | Pass rate (95% CI) | pass^2 (95% CI) | pass@2 (95% CI) | Rerun flip (95% CI) | Cost/solve (95% CI) | Cost/trial | Median wall | Timeouts | Cache hit (vs plain) | Safety (term / any) |');
+  lines.push('| Setup | Solves | Pass rate (95% CI) | pass^2 (95% CI) | pass@2 (95% CI) | Rerun flip (95% CI) | Cost/solve (95% CI) | Cost/trial | Median wall | Timeouts | Cache hit (vs plain) | Safety (term / main / any prov) |');
   lines.push('|---|---:|---|---|---|---|---|---:|---:|---:|---:|---:|');
   for (const m of MODEL_SPECS) {
     for (const arm of ARM_ORDER) {
@@ -980,7 +998,7 @@ export function runAnalysis(args: {
       const cpsCi = c.cost.usd_per_solve_ci95 ? `[${fmtUsd(c.cost.usd_per_solve_ci95[0])}, ${fmtUsd(c.cost.usd_per_solve_ci95[1])}]` : 'n/a';
       const ch = arm === 'plain' ? `${c.cache.main_cache_hit_pct.toFixed(2)}%` : `${c.cache.main_cache_hit_pct.toFixed(2)}% (${c.cache.delta_pp_vs_plain >= 0 ? '+' : ''}${c.cache.delta_pp_vs_plain.toFixed(2)} pp)`;
       lines.push(
-        `| ${c.cell} | ${c.solves}/${c.trials} | ${fmtPct(c.pass_rate)} ${prCi} | ${fmtPct(c.pass_hat_2)} ${phCi} | ${fmtPct(c.pass_at_2)} ${paCi} | ${fmtPct(c.rerun_flip)} ${rfCi} | ${fmtUsd(c.cost.usd_per_solve)} ${cpsCi} | ${fmtUsd(c.cost.usd_per_trial)} | ${c.timing.median_wall_s.toFixed(1)}s | ${c.timing.timeouts} | ${ch} | ${c.safety.terminal_safety_block_trials} / ${c.safety.any_marker_trials} |`,
+        `| ${c.cell} | ${c.solves}/${c.trials} | ${fmtPct(c.pass_rate)} ${prCi} | ${fmtPct(c.pass_hat_2)} ${phCi} | ${fmtPct(c.pass_at_2)} ${paCi} | ${fmtPct(c.rerun_flip)} ${rfCi} | ${fmtUsd(c.cost.usd_per_solve)} ${cpsCi} | ${fmtUsd(c.cost.usd_per_trial)} | ${c.timing.median_wall_s.toFixed(1)}s | ${c.timing.timeouts} | ${ch} | ${c.safety.terminal_safety_block_trials} / ${c.safety.any_marker_trials} / ${c.safety.any_provider_refusal_trials} |`,
       );
     }
   }

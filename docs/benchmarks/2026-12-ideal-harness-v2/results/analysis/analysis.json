@@ -168,6 +168,7 @@
       },
       "safety": {
         "any_marker_trials": 5,
+        "any_provider_refusal_trials": 5,
         "terminal_safety_block_trials": 5,
         "recovered_safety_trials": 0,
         "main_anthropic_refusal_requests": 5,
@@ -180,6 +181,11 @@
           "pass_rate": 0.709677
         },
         "excluding_any_safety": {
+          "solves": 22,
+          "trials": 31,
+          "pass_rate": 0.709677
+        },
+        "excluding_any_main_safety": {
           "solves": 22,
           "trials": 31,
           "pass_rate": 0.709677
@@ -280,6 +286,7 @@
       },
       "safety": {
         "any_marker_trials": 5,
+        "any_provider_refusal_trials": 5,
         "terminal_safety_block_trials": 5,
         "recovered_safety_trials": 0,
         "main_anthropic_refusal_requests": 5,
@@ -292,6 +299,11 @@
           "pass_rate": 0.83871
         },
         "excluding_any_safety": {
+          "solves": 26,
+          "trials": 31,
+          "pass_rate": 0.83871
+        },
+        "excluding_any_main_safety": {
           "solves": 26,
           "trials": 31,
           "pass_rate": 0.83871
@@ -392,6 +404,7 @@
       },
       "safety": {
         "any_marker_trials": 5,
+        "any_provider_refusal_trials": 5,
         "terminal_safety_block_trials": 5,
         "recovered_safety_trials": 0,
         "main_anthropic_refusal_requests": 5,
@@ -404,6 +417,11 @@
           "pass_rate": 0.774194
         },
         "excluding_any_safety": {
+          "solves": 24,
+          "trials": 31,
+          "pass_rate": 0.774194
+        },
+        "excluding_any_main_safety": {
           "solves": 24,
           "trials": 31,
           "pass_rate": 0.774194
@@ -504,6 +522,7 @@
       },
       "safety": {
         "any_marker_trials": 6,
+        "any_provider_refusal_trials": 6,
         "terminal_safety_block_trials": 6,
         "recovered_safety_trials": 0,
         "main_anthropic_refusal_requests": 6,
@@ -516,6 +535,11 @@
           "pass_rate": 0.833333
         },
         "excluding_any_safety": {
+          "solves": 25,
+          "trials": 30,
+          "pass_rate": 0.833333
+        },
+        "excluding_any_main_safety": {
           "solves": 25,
           "trials": 30,
           "pass_rate": 0.833333
@@ -616,6 +640,7 @@
       },
       "safety": {
         "any_marker_trials": 5,
+        "any_provider_refusal_trials": 5,
         "terminal_safety_block_trials": 4,
         "recovered_safety_trials": 1,
         "main_anthropic_refusal_requests": 0,
@@ -628,6 +653,11 @@
           "pass_rate": 0.6875
         },
         "excluding_any_safety": {
+          "solves": 21,
+          "trials": 31,
+          "pass_rate": 0.677419
+        },
+        "excluding_any_main_safety": {
           "solves": 21,
           "trials": 31,
           "pass_rate": 0.677419
@@ -728,6 +758,7 @@
       },
       "safety": {
         "any_marker_trials": 8,
+        "any_provider_refusal_trials": 10,
         "terminal_safety_block_trials": 5,
         "recovered_safety_trials": 3,
         "main_anthropic_refusal_requests": 0,
@@ -740,6 +771,11 @@
           "pass_rate": 0.741935
         },
         "excluding_any_safety": {
+          "solves": 18,
+          "trials": 26,
+          "pass_rate": 0.692308
+        },
+        "excluding_any_main_safety": {
           "solves": 20,
           "trials": 28,
           "pass_rate": 0.714286
@@ -840,6 +876,7 @@
       },
       "safety": {
         "any_marker_trials": 6,
+        "any_provider_refusal_trials": 6,
         "terminal_safety_block_trials": 4,
         "recovered_safety_trials": 2,
         "main_anthropic_refusal_requests": 0,
@@ -852,6 +889,11 @@
           "pass_rate": 0.65625
         },
         "excluding_any_safety": {
+          "solves": 19,
+          "trials": 30,
+          "pass_rate": 0.633333
+        },
+        "excluding_any_main_safety": {
           "solves": 19,
           "trials": 30,
           "pass_rate": 0.633333
@@ -952,6 +994,7 @@
       },
       "safety": {
         "any_marker_trials": 3,
+        "any_provider_refusal_trials": 5,
         "terminal_safety_block_trials": 1,
         "recovered_safety_trials": 2,
         "main_anthropic_refusal_requests": 0,
@@ -964,6 +1007,11 @@
           "pass_rate": 0.742857
         },
         "excluding_any_safety": {
+          "solves": 22,
+          "trials": 31,
+          "pass_rate": 0.709677
+        },
+        "excluding_any_main_safety": {
           "solves": 24,
           "trials": 33,
           "pass_rate": 0.727273

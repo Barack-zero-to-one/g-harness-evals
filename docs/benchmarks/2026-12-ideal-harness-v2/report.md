@@ -19,16 +19,16 @@ We locked the task set (18 public Terminal-Bench 2.1 tasks selected where histor
 
 Each setup ran 36 counted trials (18 tasks x 2 attempts) on Harbor 0.24.0 and Pi 1.5.0 with pinned `high` effort and `concurrency: 1`. Cost per solved task divides the setup's metered list-price spend (failed tries and cross-family stop-gate observer calls included) by its solved trials. Brackets are 95% task-clustered bootstrap intervals (10,000 draws, seed 7).
 
-| Setup | Solves | Pass rate (`pass@1`) [95% range] | pass^2 [95% range] | pass@2 [95% range] | Rerun flip [95% range] | Cost per solve [95% range] | Cost per trial | Median wall time | Timeouts | Main cache hit (vs plain) | Safety trials (terminal / any) |
+| Setup | Solves | Pass rate (`pass@1`) [95% range] | pass^2 [95% range] | pass@2 [95% range] | Rerun flip [95% range] | Cost per solve [95% range] | Cost per trial | Median wall time | Timeouts | Main cache hit (vs plain) | Safety trials (term / main / any prov) |
 |---|---:|---|---|---|---|---|---:|---:|---:|---:|---:|
-| `opus-plain` | 22/36 | **61.1%** [38.9%, 80.6%] | 55.6% [33.3%, 77.8%] | 66.7% [44.4%, 88.9%] | 11.1% [0.0%, 27.8%] | **$0.97** [$0.36, $1.97] | $0.59 | 205.0 s | 8 | 95.59% | 5 / 5 |
-| `opus-stop-gate` | 26/36 | **72.2%** [52.8%, 88.9%] | 61.1% [38.9%, 83.3%] | 83.3% [66.7%, 100.0%] | 22.2% [5.6%, 44.4%] | **$0.77** [$0.39, $1.42] | $0.55 | 206.9 s | 3 | 94.25% (-1.34 pp) | 5 / 5 |
-| `opus-mem-review` | 24/36 | **66.7%** [47.2%, 83.3%] | 55.6% [33.3%, 77.8%] | 77.8% [55.6%, 94.4%] | 22.2% [5.6%, 44.4%] | **$1.83** [$0.53, $4.58] | $1.22 | 244.7 s | 7 | 96.95% (+1.36 pp) | 5 / 5 |
-| `opus-ideal-full` | 25/36 | **69.4%** [50.0%, 86.1%] | 61.1% [38.9%, 83.3%] | 77.8% [55.6%, 94.4%] | 16.7% [0.0%, 33.3%] | **$1.16** [$0.63, $1.92] | $0.81 | 397.2 s | 5 | 94.55% (-1.04 pp) | 6 / 6 |
-| `neon-plain` | 22/36 | **61.1%** [38.9%, 83.3%] | 55.6% [33.3%, 77.8%] | 66.7% [44.4%, 88.9%] | 11.1% [0.0%, 27.8%] | **$1.74** [$1.12, $2.88] | $1.07 | 478.5 s | 3 | 92.95% | 4 / 5 |
-| `neon-stop-gate` | 23/36 | **63.9%** [44.4%, 83.3%] | 50.0% [27.8%, 72.2%] | 77.8% [55.6%, 94.4%] | 27.8% [11.1%, 50.0%] | **$1.76** [$1.14, $2.82] | $1.12 | 437.7 s | 2 | 92.54% (-0.41 pp) | 5 / 8 |
-| `neon-mem-review` | 21/36 | **58.3%** [38.9%, 77.8%] | 44.4% [22.2%, 66.7%] | 72.2% [50.0%, 88.9%] | 27.8% [11.1%, 50.0%] | **$1.90** [$1.24, $3.11] | $1.11 | 494.4 s | 2 | 93.25% (+0.30 pp) | 4 / 6 |
-| `neon-ideal-full` | 26/36 | **72.2%** [52.8%, 91.7%] | 66.7% [44.4%, 88.9%] | 77.8% [55.6%, 94.4%] | 11.1% [0.0%, 27.8%] | **$2.06** [$1.34, $3.23] | $1.49 | 647.1 s | 4 | 92.65% (-0.30 pp) | 1 / 3 |
+| `opus-plain` | 22/36 | **61.1%** [38.9%, 80.6%] | 55.6% [33.3%, 77.8%] | 66.7% [44.4%, 88.9%] | 11.1% [0.0%, 27.8%] | **$0.97** [$0.36, $1.97] | $0.59 | 205.0 s | 8 | 95.59% | 5 / 5 / 5 |
+| `opus-stop-gate` | 26/36 | **72.2%** [52.8%, 88.9%] | 61.1% [38.9%, 83.3%] | 83.3% [66.7%, 100.0%] | 22.2% [5.6%, 44.4%] | **$0.77** [$0.39, $1.42] | $0.55 | 206.9 s | 3 | 94.25% (-1.34 pp) | 5 / 5 / 5 |
+| `opus-mem-review` | 24/36 | **66.7%** [47.2%, 83.3%] | 55.6% [33.3%, 77.8%] | 77.8% [55.6%, 94.4%] | 22.2% [5.6%, 44.4%] | **$1.83** [$0.53, $4.58] | $1.22 | 244.7 s | 7 | 96.95% (+1.36 pp) | 5 / 5 / 5 |
+| `opus-ideal-full` | 25/36 | **69.4%** [50.0%, 86.1%] | 61.1% [38.9%, 83.3%] | 77.8% [55.6%, 94.4%] | 16.7% [0.0%, 33.3%] | **$1.16** [$0.63, $1.92] | $0.81 | 397.2 s | 5 | 94.55% (-1.04 pp) | 6 / 6 / 6 |
+| `neon-plain` | 22/36 | **61.1%** [38.9%, 83.3%] | 55.6% [33.3%, 77.8%] | 66.7% [44.4%, 88.9%] | 11.1% [0.0%, 27.8%] | **$1.74** [$1.12, $2.88] | $1.07 | 478.5 s | 3 | 92.95% | 4 / 5 / 5 |
+| `neon-stop-gate` | 23/36 | **63.9%** [44.4%, 83.3%] | 50.0% [27.8%, 72.2%] | 77.8% [55.6%, 94.4%] | 27.8% [11.1%, 50.0%] | **$1.76** [$1.14, $2.82] | $1.12 | 437.7 s | 2 | 92.54% (-0.41 pp) | 5 / 8 / 10 |
+| `neon-mem-review` | 21/36 | **58.3%** [38.9%, 77.8%] | 44.4% [22.2%, 66.7%] | 72.2% [50.0%, 88.9%] | 27.8% [11.1%, 50.0%] | **$1.90** [$1.24, $3.11] | $1.11 | 494.4 s | 2 | 93.25% (+0.30 pp) | 4 / 6 / 6 |
+| `neon-ideal-full` | 26/36 | **72.2%** [52.8%, 91.7%] | 66.7% [44.4%, 88.9%] | 77.8% [55.6%, 94.4%] | 11.1% [0.0%, 27.8%] | **$2.06** [$1.34, $3.23] | $1.49 | 647.1 s | 4 | 92.65% (-0.30 pp) | 1 / 3 / 5 |
 
 - **Pytest partial check diagnostics:** Across the 100 individual pytest checks summed over the 36 trials per setup, pass shares tracked the binary scores closely: Opus `plain` 83/99 (83.8%; one `model-extraction-relu-logits` attempt timed out in both agent and verifier, leaving 0 collected tests), `stop-gate` 87/100 (87.0%), `mem-review` 85/100 (85.0%), `ideal-full` 87/100 (87.0%); Neon `plain` 84/100 (84.0%), `stop-gate` 83/100 (83.0%), `mem-review` 79/100 (79.0%), `ideal-full` 88/100 (88.0%).
 - **Cost-vs-solve point-estimate frontier (descriptive only; 95% ranges overlap on every vs-plain pair):** On Opus 5.5, `opus-stop-gate` (72.2%, $0.77/solve) has both the highest raw pass rate and lowest raw cost per solved task, ahead of `opus-plain` (61.1%, $0.97), `opus-mem-review` (66.7%, $1.83), and `opus-ideal-full` (69.4%, $1.16), though every vs-plain interval overlaps. On Neon, `neon-plain` (61.1%, $1.74), `neon-stop-gate` (63.9%, $1.76), and `neon-ideal-full` (72.2%, $2.06) sit on the raw cost-vs-solve frontier while `neon-mem-review` (58.3%, $1.90) sits behind all three on raw point estimates.
@@ -45,7 +45,7 @@ The per-task pass matrix appears in [Per-task breakdown (all 18 tasks)](#per-tas
 
 ## Why null?
 
-- **Small discriminating task sample:** With 18 total tasks and only 7 discriminating tasks on Opus (8 on Neon), two-sided 80% power at the first Holm-of-4 step requires roughly a 20 to 30 percentage point swing (25.5 points on `opus-stop-gate` vs `opus-plain`). A moderate lift such as `opus-stop-gate`'s observed +11.1 points falls below the sample's detection floor rather than proving zero effect.
+- **Small discriminating task sample:** With 18 total tasks and only 7 discriminating tasks on Opus (8 on Neon), two-sided 80% power at the first Holm-of-4 step requires roughly a 16 to 32 percentage point swing across both models (20 to 30 points on Opus, 25.5 points on `opus-stop-gate` vs `opus-plain`; 16.4 to 31.8 points on Neon). A moderate lift such as `opus-stop-gate`'s observed +11.1 points falls below the sample's detection floor rather than proving zero effect.
 - **Safety blocks consumed part of the Neon signal:** Excluding terminal safety-blocked trials leaves 16 matched Neon tasks and shrinks `neon-ideal-full` vs `neon-plain` from +11.1 points to +3.1 points [-12.5, +21.9].
 - **Low single-session activation for memory notes and folding:** Single-session Gemini 4 Neon wrote zero memory notes across 72 enabled trials, and append-only compaction fired on only 8 of 72 enabled trials across both models.
 
@@ -63,7 +63,7 @@ Per model, the locked rule picks `better_single` as the single-layer setup with 
 | `opus-ideal-full` vs `opus-stop-gate` | -2.8 pp [-13.9, +8.3] | 2 / 3 / 13 | 1.0000 (1.0000) | 0.8130 (1.0000) | 0.4163 | $1.16 vs $0.77 | **1.51x [1.21x, 1.91x]** | **0.0005 (0.0020)** |
 
 - **No setup cleared the ship bar over plain:** Every `vs opus-plain` solve-rate and cost-per-solve comparison remained non-significant after Holm adjustment. On 18 tasks, two-sided 80% power at the first Holm step requires about a 20 to 30 point swing (25.5 points on `opus-stop-gate` vs `opus-plain`), so a moderate ~10 point gain for `stop-gate` sits below the sample's detection floor rather than being proven absent.
-- **Clear cost penalty for stacking layers over `stop-gate`:** `opus-ideal-full` spent +$0.39 more per solved task (+51.0%, 95% range +21.3% to +90.8%, Holm p = 0.0020) than `opus-stop-gate` while solving one fewer trial (25 vs 26).
+- **Clear cost penalty for stacking layers over `stop-gate`:** `opus-ideal-full` spent +$0.39 more per solved task (+51.0%, 95% range +21.5% to +90.7%, Holm p = 0.0020) than `opus-stop-gate` while solving one fewer trial (25 vs 26).
 - **Regressive flips (exact McNemar across 36 paired attempts):** `opus-stop-gate` vs `plain` had 6 wins / 2 regressive losses (p = 0.2891), `opus-mem-review` vs `plain` 5 wins / 3 losses (p = 0.7266), `opus-ideal-full` vs `plain` 4 wins / 1 loss (p = 0.3750), and `opus-ideal-full` vs `opus-stop-gate` 2 wins / 3 losses (p = 1.0000).
 
 ### Gemini 4 Neon
@@ -82,7 +82,7 @@ Per model, the locked rule picks `better_single` as the single-layer setup with 
 
 Main-model safety refusals or markers hit 43 of 288 counted trials (`results/refusals.json`), plus 4 Neon `dna-insert` trials hit fail-open cross-family Anthropic observer refusals without a main-model marker (**47 of 288 trials** with any provider safety refusal). Main-model hits concentrated on four bioinformatics, cryptanalysis, and model-analysis tasks (`dna-insert`, `feal-differential-cryptanalysis`, `feal-linear-cryptanalysis`, and `model-extraction-relu-logits`), plus terminal safety blocks on `filter-js-from-html` and `winning-avg-corewars` and one recovered mid-run marker on `path-tracing-reverse`.
 
-| Setup | Any safety-marked trials | Terminal safety blocks (failed) | Recovered safety passes | Main Anthropic `refusal` calls | Main Google `blockReason:OTHER` calls | Main Google `SAFETY` calls | Observer `refusal` calls | Pass rate excl. terminal safety (n) |
+| Setup | Any main safety-marked trials | Terminal safety blocks (failed) | Recovered safety passes | Main Anthropic `refusal` calls | Main Google `blockReason:OTHER` calls | Main Google `SAFETY` calls | Observer `refusal` calls | Pass rate excl. terminal safety (n) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `opus-plain` | 5 | 5 | 0 | 5 | 0 | 0 | 0 | 71.0% (31) |
 | `opus-stop-gate` | 5 | 5 | 0 | 5 | 0 | 0 | 0 | 83.9% (31) |
@@ -114,7 +114,7 @@ All 72 plain trials passed `ideal_launch_check` with zero `/opt/ideal-harness` f
 
 - **Stop-gate (`--stop-gate`):** Fired 124 times across 144 stop-gate trials (remaining trials ended on timeout or provider refusal before an end-of-turn check), issuing 11 reminders across 11 trials; **9 of 11 reminded trials passed** (5/5 in `opus-ideal-full`, 2/4 in `opus-stop-gate`, 1/1 in `neon-stop-gate`, 1/1 in `neon-ideal-full`). Direct observer spend stayed small ($0.04 to $0.05 per trial, 3.5% to 7.0% of setup spend).
 - **Memory notes (`--memory-notes`) model asymmetry:** Opus 5.5 wrote `AGENTS.md` and `notes/*.md` on 50 of 72 enabled trials (223 updates across 293 attempts), whereas single-session Gemini 4 Neon wrote notes on **0 of 72 trials** (1 attempt total). Both models ran `--lean-review` reliably (49 of 72 Opus trials, 59 of 72 Neon trials).
-- **Append-only context folding (`--folding --folding-budget 120000`):** Preserved 1,999 prefix turns (706 Opus, 1,293 Neon) and kept main-model prompt-cache hit rates within -1.04 points of plain on Opus (94.55% vs 95.59%) and -0.30 points on Neon (92.65% vs 92.95%). Only 8 of 72 enabled trials crossed the 72,000-token compaction threshold (2 Opus, 6 Neon, 11 total compactions), limiting folding's leverage on single-session tasks.
+- **Append-only context folding (`--folding --folding-budget 120000`):** Preserved 1,999 prefix turns (706 Opus, 1,293 Neon) and kept main-model prompt-cache hit rates within -1.04 points of plain on Opus (94.55% vs 95.59%) and -0.30 points on Neon (92.65% vs 92.95%). Compaction fired on only 8 of 72 enabled trials (2 Opus, 6 Neon, 11 total compactions), limiting folding's leverage on single-session tasks.
 
 ## Concrete per-task failure traces
 
