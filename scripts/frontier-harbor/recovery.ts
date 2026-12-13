@@ -27,8 +27,8 @@ export function residuals(lines: UsageLine[], records: Metered[]): Residual[] {
   }
   const out: Residual[] = [];
   for (const [key, b] of balances) {
-    const reserved = Math.max(0, b.usd_reserved);
-    const usd = Math.max(0, b.usd - b.usd_reserved) + reserved;
+    const usd = Math.max(0, b.usd);
+    const reserved = Math.min(usd, Math.max(0, b.usd_reserved));
     if (usd > 1e-9) out.push({ key, usd, usd_reserved: reserved });
   }
   return out;

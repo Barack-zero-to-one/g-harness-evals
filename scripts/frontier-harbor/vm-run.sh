@@ -208,6 +208,10 @@ plan_arg=()
 [ -z "$rerun" ] || { stage=${rerun_stage:-rerun1}; stage_arg=(--stage "$stage"); plan_arg=(--rerun "$rerun" --rerun-stage "$stage"); }
 [ "$no_earlier_rerun" -eq 0 ] || plan_arg+=(--no-earlier-rerun)
 done_args=()
+if [ -f "$out/recovery.json" ] || compgen -G "$out/*.recovery.json" >/dev/null; then
+  say "recovered trials belong to another ledger; use a fresh output directory and pass their trials.jsonl with --done"
+  exit 2
+fi
 if [ -f "$out/trials.jsonl" ]; then
   if [ -f "$out/ledger.sqlite" ]; then done_args+=(--own "$out/trials.jsonl")
   else done_args+=(--done "$out/trials.jsonl"); fi

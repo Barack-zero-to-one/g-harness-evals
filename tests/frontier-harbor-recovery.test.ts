@@ -6,6 +6,7 @@ import { safetyStop, UNSPECIFIED_BLOCK } from '../runner/proxy/stops.ts';
 import { analyzeFrontier, unrecordedSpend } from '../scripts/frontier-harbor/analyze.ts';
 import { checkShard, doneSpendUsd, doneTrials, loadPlan, planTrials } from '../scripts/frontier-harbor/plan.ts';
 import { isProxySafetyStop } from '../scripts/frontier-harbor/refusals.ts';
+import { residuals } from '../scripts/frontier-harbor/recovery.ts';
 import { convert, cursorRecordOf, JOURNAL, journal, readHostContainerInfra, readJournal, readTrials, recover } from '../scripts/frontier-harbor/to-trials.ts';
 import { mergeSafetyStops, mergeWeekContainerInfra, safetySignals } from '../scripts/frontier-harbor/week.ts';
 import { pairedCostTable } from '../scripts/scoreboard/paired-cost.ts';
@@ -76,7 +77,10 @@ for (const [key, reserved] of [['first', false], ['other', false], ['other', tru
     expect(doneTrials([file])).toEqual(new Set([trial.id]));
     const spent = doneSpendUsd([file, file], [cell.id]);
     expect(spent).toBe(5);
-    expect(doneSpendUsd([file], [cell.id], { files: [file], stage: null })).toBe(0);
+    expect(doneSpendUsd([file], [cell.id], { files: [file], stage: null })).toBe(5);
+    const local = join(mkdtempSync(join(tmp, 'local-')), 'trials.jsonl');
+    write(local, { trial_id: 'local', cell: cell.id, usage: { usd: 4 }, frontier: { stage: null } });
+    expect(doneSpendUsd([file, local], [cell.id], { files: [local], stage: null })).toBe(5);
     expect(doneSpendUsd([file], [cell.id], { files: [file], stage: 'rerun1' })).toBe(5);
     expect(() => checkShard(plan, 's', 95, undefined, undefined, spent)).not.toThrow();
     expect(() => checkShard(plan, 's', 98, undefined, undefined, spent)).toThrow(/pass at most \$95/);
@@ -97,6 +101,15 @@ for (const [key, reserved] of [['first', false], ['other', false], ['other', tru
     expect(() => doneSpendUsd([file], [cell.id])).toThrow(/ambiguous recovery/);
   });
 }
+
+test('a legacy unsplit record consumes its charged reservation once', () => {
+  const { opts } = shard();
+  const record = convert(opts).records[0]!;
+  delete record.usage!.usd_reserved;
+  const hold = { ...usage, outcome: 'failed' as const, charged_reservation: true };
+  expect(residuals([hold], [record])).toEqual([]);
+  expect(residuals([hold, { ...hold, actual_usd: 3 }], [record])).toEqual([{ key: 'first', usd: 3, usd_reserved: 3 }]);
+});
 
 test('host OOM overrides a Cursor pass, while incomplete observations stay unknown', () => {
   const { dir, root, opts } = shard();

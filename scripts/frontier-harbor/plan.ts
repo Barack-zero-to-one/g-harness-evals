@@ -564,6 +564,10 @@ export function doneTrials(files: string[]): Set<string> {
  *  results directory's trials.jsonl and the stage being checked, null for the main stage), own's records of that stage
  *  are left out: they ran under the stage's lease in that directory's ledger, which a resume reopens with them charged. */
 export function doneSpendUsd(files: string[], cells: string[], own?: { files: string[]; stage: string | null }): number {
+  return shardSpend(files, cells, own);
+}
+
+function shardSpend(files: string[], cells: string[], own?: { files: string[]; stage: string | null }, first?: { ids: Set<string>; name: string }) {
   const seen = new Map<string, number>();
   const key = (id: string, stage: string | null | undefined) => JSON.stringify([id, stage ?? null]);
   const debits = new Map<string, string>();
@@ -581,9 +585,7 @@ export function doneSpendUsd(files: string[], cells: string[], own?: { files: st
       }
       const d = recovery.debit;
       local.set(d.id, d);
-      if (!cells.includes(d.cell)) continue;
-      if (isOwn(d.stage)) seen.delete('recovery:' + d.id);
-      else seen.set('recovery:' + d.id, recovery.usd);
+      if (cells.includes(d.cell) && (!first || d.stage === first.name)) seen.set('recovery:' + d.id, recovery.usd);
     }
     for (const r of doneRecords([file])) {
       if (!cells.includes(r.cell)) continue;
@@ -592,8 +594,10 @@ export function doneSpendUsd(files: string[], cells: string[], own?: { files: st
         const d = local.get(r.recovered.debit_id);
         if (!d || d.cell !== r.cell || d.stage !== r.stage) fail(file + ': missing or mismatched recovery debit');
       }
-      if (isOwn(r.stage)) seen.delete(key(r.trial_id, r.stage));
-      else seen.set(key(r.trial_id, r.stage), r.usd);
+      if (first && (!first.ids.has(r.trial_id) || (r.stage !== undefined && r.stage !== first.name))) continue;
+      const id = key(r.trial_id, first?.name ?? r.stage);
+      if (isOwn(r.stage) && !r.recovered) seen.delete(id);
+      else seen.set(id, r.usd);
     }
   }
   return Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
@@ -684,9 +688,7 @@ export function movedLeases(plan: Plan, files: string[], pin: FrontierPin = load
   const missing = firstTrials.filter((t) => !firstDone.has(t.id));
   if (missing.length) fail('--move-limits needs every shard\'s ' + first.name + ' trials in the --done or --own files; ' + missing.length + ' are in none (first: ' + missing[0]!.id + ')');
   const p = rows.map((r) => {
-    const seen = new Map<string, number>();
-    for (const rec of firstRecords) if (r.cells.includes(rec.cell)) seen.set(rec.trial_id, rec.usd);
-    const spent = Math.round([...seen.values()].reduce((s, x) => s + x, 0) * 1e6) / 1e6;
+    const spent = shardSpend(files, r.cells, undefined, { ids: firstIds, name: first.name });
     const recorded = firstTrials.filter((t) => r.cells.includes(t.cell)).length;
     const projected = recorded ? spent * r.trials / recorded : r.lease_usd;
     const minRetained = Math.min(r.lease_usd, recorded < r.trials ? Math.ceil((spent + r.floor_usd) * 100 - 1e-9) / 100 : spent);

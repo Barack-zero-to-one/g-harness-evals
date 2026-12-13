@@ -198,7 +198,7 @@ export async function batchRound<R>(o: { dir: string; cacheDir: string; lease: (
       const worst = worstUsd(i.provider, requestBody({ model: i.models[id] as CompleteRequest['model'], system: '', prompt: '', maxTokens: 0 }).body);
       const cost = r.usage ? usageCost(worst.price, { usage: r.usage }) : null;
       if (cost) { usd += cost.usd * BATCH_FACTOR; input += cost.input_tokens; output += cost.output_tokens; }
-      else if (r.ok) {
+      else {
         const worst = i.worst_usd?.[id];
         if (worst === undefined) unknownAllocation = true;
         else usd += worst;

@@ -59,6 +59,14 @@ describe('skills-at-scale batch lane', () => {
     expect(l.log).toEqual([['settle', 0.01]]);
     expect(JSON.parse(readFileSync(join(dir, 'batches.json'), 'utf8')).intents[0].note).toContain('usage unknown');
   });
+  test('an error with inconsistent provider usage still holds its own allocation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'b-')), a = fake(), l = lease();
+    const id = cacheKey(REQ);
+    journal(dir, [intent({ state: 'submitted', batch_id: 'b', worst_usd: { [id]: 0.01 } })]);
+    a.api.results = async () => [{ custom_id: id, ok: false, text: null, usage: { input_tokens: 10, input_tokens_details: { cached_tokens: 100 } }, error: 'errored' }];
+    await batchRound({ dir, cacheDir: join(dir, 'cache'), lease: () => l.lease, apis: { anthropic: a.api, openai: fake().api }, work: async () => null });
+    expect(l.log).toEqual([['settle', 0.01]]);
+  });
   test('a request is collected, submitted once, answered into the cache and settled at half its usage', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'b-')), cache = join(dir, 'cache');
     const a = fake(), o = fake(), l = lease();
