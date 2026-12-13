@@ -7,6 +7,8 @@
 
 import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { aggregateExposureEvents, ExposureRecorder, readExposureLog } from '../scripts/ideal-harness/exposure.ts';
@@ -31,6 +33,7 @@ import {
   buildStopGateUserPrompt,
   createDefaultHttpStopGateEvaluator,
   parseProviderStopGateResponse,
+  postJsonWithDeadline,
   resolveStopGateTarget,
 } from '../scripts/ideal-harness/layers/stop-gate.ts';
 import {
@@ -1333,6 +1336,150 @@ export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
       await host.emitShutdown();
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('default node:http stop-gate transport honors configured deadline, parses delayed headers, enforces timeout, and keeps R60 redaction', async () => {
+    let seenHeaders: Record<string, string | string[] | undefined> = {};
+    let mode: 'ok' | 'err' | 'slow' = 'ok';
+    const server = createServer((req, res) => {
+      seenHeaders = req.headers;
+      req.resume();
+      req.on('end', () => {
+        if (mode === 'ok') {
+          setTimeout(() => {
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                candidates: [
+                  {
+                    content: {
+                      parts: [
+                        {
+                          functionCall: {
+                            name: 'submit_stop_gate_decision',
+                            args: { decision: 'remind', reason: 'missing test', next_step: 'run pytest' },
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ],
+              }),
+            );
+          }, 120);
+        } else if (mode === 'err') {
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ error: { status: 'UNAUTHENTICATED', message: 'Bad key AIzaSySECRET-99999999' } }));
+        } else {
+          setTimeout(() => {
+            if (!res.writableEnded) {
+              res.writeHead(200, { 'content-type': 'application/json' });
+              res.end('{}');
+            }
+          }, 800);
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}/slot1`;
+    try {
+      // 1. Default transport (no fetchImpl injected) handles delayed headers cleanly
+      const evaluator = createDefaultHttpStopGateEvaluator(undefined, 'scoped-proxy-tok');
+      const verdict = await evaluator({
+        round: 1,
+        target: { provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' },
+        effort: 'high',
+        systemPrompt: 'SYS',
+        userPrompt: 'USR',
+        config: {
+          ...DEFAULT_STOP_GATE_CONFIG,
+          model: 'google:gemini-4-neon',
+          timeoutMs: 420_000,
+          proxyBaseUrl: baseUrl,
+          apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+        },
+      });
+      expect(verdict).toEqual({ decision: 'remind', reason: 'missing test', next_step: 'run pytest' });
+      expect(seenHeaders['x-goog-api-key']).toBe('scoped-proxy-tok');
+      expect(seenHeaders['content-type']).toBe('application/json');
+
+      // 2. HTTP error through default node:http transport preserves R60 redaction
+      mode = 'err';
+      let errMsg = '';
+      try {
+        await evaluator({
+          round: 1,
+          target: { provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' },
+          effort: 'high',
+          systemPrompt: 'SYS',
+          userPrompt: 'USR',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            model: 'google:gemini-4-neon',
+            timeoutMs: 420_000,
+            proxyBaseUrl: baseUrl,
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        });
+      } catch (e) {
+        errMsg = e instanceof Error ? e.message : String(e);
+      }
+      expect(errMsg).toContain('HTTP 401');
+      expect(errMsg).toContain('UNAUTHENTICATED');
+      expect(errMsg).not.toContain('AIzaSySECRET-99999999');
+
+      // 3. Explicit deadline enforced cleanly when server stalls past timeoutMs
+      mode = 'slow';
+      const t0 = Date.now();
+      await expect(
+        postJsonWithDeadline(`${baseUrl}/google/v1beta/models/gemini-4-neon:generateContent`, { 'content-type': 'application/json' }, '{}', 120),
+      ).rejects.toThrow(/timed out after 120 ms/);
+      expect(Date.now() - t0).toBeLessThan(650);
+
+      // 4. Injected fetchImpl keeps AbortController timer armed through resp.json() body read
+      const signalRef: { current: AbortSignal | null } = { current: null };
+      const stallingFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        signalRef.current = init?.signal ?? null;
+        return {
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((_resolve, reject) => {
+              const sig = signalRef.current;
+              if (sig?.aborted) {
+                reject(new Error('aborted'));
+                return;
+              }
+              sig?.addEventListener('abort', () => reject(new Error('body_aborted_by_deadline')), { once: true });
+            }),
+        } as unknown as Response;
+      }) as typeof fetch;
+      const injectedEval = createDefaultHttpStopGateEvaluator(stallingFetch, 'scoped-proxy-tok');
+      const t1 = Date.now();
+      await expect(
+        injectedEval({
+          round: 1,
+          target: { provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' },
+          effort: 'high',
+          systemPrompt: 'SYS',
+          userPrompt: 'USR',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            model: 'google:gemini-4-neon',
+            timeoutMs: 5_000,
+            proxyBaseUrl: baseUrl,
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        }),
+      ).rejects.toThrow(/body_aborted_by_deadline/);
+      expect(signalRef.current?.aborted).toBe(true);
+      expect(Date.now() - t1).toBeGreaterThanOrEqual(4_900);
+    } finally {
+      server.closeAllConnections?.();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

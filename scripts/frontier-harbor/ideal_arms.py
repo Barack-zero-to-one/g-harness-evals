@@ -185,6 +185,13 @@ def cli_flags(resolved: dict[str, Any] | None) -> str:
     return " ".join(parts)
 
 
+def _stop_gate_budget(model: str) -> tuple[int, int]:
+    sg_low = model.lower()
+    if sg_low.startswith("google:") and "gemini-4" in sg_low:
+        return (24_576, 420_000 if "gemini-4-neon" in sg_low else 300_000)
+    return (8_000, 90_000)
+
+
 def container_env(
     resolved: dict[str, Any] | None,
     proxy_slot_base_url: str,
@@ -217,12 +224,13 @@ def container_env(
             "minHysteresisTokens": 4_000,
         }
     if f["stopGate"]:
+        sg_max_tokens, sg_timeout_ms = _stop_gate_budget(str(resolved["stop_gate_model"] or ""))
         cfg["stopGate"] = {
             "model": resolved["stop_gate_model"],
             "effort": resolved["stop_gate_effort"],
             "maxReminds": resolved["stop_gate_max_reminds"],
-            "maxTokens": 8_000,
-            "timeoutMs": 90_000,
+            "maxTokens": sg_max_tokens,
+            "timeoutMs": sg_timeout_ms,
             "proxyBaseUrl": proxy_slot_base_url.rstrip("/"),
             "apiKeyEnvVar": "HE_STOP_GATE_API_KEY",
             "maxTranscriptChars": 36_000,
@@ -265,10 +273,13 @@ def record(resolved: dict[str, Any] | None) -> dict[str, Any] | None:
     if resolved["folding_budget"] is not None:
         out["folding_budget"] = resolved["folding_budget"]
     if resolved["stop_gate_model"] is not None:
+        sg_max_tokens, sg_timeout_ms = _stop_gate_budget(str(resolved["stop_gate_model"]))
         out["stop_gate"] = {
             "model": resolved["stop_gate_model"],
             "effort": resolved["stop_gate_effort"],
             "max_reminds": resolved["stop_gate_max_reminds"],
+            "max_tokens": sg_max_tokens,
+            "timeout_ms": sg_timeout_ms,
         }
     if resolved["arm"] != "plain":
         out["files"] = [{k: f[k] for k in ("path", "sha256", "bytes")} for f in files(resolved)]

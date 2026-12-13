@@ -310,6 +310,7 @@ describe('api-preflight: mock-server HTTP status, empty-200, transport, and R60 
     for (const p of ['google', 'anthropic', 'openai', 'openrouter', 'xai', 'particle', 'voyage']) {
       expect(state.calls[p]).toBe(1);
     }
+    expect((state.lastBody.anthropic as Record<string, unknown> | null)?.max_tokens).toBe(256);
     const serialized = JSON.stringify(parsed);
     for (const val of Object.values(env)) {
       expect(serialized).not.toContain(val);

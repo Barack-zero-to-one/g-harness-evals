@@ -1,0 +1,89 @@
+{
+  "schema": "frontier-harbor/1",
+  "run_id": "opus-stop-gate-52-2026-12",
+  "task_list": {
+    "file": "scripts/frontier-harbor/pin.json"
+  },
+  "shared_order_seed": "opus-stop-gate-52-2026-12",
+  "cap_usd": 450,
+  "reserve_usd": 25,
+  "concurrency": 1,
+  "interleave_chunk": 13,
+  "environment_override": {
+    "override_cpus": 2,
+    "override_memory_mb": 8192
+  },
+  "harness_versions": {
+    "pi": "1.5.0"
+  },
+  "cells": [
+    {
+      "id": "opus-plain",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 1,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "plain"
+      }
+    },
+    {
+      "id": "opus-stop-gate",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "stop-gate",
+        "stop_gate_model": "google:gemini-4-neon",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    }
+  ],
+  "shards": [
+    {
+      "name": "s01-opus",
+      "cells": [
+        "opus-plain",
+        "opus-stop-gate"
+      ],
+      "lease_usd": 425
+    }
+  ],
+  "stages": [
+    {
+      "name": "half",
+      "trials": {
+        "opus-plain": {
+          "tasks": {
+            "from": 0,
+            "to": 52
+          },
+          "attempts": [
+            1
+          ]
+        },
+        "opus-stop-gate": {
+          "tasks": {
+            "from": 0,
+            "to": 52
+          },
+          "attempts": [
+            1
+          ]
+        }
+      }
+    }
+  ]
+}
