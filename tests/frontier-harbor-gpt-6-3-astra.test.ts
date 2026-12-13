@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadPin } from '../scripts/frontier-harbor/materialize.ts';
@@ -804,7 +804,7 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       // 2. vm-shard.sh derives smoke-prereg.json with harness_versions for non-default OpenClaw and QM shards, and skips for default Codex
       const vmSrc = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'vm-shard.sh'), 'utf8');
       expect(vmSrc).toContain('smoke: applying shard harness_versions override via $smoke_prereg');
-      const pyBlock = vmSrc.match(/if python3 - "\$smoke_prereg" "\$prereg" "\$cells" "\$n_qm" <<'PY'\n([\s\S]*?)\nPY/);
+      const pyBlock = vmSrc.match(/python3 - "\$smoke_prereg" "\$prereg" "\$cells" "\$n_qm" <<'PY' \|\| smoke_ov_rc=\$\?\n([\s\S]*?)\nPY/);
       expect(pyBlock).not.toBeNull();
       const realPrereg = join(ROOT, 'docs', 'benchmarks', '2026-12-openclaw-2026-12-10-astra', 'prereg-harbor.json');
       const outOc = join(dir, 'smoke-oc.json');
@@ -815,7 +815,7 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       const rCd = spawnSync('python3', ['-c', pyBlock![1]!, outCd, realPrereg, 'astra-codex', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
       expect(rOc.status).toBe(0);
       expect(rQm.status).toBe(0);
-      expect(rCd.status).toBe(1);
+      expect(rCd.status).toBe(10);
       const ocPlan = JSON.parse(readFileSync(outOc, 'utf8'));
       const qmPlan = JSON.parse(readFileSync(outQm, 'utf8'));
       expect(ocPlan.harness_versions).toEqual({ openclaw: '2026.12.10' });
@@ -823,10 +823,28 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       expect(qmPlan.harness_versions).toEqual({ qm: 'main@cca4ad07' });
       expect(qmPlan.cells.length).toBeGreaterThan(0);
 
-      // 3. qm-install-report.py reports the harness_versions.qm release from the cells file rather than pin.json's default
+      // Anthropic-only harness_versions shard (e.g. context-folding c-opus-plain) retains an OpenAI cell so zdr-check.ts gets >=1 cell
+      const anthPrereg = join(dir, 'anth-prereg.json');
+      const outAnth = join(dir, 'smoke-anth.json');
+      writeFileSync(anthPrereg, JSON.stringify({
+        harness_versions: { openclaw: '2026.11.12' },
+        cells: [{ id: 'c-opus-plain', harness: 'openclaw', model: 'anthropic:claude-opus-5-5' }],
+      }));
+      const rAnth = spawnSync('python3', ['-c', pyBlock![1]!, outAnth, anthPrereg, 'c-opus-plain', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      expect(rAnth.status).toBe(0);
+      const anthPlan = JSON.parse(readFileSync(outAnth, 'utf8'));
+      expect(anthPlan.cells.map((c: { id: string }) => c.id)).toEqual(['openclaw-opus', 'openclaw-sol']);
+
+      // 3. qm-install-report.py reports the harness_versions.qm release from the cells file rather than pin.json's default (stubbed docker CLI)
       const qmRepOut = join(dir, 'qm-rep');
+      const stubBin = join(dir, 'stub-bin');
       mkdirSync(qmRepOut, { recursive: true });
-      spawnSync('python3', [join(HERE, 'qm-install-report.py'), qmRepOut, HERE, ROOT, '0', '0', '0', '', outQm], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      mkdirSync(stubBin, { recursive: true });
+      const dockerStub = join(stubBin, 'docker');
+      writeFileSync(dockerStub, '#!/bin/sh\necho "Docker version 27.0.0-stub"\n');
+      chmodSync(dockerStub, 0o755);
+      const qmRepRun = spawnSync('python3', [join(HERE, 'qm-install-report.py'), qmRepOut, HERE, ROOT, '0', '0', '0', '', outQm], { cwd: ROOT, env: { PATH: `${stubBin}:${PATH}` }, encoding: 'utf8' });
+      expect(qmRepRun.status).toBe(1);
       const qmRep = JSON.parse(readFileSync(join(qmRepOut, 'install-check-qm.json'), 'utf8'));
       expect(qmRep.qm).toEqual({ version: 'main@cca4ad07', commit: 'cca4ad07ed564a671a7fe8a3df98c7bc877d573b' });
     } finally {

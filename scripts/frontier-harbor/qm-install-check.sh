@@ -66,8 +66,14 @@ set +e
 "${safe_env[@]}" bash "$here/vm-run.sh" --prereg "$cells_file" --name install-check-qm --lease-usd 200 --out "$out/agents" \
   --tb21 "$tb21" --fake-upstream --uncounted "QM install check (keyless, fake upstream)"
 agents_rc=$?
-(cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/zdr-check.ts --smoke "$out" --prereg "$cells_file" --cells qm-sol --out "$out/zdr.json") >> "$out/install-check.log" 2>&1
-zdr_rc=$?
+zdr_cells=$(python3 -c 'import json,sys; print(",".join(c["id"] for c in json.load(open(sys.argv[1]))["cells"] if c["model"].startswith("openai:")))' "$cells_file")
+if [ -n "$zdr_cells" ]; then
+  (cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/zdr-check.ts --smoke "$out" --prereg "$cells_file" --cells "$zdr_cells" --out "$out/zdr.json") >> "$out/install-check.log" 2>&1
+  zdr_rc=$?
+else
+  printf '{"pass":true,"cells":[],"note":"no openai cells in smoke plan"}\n' > "$out/zdr.json"
+  zdr_rc=0
+fi
 (cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/web-tools-check.ts --smoke "$out" --prereg "$cells_file" --name install-check-qm --out "$out/web-tools.json") >> "$out/install-check.log" 2>&1
 web_rc=$?
 set -e
