@@ -727,45 +727,43 @@ export function createDefaultHttpStopGateEvaluator(
     const deadlineMs = Math.max(5_000, effectiveTimeoutMs);
     const bodyText = JSON.stringify(reqSpec.body);
 
-    let resp: StopGateHttpResponse;
-    if (fetchImpl !== undefined) {
-      const ac = new AbortController();
-      const timer = setTimeout(() => ac.abort(), deadlineMs);
-      try {
-        resp = await fetchImpl(reqSpec.url, {
-          method: 'POST',
-          headers: reqSpec.headers,
-          body: bodyText,
-          signal: ac.signal,
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    } else {
-      resp = await postJsonWithDeadline(reqSpec.url, reqSpec.headers, bodyText, deadlineMs);
-    }
+    const ac = fetchImpl !== undefined ? new AbortController() : null;
+    const timer = ac ? setTimeout(() => ac.abort(), deadlineMs) : null;
+    try {
+      const resp: StopGateHttpResponse =
+        fetchImpl !== undefined
+          ? await fetchImpl(reqSpec.url, {
+              method: 'POST',
+              headers: reqSpec.headers,
+              body: bodyText,
+              signal: ac!.signal,
+            })
+          : await postJsonWithDeadline(reqSpec.url, reqSpec.headers, bodyText, deadlineMs);
 
-    if (!resp.ok) {
-      // R60 secret safety: NEVER persist raw upstream response text (which may echo credentials).
-      // Extract only an allowlisted short alphanumeric error type/code if JSON.
-      let safeCode = '';
-      try {
-        const parsed = (await resp.json()) as any;
-        const rawCode = parsed?.error?.code ?? parsed?.error?.type ?? parsed?.error?.status ?? parsed?.code;
-        if (typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,48}$/.test(rawCode)) {
-          safeCode = ` (${rawCode})`;
+      if (!resp.ok) {
+        // R60 secret safety: NEVER persist raw upstream response text (which may echo credentials).
+        // Extract only an allowlisted short alphanumeric error type/code if JSON.
+        let safeCode = '';
+        try {
+          const parsed = (await resp.json()) as any;
+          const rawCode = parsed?.error?.code ?? parsed?.error?.type ?? parsed?.error?.status ?? parsed?.code;
+          if (typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,48}$/.test(rawCode)) {
+            safeCode = ` (${rawCode})`;
+          }
+        } catch {
+          // Discard raw body without logging or persisting it.
         }
-      } catch {
-        // Discard raw body without logging or persisting it.
+        throw new Error(`HTTP ${resp.status} from stop-gate ${input.target.canonical}${safeCode}`);
       }
-      throw new Error(`HTTP ${resp.status} from stop-gate ${input.target.canonical}${safeCode}`);
+      const json = await resp.json();
+      const verdict = parseProviderStopGateResponse(input.target.provider, json);
+      if (!verdict) {
+        throw new Error(`Could not parse stop-gate decision from ${input.target.canonical}`);
+      }
+      return verdict;
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    const json = await resp.json();
-    const verdict = parseProviderStopGateResponse(input.target.provider, json);
-    if (!verdict) {
-      throw new Error(`Could not parse stop-gate decision from ${input.target.canonical}`);
-    }
-    return verdict;
   };
 }
 

@@ -2,7 +2,7 @@
 
 Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [prereg-harbor.json](prereg-harbor.json). Task split: [subsets.json](subsets.json) (`sha256:805937cc0edb153833647f294b3c3dcb1691c1d318ca5cdae8f2e5294539e918`). Statistics: [analysis-spec.json](analysis-spec.json).
 
-**Question:** Across all 52 public Terminal-Bench 2.1 tasks (2 attempts each, 208 trials, one primary contrast), does standalone cross-family `--stop-gate` (`google:gemini-4-neon` observer, fail-open, high effort, max 2 reminders) raise solve rate or lower cost per solved task on **Claude Opus 5.5** over plain Pi `1.5.0`?
+**Question:** Across all 52 difficulty-filtered Terminal-Bench 2.1 scoreboard tasks (2 attempts each, 208 trials, one primary contrast), does standalone cross-family `--stop-gate` (`google:gemini-4-neon` observer, fail-open, high effort, max 2 reminders) raise solve rate or lower cost per solved task on **Claude Opus 5.5** over plain Pi `1.5.0`?
 
 ## Eval loop
 
@@ -20,7 +20,7 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [p
 - Unforced activation: 50.0% (2/4 logged `stop_gate_checked` trials; 3/4 including a pre-timeout observer call; 5/5 on the disjoint pilot)
 - Baseline pass rate: 50.0% (2/4 on `opus-plain`, below the 75% ceiling)
 - Plain-arm false-positive marker rate: 0.0% (0/4 calibration, 0/9 combined)
-- Stage-0 spend: $8.29 ($8.294002 exact; $10.79 all-in across preflights, calibration, and pilot; $0.000000 ledger diff)
+- Stage-0 spend: $8.29 ($8.2940022 ledger; $10.79 all-in across preflights, calibration, and pilot; $0.000000 trial diff)
 - Stage-0 receipt: stage0-receipt.json
 - Stage-0 receipt sha256: 3566dd0123fda2bb8e6943356b9dee9279746712c18df13bd0d8e0dadf5d8e18
 

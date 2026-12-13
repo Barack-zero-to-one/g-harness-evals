@@ -9,7 +9,7 @@
   "observer_max_reminds": 2,
   "observer_max_tokens": 24576,
   "observer_timeout_ms": 420000,
-  "observer_wall_time_accounting": "Observer calls run inside Harbor's per-task agent timeout (up to 3 calls x 420 s worst case on opus-stop-gate vs 0 calls on opus-plain); tracked via observer_inflight_timeouts.",
+  "observer_wall_time_accounting": "Observer calls run inside Harbor's per-task agent timeout (up to 2 calls x 420 s = 840 s worst case at max_reminds=2 on opus-stop-gate vs 0 calls on opus-plain); tracked via observer_inflight_timeouts.",
   "harness": "pi@1.5.0",
   "harbor_version": "0.24.0",
   "primary_contrast": {

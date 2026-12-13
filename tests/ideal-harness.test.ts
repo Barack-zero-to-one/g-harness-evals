@@ -1438,6 +1438,45 @@ export function processRefundBatch() { return { processed: 0, totalCents: 0 }; }
         postJsonWithDeadline(`${baseUrl}/google/v1beta/models/gemini-4-neon:generateContent`, { 'content-type': 'application/json' }, '{}', 120),
       ).rejects.toThrow(/timed out after 120 ms/);
       expect(Date.now() - t0).toBeLessThan(650);
+
+      // 4. Injected fetchImpl keeps AbortController timer armed through resp.json() body read
+      const signalRef: { current: AbortSignal | null } = { current: null };
+      const stallingFetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        signalRef.current = init?.signal ?? null;
+        return {
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((_resolve, reject) => {
+              const sig = signalRef.current;
+              if (sig?.aborted) {
+                reject(new Error('aborted'));
+                return;
+              }
+              sig?.addEventListener('abort', () => reject(new Error('body_aborted_by_deadline')), { once: true });
+            }),
+        } as unknown as Response;
+      }) as typeof fetch;
+      const injectedEval = createDefaultHttpStopGateEvaluator(stallingFetch, 'scoped-proxy-tok');
+      const t1 = Date.now();
+      await expect(
+        injectedEval({
+          round: 1,
+          target: { provider: 'google', modelId: 'gemini-4-neon', canonical: 'google:gemini-4-neon' },
+          effort: 'high',
+          systemPrompt: 'SYS',
+          userPrompt: 'USR',
+          config: {
+            ...DEFAULT_STOP_GATE_CONFIG,
+            model: 'google:gemini-4-neon',
+            timeoutMs: 5_000,
+            proxyBaseUrl: baseUrl,
+            apiKeyEnvVar: 'HE_STOP_GATE_API_KEY',
+          },
+        }),
+      ).rejects.toThrow(/body_aborted_by_deadline/);
+      expect(signalRef.current?.aborted).toBe(true);
+      expect(Date.now() - t1).toBeGreaterThanOrEqual(4_900);
     } finally {
       server.closeAllConnections?.();
       await new Promise<void>((resolve) => server.close(() => resolve()));
