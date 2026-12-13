@@ -1,13 +1,13 @@
 # Execution Memory & Learning Transfer (execution-memory-2026-12)
 
-Written 2026-12-13 before any counted trial; frozen on merge to `main`. Held-out commitment: [holdout-commitment.json](holdout-commitment.json) (`sha256:26deb9f20730b5ecd997e1340f93bda2763532674da25b0b1390b2b6af15ce4b`, 30 sealed clusters in procedural custody, 0 dev overlap). Detailed contracts: [contract.ts](../../../scripts/execution-memory/contract.ts), [interchange.ts](../../../scripts/execution-memory/interchange.ts).
+Written 2026-12-13 before any counted trial; amended pre-data (zero counted trials run) to reseal strict `engineering-event/v1` held-out tasks and lock the final isolated replay commit on merge to `main`. Held-out commitment: [holdout-commitment.json](holdout-commitment.json) (`sha256:282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d`, `execution-memory-holdout-v2`, 30 sealed clusters in procedural custody, 0 dev overlap, 0 schema redactions). Detailed contracts: [contract.ts](../../../scripts/execution-memory/contract.ts), [interchange.ts](../../../scripts/execution-memory/interchange.ts).
 
 **Question:** Across 30 sealed world-state coding clusters at 10-case and 100-case replay checkpoints on Claude Opus 5.5, Gemini 4 Neon, and Particle-1, does structured execution memory (`gbrain-candidate`) raise verified transfer solve rate or cut failure-inclusive cost per solved task over `no-memory`, full-field `simple-search`, and curated `lessons-file`, without over-applying rules to valid controls or leaking across scope or time cutoffs?
 
 ## Eval loop
 
 - Size: counted run
-- Paid budget: $480 (observational estimate for 2,700 trials across 30 clusters, 2 checkpoints, 5 setups, 3 models, 3 repetitions; pilot-priced near $150)
+- Paid budget: $480 (observational estimate for 2,700 trials across 30 clusters, 2 checkpoints, 5 setups, 3 models, 3 repetitions)
 - Model judge: none
 
 ## What the result changes
@@ -17,12 +17,12 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Held-out
 
 ## Stage 0
 
-- Unforced activation: 75.0% (12/16 overall; 12/12 on memory-relevant tasks)
-- Baseline pass rate: 68.8% (11/16 on honest simple-search; 25.0% on no-memory; both below 75%)
-- Plain-arm false-positive marker rate: 0.0% (0/16 memory calls on no-memory; 0/4 no-memory control blocks, 0/16 across 4 Stage-0 setups plus 0/4 A/A repeat)
-- Stage-0 spend: $5.08 (qualifying v8 dev smoke, 293 API calls, 0.000000 log/phase/tracker drift; SQLite BudgetRun enforced for Wave 1)
+- Unforced activation: 81.3% (13/16 overall; 12/12 = 100.0% on memory-dependent tasks on strict-schema simple-search and isolated gbrain replay)
+- Baseline pass rate: 25.0% (4/16 on plain no-memory baseline, 0/12 on memory-dependent tasks; simple-search scored 8/12 = 66.7% on memory-dependent tasks, 12/16 = 75.0% overall including 4/4 controls)
+- Plain-arm false-positive marker rate: 0.0% (0/16 memory calls on no-memory; 0/4 no-memory control blocks, 0/20 across all 5 setups)
+- Stage-0 spend: $16.73 (strict dev v2 smoke across all 5 setups including live isolated gbrain@7da23de9c1c3 replay, 362 API calls, $0.000000000 SQLite BudgetRun drift)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: f77080f6756b98c21ddc882a877857a6ba49f56de3c21030e979c6d942574db0
+- Stage-0 receipt sha256: 800b3f2517d5cf2f45656ce974aa6a7c811d03533e94e3f27aa67cf7058a7378
 
 ## Pilot
 
@@ -34,8 +34,8 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Held-out
 | gbrain-candidate | $120 | $12.00 |
 | gold-selected-evidence | $80 | $8.00 |
 
-- Part under test ran: yes (26/26 keyless planted-bug selftest passed, live API preflight passed, dev world-state verification ran end to end with 0 refusals, 0 infra errors, 0 contamination, 6.3% A/A flip rate, and live P1 drift separating immutable/rebuilt from recursive summarization)
-- Tasks can be supplied: yes (all 30 clean-room holdout clusters verified live against executable TypeScript verifiers with 0 dev overlap, age-sealed to `sealed/recipient.txt`, and physically truncated via `fixture.json` and `events.jsonl` at `first_available_at <= checkpoint_cutoff`)
+- Part under test ran: yes (27/27 keyless planted-bug selftest checks passed including strict `engineering-event/v1` parity, 3/3 live R54 model tool-calling preflights passed, isolated `gbrain@7da23de9c1c3` replay committed 135/135 at c=10 and 332/332 at c=100 with 0 redactions, 0 refusals, 0 infra errors, 0 contamination, 0.0% A/A flip rate, and live P1 drift passed)
+- Tasks can be supplied: yes (all 30 clean-room `execution-memory-holdout-v2` clusters verified live against executable TypeScript verifiers and live `gbrain@7da23de9c1c3` import/query with 0 dev overlap, 0 redactions, 22/22 memory-dependent tasks verified solvable from `gbrain` structured fields, age-sealed to `sealed/recipient.txt`, and physically truncated at `first_available_at <= checkpoint_cutoff`)
 
 ## Interim look
 
@@ -44,5 +44,5 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Held-out
 
 ## Pins
 
-- **Models and pricing:** `anthropic:claude-opus-5-5`, `google:gemini-4-neon`, `particle:particle-1` priced via [prices-2026-12-11.json](../../../runner/pricing/prices-2026-12-11.json). All setups share one worker loop, prompt, and read-only opaque-handle (`e1..eNNN`) snapshots.
-- **Candidate pin:** Isolated PGLite replay (`fixture.json` and `events.jsonl`, fresh home per cutoff, migration `v351`) matches draft `garrytan/gbrain` commit `915ea68f35bc58943e2086b429a449970bc97d4e`. Counted `gbrain-candidate` trials wait for the post-fix final commit (fixing duplicate mirrored tool events and a schedule race) frozen before trial 1. Prior stable `gbrain` without episode import is `unsupported`, never `0`.
+- **Models and pricing:** `anthropic:claude-opus-5-5`, `google:gemini-4-neon` (24K output cap), `particle:particle-1` priced via [prices-2026-12-11.json](../../../runner/pricing/prices-2026-12-11.json). All setups share one worker loop, prompt, and strictly schema-valid `engineering-event/v1` opaque-handle (`e1..eNNN`, `main`/`check` streams, zero non-schema prose side-channels) snapshots.
+- **Candidate pin:** Isolated PGLite replay (`fixture.json` and `events.jsonl`, fresh home per cutoff, `--no-env-file`, provisional migration `v351`) pinned to draft `garrytan/gbrain#11746` commit `7da23de9c1c32cedbf4ab703bb055b8975416d87` (tree `31a1aedb90b93ede91770cd41220aa81c30d4703`), covering isolated fixture replay only (no source removal, purge, real enrollments, or Rust catalog). Prior stable `gbrain` without episode import is `unsupported`, never `0`.

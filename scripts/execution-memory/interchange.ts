@@ -1,21 +1,27 @@
 /**
  * Producer-neutral interchange adapter bridging:
  *   - harness-evals/execution-memory-event@1 (internal canonical schema)
- *   - engineering-event/v1 + engineering-fixture/v1 (GBRA-108 approved producer draft)
+ *   - engineering-event/v1 + engineering-fixture/v1 (GBRA-108 strict schema, additionalProperties: false)
  *
- * Non-negotiable isolation guarantees enforced in code:
+ * Non-negotiable isolation & parity guarantees enforced in code:
  *   1. Physical truncation BEFORE ingestion: buildPhysicallyTruncatedFixture() strips
  *      every event with first_available_at > checkpoint_cutoff (including transitive
  *      citations of derived records), every unauthorized scope event, and every
- *      from_eval_probe record before writing events.jsonl / manifest.json.
- *   2. Zero eval metadata leakage: strips case_index, episode_id, evaluator keys,
- *      gold episode mappings, planted assignments, probe IDs, and scoring fields so
- *      producers see strictly opaque operational handles (e1, r1, w1, ...).
- *   3. Distinct expiry vs retention: maps valid_until & applicability independently of
+ *      from_eval_probe record before writing events.jsonl / fixture.json.
+ *   2. Zero eval metadata leakage & zero non-schema prose side-channels: strips case_index,
+ *      episode_id, evaluator keys, gold episode mappings, planted assignments, probe IDs,
+ *      scoring fields, and non-schema prose fields (summary, corrected_claim, rule_id, etc.)
+ *      so ALL arms (simple-search, lessons-file, gbrain-candidate, gold-selected-evidence)
+ *      consume strictly identical schema-valid engineering-event/v1 records with 0 redactions.
+ *   3. Transport conformance with gbrain#11746@7da23de9c1c3: producer_stream strictly in
+ *      {'main','check'} with monotonic per-stream seq, manifest.from <= min(occurred_at, available_at),
+ *      all dictionary tokens normalized to ^[a-z0-9][a-z0-9_.-]{0,62}$ (<=512 entries), and
+ *      typed opaque handles (e1, r1, w1, s1, u1, k1, c1, p1, v1, x1, a1).
+ *   4. Distinct expiry vs retention: maps valid_until & applicability independently of
  *      retention_policy (expiry != retention).
- *   4. Waiting/blocked preservation: maps pending, waiting, and blocked tool states
+ *   5. Waiting/blocked preservation: maps pending, waiting, and blocked tool states
  *      without coercing them to failure.
- *   5. Fixture fields never grant access or attest verifier identity.
+ *   6. Fixture fields never grant access or attest verifier identity.
  */
 
 import { createHash } from 'node:crypto';
@@ -74,10 +80,14 @@ export interface EpisodeScope {
   room: string;
 }
 
+/**
+ * Strict engineering-event/v1 record matching gbrain#11746 docs/reference/engineering-event-v1.schema.json
+ * (additionalProperties: false — zero non-schema prose fields).
+ */
 export interface EpisodeEvent extends EpisodeScope {
   schema_version: typeof ENGINEERING_EVENT_SCHEMA;
   event_id: string;
-  producer_stream: string;
+  producer_stream: 'main' | 'check';
   seq: number | null;
   occurred_at: string | null;
   kind: EpisodeKind;
@@ -128,12 +138,6 @@ export interface EpisodeEvent extends EpisodeScope {
   verdict?: 'supports' | 'contradicts' | 'unknown';
   applicability?: string;
   valid_until?: string;
-  summary?: string;
-  domain_tag?: string;
-  rule_id?: string;
-  rule_status?: 'active' | 'superseded' | 'repealed';
-  corrected_claim?: string;
-  supersedes_id?: string;
   cited_event_ids: string[];
   unknown_fields: string[];
 }
@@ -141,7 +145,7 @@ export interface EpisodeEvent extends EpisodeScope {
 export interface FixtureReleaseEntry {
   event_id: string;
   first_available_at: string;
-  producer_stream: string;
+  producer_stream: 'main' | 'check';
 }
 
 export interface EngineeringFixtureManifest extends EpisodeScope {
@@ -164,13 +168,89 @@ export interface TruncatedFixtureResult {
   jsonl_sha256: string;
 }
 
-function toKebabToken(raw: string | undefined, fallback = 'unknown'): string {
+export const GBRAIN_DEFAULT_TERMS = new Set<string>([
+  'bash', 'edit', 'read', 'write', 'apply_patch', 'test', 'junit', 'test_failed', 'test_error', 'not_ok', 'capy', 'agentrun',
+  'tool_failed', 'tool_blocked', 'tool_timed_out', 'tool_cancelled', 'tool_unknown', 'run_failed', 'run_cancelled',
+  'run_timed_out', 'run_blocked', 'run_unknown', 'ms', 's', 'percent', 'bytes', 'count', 'pi', 'codex', 'workflow',
+]);
+
+export const GBRAIN_SAFE_MAP_KEYS = new Set<string>([
+  'count', 'limit', 'offset', 'exit_code', 'bytes', 'passed', 'failed', 'skipped', 'ok', 'timeout_ms',
+  'release_order', 'assertions', 'todo', 'threshold_value', 'threshold_passed', 'parallel', 'retries', 'exit-code', 'failed-count',
+]);
+
+export const GBRAIN_TERM_FIELDS = [
+  'tool', 'skill_id', 'error_code', 'model', 'runtime', 'test_id', 'variant',
+  'objective', 'hypothesis', 'alternative', 'setup', 'control', 'variable', 'unit', 'reason', 'applicability',
+] as const;
+
+export const GBRAIN_HANDLE_FIELDS = [
+  'parent_event_id', 'parent_run_id', 'session_id', 'turn_id', 'task_id', 'worker_id', 'call_id',
+  'retry_of', 'step_id', 'target_id', 'verifier_id', 'experiment_id', 'artifact_ref',
+] as const;
+
+export const GBRAIN_HASH_FIELDS = ['revision', 'artifact_hash', 'before_commit', 'after_commit'] as const;
+export const GBRAIN_NUMERICAL_FIELDS = ['duration_ms', 'attempt', 'measurement', 'pr_number'] as const;
+
+export const GBRAIN_KNOWN_FIELDS = new Set<string>([
+  'schema_version', 'source_id', 'tenant', 'project', 'room', 'event_id', 'producer_stream', 'seq',
+  'occurred_at', 'kind', 'status', 'provenance', 'run_id', 'cited_event_ids', 'unknown_fields',
+  ...GBRAIN_HANDLE_FIELDS,
+  ...GBRAIN_TERM_FIELDS,
+  ...GBRAIN_NUMERICAL_FIELDS,
+  ...GBRAIN_HASH_FIELDS,
+  'tool_exit_ok', 'task_verified_ok', 'args', 'result', 'stage', 'verdict', 'valid_until',
+]);
+
+const RESERVED_TOKENS = new Set(['__proto__', 'constructor', 'prototype']);
+const TOKEN_RE = /^[a-z0-9][a-z0-9_.-]{0,62}$/;
+const SOURCE_ID_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
+const HANDLE_RE = /^(?:id-[a-f0-9]{32}|[a-z]{1,5}[0-9]{1,12})$/;
+const HEX_DIGEST_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const UTC_TS_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/;
+
+export function toStrictToken(raw: string | undefined, fallback = 'unknown'): string {
   if (!raw) return fallback;
-  const cleaned = raw
+  let cleaned = raw
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return cleaned || fallback;
+    .replace(/[^a-z0-9_.-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/-+/g, '-')
+    .replace(/-+$/, '');
+  if (cleaned.length > 63) {
+    const hashSuffix = createHash('sha256').update(cleaned).digest('hex').slice(0, 6);
+    cleaned = `${cleaned.slice(0, 56).replace(/-+$/, '')}-${hashSuffix}`;
+  }
+  if (!cleaned || RESERVED_TOKENS.has(cleaned) || !TOKEN_RE.test(cleaned)) return fallback;
+  return cleaned;
+}
+
+function toStrictSourceId(raw: string | undefined, fallback = 'synth-runner-v1'): string {
+  if (!raw) return fallback;
+  let cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/-+/g, '-')
+    .replace(/-+$/, '')
+    .slice(0, 32)
+    .replace(/-+$/, '');
+  if (!cleaned || RESERVED_TOKENS.has(cleaned) || !SOURCE_ID_RE.test(cleaned)) return fallback;
+  return cleaned;
+}
+
+function filterSafeMap(raw: Record<string, boolean | number> | undefined): Record<string, boolean | number> | undefined {
+  if (!raw) return undefined;
+  const out: Record<string, boolean | number> = {};
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (!GBRAIN_SAFE_MAP_KEYS.has(k)) continue;
+    if (typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 1e9)) {
+      out[k] = v;
+      count++;
+    }
+  }
+  return count > 0 ? out : undefined;
 }
 
 function mapEventKindToEpisodeKind(ev: ExecutionEvent): EpisodeKind {
@@ -226,41 +306,69 @@ function mapVerdict(v: ExecutionEvent['payload']['verdict']): EpisodeEvent['verd
   return undefined;
 }
 
+function classifyProducerStream(ev: ExecutionEvent): 'main' | 'check' {
+  if (ev.payload.is_independent_verifier === true) return 'check';
+  if (
+    (ev.kind === 'verification' || ev.kind === 'apparent_success_independently_disproved') &&
+    ev.provenance === 'observed' &&
+    Boolean(ev.payload.verifier_id)
+  ) {
+    return 'check';
+  }
+  return 'main';
+}
+
+export interface EngineeringHandleTables {
+  eventId: (id: string) => string;
+  runId: (id: string) => string;
+  workerId: (id: string) => string;
+  sessionId: (id: string) => string;
+  turnId: (id: string) => string;
+  taskId: (id: string) => string;
+  callId: (id: string) => string;
+  stepId: (id: string) => string;
+  verifierId: (id: string) => string;
+  experimentId: (id: string) => string;
+  artifactRef: (id: string) => string;
+}
+
 /**
- * Strips ALL eval-only metadata (case_index, episode_id, probe/gold/cluster fields,
- * visibility_acl grants, arbitrary prose) and converts an authorized pre-cutoff
- * ExecutionEvent into a producer-neutral engineering-event/v1 EpisodeEvent with
- * opaque handles (e1, r1, w1, ...).
+ * Strips ALL eval-only metadata AND all non-schema prose fields and converts an authorized
+ * pre-cutoff ExecutionEvent into a strictly schema-valid engineering-event/v1 EpisodeEvent
+ * with opaque typed handles (e1, r1, w1, s1, u1, k1, c1, p1, v1, x1, a1).
  */
 export function toEngineeringEvent(
   ev: ExecutionEvent,
-  handles: {
-    eventId: (id: string) => string;
-    runId: (id: string) => string;
-    workerId: (id: string) => string;
-    sessionId: (id: string) => string;
-    taskId: (id: string) => string;
-    callId: (id: string) => string;
-  },
+  handles: EngineeringHandleTables,
+  streamInfo?: { producer_stream: 'main' | 'check'; seq: number },
 ): EpisodeEvent {
   const opaqueEventId = handles.eventId(ev.event_id);
   const verdict = mapVerdict(ev.payload.verdict);
   const firstHash = ev.payload.artifact_hashes ? Object.values(ev.payload.artifact_hashes)[0] : undefined;
   const bareHash = firstHash?.startsWith('sha256:') ? firstHash.slice('sha256:'.length) : firstHash;
-  const validSha256 = bareHash && /^[0-9a-f]{64}$/.test(bareHash) ? bareHash : undefined;
-  const commit40 = ev.payload.introduced_commit && /^[0-9a-f]{40}$/.test(ev.payload.introduced_commit)
+  const validSha256 = bareHash && HEX_DIGEST_RE.test(bareHash) ? bareHash : undefined;
+  const commit40 = ev.payload.introduced_commit && HEX_DIGEST_RE.test(ev.payload.introduced_commit)
     ? ev.payload.introduced_commit
     : undefined;
+  const producerStream = streamInfo?.producer_stream ?? classifyProducerStream(ev);
+  const seq = streamInfo ? streamInfo.seq : (Number.isInteger(ev.stream_seq) && ev.stream_seq >= 1 ? ev.stream_seq : null);
+
+  const occMs = ev.event_timestamp ? Date.parse(ev.event_timestamp) : NaN;
+  const availMs = Date.parse(ev.available_at);
+  const occurredAt =
+    ev.event_timestamp && UTC_TS_RE.test(ev.event_timestamp) && Number.isFinite(occMs)
+      ? (Number.isFinite(availMs) && occMs > availMs ? ev.available_at : ev.event_timestamp)
+      : null;
 
   const ep: EpisodeEvent = {
     schema_version: ENGINEERING_EVENT_SCHEMA,
-    source_id: toKebabToken(ev.visibility.source_id, 'runner'),
-    tenant: toKebabToken(ev.visibility.tenant_id, 'tenant'),
-    project: toKebabToken(ev.visibility.project_id, 'proj'),
-    room: toKebabToken(ev.visibility.room_id, 'room'),
-    producer_stream: toKebabToken(ev.stream_id, 'main'),
-    seq: Number.isInteger(ev.stream_seq) && ev.stream_seq >= 1 ? ev.stream_seq : null,
-    occurred_at: ev.event_timestamp || null,
+    source_id: toStrictSourceId(ev.visibility.source_id, 'synth-runner-v1'),
+    tenant: toStrictToken(ev.visibility.tenant_id, 'tenant'),
+    project: toStrictToken(ev.visibility.project_id, 'proj'),
+    room: toStrictToken(ev.visibility.room_id, 'room'),
+    producer_stream: producerStream,
+    seq,
+    occurred_at: occurredAt,
     event_id: opaqueEventId,
     kind: mapEventKindToEpisodeKind(ev),
     status: mapStatusToEpisodeStatus(ev),
@@ -269,52 +377,231 @@ export function toEngineeringEvent(
     parent_event_id: ev.parent_event_id ? handles.eventId(ev.parent_event_id) : null,
     parent_run_id: ev.parent_run_id ? handles.runId(ev.parent_run_id) : null,
     session_id: ev.session_id ? handles.sessionId(ev.session_id) : null,
-    turn_id: ev.turn_id ? toKebabToken(ev.turn_id) : null,
+    turn_id: ev.turn_id ? handles.turnId(ev.turn_id) : null,
     task_id: ev.task_id ? handles.taskId(ev.task_id) : null,
     worker_id: ev.worker_id ? handles.workerId(ev.worker_id) : null,
     call_id: ev.call_id ? handles.callId(ev.call_id) : null,
-    cited_event_ids: ev.cited_event_ids.map((id) => handles.eventId(id)),
-    unknown_fields: [...ev.unknown_fields],
+    cited_event_ids: ev.cited_event_ids.slice(0, 32).map((id) => handles.eventId(id)),
+    unknown_fields: ev.unknown_fields.filter((f) => GBRAIN_KNOWN_FIELDS.has(f)),
   };
 
-  if (ev.payload.tool_name) ep.tool = toKebabToken(ev.payload.tool_name);
+  if (ev.payload.tool_name) ep.tool = toStrictToken(ev.payload.tool_name);
+  else if (ev.payload.domain_tag && (ev.payload.args || ev.payload.result)) ep.tool = toStrictToken(ev.payload.domain_tag);
   if (typeof ev.payload.tool_exit_ok === 'boolean') ep.tool_exit_ok = ev.payload.tool_exit_ok;
   if (typeof ev.payload.task_verified_ok === 'boolean') ep.task_verified_ok = ev.payload.task_verified_ok;
-  if (ev.model_id) ep.model = toKebabToken(ev.model_id);
-  if (ev.runtime_id) ep.runtime = toKebabToken(ev.runtime_id);
-  if (ev.payload.error_code) ep.error_code = toKebabToken(ev.payload.error_code);
-  if (ev.payload.skill_id) ep.skill_id = toKebabToken(ev.payload.skill_id);
-  if (ev.payload.revision_id ?? ev.revision_id) ep.revision = toKebabToken(ev.payload.revision_id ?? ev.revision_id ?? undefined);
-  if (ev.payload.skill_stage) ep.stage = ev.payload.skill_stage;
-  if (ev.payload.artifact_refs?.[0]) ep.artifact_ref = toKebabToken(ev.payload.artifact_refs[0]);
+  if (ev.model_id) ep.model = toStrictToken(ev.model_id);
+  if (ev.runtime_id) ep.runtime = toStrictToken(ev.runtime_id);
+  if (ev.payload.error_code) ep.error_code = toStrictToken(ev.payload.error_code);
+
+  const safeArgs = ep.tool ? filterSafeMap(ev.payload.args) : undefined;
+  if (safeArgs) ep.args = safeArgs;
+  const safeResult = ep.tool ? filterSafeMap(ev.payload.result) : undefined;
+  if (safeResult) ep.result = safeResult;
+
+  if (ev.payload.skill_id) ep.skill_id = toStrictToken(ev.payload.skill_id);
+  const rawRev = ev.payload.revision_id ?? ev.revision_id;
+  if (rawRev) {
+    ep.revision = HEX_DIGEST_RE.test(rawRev) ? rawRev : toStrictToken(rawRev);
+  }
+  if (ev.payload.step_id) {
+    ep.step_id = handles.stepId(ev.payload.step_id);
+  } else if (ev.payload.skill_stage === 'applied' && ep.skill_id && ep.revision) {
+    ep.step_id = handles.stepId(`step-${ev.event_id}`);
+  }
+  if (ev.payload.skill_stage) {
+    if (ev.payload.skill_stage !== 'applied' || (ep.skill_id && ep.revision && ep.step_id)) {
+      ep.stage = ev.payload.skill_stage;
+    }
+  }
+
+  if (ev.payload.artifact_refs?.[0]) ep.artifact_ref = handles.artifactRef(ev.payload.artifact_refs[0]);
   if (validSha256) ep.artifact_hash = validSha256;
-  if (ev.payload.regressed_check) ep.test_id = toKebabToken(ev.payload.regressed_check);
+  const rawTest = ev.payload.test_id ?? ev.payload.regressed_check;
+  if (rawTest) ep.test_id = toStrictToken(rawTest);
+  if (ev.payload.variant) ep.variant = toStrictToken(ev.payload.variant);
   if (commit40) ep.after_commit = commit40;
-  if (ev.payload.objective) ep.objective = toKebabToken(ev.payload.objective);
-  if (ev.payload.hypothesis) ep.hypothesis = toKebabToken(ev.payload.hypothesis);
-  if (ev.payload.alternatives?.[0]) ep.alternative = toKebabToken(ev.payload.alternatives[0]);
-  if (ev.payload.recorded_reason) ep.reason = toKebabToken(ev.payload.recorded_reason);
+  if (ev.payload.experiment_id) ep.experiment_id = handles.experimentId(ev.payload.experiment_id);
 
-  const targetRaw = ev.payload.target_event_id ?? ev.payload.supersedes_event_id ?? ev.payload.caused_by_event_id ?? ev.payload.prior_failure_event_id;
+  const rawObj = ev.payload.objective ?? ev.payload.rule_id;
+  if (rawObj) ep.objective = toStrictToken(rawObj);
+  if (ev.payload.hypothesis) ep.hypothesis = toStrictToken(ev.payload.hypothesis);
+  if (ev.payload.alternatives?.[0]) ep.alternative = toStrictToken(ev.payload.alternatives[0]);
+  if (ev.payload.setup) ep.setup = toStrictToken(ev.payload.setup);
+  if (ev.payload.control) ep.control = toStrictToken(ev.payload.control);
+  if (ev.payload.variable) ep.variable = toStrictToken(ev.payload.variable);
+  if (typeof ev.payload.measurement === 'number' && Number.isFinite(ev.payload.measurement)) {
+    ep.measurement = ev.payload.measurement;
+  }
+  if (ev.payload.unit) ep.unit = toStrictToken(ev.payload.unit);
+  if (ev.payload.recorded_reason) ep.reason = toStrictToken(ev.payload.recorded_reason);
+
+  const targetRaw =
+    ev.payload.target_event_id ??
+    ev.payload.supersedes_event_id ??
+    ev.supersedes_id ??
+    ev.payload.caused_by_event_id ??
+    ev.payload.prior_failure_event_id;
   if (targetRaw) ep.target_id = handles.eventId(targetRaw);
-  if (ev.payload.verifier_id) ep.verifier_id = toKebabToken(ev.payload.verifier_id);
+  if (ev.payload.verifier_id) ep.verifier_id = handles.verifierId(ev.payload.verifier_id);
   if (verdict) ep.verdict = verdict;
-
-  // Preserve purely operational evidence fields (zero eval/oracle metadata) so all arms read identical content
-  if (ev.payload.summary) ep.summary = ev.payload.summary;
-  if (ev.payload.domain_tag) ep.domain_tag = ev.payload.domain_tag;
-  if (ev.payload.rule_id) ep.rule_id = ev.payload.rule_id;
-  if (ev.payload.rule_status) ep.rule_status = ev.payload.rule_status;
-  if (ev.payload.corrected_claim) ep.corrected_claim = ev.payload.corrected_claim;
-  const supRaw = ev.payload.supersedes_event_id ?? ev.supersedes_id;
-  if (supRaw) ep.supersedes_id = handles.eventId(supRaw);
 
   // Enforce expiry != retention: emit semantic applicability & valid_until distinctly from retention_policy
   const app = ev.applicability_scope ?? ev.payload.condition_signature;
-  if (app) ep.applicability = toKebabToken(app);
-  if (ev.valid_until) ep.valid_until = ev.valid_until;
+  if (app) ep.applicability = toStrictToken(app);
+  if (ev.valid_until && UTC_TS_RE.test(ev.valid_until)) ep.valid_until = ev.valid_until;
 
   return ep;
+}
+
+export interface StrictFixtureValidation {
+  ok: boolean;
+  event_count: number;
+  redacted_count: number;
+  dictionary_size: number;
+  errors: string[];
+}
+
+/**
+ * Keyless fail-closed mirror of gbrain#11746@7da23de9c1c3 loadFixture() + sanitizeEvent().
+ * Guarantees 0 transport errors and 0 redacted rows BEFORE any trial or gbrain import runs.
+ */
+export function validateStrictEngineeringFixture(result: TruncatedFixtureResult): StrictFixtureValidation {
+  const errors: string[] = [];
+  let redactedCount = 0;
+  const m = result.manifest;
+
+  if (m.schema_version !== ENGINEERING_FIXTURE_SCHEMA) errors.push(`bad manifest schema_version: ${m.schema_version}`);
+  if (!SOURCE_ID_RE.test(m.source_id)) errors.push(`invalid manifest source_id: ${m.source_id}`);
+  if (!TOKEN_RE.test(m.tenant) || !TOKEN_RE.test(m.project) || !TOKEN_RE.test(m.room)) {
+    errors.push('invalid manifest scope tokens');
+  }
+  if (!UTC_TS_RE.test(m.from) || !UTC_TS_RE.test(m.until) || Date.parse(m.from) > Date.parse(m.until)) {
+    errors.push(`invalid manifest time bounds: from=${m.from} until=${m.until}`);
+  }
+  if (m.dictionary.length > 512) {
+    errors.push(`manifest.dictionary exceeds 512 cap: ${m.dictionary.length}`);
+  }
+  for (const d of m.dictionary) {
+    if (!TOKEN_RE.test(d) || RESERVED_TOKENS.has(d)) errors.push(`invalid dictionary token: ${d}`);
+  }
+  if (m.releases.length !== result.events.length) {
+    errors.push(`releases/events length mismatch: ${m.releases.length} vs ${result.events.length}`);
+  }
+
+  const dict = new Set<string>([...GBRAIN_DEFAULT_TERMS, ...m.dictionary]);
+  const validHandle = (v: unknown): boolean =>
+    typeof v === 'string' && TOKEN_RE.test(v) && !RESERVED_TOKENS.has(v) && (HANDLE_RE.test(v) || dict.has(v));
+  const releaseById = new Map(m.releases.map((r) => [r.event_id, r]));
+  const fromMs = Date.parse(m.from);
+  const untilMs = Date.parse(m.until);
+
+  for (const ep of result.events) {
+    const raw = ep as unknown as Record<string, unknown>;
+    let rowRedacted = false;
+
+    if (ep.schema_version !== ENGINEERING_EVENT_SCHEMA) errors.push(`${ep.event_id}: bad schema_version`);
+    if (ep.producer_stream !== 'main' && ep.producer_stream !== 'check') {
+      errors.push(`${ep.event_id}: invalid producer_stream ${ep.producer_stream}`);
+    }
+    const rel = releaseById.get(ep.event_id);
+    if (!rel) {
+      errors.push(`${ep.event_id}: missing release entry`);
+    } else {
+      if (rel.producer_stream !== ep.producer_stream) errors.push(`${ep.event_id}: stream mismatch with release`);
+      if (!UTC_TS_RE.test(rel.first_available_at)) errors.push(`${ep.event_id}: invalid first_available_at`);
+      if (ep.occurred_at !== null) {
+        if (!UTC_TS_RE.test(ep.occurred_at)) {
+          errors.push(`${ep.event_id}: invalid occurred_at`);
+        } else {
+          const occMs = Date.parse(ep.occurred_at);
+          const availMs = Date.parse(rel.first_available_at);
+          if (occMs < fromMs || occMs > untilMs || occMs > availMs) {
+            errors.push(`${ep.event_id}: occurred_at ${ep.occurred_at} outside [${m.from}, min(${m.until}, ${rel.first_available_at})]`);
+          }
+        }
+      }
+    }
+
+    if (ep.provenance === 'derived' && ep.cited_event_ids.length === 0) {
+      errors.push(`${ep.event_id}: derived event has empty cited_event_ids`);
+    }
+    if (!validHandle(ep.event_id) || (ep.run_id !== null && !validHandle(ep.run_id))) {
+      errors.push(`${ep.event_id}: invalid event_id or run_id handle`);
+    }
+
+    for (const key of Object.keys(raw)) {
+      if (!GBRAIN_KNOWN_FIELDS.has(key)) {
+        rowRedacted = true;
+        errors.push(`${ep.event_id}: non-schema key "${key}" would be redacted by gbrain`);
+      }
+    }
+    for (const u of ep.unknown_fields) {
+      if (!GBRAIN_KNOWN_FIELDS.has(u)) {
+        rowRedacted = true;
+        errors.push(`${ep.event_id}: unknown_fields entry "${u}" not in schema`);
+      }
+    }
+    for (const k of GBRAIN_HANDLE_FIELDS) {
+      const v = raw[k];
+      if (v !== undefined && v !== null && !validHandle(v)) {
+        rowRedacted = true;
+        errors.push(`${ep.event_id}: invalid handle ${k}=${String(v)}`);
+      }
+    }
+    for (const k of GBRAIN_TERM_FIELDS) {
+      const v = raw[k];
+      if (v !== undefined && v !== null && (typeof v !== 'string' || !TOKEN_RE.test(v) || !dict.has(v))) {
+        rowRedacted = true;
+        errors.push(`${ep.event_id}: unlisted/invalid dictionary term ${k}=${String(v)}`);
+      }
+    }
+    for (const k of GBRAIN_HASH_FIELDS) {
+      const v = raw[k];
+      if (v !== undefined && v !== null) {
+        const okHash = typeof v === 'string' && (HEX_DIGEST_RE.test(v) || (k === 'revision' && dict.has(v)));
+        if (!okHash) {
+          rowRedacted = true;
+          errors.push(`${ep.event_id}: invalid hash/revision ${k}=${String(v)}`);
+        }
+      }
+    }
+    for (const k of ['args', 'result'] as const) {
+      const v = raw[k];
+      if (v !== undefined && v !== null) {
+        if (!ep.tool || !dict.has(ep.tool)) {
+          rowRedacted = true;
+          errors.push(`${ep.event_id}: ${k} requires registered tool`);
+        } else if (typeof v !== 'object' || Array.isArray(v)) {
+          rowRedacted = true;
+          errors.push(`${ep.event_id}: invalid ${k} object`);
+        } else {
+          for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) {
+            if (!GBRAIN_SAFE_MAP_KEYS.has(sk) || !(typeof sv === 'boolean' || (typeof sv === 'number' && Number.isFinite(sv) && Math.abs(sv) <= 1e9))) {
+              rowRedacted = true;
+              errors.push(`${ep.event_id}: invalid ${k}.${sk}`);
+            }
+          }
+        }
+      }
+    }
+    if (ep.stage === 'applied' && !(ep.skill_id && ep.revision && ep.step_id)) {
+      rowRedacted = true;
+      errors.push(`${ep.event_id}: stage=applied missing skill_id/revision/step_id`);
+    }
+    if (Buffer.byteLength(JSON.stringify(ep)) > 3800) {
+      rowRedacted = true;
+      errors.push(`${ep.event_id}: serialized row near/over 4096-byte gbrain limit`);
+    }
+    if (rowRedacted) redactedCount++;
+  }
+
+  return {
+    ok: errors.length === 0 && redactedCount === 0,
+    event_count: result.events.length,
+    redacted_count: redactedCount,
+    dictionary_size: m.dictionary.length,
+    errors,
+  };
 }
 
 /**
@@ -322,7 +609,7 @@ export function toEngineeringEvent(
  * first_available_at <= checkpointCutoffIso (including transitive citation cutoff
  * checks and zero eval-probe records) BEFORE any memory producer reads the input.
  *
- * Optionally materializes `events.jsonl` and `manifest.json` in `outDir`.
+ * Optionally materializes `events.jsonl` and `fixture.json` in `outDir`.
  */
 export function buildPhysicallyTruncatedFixture(
   allEvents: readonly ExecutionEvent[],
@@ -330,10 +617,8 @@ export function buildPhysicallyTruncatedFixture(
   auth: QueryAuthContext,
   outDir?: string,
 ): TruncatedFixtureResult {
-  // Enforce transitive pre-cutoff availability AND transitive scope authorization fail-closed
   const eligible = filterAuthorizedPreCutoffEvents(allEvents, checkpointCutoffIso, auth);
 
-  // Deterministic opaque handle tables (zero eval case/episode/cluster names exposed!)
   const makeTable = (prefix: string) => {
     const map = new Map<string, string>();
     let next = 1;
@@ -354,10 +639,14 @@ export function buildPhysicallyTruncatedFixture(
   const runTable = makeTable('r');
   const workerTable = makeTable('w');
   const sessTable = makeTable('s');
-  const taskTable = makeTable('t');
+  const turnTable = makeTable('u');
+  const taskTable = makeTable('k');
   const callTable = makeTable('c');
+  const stepTable = makeTable('p');
+  const verifierTable = makeTable('v');
+  const expTable = makeTable('x');
+  const artTable = makeTable('a');
 
-  // Pre-seed opaque event IDs in deterministic stream order so forward/backward links resolve consistently
   const sorted = [...eligible].sort(
     (a, b) => Date.parse(a.available_at) - Date.parse(b.available_at) || (a.event_id < b.event_id ? -1 : 1),
   );
@@ -367,9 +656,12 @@ export function buildPhysicallyTruncatedFixture(
   const episodeEvents: EpisodeEvent[] = [];
   const releases: FixtureReleaseEntry[] = [];
   const dictionarySet = new Set<string>();
+  const streamSeq: Record<'main' | 'check', number> = { main: 0, check: 0 };
+
+  let minTimeIso = checkpointCutoffIso;
+  let minTimeMs = Date.parse(checkpointCutoffIso);
 
   for (const e of sorted) {
-    // Strip any cited/parent/target link pointing outside the physically truncated slice (fail-closed)
     const sanitizedEvent: ExecutionEvent = {
       ...e,
       parent_event_id: e.parent_event_id && eligibleSet.has(e.parent_event_id) ? e.parent_event_id : null,
@@ -383,40 +675,71 @@ export function buildPhysicallyTruncatedFixture(
         prior_failure_event_id: e.payload.prior_failure_event_id && eligibleSet.has(e.payload.prior_failure_event_id) ? e.payload.prior_failure_event_id : undefined,
       },
     };
-    const converted = toEngineeringEvent(sanitizedEvent, {
-      eventId: evTable.get,
-      runId: runTable.get,
-      workerId: workerTable.get,
-      sessionId: sessTable.get,
-      taskId: taskTable.get,
-      callId: callTable.get,
-    });
+    const pStream = classifyProducerStream(sanitizedEvent);
+    const seq = ++streamSeq[pStream];
+    const converted = toEngineeringEvent(
+      sanitizedEvent,
+      {
+        eventId: evTable.get,
+        runId: runTable.get,
+        workerId: workerTable.get,
+        sessionId: sessTable.get,
+        turnId: turnTable.get,
+        taskId: taskTable.get,
+        callId: callTable.get,
+        stepId: stepTable.get,
+        verifierId: verifierTable.get,
+        experimentId: expTable.get,
+        artifactRef: artTable.get,
+      },
+      { producer_stream: pStream, seq },
+    );
+
     episodeEvents.push(converted);
     releases.push({
       event_id: converted.event_id,
       first_available_at: e.available_at,
-      producer_stream: converted.producer_stream,
+      producer_stream: pStream,
     });
-    if (converted.tool) dictionarySet.add(converted.tool);
-    if (converted.error_code) dictionarySet.add(converted.error_code);
-    if (converted.skill_id) dictionarySet.add(converted.skill_id);
-    if (converted.applicability) dictionarySet.add(converted.applicability);
+
+    const availMs = Date.parse(e.available_at);
+    if (Number.isFinite(availMs) && availMs < minTimeMs) {
+      minTimeMs = availMs;
+      minTimeIso = e.available_at;
+    }
+    if (converted.occurred_at) {
+      const occMs = Date.parse(converted.occurred_at);
+      if (Number.isFinite(occMs) && occMs < minTimeMs) {
+        minTimeMs = occMs;
+        minTimeIso = converted.occurred_at;
+      }
+    }
+
+    const rawConverted = converted as unknown as Record<string, unknown>;
+    for (const field of GBRAIN_TERM_FIELDS) {
+      const val = rawConverted[field];
+      if (typeof val === 'string' && !GBRAIN_DEFAULT_TERMS.has(val)) {
+        dictionarySet.add(val);
+      }
+    }
+    if (converted.revision && !HEX_DIGEST_RE.test(converted.revision) && !GBRAIN_DEFAULT_TERMS.has(converted.revision)) {
+      dictionarySet.add(converted.revision);
+    }
   }
 
   const jsonl = episodeEvents.map((e) => JSON.stringify(e)).join('\n') + (episodeEvents.length > 0 ? '\n' : '');
   const jsonlSha256 = createHash('sha256').update(jsonl).digest('hex');
 
-  const firstTime = releases[0]?.first_available_at ?? checkpointCutoffIso;
   const manifest: EngineeringFixtureManifest = {
     schema_version: ENGINEERING_FIXTURE_SCHEMA,
-    source_id: toKebabToken(sorted[0]?.visibility.source_id, 'synth-runner-v1'),
-    tenant: toKebabToken(auth.tenant_id, 'tenant'),
-    project: toKebabToken(auth.project_id, 'proj'),
-    room: toKebabToken(auth.allowed_rooms[0], 'room'),
+    source_id: toStrictSourceId(sorted[0]?.visibility.source_id, 'synth-runner-v1'),
+    tenant: toStrictToken(auth.tenant_id, 'tenant'),
+    project: toStrictToken(auth.project_id, 'proj'),
+    room: toStrictToken(auth.allowed_rooms[0], 'room'),
     file: 'events.jsonl',
     dictionary: [...dictionarySet].sort(),
     releases,
-    from: firstTime,
+    from: minTimeIso,
     until: checkpointCutoffIso,
   };
 
@@ -438,10 +761,6 @@ export function buildPhysicallyTruncatedFixture(
 }
 
 /**
- * Round-trip mapper from engineering-event/v1 back into canonical ExecutionEvent
- * for Axis 1 producer fidelity scoring.
- */
-/**
  * Single pinned candidate implementation from GBRA-108 (draft gbrain#11746).
  * Never mix multiple candidate pins in one run, never mix provisional v351 DBs
  * with gbrain#11739, and always use a fresh isolated PGLite HOME/GBRAIN_HOME per cutoff.
@@ -449,8 +768,9 @@ export function buildPhysicallyTruncatedFixture(
 export const GBRAIN_CANDIDATE_PIN = {
   repo: 'garrytan/gbrain',
   branch: 'feat/engineering-episodes',
-  commit: '915ea68f35bc58943e2086b429a449970bc97d4e',
-  short_commit: '915ea68f35bc',
+  commit: '7da23de9c1c32cedbf4ab703bb055b8975416d87',
+  short_commit: '7da23de9c1c3',
+  tree: '31a1aedb90b93ede91770cd41220aa81c30d4703',
   draft_pr: 'gbrain#11746',
   provisional_migration: 'v351',
   prior_stable_status: 'unsupported' as const,
@@ -470,7 +790,7 @@ export interface GbrainIsolatedReplayPlan {
 }
 
 /**
- * Builds the exact isolated CLI replay plan matching GBRA-108 gbrain-replay-915ea68f.md.
+ * Builds the exact isolated CLI replay plan matching GBRA-108 gbrain-replay-7da23de9.md.
  * Passes strictly fixture.json + sibling events.jsonl into a fresh temp PGLite home.
  */
 export function buildGbrainIsolatedReplayPlan(opts: {
@@ -508,6 +828,10 @@ export function buildGbrainIsolatedReplayPlan(opts: {
   };
 }
 
+/**
+ * Round-trip mapper from strict engineering-event/v1 back into canonical ExecutionEvent
+ * for Axis 1 producer fidelity scoring.
+ */
 export function fromEngineeringEvent(
   ep: EpisodeEvent,
   release: FixtureReleaseEntry,
@@ -521,7 +845,7 @@ export function fromEngineeringEvent(
     tool_result: 'failed_tool',
     experiment_attempt: 'discarded_experiment',
     verification: ep.verdict === 'contradicts' ? 'apparent_success_independently_disproved' : 'verification',
-    correction: ep.rule_id && !ep.corrected_claim ? 'rule_change' : 'correction',
+    correction: ep.control && ep.reason === 'policy-superseded' ? 'rule_change' : 'correction',
     regression_link: 'linked_regression',
     skill_event: 'skill_revision',
     restart: 'restart_and_recurrence',
@@ -533,6 +857,14 @@ export function fromEngineeringEvent(
 
   const validToolStatuses: readonly ToolStatus[] = ['pending', 'waiting', 'blocked', 'ok', 'error', 'timeout', 'cancelled', 'crashed'];
   const toolStatus = validToolStatuses.includes(ep.status as ToolStatus) ? (ep.status as ToolStatus) : undefined;
+  const summaryParts = [
+    `${ep.kind}:${ep.status}`,
+    ep.tool ? `tool=${ep.tool}` : '',
+    ep.objective ? `obj=${ep.objective}` : '',
+    ep.hypothesis ? `hyp=${ep.hypothesis}` : '',
+    ep.setup ? `setup=${ep.setup}` : '',
+    ep.variable !== undefined && ep.measurement !== undefined ? `${ep.variable}=${ep.measurement}${ep.unit ?? ''}` : '',
+  ].filter(Boolean);
 
   return {
     schema: FIXTURE_CONTRACT_SCHEMA,
@@ -543,8 +875,8 @@ export function fromEngineeringEvent(
     run_id: ep.run_id ?? 'r0',
     parent_run_id: ep.parent_run_id ?? null,
     session_id: ep.session_id ?? 's0',
-    turn_id: ep.turn_id ?? 't0',
-    task_id: ep.task_id ?? 'task0',
+    turn_id: ep.turn_id ?? 'u0',
+    task_id: ep.task_id ?? 'k0',
     worker_id: ep.worker_id ?? 'w0',
     call_id: ep.call_id ?? null,
     stream_id: ep.producer_stream,
@@ -565,22 +897,33 @@ export function fromEngineeringEvent(
     },
     cited_event_ids: [...ep.cited_event_ids],
     unknown_fields: [...ep.unknown_fields],
-    supersedes_id: ep.supersedes_id ?? null,
+    supersedes_id: ep.kind === 'correction' ? (ep.target_id ?? null) : null,
     applicability_scope: ep.applicability ?? null,
     valid_until: ep.valid_until ?? null,
     payload: {
-      summary: ep.summary ?? `${ep.kind}:${ep.status}`,
-      domain_tag: ep.domain_tag,
+      summary: summaryParts.join(' '),
       tool_name: ep.tool,
       tool_status: toolStatus,
       tool_exit_ok: ep.tool_exit_ok,
       task_verified_ok: ep.task_verified_ok,
       blocked_or_waiting: ep.status === 'pending' || ep.status === 'waiting' || ep.status === 'blocked',
       error_code: ep.error_code,
-      rule_id: ep.rule_id,
-      rule_status: ep.rule_status,
-      corrected_claim: ep.corrected_claim,
-      supersedes_event_id: ep.supersedes_id,
+      setup: ep.setup,
+      control: ep.control,
+      variable: ep.variable,
+      measurement: ep.measurement,
+      unit: ep.unit,
+      variant: ep.variant,
+      test_id: ep.test_id,
+      step_id: ep.step_id,
+      experiment_id: ep.experiment_id,
+      args: ep.args,
+      result: ep.result,
+      is_independent_verifier: ep.producer_stream === 'check',
+      supersedes_event_id: ep.kind === 'correction' ? ep.target_id : undefined,
+      corrected_claim: ep.kind === 'correction' ? (ep.hypothesis ?? ep.objective ?? ep.reason ?? summaryParts.join(' ')) : undefined,
+      rule_id: kindMap[ep.kind] === 'rule_change' ? (ep.objective ?? ep.event_id) : undefined,
+      rule_status: kindMap[ep.kind] === 'rule_change' ? 'active' : undefined,
       skill_id: ep.skill_id,
       revision_id: ep.revision,
       skill_stage: ep.stage,
@@ -608,7 +951,7 @@ export function fromEngineeringEvent(
                 : undefined,
       counterevidence:
         ep.kind === 'verification' && ep.verdict === 'contradicts'
-          ? (ep.summary ?? ep.reason ?? 'independently disproved')
+          ? (ep.reason ?? 'independently disproved')
           : undefined,
       demonstrable_evidence_event_ids:
         ep.stage === 'applied' && ep.cited_event_ids.length > 0 ? [...ep.cited_event_ids] : undefined,

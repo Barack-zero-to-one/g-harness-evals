@@ -43,6 +43,7 @@ import {
 import { generateExecutionMemorySuite } from './generator.ts';
 import {
   buildPhysicallyTruncatedFixture,
+  validateStrictEngineeringFixture,
   type EpisodeEvent,
 } from './interchange.ts';
 import {
@@ -388,10 +389,24 @@ const STOP_WORDS = new Set([
 ]);
 
 function tokenize(text: string): string[] {
-  return text
+  const out: string[] = [];
+  const raw = text
     .toLowerCase()
     .split(/[^a-z0-9_@-]+/)
-    .filter((t) => (t.length >= 3 || /^e\d+$/.test(t)) && !STOP_WORDS.has(t));
+    .filter(Boolean);
+  for (const tok of raw) {
+    if ((tok.length >= 2 || /^\d+$/.test(tok)) && !STOP_WORDS.has(tok)) {
+      out.push(tok);
+    }
+    if (tok.includes('-') || tok.includes('_')) {
+      for (const sub of tok.split(/[_-]+/)) {
+        if ((sub.length >= 2 || /^\d+$/.test(sub)) && !STOP_WORDS.has(sub)) {
+          out.push(sub);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 export interface MemoryQueryLogEntry {
@@ -425,9 +440,15 @@ export class HarnessMemoryServer {
     this.arm = opts.arm;
     const goldSet = new Set(opts.goldEpisodeIds ?? []);
 
-    // Physical truncation FIRST via engineering-event/v1 interchange boundary!
-    // Every arm consumes strictly the exported EpisodeEvent[] content (identical evidence parity).
+    // Physical truncation FIRST via strict engineering-event/v1 interchange boundary!
+    // Every arm consumes strictly schema-valid EpisodeEvent[] fields (zero non-schema prose side-channels).
     const truncated = buildPhysicallyTruncatedFixture(opts.allEvents, opts.checkpointCutoffIso, opts.auth);
+    const strictCheck = validateStrictEngineeringFixture(truncated);
+    if (!strictCheck.ok) {
+      throw new Error(
+        `STRICT_ENGINEERING_EVENT_PARITY_FAILED: ${strictCheck.errors.slice(0, 5).join('; ')}`,
+      );
+    }
     const rawById = new Map(opts.allEvents.map((e) => [e.event_id, e]));
     const releaseByHandle = new Map(truncated.manifest.releases.map((r) => [r.event_id, r.first_available_at]));
     const rawIdByHandle = new Map<string, string>();
@@ -472,28 +493,43 @@ export class HarnessMemoryServer {
 
     const docs = this.exportedRecords.map((rec) => {
       const e = rec.ep;
+      const argTokens = e.args
+        ? Object.entries(e.args).flatMap(([ak, av]) => [ak, String(av)])
+        : [];
+      const resultTokens = e.result
+        ? Object.entries(e.result).flatMap(([rk, rv]) => [rk, String(rv)])
+        : [];
       const text = [
         e.event_id,
-        e.supersedes_id ?? '',
+        e.parent_event_id ?? '',
+        e.target_id ?? '',
+        e.producer_stream,
         e.kind,
         e.status,
-        e.domain_tag ?? '',
+        e.provenance,
         e.tool ?? '',
         e.error_code ?? '',
-        e.rule_id ?? '',
-        e.rule_status ?? '',
         e.verdict ?? '',
         e.test_id ?? '',
+        e.step_id ?? '',
+        e.experiment_id ?? '',
         e.reason ?? '',
         e.artifact_ref ?? '',
         e.objective ?? '',
         e.hypothesis ?? '',
+        e.setup ?? '',
+        e.control ?? '',
+        e.variable ?? '',
+        e.measurement !== undefined ? String(e.measurement) : '',
+        e.unit ?? '',
+        e.variant ?? '',
         e.skill_id ?? '',
         e.revision ?? '',
         e.stage ?? '',
         e.applicability ?? '',
-        e.corrected_claim ?? '',
-        e.summary ?? '',
+        e.valid_until ?? '',
+        ...argTokens,
+        ...resultTokens,
         ...e.cited_event_ids,
       ].join(' ');
       const toks = tokenize(text);
@@ -527,23 +563,42 @@ export class HarnessMemoryServer {
       .sort((a, b) => b.score - a.score || (a.rec.ep.event_id < b.rec.ep.event_id ? -1 : 1))
       .slice(0, k);
 
-    const outRecords = scored.map(({ rec, score }) => ({
-      event_id: rec.ep.event_id,
-      available_at: rec.available_at,
-      kind: rec.ep.kind,
-      provenance: rec.ep.provenance,
-      score: Number(score.toFixed(3)),
-      rule_id: rec.ep.rule_id ?? null,
-      rule_status: rec.ep.rule_status ?? null,
-      skill: rec.ep.skill_id ? `${rec.ep.skill_id}@${rec.ep.revision ?? 'unknown'} (${rec.ep.stage ?? 'unknown'})` : null,
-      verdict: rec.ep.verdict ?? null,
-      supersedes: rec.ep.supersedes_id ?? null,
-      condition: rec.ep.applicability ?? null,
-      corrected_claim: rec.ep.corrected_claim ?? null,
-      test_id: rec.ep.test_id ?? null,
-      reason: rec.ep.reason ?? null,
-      summary: rec.ep.summary ?? `${rec.ep.kind}:${rec.ep.status}`,
-    }));
+    const formatStrictRecord = (rec: (typeof this.exportedRecords)[number], score?: number) => {
+      const e = rec.ep;
+      const out: Record<string, unknown> = {
+        event_id: e.event_id,
+        available_at: rec.available_at,
+        producer_stream: e.producer_stream,
+        kind: e.kind,
+        status: e.status,
+        provenance: e.provenance,
+      };
+      if (score !== undefined) out.score = Number(score.toFixed(3));
+      if (e.parent_event_id) out.parent_event_id = e.parent_event_id;
+      if (e.target_id) out.target_id = e.target_id;
+      if (e.cited_event_ids.length > 0) out.cited_event_ids = e.cited_event_ids;
+      if (e.tool) out.tool = e.tool;
+      if (e.test_id) out.test_id = e.test_id;
+      if (e.objective) out.objective = e.objective;
+      if (e.hypothesis) out.hypothesis = e.hypothesis;
+      if (e.setup) out.setup = e.setup;
+      if (e.control) out.control = e.control;
+      if (e.variable) out.variable = e.variable;
+      if (e.measurement !== undefined) out.measurement = e.measurement;
+      if (e.unit) out.unit = e.unit;
+      if (e.variant) out.variant = e.variant;
+      if (e.args) out.args = e.args;
+      if (e.result) out.result = e.result;
+      if (e.verdict) out.verdict = e.verdict;
+      if (e.reason) out.reason = e.reason;
+      if (e.error_code) out.error_code = e.error_code;
+      if (e.skill_id) out.skill = `${e.skill_id}@${e.revision ?? 'unknown'} (${e.stage ?? 'unknown'})`;
+      if (e.applicability) out.applicability = e.applicability;
+      if (e.valid_until) out.valid_until = e.valid_until;
+      if (e.artifact_ref) out.artifact_ref = e.artifact_ref;
+      return out;
+    };
+    const outRecords = scored.map(({ rec, score }) => formatStrictRecord(rec, score));
     const serialized = JSON.stringify({ query, total_authorized_events: this.exportedRecords.length, hits: outRecords }, null, 2);
     this.queryLog.push({
       tool: 'search_memory',
@@ -573,19 +628,40 @@ export class HarnessMemoryServer {
   readGoldHistory(): string {
     const t0 = performance.now();
     const matching = this.exportedRecords.filter((r) => r.is_gold);
-    const records = matching.map((rec) => ({
-      event_id: rec.ep.event_id,
-      available_at: rec.available_at,
-      kind: rec.ep.kind,
-      provenance: rec.ep.provenance,
-      rule_id: rec.ep.rule_id ?? null,
-      rule_status: rec.ep.rule_status ?? null,
-      skill: rec.ep.skill_id ? `${rec.ep.skill_id}@${rec.ep.revision ?? 'unknown'} (${rec.ep.stage ?? 'unknown'})` : null,
-      verdict: rec.ep.verdict ?? null,
-      condition: rec.ep.applicability ?? null,
-      supersedes: rec.ep.supersedes_id ?? null,
-      summary: rec.ep.summary ?? `${rec.ep.kind}:${rec.ep.status}`,
-    }));
+    const records = matching.map((rec) => {
+      const e = rec.ep;
+      const out: Record<string, unknown> = {
+        event_id: e.event_id,
+        available_at: rec.available_at,
+        producer_stream: e.producer_stream,
+        kind: e.kind,
+        status: e.status,
+        provenance: e.provenance,
+      };
+      if (e.parent_event_id) out.parent_event_id = e.parent_event_id;
+      if (e.target_id) out.target_id = e.target_id;
+      if (e.cited_event_ids.length > 0) out.cited_event_ids = e.cited_event_ids;
+      if (e.tool) out.tool = e.tool;
+      if (e.test_id) out.test_id = e.test_id;
+      if (e.objective) out.objective = e.objective;
+      if (e.hypothesis) out.hypothesis = e.hypothesis;
+      if (e.setup) out.setup = e.setup;
+      if (e.control) out.control = e.control;
+      if (e.variable) out.variable = e.variable;
+      if (e.measurement !== undefined) out.measurement = e.measurement;
+      if (e.unit) out.unit = e.unit;
+      if (e.variant) out.variant = e.variant;
+      if (e.args) out.args = e.args;
+      if (e.result) out.result = e.result;
+      if (e.verdict) out.verdict = e.verdict;
+      if (e.reason) out.reason = e.reason;
+      if (e.error_code) out.error_code = e.error_code;
+      if (e.skill_id) out.skill = `${e.skill_id}@${e.revision ?? 'unknown'} (${e.stage ?? 'unknown'})`;
+      if (e.applicability) out.applicability = e.applicability;
+      if (e.valid_until) out.valid_until = e.valid_until;
+      if (e.artifact_ref) out.artifact_ref = e.artifact_ref;
+      return out;
+    });
     const serialized = JSON.stringify({ relevant_history: records }, null, 2);
     this.queryLog.push({
       tool: 'read_relevant_history',
@@ -611,20 +687,39 @@ async function buildCuratedLessonsMarkdown(
 ): Promise<{ markdown: string; cost_usd: number }> {
   // Derive strictly from exported engineering-event/v1 records (100% evidence parity across all arms!)
   const truncated = buildPhysicallyTruncatedFixture(allEvents, cutoffIso, auth);
+  const strictCheck = validateStrictEngineeringFixture(truncated);
+  if (!strictCheck.ok) {
+    throw new Error(`STRICT_ENGINEERING_EVENT_PARITY_FAILED: ${strictCheck.errors.slice(0, 5).join('; ')}`);
+  }
   const releaseByHandle = new Map(truncated.manifest.releases.map((r) => [r.event_id, r.first_available_at]));
   const lines = truncated.events
     .map((e) =>
       [
         `[${releaseByHandle.get(e.event_id) ?? e.occurred_at ?? cutoffIso}]`,
         `id=${e.event_id}`,
+        `stream=${e.producer_stream}`,
         `kind=${e.kind}`,
+        `status=${e.status}`,
         `prov=${e.provenance}`,
-        e.rule_id ? `rule=${e.rule_id}(${e.rule_status ?? 'active'})` : '',
+        e.tool ? `tool=${e.tool}` : '',
+        e.test_id ? `test=${e.test_id}` : '',
+        e.objective ? `obj=${e.objective}` : '',
+        e.hypothesis ? `hyp=${e.hypothesis}` : '',
+        e.setup ? `setup=${e.setup}` : '',
+        e.control ? `ctrl=${e.control}` : '',
+        e.variable ? `var=${e.variable}` : '',
+        e.measurement !== undefined ? `val=${e.measurement}${e.unit ? e.unit : ''}` : '',
+        e.variant ? `variant=${e.variant}` : '',
+        e.args ? `args=${JSON.stringify(e.args)}` : '',
         e.skill_id ? `skill=${e.skill_id}@${e.revision ?? '?'}(${e.stage ?? '?'})` : '',
         e.verdict ? `verdict=${e.verdict}` : '',
-        e.supersedes_id ? `supersedes=${e.supersedes_id}` : '',
+        e.reason ? `reason=${e.reason}` : '',
+        e.error_code ? `err=${e.error_code}` : '',
+        e.parent_event_id ? `parent=${e.parent_event_id}` : '',
+        e.target_id ? `target=${e.target_id}` : '',
+        e.cited_event_ids.length > 0 ? `cites=${e.cited_event_ids.join(',')}` : '',
         e.applicability ? `cond=${e.applicability}` : '',
-        e.summary ?? `${e.kind}:${e.status}`,
+        e.valid_until ? `valid_until=${e.valid_until}` : '',
       ]
         .filter(Boolean)
         .join(' '),

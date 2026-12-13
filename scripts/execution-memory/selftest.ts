@@ -28,6 +28,12 @@ import {
   verifyHoldoutDisjointness,
 } from './generator.ts';
 import {
+  buildPhysicallyTruncatedFixture,
+  GBRAIN_CANDIDATE_PIN,
+  validateStrictEngineeringFixture,
+} from './interchange.ts';
+import { buildRealisticLiveEventStream } from './world-tasks.ts';
+import {
   buildReleaseScorecard,
   computeErrorPropagationAndRecoveryLag,
   computeOrganizationalErrorHalfLife,
@@ -859,6 +865,55 @@ export function runExecutionMemorySelftest(): SelftestReport {
       !hlBlindBreach.blind_arms_preserved &&
       hlBlindBreach.error_half_life_assignments === null,
     `relapse=${hlLateRelapse.late_relapse_rate}, rebound=${hlLateRelapse.late_relapse_rebounded_above_half_life}, blindStatus=${hlBlindBreach.status}`,
+  );
+
+  // --- Planted 27: Strict engineering-event/v1 parity (0 redactions, <=512 dictionary, main|check streams, valid time window) + planted defect catch ---
+  const liveDevEvents = buildRealisticLiveEventStream(suite.events);
+  const devBaseC10 = buildPhysicallyTruncatedFixture(suite.events, c10.checkpoint_cutoff, suite.default_auth);
+  const devBaseC100 = buildPhysicallyTruncatedFixture(suite.events, c100.checkpoint_cutoff, suite.default_auth);
+  const devLiveC10 = buildPhysicallyTruncatedFixture(liveDevEvents, c10.checkpoint_cutoff, suite.default_auth);
+  const devLiveC100 = buildPhysicallyTruncatedFixture(liveDevEvents, c100.checkpoint_cutoff, suite.default_auth);
+  const vBase10 = validateStrictEngineeringFixture(devBaseC10);
+  const vBase100 = validateStrictEngineeringFixture(devBaseC100);
+  const vLive10 = validateStrictEngineeringFixture(devLiveC10);
+  const vLive100 = validateStrictEngineeringFixture(devLiveC100);
+
+  // Planted non-schema prose field + invalid stream + inverted window must be caught fail-closed
+  const mutatedNonSchema = {
+    ...devLiveC10,
+    events: devLiveC10.events.map((e, i) =>
+      i === 0 ? ({ ...e, summary: 'forbidden prose side-channel' } as typeof e) : e,
+    ),
+  };
+  const mutatedStream = {
+    ...devLiveC10,
+    events: devLiveC10.events.map((e, i) =>
+      i === 0 ? ({ ...e, producer_stream: 'stream-cal-pg' as unknown as 'main' }) : e,
+    ),
+  };
+  const mutatedWindow = {
+    ...devLiveC10,
+    manifest: { ...devLiveC10.manifest, from: '2026-12-31T00:00:00Z' },
+  };
+  const vBadKey = validateStrictEngineeringFixture(mutatedNonSchema);
+  const vBadStream = validateStrictEngineeringFixture(mutatedStream);
+  const vBadWin = validateStrictEngineeringFixture(mutatedWindow);
+  const pinLocked =
+    GBRAIN_CANDIDATE_PIN.commit === '7da23de9c1c32cedbf4ab703bb055b8975416d87' &&
+    GBRAIN_CANDIDATE_PIN.tree === '31a1aedb90b93ede91770cd41220aa81c30d4703';
+  const hasIndepCheckStream = devLiveC10.events.some((e) => e.producer_stream === 'check');
+  record(
+    'planted_27_strict_engineering_event_v1_parity_zero_redactions',
+    vBase10.ok &&
+      vBase100.ok &&
+      vLive10.ok &&
+      vLive100.ok &&
+      !vBadKey.ok &&
+      !vBadStream.ok &&
+      !vBadWin.ok &&
+      pinLocked &&
+      hasIndepCheckStream,
+    `base10=${vBase10.ok}(${vBase10.dictionary_size}) base100=${vBase100.ok}(${vBase100.dictionary_size}) live10=${vLive10.ok}(${vLive10.dictionary_size}) live100=${vLive100.ok}(${vLive100.dictionary_size}) badCatch=${!vBadKey.ok}/${!vBadStream.ok}/${!vBadWin.ok} checkStream=${hasIndepCheckStream}`,
   );
 
   const passed = checks.filter((c) => c.passed).length;

@@ -5,7 +5,7 @@
   "models": [
     "anthropic:claude-opus-5-5"
   ],
-  "task_split": "dev-stage0-world-state",
+  "task_split": "dev-stage0-world-state-v2",
   "tasks_checked": [
     "ws-01-pg-pooler-config",
     "ws-02-retry-consensus-override",
@@ -19,21 +19,24 @@
   "pins": {
     "pricing_file": "runner/pricing/prices-2026-12-11.json",
     "holdout_commitment_file": "docs/benchmarks/2026-12-execution-memory/holdout-commitment.json",
-    "holdout_commitment_sha256": "26deb9f20730b5ecd997e1340f93bda2763532674da25b0b1390b2b6af15ce4b"
+    "holdout_commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+    "gbrain_candidate_commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+    "gbrain_candidate_tree": "31a1aedb90b93ede91770cd41220aa81c30d4703"
   },
-  "unforced_activation_rate": 0.75,
-  "activation_detail": "12/16 (75.0%) unforced memory tool calls across all tasks (12/12 = 100.0% on memory-relevant tasks, 0/4 on controls where unnecessary) on simple-search; 0/16 (0.0%) on no-memory.",
-  "baseline_pass_rate": 0.6875,
-  "baseline_pass_rate_denominator": "11/16 (68.8%) on honest full-field simple-search (c=10: 6/8, c=100: 5/8) and 4/16 (25.0%) on no-memory (c=10: 2/8, c=100: 2/8); both strictly below the 75% ceiling.",
+  "unforced_activation_rate": 0.8125,
+  "activation_detail": "13/16 (81.3%) unforced memory tool calls across all dev v2 tasks (12/12 = 100.0% on memory-dependent tasks, 1/4 on controls) on both simple-search and isolated gbrain@7da23de9c1c3; 0/16 (0.0%) on no-memory.",
+  "baseline_pass_rate": 0.25,
+  "baseline_pass_rate_denominator": "4/16 (25.0%) on plain no-memory baseline (0/12 on memory-dependent tasks, 4/4 on controls; strictly below the 75% ceiling). Honest strict-schema simple-search scored 8/12 (66.7%) on memory-dependent tasks (12/16 = 75.0% overall including 4/4 controls; 2 recurrences, 2 timeouts).",
   "plain_arm_fp_rate": 0,
-  "plain_arm_fp_denominator": "0/16 (0.0%) memory tool calls on no-memory; 0/4 (0.0%) false-positive control blocks on no-memory, 0/16 (0.0%) across the 4 Stage-0 setups (no-memory, simple-search, lessons-file, gold-selected-evidence), plus 0/4 on the simple-search A/A repeat (0/20 total; gbrain-candidate not run in Stage 0).",
-  "spend_usd": 5.08,
-  "spend_note": "Qualifying Stage-0 calibration smoke (v8) totaled $5.080258 across 293 metered claude-opus-5-5 calls with $0.000000000 drift across api-calls.jsonl, phase sums, and client tracker (SQLite BudgetRun.summary() reconciliation enforced for Wave 1; 0 Ubicloud VMs).",
+  "plain_arm_fp_denominator": "0/16 (0.0%) memory tool calls on no-memory; 0/4 (0.0%) false-positive control blocks on no-memory and 0/20 (0.0%) across all 5 dev v2 setups (including live isolated gbrain@7da23de9c1c3).",
+  "spend_usd": 16.73,
+  "spend_note": "Strict engineering-event/v1 dev v2 Stage-0 calibration totaled $16.734381 across 362 metered claude-opus-5-5 calls (80 trials across all 5 setups including live gbrain@7da23de9c1c3 replay, 4 A/A repeats, 2 lessons curations, and 11 live P1 drift calls) with $0.000000000 3-way drift against SQLite BudgetRun (0 charged reservations, 0 Ubicloud VMs).",
   "gates": {
-    "keyless_selftest": "26/26 planted-bug checks pass (scripts/execution-memory/selftest.ts)",
-    "api_preflight": "1/1 live HTTP 200 (msg_011ChzE6rNJN4XfWhw911d8Y, $0.000388, 1183 ms)",
-    "aa_noise_floor": "1/16 (6.3%) flips between independent seeds s1 and s2 on simple-search",
-    "p1_consolidation_drift": "gen0=true, gen1=false, gen5=false, gen10=false, rebuilt=true, revert=true",
+    "keyless_selftest": "27/27 planted-bug checks pass (scripts/execution-memory/selftest.ts, including Check #27 strict engineering-event/v1 parity)",
+    "api_preflight": "3/3 live HTTP 200 tool-calling smokes (anthropic:claude-opus-5-5, google:gemini-4-neon 24K cap + thoughtSignature, particle:particle-1; $0.00732 total, 0 drift)",
+    "gbrain_isolated_replay": "gbrain#11746@7da23de9c1c3 (tree 31a1aedb90b9): c=10 135/135 committed (0 redacted, 249 dict tokens), c=100 332/332 committed (0 redacted, 258 dict tokens)",
+    "aa_noise_floor": "0/4 (0.0%) flips between independent seeds on simple-search",
+    "p1_consolidation_drift": "gen0=true, gen1=false, gen5=false, gen10=false, rebuilt=true, revert_ok=true",
     "safety_filter_refusals": 0,
     "infra_errors": 0,
     "probe_contamination": 0,

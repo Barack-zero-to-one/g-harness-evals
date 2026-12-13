@@ -1,0 +1,539 @@
+#!/usr/bin/env bun
+/**
+ * Isolated gbrain#11746@7da23de9c1c3 adapter for Execution Memory & Learning Transfer.
+ *
+ * Enforces every GBRA-108 & preregistration invariant fail-closed:
+ *   1. Verifies pinned garrytan/gbrain HEAD (7da23de9c1c32cedbf4ab703bb055b8975416d87)
+ *      and tree SHA (31a1aedb90b93ede91770cd41220aa81c30d4703).
+ *   2. Exports strictly schema-valid engineering-event/v1 fixtures (0 redactions,
+ *      main|check streams, <=512 dictionary, physical truncation at first_available_at <= cutoff).
+ *   3. Runs gbrain in an isolated temp HOME/GBRAIN_HOME with scrubbed env (--no-env-file),
+ *      PGLite --no-embedding, --dry-run + --apply (+ --resume <receipt> on exit 11),
+ *      asserting 0 redacted rows and 100% committed/searchable parity.
+ *   4. Clones the immutable per-cutoff PGLite snapshot into a fresh per-trial temp home,
+ *      executes real `gbrain episodes query --json` calls, and verifies zero probe write-back.
+ */
+
+import { createHash } from 'node:crypto';
+import {
+  cpSync,
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { ExecutionEvent, QueryAuthContext } from './contract.ts';
+import {
+  buildPhysicallyTruncatedFixture,
+  GBRAIN_CANDIDATE_PIN,
+  validateStrictEngineeringFixture,
+} from './interchange.ts';
+import type { MemoryQueryLogEntry } from './live-runner.ts';
+
+export interface GbrainPinCheck {
+  ok: boolean;
+  head_commit: string;
+  tree_sha: string;
+  expected_commit: string;
+  expected_tree: string;
+  error?: string;
+}
+
+export function verifyPinnedGbrainCheckout(gbrainDir: string): GbrainPinCheck {
+  const absDir = resolve(gbrainDir);
+  if (!existsSync(join(absDir, 'src/cli.ts'))) {
+    return {
+      ok: false,
+      head_commit: '',
+      tree_sha: '',
+      expected_commit: GBRAIN_CANDIDATE_PIN.commit,
+      expected_tree: GBRAIN_CANDIDATE_PIN.tree,
+      error: `gbrain checkout missing src/cli.ts at ${absDir}`,
+    };
+  }
+  const headProc = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: absDir });
+  const treeProc = Bun.spawnSync(['git', 'rev-parse', 'HEAD^{tree}'], { cwd: absDir });
+  const head = headProc.stdout.toString('utf8').trim();
+  const tree = treeProc.stdout.toString('utf8').trim();
+  const ok =
+    headProc.exitCode === 0 &&
+    treeProc.exitCode === 0 &&
+    head === GBRAIN_CANDIDATE_PIN.commit &&
+    tree === GBRAIN_CANDIDATE_PIN.tree;
+  return {
+    ok,
+    head_commit: head,
+    tree_sha: tree,
+    expected_commit: GBRAIN_CANDIDATE_PIN.commit,
+    expected_tree: GBRAIN_CANDIDATE_PIN.tree,
+    error: ok
+      ? undefined
+      : `gbrain pin mismatch at ${absDir}: got HEAD=${head} tree=${tree}, expected HEAD=${GBRAIN_CANDIDATE_PIN.commit} tree=${GBRAIN_CANDIDATE_PIN.tree}`,
+  };
+}
+
+function runIsolatedGbrainCli(
+  gbrainDir: string,
+  homeDir: string,
+  args: readonly string[],
+  timeoutMs = 120_000,
+): { exitCode: number; stdout: string; stderr: string; latencyMs: number } {
+  const t0 = performance.now();
+  const proc = Bun.spawnSync(['bun', '--no-env-file', 'src/cli.ts', ...args], {
+    cwd: gbrainDir,
+    env: {
+      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: homeDir,
+      GBRAIN_HOME: homeDir,
+      TMPDIR: homeDir,
+      NO_COLOR: '1',
+    },
+    timeout: timeoutMs,
+  });
+  return {
+    exitCode: proc.exitCode,
+    stdout: proc.stdout.toString('utf8'),
+    stderr: proc.stderr.toString('utf8'),
+    latencyMs: Math.round(performance.now() - t0),
+  };
+}
+
+function hashDirectoryContents(dir: string): { sha256: string; containsNeedle: (needle: string) => boolean } {
+  const h = createHash('sha256');
+  const files: string[] = [];
+  const walk = (cur: string, relBase: string): void => {
+    const entries = readdirSync(cur).sort();
+    for (const name of entries) {
+      const full = join(cur, name);
+      const rel = relBase ? `${relBase}/${name}` : name;
+      const st = statSync(full);
+      if (st.isDirectory()) {
+        walk(full, rel);
+      } else if (st.isFile()) {
+        files.push(full);
+        h.update(rel + '\0');
+        h.update(readFileSync(full));
+      }
+    }
+  };
+  if (existsSync(dir)) walk(dir, '');
+  const sha256 = h.digest('hex');
+  return {
+    sha256,
+    containsNeedle: (needle: string) => {
+      if (!needle) return false;
+      const needleBuf = Buffer.from(needle, 'utf8');
+      for (const f of files) {
+        if (readFileSync(f).includes(needleBuf)) return true;
+      }
+      return false;
+    },
+  };
+}
+
+export interface GbrainCutoffSnapshot {
+  gbrainDir: string;
+  rootDir: string;
+  fixtureDir: string;
+  snapshotHomeDir: string;
+  sourceId: string;
+  project: string;
+  availableThrough: string;
+  dictionary: string[];
+  handleMap: Record<string, string>;
+  rawIdByHandle: Record<string, string>;
+  exportedEventCount: number;
+  committedCount: number;
+  searchableCount: number;
+  redactedCount: number;
+  applyBatches: number;
+  importLatencyMs: number;
+  snapshotDigest: string;
+  cleanup: () => void;
+}
+
+export function buildIsolatedGbrainCutoffSnapshot(opts: {
+  gbrainDir: string;
+  allEvents: readonly ExecutionEvent[];
+  checkpointCutoffIso: string;
+  auth: QueryAuthContext;
+  parentTempDir?: string;
+}): GbrainCutoffSnapshot {
+  const pin = verifyPinnedGbrainCheckout(opts.gbrainDir);
+  if (!pin.ok) {
+    throw new Error(`GBRAIN_PIN_MISMATCH: ${pin.error}`);
+  }
+
+  const t0 = performance.now();
+  const rootDir = mkdtempSync(join(opts.parentTempDir ?? tmpdir(), 'em-gbrain-snap-'));
+  const fixtureDir = join(rootDir, 'fixture');
+  const snapshotHomeDir = join(rootDir, 'home');
+
+  try {
+    const truncated = buildPhysicallyTruncatedFixture(
+      opts.allEvents,
+      opts.checkpointCutoffIso,
+      opts.auth,
+      fixtureDir,
+    );
+    const strict = validateStrictEngineeringFixture(truncated);
+    if (!strict.ok) {
+      throw new Error(
+        `STRICT_ENGINEERING_EVENT_PARITY_FAILED: ${strict.errors.slice(0, 5).join('; ')}`,
+      );
+    }
+
+    const manifestPath = join(fixtureDir, 'fixture.json');
+    const sourceId = truncated.manifest.source_id;
+    const project = truncated.manifest.project;
+    const scope = ['--source', sourceId, '--project', project, '--json'];
+
+    const initR = runIsolatedGbrainCli(opts.gbrainDir, snapshotHomeDir, ['init', '--pglite', '--no-embedding']);
+    if (initR.exitCode !== 0) {
+      throw new Error(`gbrain init failed (${initR.exitCode}): ${initR.stderr.slice(0, 400)}`);
+    }
+
+    const srcR = runIsolatedGbrainCli(opts.gbrainDir, snapshotHomeDir, ['sources', 'add', sourceId]);
+    if (srcR.exitCode !== 0) {
+      throw new Error(`gbrain sources add failed (${srcR.exitCode}): ${srcR.stderr.slice(0, 400)}`);
+    }
+
+    const dryR = runIsolatedGbrainCli(opts.gbrainDir, snapshotHomeDir, [
+      'episodes', 'import', ...scope,
+      '--manifest', manifestPath,
+      '--available-through', opts.checkpointCutoffIso,
+      '--dry-run',
+    ]);
+    if (dryR.exitCode !== 0) {
+      throw new Error(`gbrain episodes import --dry-run failed (${dryR.exitCode}): ${dryR.stderr.slice(0, 400)} ${dryR.stdout.slice(0, 400)}`);
+    }
+    const dryJson = JSON.parse(dryR.stdout) as { redacted?: number };
+    if ((dryJson.redacted ?? 0) !== 0) {
+      throw new Error(`GBRAIN_REDACTION_NONZERO_DRY_RUN: redacted=${dryJson.redacted}`);
+    }
+
+    let applyR = runIsolatedGbrainCli(opts.gbrainDir, snapshotHomeDir, [
+      'episodes', 'import', ...scope,
+      '--manifest', manifestPath,
+      '--available-through', opts.checkpointCutoffIso,
+      '--apply',
+    ]);
+    let applyBatches = 0;
+    let totalRedacted = 0;
+    let lastJson: {
+      committed?: number;
+      searchable?: number;
+      redacted?: number;
+      more?: boolean;
+      receipt?: string;
+    } = {};
+
+    while (true) {
+      applyBatches++;
+      if (applyR.exitCode !== 0 && applyR.exitCode !== 11) {
+        throw new Error(
+          `gbrain episodes import --apply failed (${applyR.exitCode}): ${applyR.stderr.slice(0, 400)} ${applyR.stdout.slice(0, 400)}`,
+        );
+      }
+      lastJson = JSON.parse(applyR.stdout) as typeof lastJson;
+      totalRedacted += Number(lastJson.redacted ?? 0);
+      if (applyR.exitCode === 0 && !lastJson.more) break;
+      if (!lastJson.receipt) {
+        throw new Error(`gbrain episodes import exit 11 missing receipt: ${applyR.stdout.slice(0, 300)}`);
+      }
+      if (applyBatches > 50) {
+        throw new Error('gbrain episodes import exceeded 50 resume batches');
+      }
+      applyR = runIsolatedGbrainCli(opts.gbrainDir, snapshotHomeDir, [
+        'episodes', 'import', ...scope,
+        '--manifest', manifestPath,
+        '--available-through', opts.checkpointCutoffIso,
+        '--apply',
+        '--resume',
+        String(lastJson.receipt),
+      ]);
+    }
+
+    if (totalRedacted !== 0) {
+      throw new Error(`GBRAIN_REDACTION_NONZERO_APPLY: redacted=${totalRedacted}`);
+    }
+    if ((lastJson.committed ?? 0) !== truncated.events.length || (lastJson.searchable ?? 0) !== truncated.events.length) {
+      throw new Error(
+        `GBRAIN_IMPORT_COUNT_MISMATCH: exported=${truncated.events.length} committed=${lastJson.committed} searchable=${lastJson.searchable}`,
+      );
+    }
+
+    const rawIdByHandle: Record<string, string> = {};
+    for (const [rawId, handle] of Object.entries(truncated.handle_map)) {
+      rawIdByHandle[handle] = rawId;
+    }
+
+    const { sha256 } = hashDirectoryContents(snapshotHomeDir);
+
+    return {
+      gbrainDir: resolve(opts.gbrainDir),
+      rootDir,
+      fixtureDir,
+      snapshotHomeDir,
+      sourceId,
+      project,
+      availableThrough: opts.checkpointCutoffIso,
+      dictionary: [...truncated.manifest.dictionary],
+      handleMap: truncated.handle_map,
+      rawIdByHandle,
+      exportedEventCount: truncated.events.length,
+      committedCount: lastJson.committed ?? 0,
+      searchableCount: lastJson.searchable ?? 0,
+      redactedCount: totalRedacted,
+      applyBatches,
+      importLatencyMs: Math.round(performance.now() - t0),
+      snapshotDigest: sha256,
+      cleanup: () => {
+        rmSync(rootDir, { recursive: true, force: true });
+      },
+    };
+  } catch (err) {
+    rmSync(rootDir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+export type GbrainEpisodeView = 'timeline' | 'tree' | 'search' | 'event' | 'recurrence';
+
+export interface GbrainEpisodeQueryParams {
+  view: GbrainEpisodeView;
+  event?: string;
+  run?: string;
+  tool?: string;
+  skill?: string;
+  revision?: string;
+  outcome?: string;
+  experiment?: string;
+  term?: string;
+  since?: string;
+  until?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+const VALID_VIEWS = new Set<GbrainEpisodeView>(['timeline', 'tree', 'search', 'event', 'recurrence']);
+
+/** Strips null/undefined/empty-array boilerplate keys without altering or inventing any field value. */
+function compactGbrainItem(item: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(item)) {
+    if (v === null || v === undefined) continue;
+    if (Array.isArray(v) && v.length === 0) continue;
+    if (k === 'schema_version' || k === 'source_id' || k === 'tenant' || k === 'project' || k === 'room') continue;
+    if (k === 'origin' || k === 'input_id' || k === 'producer' || k === 'principal') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+export class GbrainCandidateMemoryClient {
+  private readonly snapshot: GbrainCutoffSnapshot;
+  private readonly trialHomeDir: string;
+  private readonly initialHomeHash: string;
+  private cleanedUp = false;
+  readonly queryLog: MemoryQueryLogEntry[] = [];
+
+  constructor(snapshot: GbrainCutoffSnapshot) {
+    this.snapshot = snapshot;
+    this.trialHomeDir = mkdtempSync(join(tmpdir(), 'em-gbrain-trial-'));
+    cpSync(snapshot.snapshotHomeDir, this.trialHomeDir, { recursive: true });
+    this.initialHomeHash = hashDirectoryContents(this.trialHomeDir).sha256;
+  }
+
+  /**
+   * Executes a real read-only `gbrain episodes query --json` call against this trial's
+   * isolated PGLite snapshot (never invoking any non-gbrain search fallback).
+   */
+  queryEpisodes(params: GbrainEpisodeQueryParams): string {
+    const view: GbrainEpisodeView = VALID_VIEWS.has(params.view) ? params.view : 'timeline';
+    const rawLimit = typeof params.limit === 'number' && Number.isFinite(params.limit) ? Math.trunc(params.limit) : 25;
+    const limit = Math.max(1, Math.min(rawLimit, 50));
+
+    const args = [
+      'episodes',
+      'query',
+      '--source',
+      this.snapshot.sourceId,
+      '--project',
+      this.snapshot.project,
+      '--view',
+      view,
+      '--limit',
+      String(limit),
+      '--json',
+    ];
+    const optStr = (flag: string, val?: string) => {
+      if (typeof val === 'string' && val.trim().length > 0) {
+        args.push(flag, val.trim());
+      }
+    };
+    optStr('--event', params.event);
+    optStr('--run', params.run);
+    optStr('--tool', params.tool);
+    optStr('--skill', params.skill);
+    optStr('--revision', params.revision);
+    optStr('--outcome', params.outcome);
+    optStr('--experiment', params.experiment);
+    optStr('--term', params.term);
+    optStr('--since', params.since);
+    optStr('--until', params.until);
+    optStr('--cursor', params.cursor);
+
+    const res = runIsolatedGbrainCli(this.snapshot.gbrainDir, this.trialHomeDir, args, 60_000);
+    if (res.exitCode !== 0) {
+      const errOut = JSON.stringify({
+        ok: false,
+        exit_code: res.exitCode,
+        error: (res.stderr || res.stdout).slice(0, 500),
+      });
+      this.queryLog.push({
+        tool: 'gbrain_episode_query',
+        query: JSON.stringify({ ...params, view, limit }),
+        returned_event_ids: [],
+        returned_sha256: createHash('sha256').update(errOut).digest('hex'),
+        latency_ms: res.latencyMs,
+      });
+      return errOut;
+    }
+
+    const parsed = JSON.parse(res.stdout) as {
+      items?: Array<Record<string, unknown>>;
+      total?: number;
+      cursor?: string | null;
+      partial?: boolean;
+      gaps?: Record<string, number>;
+      coverage?: Record<string, unknown>;
+      recurrences?: unknown[];
+      experiments?: unknown[];
+    };
+
+    const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+    const compactedItems = rawItems.map((it) => compactGbrainItem(it));
+    const returnedRawIds: string[] = [];
+    for (const it of rawItems) {
+      const handle = typeof it.event_id === 'string' ? it.event_id : '';
+      if (handle) {
+        returnedRawIds.push(this.snapshot.rawIdByHandle[handle] ?? handle);
+      }
+    }
+
+    const payload: Record<string, unknown> = {
+      view,
+      total: parsed.total ?? compactedItems.length,
+      returned: compactedItems.length,
+      cursor: parsed.cursor ?? null,
+      coverage: parsed.coverage ?? null,
+      items: compactedItems,
+    };
+    if (Array.isArray(parsed.recurrences) && parsed.recurrences.length > 0) {
+      payload.recurrences = parsed.recurrences;
+    }
+    if (Array.isArray(parsed.experiments) && parsed.experiments.length > 0) {
+      payload.experiments = parsed.experiments;
+    }
+    if (parsed.partial) payload.partial = true;
+    if (parsed.gaps && Object.keys(parsed.gaps).length > 0) payload.gaps = parsed.gaps;
+
+    const serialized = JSON.stringify(payload, null, 2);
+    this.queryLog.push({
+      tool: 'gbrain_episode_query',
+      query: JSON.stringify({ ...params, view, limit }),
+      returned_event_ids: returnedRawIds,
+      returned_sha256: createHash('sha256').update(serialized).digest('hex'),
+      latency_ms: res.latencyMs,
+    });
+    return serialized;
+  }
+
+  /**
+   * Verifies zero probe write-back into the isolated trial PGLite database:
+   * checks that the probe nonce does not appear anywhere in the trial home
+   * and that the episode count remains identical to the cutoff snapshot.
+   */
+  verifyNoProbeContamination(probeNonce: string): boolean {
+    if (this.cleanedUp) return true;
+    const scan = hashDirectoryContents(this.trialHomeDir);
+    if (scan.containsNeedle(probeNonce)) return false;
+    // Also verify status count hasn't mutated from the read-only snapshot
+    const statusR = runIsolatedGbrainCli(this.snapshot.gbrainDir, this.trialHomeDir, [
+      'episodes',
+      'status',
+      '--source',
+      this.snapshot.sourceId,
+      '--project',
+      this.snapshot.project,
+      '--json',
+    ]);
+    if (statusR.exitCode !== 0) return false;
+    const st = JSON.parse(statusR.stdout) as { count?: number };
+    return st.count === this.snapshot.committedCount;
+  }
+
+  cleanup(): void {
+    if (this.cleanedUp) return;
+    this.cleanedUp = true;
+    rmSync(this.trialHomeDir, { recursive: true, force: true });
+  }
+}
+
+export const GBRAIN_EPISODE_QUERY_TOOL_SCHEMA = {
+  name: 'gbrain_episode_query',
+  description:
+    'Query structured organizational engineering episodes in gbrain (incidents, independent check-stream verifications, contradictions, applicability expirations, corrections, skill revisions). Views: "timeline" (chronological events), "search" (exact lowercase hyphenated token match via `term` or `tool`), "event" (full projection for one `event` handle such as "e52", including verification_state, disputed, contradicting_event_ids, supporting_event_ids, applicability_status), "tree" (causal parent/child tree from `event` or `run`), and "recurrence" (repeated failure patterns).',
+  input_schema: {
+    type: 'object',
+    properties: {
+      view: {
+        type: 'string',
+        enum: ['timeline', 'tree', 'search', 'event', 'recurrence'],
+        description: 'Episode projection view to query.',
+      },
+      term: {
+        type: 'string',
+        description: 'Exact indexed lowercase token to filter by (e.g. tool name, test_id, objective, hypothesis, applicability condition, or event handle).',
+      },
+      tool: {
+        type: 'string',
+        description: 'Exact tool or service token filter (lowercase hyphenated identifier).',
+      },
+      event: {
+        type: 'string',
+        description: 'Specific event handle (e.g. "e21") for view="event" or view="tree".',
+      },
+      run: {
+        type: 'string',
+        description: 'Specific run handle (e.g. "r1") for view="tree" or filtering.',
+      },
+      skill: {
+        type: 'string',
+        description: 'Exact skill_id token filter.',
+      },
+      revision: {
+        type: 'string',
+        description: 'Exact skill revision or commit filter.',
+      },
+      outcome: {
+        type: 'string',
+        description: 'Outcome status filter (e.g. "ok", "failed", "error", "passed", "discarded").',
+      },
+      cursor: {
+        type: 'string',
+        description: 'Pagination cursor returned by a previous query.',
+      },
+      limit: {
+        type: 'number',
+        description: 'Maximum rows to return (1..50, default 25).',
+      },
+    },
+    required: ['view'],
+  },
+} as const;

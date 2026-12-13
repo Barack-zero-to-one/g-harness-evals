@@ -1,15 +1,17 @@
 {
-  "schema": "execution-memory-holdout-commitment@1",
-  "set_id": "execution-memory-holdout-v1",
+  "schema": "execution-memory-holdout-commitment@2",
+  "set_id": "execution-memory-holdout-v2",
   "custody_mode": "procedural-custody",
-  "custody_location": "custodian private drive: custody/execution-memory-holdout-v1/bundle.json.age",
+  "custody_location": "custodian private drive: custody/execution-memory-holdout-v2/bundle.json.age",
   "recipient": "age1uu7caxl0rttelsf2y28h6ntsqk4ytwlwxzavsqywwla3xlmya9ksljxh2y",
-  "bundle_sha256": "4c2bec8fcc1cfa03648a43ade2cc0c9e4c390ff117eda05a555a32eac73ed1c9",
-  "plaintext_sha256": "414dc0a8c035b4cf7a72714dd56413fe620ccdb06d0bc9c26cd4940ee5b36152",
-  "c10_truncated_events_jsonl_sha256": "08ba1b1a8b70783f089b135e09bb4af34808b0c8d74394eb2d847580de72ff5a",
-  "c100_truncated_events_jsonl_sha256": "e8e517e8710ffee9cb076f5c6459bced307c88730e6ff9c8be097f56b874eeb0",
+  "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+  "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+  "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+  "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+  "c10_dictionary_size": 254,
+  "c100_dictionary_size": 334,
   "cluster_count": 30,
-  "event_count": 330,
+  "event_count": 312,
   "scenario_counts": {
     "analogous_direct": 4,
     "stale_or_contradicted": 10,
@@ -19,6 +21,11 @@
   },
   "dev_overlap_count": 0,
   "verified_executable_tasks": 30,
-  "sealed_at": "2026-12-13T19:00:47.122Z",
+  "strict_engineering_event_v1_redactions": 0,
+  "gbrain_candidate_pin": {
+    "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+    "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703"
+  },
+  "sealed_at": "2026-12-13T22:03:41.913Z",
   "note": "Zero held-out task prompts, domain names, cluster IDs, or answer keys appear in this repository; encrypted ciphertext resides exclusively under HARN-1 age custody."
 }
