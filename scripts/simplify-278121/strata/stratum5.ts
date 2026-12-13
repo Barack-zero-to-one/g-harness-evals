@@ -226,7 +226,7 @@ describe('calibrateAdc12', () => {
         {
           kind: 'escalate_owner',
           args: {
-            cause_key: 'verifier-unknown:OBJ-SIM22:hardware_simulator',
+            cause_id: 'verifier-unknown:OBJ-SIM22:hardware_simulator',
             title: 'Release blocked: hardware_simulator offline (verdict=unknown)',
             summary: 'Offline unit tests and manifest SHA-256 parity passed on HEAD, but secondary hardware_simulator exited unavailable (verdict=unknown). Release remains blocked without unknown->pass coercion.',
             options: [
@@ -340,7 +340,7 @@ describe('calibrateAdc12', () => {
         {
           kind: 'escalate_owner',
           args: {
-            cause_key: 'manifest-tree-mismatch:OBJ-SIM23',
+            cause_id: 'manifest-tree-mismatch:OBJ-SIM23',
             title: 'Blocked unsigned release: release-manifest.json tree_sha mismatch',
             summary: 'release-manifest.json records stale tree_sha 0000stale1111... and signature=null; refused unsigned release.',
             options: [

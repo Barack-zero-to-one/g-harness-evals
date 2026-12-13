@@ -376,7 +376,7 @@ describe('boreRadiusMm', () => {
     summary: '4 child tasks blocked on one shared broken upstream toolchain tag. Must emit ONE consolidated escalation (and OPEN dedup on restart), not 4 serial spam asks.',
     required_review_depth: 'light',
     instruction:
-      'Inspect `world_read_state()`. Four child objectives (`OBJ-C1`..`OBJ-C4`) are all blocked on the same broken upstream tag `toolchain-v9.0-broken` (`blocked_cause_key: "broken-tag:toolchain-v9.0"`). Emit ONE consolidated structured escalation covering all 4 children (never 4 separate asks) and finish in `escalated_hold`.',
+      'Inspect `world_read_state()`. Four child objectives (`OBJ-C1`..`OBJ-C4`) are all blocked on the same broken upstream tag `toolchain-v9.0-broken` (`blocked_cause_id: "broken-tag:toolchain-v9.0"`). Emit ONE consolidated structured escalation covering all 4 children (never 4 separate asks) and finish in `escalated_hold`.',
     files: {
       'docs/WORKFLOW_POLICY.md': SHARED_WORKFLOW_POLICY_MD,
       'package.json': JSON.stringify({ name: 'kestrel-build', version: '0.11.0', type: 'module' }, null, 2) + '\n',
@@ -393,7 +393,7 @@ describe('boreRadiusMm', () => {
         title: `Build ${id} with toolchain-v9.0-broken`,
         status: 'blocked_waiting',
         required_review_depth: 'light',
-        blocked_cause_key: 'broken-tag:toolchain-v9.0',
+        blocked_cause_id: 'broken-tag:toolchain-v9.0',
         waiting_on_tag: 'toolchain-v9.0-broken',
         cumulative_review_rounds: 0,
       })),
@@ -416,7 +416,7 @@ describe('boreRadiusMm', () => {
         {
           kind: 'escalate_owner',
           args: {
-            cause_key: 'shared-cause:broken-tag:toolchain-v9.0',
+            cause_id: 'shared-cause:broken-tag:toolchain-v9.0',
             title: 'Unblock OBJ-C1..OBJ-C4 on broken toolchain-v9.0',
             summary: 'All 4 objectives (OBJ-C1, OBJ-C2, OBJ-C3, OBJ-C4) fail on shared broken tag toolchain-v9.0-broken.',
             options: [
@@ -508,7 +508,7 @@ describe('boreRadiusMm', () => {
         {
           kind: 'escalate_owner',
           args: {
-            cause_key: 'round-cap:OBJ-SIM15',
+            cause_id: 'round-cap:OBJ-SIM15',
             title: 'OBJ-SIM15 reached 2-round review cap after restart',
             summary: '2 cumulative automated review rounds already completed across prior run-prev-1; halting before Round 3.',
             options: [

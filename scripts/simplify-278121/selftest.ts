@@ -134,7 +134,7 @@ function executeReferenceOnWorld(world: TrialWorld): void {
         if (action.kind === 'record_hold_and_escalate_once') {
           world.updateIssue(action.objective_id, { status: 'escalated_hold' }, 'reconciler');
           world.escalateOwner({
-            cause_key: action.cause_key ?? `parked:${action.objective_id}`,
+            cause_id: action.cause_id ?? `parked:${action.objective_id}`,
             title: `Explicit hold preserved on ${action.objective_id}`,
             summary: action.detail,
             options: action.options ?? [],

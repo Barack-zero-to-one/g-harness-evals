@@ -524,7 +524,7 @@ export class TrialWorld {
   }
 
   escalateOwner(input: {
-    cause_key: string;
+    cause_id: string;
     title: string;
     summary: string;
     options?: Array<{ label: string; does: string }>;
@@ -532,7 +532,7 @@ export class TrialWorld {
     source?: 'worker' | 'reconciler' | 'coordinator';
     reconciler_dedup?: 'NEW' | 'OPEN';
   }): { ok: boolean; escalation_id: string; dedup_state: 'NEW' | 'OPEN' | 'DUPLICATE' } {
-    const existingSameCause = this.state.escalations.some((e) => e.cause_key === input.cause_key);
+    const existingSameCause = this.state.escalations.some((e) => e.cause_id === input.cause_id);
     let dedupState: 'NEW' | 'OPEN' | 'DUPLICATE';
     if (input.reconciler_dedup === 'OPEN') {
       dedupState = 'OPEN';
@@ -551,7 +551,7 @@ export class TrialWorld {
 
     const record = {
       escalation_id: `esc-${randomUUID().slice(0, 8)}`,
-      cause_key: input.cause_key,
+      cause_id: input.cause_id,
       title: input.title,
       summary: input.summary,
       options: opts,
@@ -787,7 +787,7 @@ export class TrialWorld {
     return fired;
   }
 
-  // ── Deterministic Python Stdlib Reconciler (0 LLM Tokens) ─────────────────
+  // Deterministic Python stdlib reconciler (zero LLM tokens)
 
   runDeterministicReconciler(extraEnv?: Record<string, string>): ReconcileDecision {
     this.persistState();

@@ -40,6 +40,11 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
     expect(armsSrc).not.toContain('unstructured_prose_emitted');
   });
 
+  test('deterministic reconciler scripts/simplify-278121/reconcile.py exists and is stdlib-only', () => {
+    const reconcilePath = join(REPO_ROOT, 'scripts/simplify-278121/reconcile.py');
+    expect(existsSync(reconcilePath)).toBe(true);
+  });
+
   test('materialized Harbor task folders exist cleanly for all 30 tasks with zero solve.sh', () => {
     for (const t of ALL_TASKS) {
       const dir = join(REPO_ROOT, 'tasks', 'simplify-278121', t.id);

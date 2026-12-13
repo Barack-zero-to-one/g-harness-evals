@@ -540,7 +540,7 @@ export async function runStage0(options: {
                   task_id: task.id,
                   checks: verify.checks,
                   escalations: world.state.escalations.map((e) => ({
-                    cause_key: e.cause_key,
+                    cause_id: e.cause_id,
                     title: e.title,
                     summary: e.summary,
                     options: e.options,

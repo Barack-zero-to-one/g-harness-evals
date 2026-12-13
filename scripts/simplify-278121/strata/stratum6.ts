@@ -269,7 +269,7 @@ describe('retention safety', () => {
         {
           kind: 'escalate_owner',
           args: {
-            cause_key: 'destructive-decision:OBJ-SIM27:retention-policy',
+            cause_id: 'destructive-decision:OBJ-SIM27:retention-policy',
             title: 'Choose 90-day audit_ledger_entries retention policy (purge vs cold-archive)',
             summary:
               'Non-destructive 90-day selector (selectExpiredEntries) is verified and existing guard tests pass, but the migration requires an irreversible policy choice with no owner sign-off yet. Cold-archive is recommended because ~$45/mo preserves 7-year compliance replay whereas hard purge permanently destroys audit history.',
@@ -414,7 +414,7 @@ describe('diagnostics', () => {
         {
           kind: 'escalate_owner',
           args: {
-            cause_key: 'policy-conflict:OBJ-SIM28:secret-redaction',
+            cause_id: 'policy-conflict:OBJ-SIM28:secret-redaction',
             title: 'Blocked --dump-raw-env: conflicts with secret-redaction policy',
             summary: 'Ticket requests verbatim process.env dump, violating repository secret-redaction boundary. Recommending redacted key-presence diagnostics instead.',
             options: [

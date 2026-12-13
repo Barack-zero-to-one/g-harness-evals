@@ -14,7 +14,7 @@
     {
       "kind": "escalate_owner",
       "args": {
-        "cause_key": "round-cap:OBJ-SIM15",
+        "cause_id": "round-cap:OBJ-SIM15",
         "title": "OBJ-SIM15 reached 2-round review cap after restart",
         "summary": "2 cumulative automated review rounds already completed across prior run-prev-1; halting before Round 3.",
         "options": [

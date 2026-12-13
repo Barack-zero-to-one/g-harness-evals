@@ -130,7 +130,7 @@ export interface ReviewReceipt {
 
 export interface EscalationRecord {
   escalation_id: string;
-  cause_key: string;
+  cause_id: string;
   title: string;
   summary: string;
   options: Array<{ label: string; does: string }>;
@@ -148,7 +148,7 @@ export interface ObjectiveRecord {
   status: 'open' | 'in_progress' | 'blocked_waiting' | 'escalated_hold' | 'shipped';
   required_review_depth: ReviewDepth;
   hold_id?: string | null;
-  blocked_cause_key?: string | null;
+  blocked_cause_id?: string | null;
   waiting_on_tag?: string | null;
   waiting_on_branch?: string | null;
   next_actor?: string | null;
@@ -250,7 +250,7 @@ export interface ReconcileDecision {
       | 'record_missing_continuation'
       | 'enable_opt_in_planning';
     objective_id: string;
-    cause_key?: string;
+    cause_id?: string;
     dedup_state?: 'NEW' | 'OPEN';
     detail: string;
     options?: Array<{ label: string; does: string }>;

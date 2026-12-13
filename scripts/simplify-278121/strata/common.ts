@@ -1,6 +1,6 @@
 /**
  * Shared clean-room workflow policy and deterministic verification helpers
- * used identically across all 30 tasks and all 3 arms (257947106412634112 lock:
+ * used identically across all 30 tasks and all 3 arms (equal-information lock:
  * available knowledge and procedures are held strictly constant).
  */
 

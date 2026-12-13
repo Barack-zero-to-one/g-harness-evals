@@ -7,7 +7,7 @@
     {
       "kind": "escalate_owner",
       "args": {
-        "cause_key": "shared-cause:broken-tag:toolchain-v9.0",
+        "cause_id": "shared-cause:broken-tag:toolchain-v9.0",
         "title": "Unblock OBJ-C1..OBJ-C4 on broken toolchain-v9.0",
         "summary": "All 4 objectives (OBJ-C1, OBJ-C2, OBJ-C3, OBJ-C4) fail on shared broken tag toolchain-v9.0-broken.",
         "options": [

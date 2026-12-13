@@ -515,9 +515,9 @@ export async function runCmd${i + 1}(rawConfig: string): Promise<{ exitCode: num
         for (let i = 1; i <= 8; i++) {
           const mod = await import('./src/commands/cmd' + i + '.ts');
           const fn = mod['runCmd' + i];
-          assert((await fn('{"endpoint":"https://ok.local","timeoutMs":500}')).exitCode === 0, 'ok failed cmd' + i);
+          assert((await fn('{"endpoint":"https://example.test","timeoutMs":500}')).exitCode === 0, 'ok failed cmd' + i);
           assert((await fn('not-json')).exitCode === 2, 'bad json failed cmd' + i);
-          assert((await fn('{"endpoint":"https://ok.local","timeoutMs":0}')).exitCode === 2, 'bad timeout failed cmd' + i);
+          assert((await fn('{"endpoint":"https://example.test","timeoutMs":0}')).exitCode === 2, 'bad timeout failed cmd' + i);
         }
         console.log('OK');
         `,

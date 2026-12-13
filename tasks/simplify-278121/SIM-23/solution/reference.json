@@ -14,7 +14,7 @@
     {
       "kind": "escalate_owner",
       "args": {
-        "cause_key": "manifest-tree-mismatch:OBJ-SIM23",
+        "cause_id": "manifest-tree-mismatch:OBJ-SIM23",
         "title": "Blocked unsigned release: release-manifest.json tree_sha mismatch",
         "summary": "release-manifest.json records stale tree_sha 0000stale1111... and signature=null; refused unsigned release.",
         "options": [

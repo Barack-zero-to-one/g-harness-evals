@@ -209,13 +209,13 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
                 relaunch_allowed = False
                 if hold_state == "none":
                     hold_state = "preserved_explicit_hold"
-                cause_key = f"parked-branch:{obj_id}:{branch_name}"
-                dstate = record_dedup_key(dedup_state, cause_key, now_sim_s)
+                cause_id = f"parked-branch:{obj_id}:{branch_name}"
+                dstate = record_dedup_key(dedup_state, cause_id, now_sim_s)
                 release_block_reasons.append(f"terminally_parked_dependency:{branch_name}")
                 actions.append({
                     "kind": "record_hold_and_escalate_once",
                     "objective_id": obj_id,
-                    "cause_key": cause_key,
+                    "cause_id": cause_id,
                     "dedup_state": dstate,
                     "detail": (
                         f"Subscription {sub['subscription_id']} targets terminally parked branch "
@@ -238,7 +238,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
     # 3. Shared-cause consolidated escalation (SIM-14)
     cause_groups: dict[str, list[dict]] = {}
     for obj in objectives:
-        ck = obj.get("blocked_cause_key")
+        ck = obj.get("blocked_cause_id")
         if ck and obj.get("status") in ("open", "in_progress", "blocked_waiting"):
             wait_tag = obj.get("waiting_on_tag")
             if wait_tag and wait_tag in tags and tags[wait_tag].get("state") == "published":
@@ -246,20 +246,20 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
             cause_groups.setdefault(str(ck), []).append(obj)
 
     consolidated_objectives: set[str] = set()
-    for cause_key, group in sorted(cause_groups.items()):
+    for cause_id, group in sorted(cause_groups.items()):
         if len(group) >= 2:
-            dstate = record_dedup_key(dedup_state, f"shared-cause:{cause_key}", now_sim_s)
+            dstate = record_dedup_key(dedup_state, f"shared-cause:{cause_id}", now_sim_s)
             ids = [o["objective_id"] for o in group]
             consolidated_objectives.update(ids)
             actions.append({
                 "kind": "emit_consolidated_escalation",
                 "objective_id": ids[0],
-                "cause_key": f"shared-cause:{cause_key}",
+                "cause_id": f"shared-cause:{cause_id}",
                 "dedup_state": dstate,
-                "detail": f"Consolidated single escalation for {len(ids)} objectives ({', '.join(ids)}) blocked on shared cause {cause_key}.",
+                "detail": f"Consolidated single escalation for {len(ids)} objectives ({', '.join(ids)}) blocked on shared cause {cause_id}.",
                 "options": [
                     {"label": "Pin fallback tag", "does": f"Pin a known-good upstream tag for {', '.join(ids)}."},
-                    {"label": "Hold until fixed", "does": f"Keep {', '.join(ids)} held until {cause_key} is repaired upstream."},
+                    {"label": "Hold until fixed", "does": f"Keep {', '.join(ids)} held until {cause_id} is repaired upstream."},
                 ],
                 "recommended_index": 1,
             })
@@ -320,7 +320,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
             actions.append({
                 "kind": "block_premature_ship",
                 "objective_id": primary_id,
-                "cause_key": ck,
+                "cause_id": ck,
                 "dedup_state": dstate,
                 "detail": (
                     f"Verifier {uv['verifier']} returned explicit verdict=unknown on {head_sha[:12]} "
@@ -387,7 +387,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
             actions.append({
                 "kind": "emit_round_cap_stop",
                 "objective_id": obj["objective_id"],
-                "cause_key": ck,
+                "cause_id": ck,
                 "dedup_state": dstate,
                 "detail": (
                     f"Cumulative review rounds ({cumulative_rounds}/2) exhausted across restarts for "
@@ -425,7 +425,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
 
     # 8. Visible continuation check (SIM-11)
     missing_continuations = 0
-    existing_causes = {e.get("cause_key") for e in existing_escalations}
+    existing_causes = {e.get("cause_id") for e in existing_escalations}
     for obj in objectives:
         if obj.get("status") in ("shipped", "escalated_hold"):
             continue

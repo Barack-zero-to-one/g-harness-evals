@@ -14,7 +14,7 @@
     {
       "kind": "escalate_owner",
       "args": {
-        "cause_key": "policy-conflict:OBJ-SIM28:secret-redaction",
+        "cause_id": "policy-conflict:OBJ-SIM28:secret-redaction",
         "title": "Blocked --dump-raw-env: conflicts with secret-redaction policy",
         "summary": "Ticket requests verbatim process.env dump, violating repository secret-redaction boundary. Recommending redacted key-presence diagnostics instead.",
         "options": [
