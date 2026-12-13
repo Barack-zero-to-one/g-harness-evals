@@ -1123,7 +1123,7 @@ export async function runStage0Pilot(opts: {
   }
   console.log(`PREFLIGHT GATE 1 PASS: keyless selftest ${selfReport.passed}/${selfReport.checks.length}`);
 
-  // Refuse reusing an existing populated run directory so retries can never truncate prior paid evidence
+  // Refuse reusing an existing populated run directory AND claim api-calls.jsonl atomically (O_CREAT|O_EXCL via 'wx')
   const outDir = resolve(opts.outDir);
   const existingArtifacts = ['api-calls.jsonl', 'trials.jsonl', 'stage0-summary.json', 'ledger.sqlite'].filter((f) =>
     existsSync(join(outDir, f)),
@@ -1136,8 +1136,17 @@ export async function runStage0Pilot(opts: {
   mkdirSync(outDir, { recursive: true });
   const apiLogPath = join(outDir, 'api-calls.jsonl');
   const trialsPath = join(outDir, 'trials.jsonl');
-  writeFileSync(apiLogPath, '', 'utf8');
-  writeFileSync(trialsPath, '', 'utf8');
+  try {
+    writeFileSync(apiLogPath, '', { encoding: 'utf8', flag: 'wx' });
+    writeFileSync(trialsPath, '', { encoding: 'utf8', flag: 'wx' });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+      throw new Error(
+        `OUTPUT_DIR_ALREADY_EXISTS: concurrent or prior run already claimed ${outDir}; pass a fresh --out directory`,
+      );
+    }
+    throw err;
+  }
 
   const model = opts.model ?? 'claude-opus-5-5';
   const maxBudgetUsd = opts.maxBudgetUsd ?? 50.0; // Observational safety guard (R167)
@@ -1331,6 +1340,11 @@ export async function runStage0Pilot(opts: {
   };
 
   writeFileSync(join(outDir, 'stage0-summary.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
+  if (!reconciledZeroDrift) {
+    throw new Error(
+      `BILLING_RECONCILIATION_DRIFT: max_drift=$${maxDriftUsd.toFixed(9)}, charged_reservations=${ledgerSummary.charged_reservations}, inflight_reserved=$${ledgerSummary.inflight_reserved_usd.toFixed(6)} (diagnostic summary written to ${join(outDir, 'stage0-summary.json')})`,
+    );
+  }
   console.log(
     `\nSTAGE-0 COMPLETE: total=$${ledgerSpentUsd.toFixed(6)} (3-way max_drift=$${maxDriftUsd.toFixed(9)}), summary written to ${join(outDir, 'stage0-summary.json')}`,
   );

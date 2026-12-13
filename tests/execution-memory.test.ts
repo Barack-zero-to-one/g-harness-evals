@@ -620,7 +620,7 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       materializeWorldTaskWorkspace(t1, existingOut);
       writeFileSync(join(existingOut, 'api-calls.jsonl'), '{"preserved":true}\n', 'utf8');
       writeFileSync(join(existingOut, 'trials.jsonl'), '{"trial":1}\n', 'utf8');
-      await expect(runStage0Pilot({ outDir: existingOut })).rejects.toThrow('OUTPUT_DIR_ALREADY_EXISTS');
+      await expect(runStage0Pilot({ outDir: existingOut, allowUnsandboxedLocalDev: true })).rejects.toThrow('OUTPUT_DIR_ALREADY_EXISTS');
       expect(readFileSync(join(existingOut, 'api-calls.jsonl'), 'utf8')).toContain('preserved');
       expect(readFileSync(join(existingOut, 'trials.jsonl'), 'utf8')).toContain('"trial":1');
 

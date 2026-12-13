@@ -1410,7 +1410,7 @@ export function buildReleaseScorecard(params: {
     { id: 'product_effect', label: `Product effect (${activeTarget} vs no-memory)`, a: 'no-memory', b: activeTarget, inHolm: true, mandatoryInRelease: requiredBaselines.includes('no-memory') },
     { id: 'incremental_release_effect', label: `Incremental release effect (${activeTarget} vs gbrain-prior-stable)`, a: 'gbrain-prior-stable', b: activeTarget, inHolm: true, mandatoryInRelease: false },
     { id: 'value_beyond_search', label: `Value beyond search (${activeTarget} vs simple-search)`, a: 'simple-search', b: activeTarget, inHolm: activeTarget !== 'simple-search', mandatoryInRelease: activeTarget !== 'simple-search' && requiredBaselines.includes('simple-search') },
-    { id: 'value_beyond_lessons', label: `Value beyond curated lessons (${activeTarget} vs lessons-file)`, a: 'lessons-file', b: activeTarget, inHolm: false, mandatoryInRelease: false },
+    { id: 'value_beyond_lessons', label: `Value beyond curated lessons (${activeTarget} vs lessons-file)`, a: 'lessons-file', b: activeTarget, inHolm: false, mandatoryInRelease: activeTarget !== 'lessons-file' && requiredBaselines.includes('lessons-file') },
     { id: 'diagnostic_gold_gap', label: `Diagnostic retrieval-vs-utilization gap (gold-selected-evidence vs ${activeTarget})`, a: activeTarget, b: 'gold-selected-evidence', inHolm: false, mandatoryInRelease: false },
   ];
 
@@ -1624,13 +1624,20 @@ export function buildReleaseScorecard(params: {
 
   if (hasCandidateEntry) {
     const candSummary = summaryMap.get(candId)!;
-    const missingMandatory = contrasts.filter((c) => c.status === 'missing' && (c.in_primary_holm_family || c.contrast_id === 'product_effect' || c.contrast_id === 'value_beyond_search'));
+    const missingMandatory = contrasts.filter(
+      (c) =>
+        c.status === 'missing' &&
+        (c.in_primary_holm_family ||
+          c.contrast_id === 'product_effect' ||
+          c.contrast_id === 'value_beyond_search' ||
+          (c.contrast_id === 'value_beyond_lessons' && requiredBaselines.includes('lessons-file'))),
+    );
     const unsupportedPrior = contrasts.filter((c) => c.contrast_id === 'incremental_release_effect' && c.status === 'unsupported');
     const lessonsContrast = contrasts.find((c) => c.contrast_id === 'value_beyond_lessons' && c.status === 'scored');
     const trailsLessons =
       lessonsContrast?.axis3_delta !== null &&
       lessonsContrast?.axis3_delta !== undefined &&
-      lessonsContrast.axis3_delta.delta < -0.03 &&
+      lessonsContrast.axis3_delta.delta < 0 &&
       lessonsContrast.axis3_delta.ci95 !== null &&
       lessonsContrast.axis3_delta.ci95[1] < 0;
 
