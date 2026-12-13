@@ -335,6 +335,40 @@ export interface GbrainEpisodeQueryParams {
 
 const VALID_VIEWS = new Set<GbrainEpisodeView>(['timeline', 'tree', 'search', 'event', 'recurrence']);
 
+const AGENT_CAUSED_GBRAIN_ERROR_CODES = new Set([
+  'episodes_invalid',
+  'cursor_stale',
+  'episodes_not_found',
+  'episodes_confirmation',
+]);
+
+/**
+ * Classifies a non-zero `gbrain episodes query --json` exit into either:
+ *   - agent-caused argument validation error (e.g. bad --since format, stale cursor -> NOT infra_error,
+ *     returned to the model as a tool error and kept inside the pass-rate denominator like other setups), or
+ *   - real infrastructure failure (spawn/timeout/signal, DB lock/unavailable, non-JSON crash -> infra_error).
+ */
+export function isAgentCausedGbrainCliError(stdout: string, stderr: string): boolean {
+  for (const raw of [stdout, stderr]) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = JSON.parse(trimmed) as { code?: unknown; error?: { code?: unknown; fix?: { actor?: unknown } }; fix?: { actor?: unknown } };
+      const code = typeof parsed.code === 'string'
+        ? parsed.code
+        : typeof parsed.error?.code === 'string'
+          ? parsed.error.code
+          : null;
+      const actor = parsed.fix?.actor ?? parsed.error?.fix?.actor;
+      if (code && AGENT_CAUSED_GBRAIN_ERROR_CODES.has(code)) return true;
+      if (actor === 'agent' && code && code !== 'episodes_failed') return true;
+    } catch {
+      // ignore non-JSON stream
+    }
+  }
+  return false;
+}
+
 /** Strips null/undefined/empty-array boilerplate keys without altering or inventing any field value. */
 function compactGbrainItem(item: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -428,7 +462,9 @@ export class GbrainCandidateMemoryClient {
 
     const res = runIsolatedGbrainCli(this.snapshot.gbrainDir, this.trialHomeDir, args, 60_000);
     if (res.exitCode !== 0) {
-      this.cliInfraErrors.push(`gbrain_query_exit_${res.exitCode}: ${(res.stderr || res.stdout).trim().slice(0, 140)}`);
+      if (!isAgentCausedGbrainCliError(res.stdout, res.stderr)) {
+        this.cliInfraErrors.push(`gbrain_query_exit_${res.exitCode}: ${(res.stderr || res.stdout).trim().slice(0, 140)}`);
+      }
       const errOut = JSON.stringify({
         ok: false,
         exit_code: res.exitCode,

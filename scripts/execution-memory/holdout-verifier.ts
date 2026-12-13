@@ -249,15 +249,16 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
       // pure_function: pass ONLY input args into sandbox; compare return values strictly in parent process.
       const cases = rec.verifier_spec.test_cases ?? [];
       const argsList = cases.map((c) => c.args);
+      // Tag each return slot with { defined, val } so undefined never coerces to null during JSON array serialization.
       const asyncBody = [
         `const mod = await import(${JSON.stringify(relImport)});`,
         `const fn = (mod as Record<string, unknown>)[${JSON.stringify(fnName)}];`,
         `const argsList = ${JSON.stringify(argsList)};`,
         `if (typeof fn !== 'function') return { ok: false, err_kind: 'missing_export' };`,
-        `try { const results: unknown[] = []; for (const a of argsList) { results.push((fn as (...x: unknown[]) => unknown)(...a)); } return { ok: true, results }; }`,
+        `try { const results: Array<{ defined: boolean; val?: unknown }> = []; for (const a of argsList) { const v = (fn as (...x: unknown[]) => unknown)(...a); results.push(v === undefined ? { defined: false } : { defined: true, val: v }); } return { ok: true, results }; }`,
         `catch (e) { return { ok: false, err_kind: 'threw', err_name: e instanceof Error ? e.name : 'Error', err_msg: String(e) }; }`,
       ].join('\n');
-      const run = await runIsolatedBunJson<{ ok: boolean; results?: unknown[]; err_kind?: string; err_msg?: string }>(
+      const run = await runIsolatedBunJson<{ ok: boolean; results?: Array<{ defined: boolean; val?: unknown }>; err_kind?: string; err_msg?: string }>(
         workspaceDir,
         asyncBody,
       );
@@ -299,7 +300,9 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
       let passedCount = 0;
       if (parsed.results.length === cases.length) {
         for (let i = 0; i < cases.length; i++) {
-          if (valuesEqual(parsed.results[i], cases[i]!.expected, false)) {
+          const slot = parsed.results[i];
+          const actualVal = slot && slot.defined ? slot.val : undefined;
+          if (valuesEqual(actualVal, cases[i]!.expected, false)) {
             passedCount++;
           }
         }

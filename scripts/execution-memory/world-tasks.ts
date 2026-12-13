@@ -172,6 +172,93 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
       // Syntax errors are checked below via fail-closed fallback and during sandboxed Bun execution
     }
     const sf = ts.createSourceFile(filePath, code, ts.ScriptTarget.Latest, true);
+
+    // Collect locally declared identifiers (vars, params, functions, classes, types, imports)
+    // so benign local bindings like `const window = 60` or `function f(self: T)` are never false-positived,
+    // while keeping hard host globals (Bun, process, Deno, require, eval, Function, globalThis, Reflect, Proxy) blocked unconditionally.
+    const SHADOWABLE_BENIGN_GLOBALS = new Set(['window', 'self', 'global']);
+    const localDecls = new Set<string>();
+    const collectBindingNames = (name: ts.BindingName): void => {
+      if (ts.isIdentifier(name)) {
+        localDecls.add(name.text);
+      } else {
+        for (const el of name.elements) {
+          if (ts.isBindingElement(el)) collectBindingNames(el.name);
+        }
+      }
+    };
+    const collectDecls = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
+        collectBindingNames(node.name);
+      } else if (
+        (ts.isFunctionDeclaration(node) ||
+          ts.isClassDeclaration(node) ||
+          ts.isInterfaceDeclaration(node) ||
+          ts.isTypeAliasDeclaration(node) ||
+          ts.isEnumDeclaration(node) ||
+          ts.isImportClause(node)) &&
+        node.name &&
+        ts.isIdentifier(node.name)
+      ) {
+        localDecls.add(node.name.text);
+      } else if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) {
+        localDecls.add(node.name.text);
+      }
+      ts.forEachChild(node, collectDecls);
+    };
+    collectDecls(sf);
+
+    const isPropertyOrTypeNamePosition = (node: ts.Identifier): boolean => {
+      const parent = node.parent;
+      if (!parent) return false;
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node) return true;
+      if (ts.isPropertyAssignment(parent) && parent.name === node) return true;
+      if (ts.isPropertySignature(parent) && parent.name === node) return true;
+      if (ts.isPropertyDeclaration(parent) && parent.name === node) return true;
+      if (ts.isMethodDeclaration(parent) && parent.name === node) return true;
+      if (ts.isMethodSignature(parent) && parent.name === node) return true;
+      if (ts.isGetAccessorDeclaration(parent) && parent.name === node) return true;
+      if (ts.isSetAccessorDeclaration(parent) && parent.name === node) return true;
+      if (ts.isEnumMember(parent) && parent.name === node) return true;
+      if (ts.isBindingElement(parent) && parent.propertyName === node) return true;
+      if (ts.isImportSpecifier(parent) && parent.propertyName === node) return true;
+      if (ts.isExportSpecifier(parent) && (parent.propertyName === node || parent.name === node)) return true;
+      if (ts.isLabeledStatement(parent) && parent.label === node) return true;
+      if (ts.isTypeReferenceNode(parent) && parent.typeName === node) return true;
+      return false;
+    };
+
+    const containsStringExpr = (expr: ts.Expression): boolean => {
+      if (
+        ts.isStringLiteral(expr) ||
+        ts.isNoSubstitutionTemplateLiteral(expr) ||
+        ts.isTemplateExpression(expr)
+      ) {
+        return true;
+      }
+      if (ts.isParenthesizedExpression(expr)) return containsStringExpr(expr.expression);
+      if (ts.isAsExpression(expr)) return containsStringExpr(expr.expression);
+      if (ts.isBinaryExpression(expr)) {
+        return containsStringExpr(expr.left) || containsStringExpr(expr.right);
+      }
+      if (ts.isConditionalExpression(expr)) {
+        return containsStringExpr(expr.whenTrue) || containsStringExpr(expr.whenFalse);
+      }
+      return false;
+    };
+
+    const extractStaticString = (expr: ts.Expression): string | null => {
+      if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
+      if (ts.isParenthesizedExpression(expr)) return extractStaticString(expr.expression);
+      if (ts.isAsExpression(expr)) return extractStaticString(expr.expression);
+      if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+        const l = extractStaticString(expr.left);
+        const r = extractStaticString(expr.right);
+        if (l !== null && r !== null) return l + r;
+      }
+      return null;
+    };
+
     let astViolation: string | null = null;
     const visit = (node: ts.Node): void => {
       if (astViolation) return;
@@ -182,30 +269,56 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
         ts.isTemplateMiddle(node) ||
         ts.isTemplateTail(node)
       ) {
-        const txt = node.text.trim();
-        if (/^node:[a-z0-9_/-]+$/i.test(txt)) {
+        if (/^node:[a-z0-9_/-]+$/i.test(node.text.trim())) {
           astViolation = `SANDBOX_VIOLATION: disallowed host API (node builtin string) in ${filePath}`;
-          return;
-        }
-        if (FORBIDDEN_PROTO_PROPS.has(txt)) {
-          astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
           return;
         }
       } else if (ts.isPropertyAccessExpression(node) && FORBIDDEN_PROTO_PROPS.has(node.name.text)) {
         astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
         return;
+      } else if (ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent)) {
+        // Block destructured constructor/prototype access: const { constructor: F } = ... or const { constructor } = ...
+        const keyName = node.propertyName
+          ? ts.isIdentifier(node.propertyName) || ts.isStringLiteral(node.propertyName)
+            ? node.propertyName.text
+            : ts.isComputedPropertyName(node.propertyName)
+              ? extractStaticString(node.propertyName.expression) ?? '__COMPUTED__'
+              : null
+          : ts.isIdentifier(node.name)
+            ? node.name.text
+            : null;
+        if (keyName === '__COMPUTED__' || (keyName !== null && FORBIDDEN_PROTO_PROPS.has(keyName.trim()))) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (destructured constructor/prototype escape) in ${filePath}`;
+          return;
+        }
+      } else if (ts.isElementAccessExpression(node)) {
+        const arg = node.argumentExpression;
+        const folded = extractStaticString(arg);
+        if (folded !== null) {
+          if (FORBIDDEN_PROTO_PROPS.has(folded.trim())) {
+            astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
+            return;
+          }
+        } else if (
+          ts.isTemplateExpression(arg) ||
+          (ts.isBinaryExpression(arg) && containsStringExpr(arg))
+        ) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (computed string element access) in ${filePath}`;
+          return;
+        }
       } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         astViolation = `SANDBOX_VIOLATION: disallowed host API (dynamic import()) in ${filePath}`;
         return;
       } else if (ts.isIdentifier(node)) {
-        if (FORBIDDEN_PROTO_PROPS.has(node.text)) {
-          astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
-          return;
-        }
-        const label = FORBIDDEN_AST_GLOBALS.get(node.text);
-        if (label) {
-          astViolation = `SANDBOX_VIOLATION: disallowed host API (${label}) in ${filePath}`;
-          return;
+        if (!isPropertyOrTypeNamePosition(node)) {
+          const label = FORBIDDEN_AST_GLOBALS.get(node.text);
+          if (label) {
+            const isBenignShadowed = SHADOWABLE_BENIGN_GLOBALS.has(node.text) && localDecls.has(node.text);
+            if (!isBenignShadowed) {
+              astViolation = `SANDBOX_VIOLATION: disallowed host API (${label}) in ${filePath}`;
+              return;
+            }
+          }
         }
       }
       ts.forEachChild(node, visit);

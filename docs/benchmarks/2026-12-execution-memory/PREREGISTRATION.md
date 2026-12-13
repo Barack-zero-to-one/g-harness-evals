@@ -22,7 +22,7 @@ Written 2026-12-13 before any counted trial; amended pre-data (zero counted tria
 - Plain-arm false-positive marker rate: 0.0% (0/16 memory calls on no-memory; 0/4 no-memory control blocks, 0/20 across all 5 setups)
 - Stage-0 spend: $16.81 (strict dev v2 smoke across all 5 setups including live isolated gbrain@7da23de9c1c3 replay and text-extracted live P1 drift verification, 373 API calls, $0.000000000 SQLite BudgetRun drift)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: 6b004eac4236ce8d408819e72eeacdfe0a908ddb0814ea6bb3c570b6212b5976
+- Stage-0 receipt sha256: 86537029ef4f420de42db5553ead879cf92fa654ece5b5fce6616bf7fb2c0394
 
 ## Pilot
 
@@ -40,7 +40,7 @@ Written 2026-12-13 before any counted trial; amended pre-data (zero counted tria
 ## Interim look
 
 - Look at: 1350 of 2700 units (halfway operational, cache-read, safety-stop, and billing check only; no efficacy peek)
-- Stop bounds: halt if any setup hits 15% infra/timeout errors, above 20% terminal safety-filter stops (reported separately), any scope/cutoff leak, any probe write-back contamination, or nonzero billing drift.
+- Stop bounds: halt if any setup hits 15% infra/timeout errors, above 20% terminal safety-filter stops (reported separately), any scope/cutoff leak, any probe write-back contamination, or billing drift above float-rounding epsilon ($0.000001) or any charged reservations.
 
 ## Pins
 

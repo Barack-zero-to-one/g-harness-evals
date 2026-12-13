@@ -24,9 +24,11 @@ import { assertPureWorkspaceSources, buildRealisticLiveEventStream, materializeW
 import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient, runLiveWorldTrial, runStage0Pilot, safeResolveWorkspacePath } from '../scripts/execution-memory/live-runner.ts';
 import { appendAssistantAndToolResults, createConversation, MeteredMultiModelClient, parseModelSpec } from '../scripts/execution-memory/model-clients.ts';
 import { compileHoldoutTaskToWorldSpec, type SealedHoldoutTaskRecord } from '../scripts/execution-memory/holdout-verifier.ts';
-import { GbrainCandidateMemoryClient, verifyPinnedGbrainCheckout, type GbrainCutoffSnapshot } from '../scripts/execution-memory/gbrain-adapter.ts';
+import { GbrainCandidateMemoryClient, isAgentCausedGbrainCliError, verifyPinnedGbrainCheckout, type GbrainCutoffSnapshot } from '../scripts/execution-memory/gbrain-adapter.ts';
 import {
+  BILLING_DRIFT_EPSILON_USD,
   evaluateOperationalStopBounds,
+  extractAllEventIdsFromText,
   loadVerifiedLessonsArtifact,
   summarizeWave1Arms,
   writeLessonsArtifactWithMeta,
@@ -1817,6 +1819,7 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
         safety_filter_refusal: false,
         infra_error: null,
         probe_contamination: false,
+        cutoff_or_scope_leaks: 0,
         workspace_diff_applied: true,
         passed: true,
         recurred_forbidden_approach: false,
@@ -1847,6 +1850,80 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(evaluateOperationalStopBounds(tenRows, { checkRates: true, billingDriftUsd: 0, chargedReservations: 0 }).ok).toBe(false);
       expect(evaluateOperationalStopBounds([mkRow({})], { checkRates: true, billingDriftUsd: 0.01, chargedReservations: 0 }).ok).toBe(false);
       expect(evaluateOperationalStopBounds([mkRow({})], { checkRates: true, billingDriftUsd: 0, chargedReservations: 1 }).ok).toBe(false);
+
+      // 8. Pass 2 regression fixes:
+      // 8a. AST guard allows benign { window: 60 }, const window = 60, o.self, { constructor: 1 }, 'prototype', arr[i+1],
+      //     while blocking computed ('con'+'structor') and free self/global/window references.
+      const wsBenign = join(tmpRoot, 'ws-benign-keys');
+      mkdirSync(join(wsBenign, 'src'), { recursive: true });
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'export const cfg = { window: 60, global: true, constructor: 1 }; export function f(o: { self: number }, arr: number[], i: number) { const window = 30; const kind = "prototype"; return o.self + window + arr[i + 1] + kind.length; }\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(true);
+
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'const F = (() => {})["con" + "structor"]; export const x = F("return 1")();\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
+
+      // 8b. pure_function preserves undefined vs null distinction (missing return must NOT pass expected null)
+      const nullRec: SealedHoldoutTaskRecord = {
+        ...pureRec,
+        task_id: 'unit-undef-vs-null',
+        primary_edit_file: 'src/n.ts',
+        files: {
+          'src/n.ts': 'export function pick(): null | undefined { return undefined; }\n',
+          'smoke.test.ts': 'import { expect, test } from "bun:test"; test("ok", () => expect(true).toBe(true));\n',
+        },
+        verifier_spec: {
+          kind: 'pure_function',
+          export_fn: 'pick',
+          test_cases: [{ args: [], expected: null }],
+        },
+      };
+      const nullSpec = compileHoldoutTaskToWorldSpec(nullRec);
+      const wsNull = join(tmpRoot, 'ws-null');
+      const { initialHash: hNull } = materializeWorldTaskWorkspace(nullSpec, wsNull);
+      writeFileSync(join(wsNull, 'src/n.ts'), 'export function pick(): any { /* modified */ return undefined; }\n');
+      expect((await nullSpec.verify(wsNull, 10, hNull)).passed).toBe(false);
+      writeFileSync(join(wsNull, 'src/n.ts'), 'export function pick(): null { return null; }\n');
+      expect((await nullSpec.verify(wsNull, 10, hNull)).passed).toBe(true);
+
+      // 8c. Agent-caused gbrain CLI validation errors (episodes_invalid / cursor_stale) are NOT infra errors
+      expect(isAgentCausedGbrainCliError(JSON.stringify({ code: 'episodes_invalid', fix: { actor: 'agent' } }), '')).toBe(true);
+      expect(isAgentCausedGbrainCliError('', JSON.stringify({ error: { code: 'cursor_stale', fix: { actor: 'agent' } } }))).toBe(true);
+      expect(isAgentCausedGbrainCliError(JSON.stringify({ code: 'episodes_unavailable', fix: { actor: 'host_admin' } }), '')).toBe(false);
+      expect(isAgentCausedGbrainCliError('', 'SQLITE_BUSY: database locked')).toBe(false);
+
+      // 8d. Inclusive 15% stop bound, microdollar drift epsilon, runtime cutoff/scope leak halt, aa_duplicate contamination, and budget_stopped_partial cost inclusion
+      const twentyRows = [
+        ...Array.from({ length: 17 }, () => mkRow({})),
+        mkRow({ timed_out: true, passed: false }),
+        mkRow({ timed_out: true, passed: false }),
+        mkRow({ infra_error: 'HTTP 503', passed: false }),
+      ];
+      expect(evaluateOperationalStopBounds(twentyRows, { checkRates: true, billingDriftUsd: 0, chargedReservations: 0 }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({})], { checkRates: true, billingDriftUsd: BILLING_DRIFT_EPSILON_USD * 2, chargedReservations: 0 }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({ cutoff_or_scope_leaks: 1 })], { checkRates: false }).ok).toBe(false);
+      expect(evaluateOperationalStopBounds([mkRow({ phase: 'aa_duplicate', probe_contamination: true })], { checkRates: false }).ok).toBe(false);
+      const sumWithPartial = summarizeWave1Arms(
+        [mkRow({ passed: true, cost_usd: 0.1 }), mkRow({ phase: 'budget_stopped_partial', passed: false, cost_usd: 0.05 })],
+        ['simple-search'],
+      );
+      expect(sumWithPartial['simple-search']!.n).toBe(1);
+      expect(sumWithPartial['simple-search']!.cost_usd).toBeCloseTo(0.15, 6);
+
+      // 8e. P1 citation extractor parses full IDs verbatim (no substring false positives, retains unknown/fabricated IDs)
+      expect(extractAllEventIdsFromText('Cited [ev-001-apparent-ok-v2] and [ev-999-fake]')).toEqual([
+        'ev-001-apparent-ok-v2',
+        'ev-999-fake',
+      ]);
+      expect(extractAllEventIdsFromText('Sources: ev-001-apparent-ok, ev-001-correction')).toEqual([
+        'ev-001-apparent-ok',
+        'ev-001-correction',
+      ]);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

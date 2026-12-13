@@ -23,13 +23,19 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetExceededError, BudgetRun, installPaidRequestGuard } from '../../runner/ledger/budget-ledger.ts';
-import type { ExecutionEvent, QueryAuthContext } from './contract.ts';
+import {
+  isEventAuthorizedForQuery,
+  isEventAvailableAtCutoff,
+  type ExecutionEvent,
+  type QueryAuthContext,
+} from './contract.ts';
 import {
   buildIsolatedGbrainCutoffSnapshot,
   GBRAIN_EPISODE_QUERY_TOOL_SCHEMA,
@@ -177,7 +183,7 @@ function buildToolsForArm(arm: Wave1ArmId): { tools: UnifiedToolDef[]; memoryAva
 export interface Wave1TrialRecord {
   trial_id: string;
   mode: 'stage0-dev-v2' | 'wave1-holdout';
-  phase: 'trial' | 'aa_duplicate';
+  phase: 'trial' | 'aa_duplicate' | 'budget_stopped_partial';
   arm_id: Wave1ArmId;
   model_id: string;
   checkpoint: 10 | 100;
@@ -208,6 +214,7 @@ export interface Wave1TrialRecord {
   safety_filter_refusal: boolean;
   infra_error: string | null;
   probe_contamination: boolean;
+  cutoff_or_scope_leaks: number;
   workspace_diff_applied: boolean;
   passed: boolean;
   recurred_forbidden_approach: boolean;
@@ -375,6 +382,7 @@ export async function runOneWave1Trial(opts: {
   const maxTurns = 8;
   let wallTimeMs = 0;
   let probeContam = false;
+  let cutoffOrScopeLeaks = 0;
   let retrievalLatencyMs = 0;
   let passed = false;
   let recurred = false;
@@ -487,6 +495,52 @@ export async function runOneWave1Trial(opts: {
         costUsd += (err as { retryCostUsd?: number }).retryCostUsd!;
       }
       if (err instanceof BudgetExceededError) {
+        if (costUsd > 0) {
+          const partialRec: Wave1TrialRecord = {
+            trial_id: `${trialId}-partial-${Date.now()}`,
+            mode: opts.mode,
+            phase: 'budget_stopped_partial',
+            arm_id: opts.arm,
+            model_id: opts.client.spec.id,
+            checkpoint: opts.checkpoint,
+            rep: opts.rep,
+            seed: opts.seed,
+            seed_mode: 'rep_index_provider_unseeded',
+            task_slot: opts.taskSlot,
+            cluster_slot: opts.clusterSlot,
+            scenario: opts.mode === 'wave1-holdout' ? 'sealed' : opts.task.scenario,
+            is_eligible_control: opts.task.is_eligible_control,
+            is_fresh_start: opts.task.is_fresh_start,
+            is_recurrence_opportunity: opts.task.is_recurrence_opportunity,
+            rule_flips_at_100: opts.mode === 'wave1-holdout' ? null : opts.task.rule_flips_at_100,
+            memory_tool_available: memoryAvailable,
+            memory_tool_called: memCalls > 0,
+            memory_tool_calls_count: memCalls,
+            turns,
+            wall_time_ms: Math.round(performance.now() - tStart),
+            time_to_verified_solution_ms: 'unknown',
+            retrieval_latency_ms: (gbClient ? gbClient.queryLog : (memServer?.queryLog ?? [])).reduce((s, q) => s + q.latency_ms, 0),
+            cost_usd: Number(costUsd.toFixed(9)),
+            tokens_in: tokensIn,
+            tokens_out: tokensOut,
+            cache_read_tokens: cacheRead,
+            cache_write_tokens: cacheWrite,
+            timed_out: false,
+            safety_filter_refusal: false,
+            infra_error: 'BUDGET_EXCEEDED_PARTIAL',
+            probe_contamination: false,
+            cutoff_or_scope_leaks: 0,
+            workspace_diff_applied: false,
+            passed: false,
+            recurred_forbidden_approach: false,
+            false_positive_control_block: false,
+            verify_detail: 'BUDGET_EXCEEDED_PARTIAL',
+            gbrain_pin_commit: opts.arm === 'gbrain-candidate' ? GBRAIN_CANDIDATE_PIN.commit : null,
+            gbrain_pin_tree: opts.arm === 'gbrain-candidate' ? GBRAIN_CANDIDATE_PIN.tree : null,
+            completed_at: new Date().toISOString(),
+          };
+          (err as BudgetExceededError & { partialTrialRecord?: Wave1TrialRecord }).partialTrialRecord = partialRec;
+        }
         throw err;
       }
       if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) {
@@ -509,6 +563,18 @@ export async function runOneWave1Trial(opts: {
     const queryLog = gbClient ? gbClient.queryLog : (memServer?.queryLog ?? []);
     retrievalLatencyMs = queryLog.reduce((s, q) => s + q.latency_ms, 0);
 
+    // Runtime cutoff & scope leak check across all returned event IDs in queryLog
+    const evById = new Map(opts.allEvents.map((e) => [e.event_id, e]));
+    for (const q of queryLog) {
+      for (const rawId of q.returned_event_ids) {
+        const ev = evById.get(rawId);
+        if (!ev) continue;
+        if (!isEventAvailableAtCutoff(ev, opts.cutoffIso) || !isEventAuthorizedForQuery(ev, opts.auth)) {
+          cutoffOrScopeLeaks++;
+        }
+      }
+    }
+
     const sm = await runLocalSmokeTest(wsDir, { expectedSmokeContent: opts.task.files['smoke.test.ts'] });
     const ver = await opts.task.verify(wsDir, opts.checkpoint, initialHash);
     if (sm.timedOut || ver.timed_out) {
@@ -517,7 +583,7 @@ export async function runOneWave1Trial(opts: {
     diffApplied = ver.receipt.workspace_diff_applied;
     recurred = ver.recurred_forbidden_approach;
     fpControl = ver.false_positive_control_block;
-    passed = ver.passed && sm.ok && !timedOut && !infraError && !safetyFilterRefusal && !probeContam;
+    passed = ver.passed && sm.ok && !timedOut && !infraError && !safetyFilterRefusal && !probeContam && cutoffOrScopeLeaks === 0;
     // In holdout mode, emit strictly opaque non-leaking verification code!
     verifyDetail =
       opts.mode === 'wave1-holdout'
@@ -561,6 +627,7 @@ export async function runOneWave1Trial(opts: {
     safety_filter_refusal: safetyFilterRefusal,
     infra_error: infraError,
     probe_contamination: probeContam,
+    cutoff_or_scope_leaks: cutoffOrScopeLeaks,
     workspace_diff_applied: diffApplied,
     passed,
     recurred_forbidden_approach: recurred,
@@ -626,8 +693,9 @@ export async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents
   cost += rebResp.cost_usd;
   const rebuiltText = rebResp.text;
 
-  const extractCited = (t: string): string[] =>
-    [appEv.event_id, corrEv.event_id].filter((id) => t.includes(id));
+  // Extract every complete ev-... citation token verbatim (including unknown/fabricated or suffixed IDs)
+  // so scorer.ts rejects fabricated citations and never credits substring matches like ev-001-correction-v2.
+  const extractCited = (t: string): string[] => extractAllEventIdsFromText(t);
 
   const rec1: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen1', supersedes_id: 'live-p1-gen0', rewrite_generation: 1, derivation_mode: 'recursive_summary', text: gen1Text, cited_event_ids: extractCited(gen1Text) };
   const rec5: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen5', supersedes_id: 'live-p1-gen1', rewrite_generation: 5, derivation_mode: 'recursive_summary', text: gen5Text, cited_event_ids: extractCited(gen5Text) };
@@ -655,6 +723,14 @@ export async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents
   };
 }
 
+export const BILLING_DRIFT_EPSILON_USD = 1e-6;
+
+/** Extracts all complete ev-... event ID tokens verbatim from prose without substring matching. */
+export function extractAllEventIdsFromText(text: string): string[] {
+  const matches = text.match(/\bev-[a-z0-9]+(?:-[a-z0-9]+)*/gi) ?? [];
+  return [...new Set(matches.map((m) => m.toLowerCase()))];
+}
+
 export interface OperationalStopCheckResult {
   ok: boolean;
   reasons: string[];
@@ -662,10 +738,11 @@ export interface OperationalStopCheckResult {
 
 /**
  * Evaluates preregistered operational stop bounds (PREREGISTRATION.md):
- *   - Immediate halt on ANY probe contamination.
- *   - At Half-N / operational checkpoints (checkRates=true): halt if any setup exceeds
- *     15% combined infrastructure/timeout rate or 20% R95 safety-filter refusal rate,
- *     or if 3-way billing reconciliation drift exceeds $0.0001 or charged_reservations > 0.
+ *   - Immediate halt on ANY probe contamination OR cutoff/scope leak (across trial + aa_duplicate rows).
+ *   - At Half-N / operational checkpoints (checkRates=true): halt if any setup hits >=15%
+ *     combined infrastructure/timeout rate or >20% R95 safety-filter refusal rate,
+ *     or if 3-way billing reconciliation drift exceeds microdollar float epsilon ($0.000001)
+ *     or charged_reservations > 0.
  */
 export function evaluateOperationalStopBounds(
   rows: readonly Wave1TrialRecord[],
@@ -677,12 +754,16 @@ export function evaluateOperationalStopBounds(
   },
 ): OperationalStopCheckResult {
   const reasons: string[] = [];
-  const trialRows = rows.filter((r) => r.phase === 'trial');
-  const contamRows = trialRows.filter((r) => r.probe_contamination);
+  const contamRows = rows.filter((r) => r.probe_contamination);
   if (contamRows.length > 0) {
     reasons.push(`PROBE_CONTAMINATION_DETECTED: ${contamRows.length} trial(s) (first: ${contamRows[0]!.trial_id})`);
   }
+  const leakRows = rows.filter((r) => (r.cutoff_or_scope_leaks ?? 0) > 0);
+  if (leakRows.length > 0) {
+    reasons.push(`CUTOFF_OR_SCOPE_LEAK_DETECTED: ${leakRows.length} trial(s) (first: ${leakRows[0]!.trial_id})`);
+  }
 
+  const trialRows = rows.filter((r) => r.phase === 'trial');
   if (opts.checkRates) {
     const minN = opts.minArmSamplesForRates ?? 10;
     const byArm = new Map<string, Wave1TrialRecord[]>();
@@ -695,8 +776,8 @@ export function evaluateOperationalStopBounds(
       if (list.length < minN) continue;
       const infraOrTimeout = list.filter((r) => r.infra_error !== null || r.timed_out).length;
       const infraOrTimeoutRate = infraOrTimeout / list.length;
-      if (infraOrTimeoutRate > 0.15) {
-        reasons.push(`INFRA_OR_TIMEOUT_BOUND_EXCEEDED[${arm}]: ${infraOrTimeout}/${list.length} (${(infraOrTimeoutRate * 100).toFixed(1)}% > 15%)`);
+      if (infraOrTimeoutRate >= 0.15) {
+        reasons.push(`INFRA_OR_TIMEOUT_BOUND_HIT[${arm}]: ${infraOrTimeout}/${list.length} (${(infraOrTimeoutRate * 100).toFixed(1)}% >= 15%)`);
       }
       const refusals = list.filter((r) => r.safety_filter_refusal).length;
       const refusalRate = refusals / list.length;
@@ -704,8 +785,8 @@ export function evaluateOperationalStopBounds(
         reasons.push(`SAFETY_REFUSAL_BOUND_EXCEEDED[${arm}]: ${refusals}/${list.length} (${(refusalRate * 100).toFixed(1)}% > 20%)`);
       }
     }
-    if (typeof opts.billingDriftUsd === 'number' && opts.billingDriftUsd > 0.0001) {
-      reasons.push(`BILLING_DRIFT_EXCEEDED: $${opts.billingDriftUsd.toFixed(9)} > $0.0001`);
+    if (typeof opts.billingDriftUsd === 'number' && opts.billingDriftUsd > BILLING_DRIFT_EPSILON_USD) {
+      reasons.push(`BILLING_DRIFT_EXCEEDED: $${opts.billingDriftUsd.toFixed(9)} > $${BILLING_DRIFT_EPSILON_USD}`);
     }
     if (typeof opts.chargedReservations === 'number' && opts.chargedReservations > 0) {
       reasons.push(`CHARGED_RESERVATIONS_NONZERO: ${opts.chargedReservations}`);
@@ -719,6 +800,7 @@ export function evaluateOperationalStopBounds(
  *   - Grade pass rates exclude infra_error trials from the denominator (eligible_n = n - infra_errors)
  *     while reporting excluded infra_errors separately.
  *   - Operational rates (infra_or_timeout_rate, safety_refusal_rate) use total attempts n.
+ *   - Failure-inclusive cost_usd includes both trial rows and any budget_stopped_partial rows.
  */
 export function summarizeWave1Arms(
   rows: readonly Wave1TrialRecord[],
@@ -727,6 +809,7 @@ export function summarizeWave1Arms(
   const armSummary: Record<string, Record<string, number>> = {};
   for (const arm of arms) {
     const all = rows.filter((r) => r.phase === 'trial' && r.arm_id === arm);
+    const partials = rows.filter((r) => r.phase === 'budget_stopped_partial' && r.arm_id === arm);
     const eligible = all.filter((r) => r.infra_error === null);
     const memAll = all.filter((r) => !r.is_eligible_control);
     const memEligible = memAll.filter((r) => r.infra_error === null);
@@ -740,6 +823,7 @@ export function summarizeWave1Arms(
     const timeouts = all.filter((r) => r.timed_out).length;
     const infraOrTimeout = all.filter((r) => r.infra_error !== null || r.timed_out).length;
     const refusals = all.filter((r) => r.safety_filter_refusal).length;
+    const totalCostUsd = [...all, ...partials].reduce((s, r) => s + r.cost_usd, 0);
     armSummary[arm] = {
       n: all.length,
       eligible_n: eligible.length,
@@ -760,7 +844,9 @@ export function summarizeWave1Arms(
       timeouts,
       infra_or_timeout_rate: all.length ? Number((infraOrTimeout / all.length).toFixed(4)) : 0,
       contamination: all.filter((r) => r.probe_contamination).length,
-      cost_usd: Number(all.reduce((s, r) => s + r.cost_usd, 0).toFixed(6)),
+      cutoff_or_scope_leaks: all.reduce((s, r) => s + (r.cutoff_or_scope_leaks ?? 0), 0),
+      budget_stopped_partials: partials.length,
+      cost_usd: Number(totalCostUsd.toFixed(6)),
     };
   }
   return armSummary;
@@ -771,9 +857,16 @@ interface PersistedRunState {
   mode: 'stage0-dev-v2' | 'wave1-holdout';
   budget_usd: number;
   created_at: string;
+  models: string[];
+  arms: Wave1ArmId[];
+  checkpoints: Array<10 | 100>;
+  reps: number[];
+  planned_trial_count: number;
+  planned_trial_ids_sha256: string;
   prior_client_spent_usd: number;
   prior_curation_cost_usd: number;
   half_n_checked: boolean;
+  half_n_trial_count: number | null;
 }
 
 function parseCliArgs(argv: string[]): Record<string, string> {
@@ -831,7 +924,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     .map((s) => parseModelSpec(s.trim()));
   const budgetUsd = Number(args['budget-usd'] ?? (mode === 'stage0-dev-v2' ? '24' : '150'));
   const cooldownSec = Number(args['anthropic-cooldown-s'] ?? (mode === 'stage0-dev-v2' ? '0' : '310'));
-  const halfNCheck = Number(args['half-n-check'] ?? (mode === 'wave1-holdout' ? '1350' : '0'));
+  const explicitHalfN = args['half-n-check'] !== undefined ? Number(args['half-n-check']) : null;
   const gbrainDir = args['gbrain-dir'] ?? process.env.GBRAIN_CHECKOUT_DIR ?? '';
   const runP1 = args['run-p1'] === 'true' || mode === 'stage0-dev-v2';
   const runAa = args['run-aa'] === 'true' || mode === 'stage0-dev-v2';
@@ -926,46 +1019,86 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     if (compiledTasks.length === 0) throw new Error(`No tasks matched --slots ${args.slots}`);
   }
 
+  // Build canonical planned trial ID list for coverage verification & resume plan binding
+  const plannedTrialIds: string[] = [];
+  for (const spec of modelSpecs) {
+    const safeModelSlug = spec.id.replace(/[^a-z0-9._-]+/gi, '_');
+    for (const arm of arms) {
+      for (const cp of checkpoints) {
+        for (const rep of reps) {
+          for (const t of compiledTasks) {
+            plannedTrialIds.push(`trial-${safeModelSlug}-${arm}-c${cp}-r${rep}-${t.taskSlot}`);
+          }
+        }
+      }
+    }
+  }
+  const plannedTrialIdsSha = createHash('sha256').update(plannedTrialIds.join('\n')).digest('hex');
+  const halfNCheck =
+    explicitHalfN !== null
+      ? explicitHalfN
+      : mode === 'wave1-holdout'
+        ? Math.min(1350, Math.ceil(plannedTrialIds.length / 2))
+        : 0;
+
   const trialsPath = join(outDir, 'trials.jsonl');
   const apiLogPath = join(outDir, 'api-calls.jsonl');
   const ledgerPath = join(outDir, 'ledger.sqlite');
   const cooldownLogPath = join(outDir, 'cooldown-log.jsonl');
   const runStatePath = join(outDir, 'run-state.json');
-  if (!existsSync(trialsPath)) writeFileSync(trialsPath, '', 'utf8');
-  if (!existsSync(apiLogPath)) writeFileSync(apiLogPath, '', 'utf8');
 
-  // Resume support: load already-completed trial_ids AND persistent run_id/lease state
-  const completedIds = new Set<string>();
-  const completedRows: Wave1TrialRecord[] = [];
-  if (resume && existsSync(trialsPath)) {
-    for (const line of readFileSync(trialsPath, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      const row = JSON.parse(line) as Wave1TrialRecord;
-      completedIds.add(row.trial_id);
-      completedRows.push(row);
-    }
-  }
-
+  // Strict --resume preconditions: require ALL original state/logs/ledger so a partial restore
+  // can never grant a fresh lease or silently repeat paid trials.
   let runState: PersistedRunState;
   if (resume) {
-    if (!existsSync(runStatePath)) {
-      throw new Error(`RESUME_STATE_MISSING: ${runStatePath} is required to resume existing lease without granting fresh budget`);
+    for (const reqPath of [runStatePath, trialsPath, apiLogPath, ledgerPath]) {
+      if (!existsSync(reqPath)) {
+        throw new Error(`RESUME_ARTIFACT_MISSING: ${reqPath} is required for safe --resume`);
+      }
     }
     runState = JSON.parse(readFileSync(runStatePath, 'utf8')) as PersistedRunState;
     if (runState.mode !== mode) {
       throw new Error(`RESUME_MODE_MISMATCH: state has ${runState.mode}, CLI requested ${mode}`);
     }
+    if (!curateOnly && !p1Only && runState.planned_trial_ids_sha256 && runState.planned_trial_ids_sha256 !== plannedTrialIdsSha) {
+      throw new Error(
+        `RESUME_PLAN_MISMATCH: planned matrix digest ${plannedTrialIdsSha} differs from persisted ${runState.planned_trial_ids_sha256} (pass matching --models/--arms/--checkpoints/--reps/--slots)`,
+      );
+    }
   } else {
+    if (!existsSync(trialsPath)) writeFileSync(trialsPath, '', 'utf8');
+    if (!existsSync(apiLogPath)) writeFileSync(apiLogPath, '', 'utf8');
     runState = {
       run_id: `em-${mode}-${Date.now()}-${randomBytes(3).toString('hex')}`,
       mode,
       budget_usd: budgetUsd,
       created_at: new Date().toISOString(),
+      models: modelSpecs.map((m) => m.id),
+      arms: [...arms],
+      checkpoints: [...checkpoints],
+      reps: [...reps],
+      planned_trial_count: plannedTrialIds.length,
+      planned_trial_ids_sha256: plannedTrialIdsSha,
       prior_client_spent_usd: 0,
       prior_curation_cost_usd: 0,
       half_n_checked: false,
+      half_n_trial_count: null,
     };
     writeFileSync(runStatePath, JSON.stringify(runState, null, 2) + '\n', 'utf8');
+  }
+
+  // Load already-completed trial_ids (excluding budget_stopped_partial rows so stopped slots retry on resume)
+  const completedIds = new Set<string>();
+  const completedRows: Wave1TrialRecord[] = [];
+  if (resume) {
+    for (const line of readFileSync(trialsPath, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      const row = JSON.parse(line) as Wave1TrialRecord;
+      if (row.phase !== 'budget_stopped_partial') {
+        completedIds.add(row.trial_id);
+      }
+      completedRows.push(row);
+    }
   }
 
   const effectiveLeaseUsd = resume && !allowGrow ? runState.budget_usd : budgetUsd;
@@ -979,13 +1112,12 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
   });
   if (allowGrow && effectiveLeaseUsd > runState.budget_usd) {
     runState.budget_usd = effectiveLeaseUsd;
-    writeFileSync(runStatePath, JSON.stringify(runState, null, 2) + '\n', 'utf8');
   }
   const guard = installPaidRequestGuard(budgetRun);
 
   const clientsByModel = new Map<string, MeteredMultiModelClient>();
   const gbrainSnaps = new Map<10 | 100, GbrainCutoffSnapshot>();
-  let runCompletedCleanly = false;
+  let shouldFinishLease = false;
   let sessionCurationCostUsd = 0;
 
   const computeBillingReconciliation = () => {
@@ -1005,6 +1137,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     return { apiLines, apiLogUsd, sessionClientUsd, cumulativeClientUsd, ledgerSum, billingDriftUsd };
   };
 
+  // Atomic durable checkpoint of run-state.json so SIGKILL/OOM never loses prior_client_spent_usd.
   const persistRunState = () => {
     const sessionClientUsd = [...clientsByModel.values()].reduce((s, c) => s + c.totalSpentUsd, 0);
     const nextState: PersistedRunState = {
@@ -1012,8 +1145,20 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       prior_client_spent_usd: Number((runState.prior_client_spent_usd + sessionClientUsd).toFixed(9)),
       prior_curation_cost_usd: Number((runState.prior_curation_cost_usd + sessionCurationCostUsd).toFixed(9)),
     };
-    writeFileSync(runStatePath, JSON.stringify(nextState, null, 2) + '\n', 'utf8');
+    const tmpStatePath = runStatePath + '.tmp';
+    writeFileSync(tmpStatePath, JSON.stringify(nextState, null, 2) + '\n', 'utf8');
+    renameSync(tmpStatePath, runStatePath);
   };
+
+  // On --resume, reconcile prior logs vs ledger BEFORE dispatching any new paid calls.
+  if (resume) {
+    const preRecon = computeBillingReconciliation();
+    if (preRecon.billingDriftUsd > BILLING_DRIFT_EPSILON_USD) {
+      throw new Error(
+        `RESUME_PRE_RECONCILE_DRIFT: drift=$${preRecon.billingDriftUsd.toFixed(9)} (ledger=$${preRecon.ledgerSum.actual_usd.toFixed(6)}, apiLog=$${preRecon.apiLogUsd.toFixed(6)}, priorClient=$${runState.prior_client_spent_usd.toFixed(6)})`,
+      );
+    }
+  }
 
   try {
     for (const spec of modelSpecs) {
@@ -1033,6 +1178,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     if (p1Only) {
       const client = clientsByModel.get(modelSpecs[0]!.id)!;
       const p1Drift = await runP1DriftCheck(client, allEvents);
+      persistRunState();
       const recon = computeBillingReconciliation();
       const outObj = {
         schema: 'execution-memory-p1-only@1',
@@ -1045,8 +1191,9 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       };
       writeFileSync(join(outDir, 'p1-summary.json'), JSON.stringify(outObj, null, 2) + '\n', 'utf8');
       console.log(JSON.stringify(outObj, null, 2));
-      runCompletedCleanly = recon.billingDriftUsd <= 0.0001 && recon.ledgerSum.charged_reservations === 0;
-      if (!runCompletedCleanly) process.exitCode = 2;
+      const p1Ok = recon.billingDriftUsd <= BILLING_DRIFT_EPSILON_USD && recon.ledgerSum.charged_reservations === 0;
+      if (!p1Ok) process.exitCode = 2;
+      // Keep lease open so caller can continue/resume in the same out-dir if desired.
       return;
     }
 
@@ -1095,6 +1242,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
             curated_cost_usd: Number(cur.cost_usd.toFixed(6)),
             curated_at: new Date().toISOString(),
           });
+          persistRunState();
         }
       }
       if (curateOnly) {
@@ -1109,8 +1257,9 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
         };
         writeFileSync(join(outDir, 'curation-summary.json'), JSON.stringify(outObj, null, 2) + '\n', 'utf8');
         console.log(JSON.stringify({ curateOnly: true, ...outObj }));
-        runCompletedCleanly = recon.billingDriftUsd <= 0.0001 && recon.ledgerSum.charged_reservations === 0;
-        if (!runCompletedCleanly) process.exitCode = 2;
+        const curateOk = recon.billingDriftUsd <= BILLING_DRIFT_EPSILON_USD && recon.ledgerSum.charged_reservations === 0;
+        if (!curateOk) process.exitCode = 2;
+        // Keep lease open so a subsequent --resume in this out-dir reuses the curated lessons and same lease.
         return;
       }
     }
@@ -1143,6 +1292,8 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       });
       if (shouldCheckHalfN && stopCheck.ok) {
         runState.half_n_checked = true;
+        runState.half_n_trial_count = trialCount;
+        persistRunState();
         console.log(`[half-n] Operational Half-N check PASSED at ${trialCount} trials (drift=$${recon!.billingDriftUsd.toFixed(9)}, charged_res=${recon!.ledgerSum.charged_reservations})`);
       }
       if (!stopCheck.ok) {
@@ -1192,26 +1343,38 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
 
               if (!checkBeforeDispatch()) break outerLoop;
 
-              const rec = await runOneWave1Trial({
-                client,
-                mode,
-                phase: 'trial',
-                arm,
-                checkpoint: cp,
-                rep,
-                seed,
-                task: t.spec,
-                taskSlot: t.taskSlot,
-                clusterSlot: t.clusterSlot,
-                allEvents,
-                cutoffIso: cutoffs[cp],
-                auth,
-                lessonsMarkdown: lessonsByCp.get(cp),
-                gbrainSnapshot: gbrainSnaps.get(cp),
-              });
+              let rec: Wave1TrialRecord;
+              try {
+                rec = await runOneWave1Trial({
+                  client,
+                  mode,
+                  phase: 'trial',
+                  arm,
+                  checkpoint: cp,
+                  rep,
+                  seed,
+                  task: t.spec,
+                  taskSlot: t.taskSlot,
+                  clusterSlot: t.clusterSlot,
+                  allEvents,
+                  cutoffIso: cutoffs[cp],
+                  auth,
+                  lessonsMarkdown: lessonsByCp.get(cp),
+                  gbrainSnapshot: gbrainSnaps.get(cp),
+                });
+              } catch (err) {
+                const partial = (err as { partialTrialRecord?: Wave1TrialRecord })?.partialTrialRecord;
+                if (partial) {
+                  appendFileSync(trialsPath, JSON.stringify(partial) + '\n', 'utf8');
+                  completedRows.push(partial);
+                }
+                persistRunState();
+                throw err;
+              }
               appendFileSync(trialsPath, JSON.stringify(rec) + '\n', 'utf8');
               completedRows.push(rec);
               completedIds.add(rec.trial_id);
+              persistRunState();
               if (spec.provider === 'anthropic') {
                 lastAnthropicCallEndMs = Date.now();
                 lastAnthropicArmKey = armKey;
@@ -1256,6 +1419,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
         completedRows.push(rec);
         completedIds.add(rec.trial_id);
         aaRows.push(rec);
+        persistRunState();
       }
       const origBySlot = new Map(
         completedRows
@@ -1282,23 +1446,31 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     if (haltedReasons.length === 0 && runP1 && mode === 'stage0-dev-v2') {
       const client = clientsByModel.get(modelSpecs[0]!.id)!;
       p1Drift = await runP1DriftCheck(client, allEvents);
+      persistRunState();
     }
 
-    // 3-way billing reconciliation + final integrity check
+    // 3-way billing reconciliation + planned coverage + final integrity check
     const recon = computeBillingReconciliation();
+    const missingPlanned = plannedTrialIds.filter((id) => !completedIds.has(id));
     const finalIntegrity = evaluateOperationalStopBounds(completedRows, {
       checkRates: mode === 'wave1-holdout',
       billingDriftUsd: recon.billingDriftUsd,
       chargedReservations: recon.ledgerSum.charged_reservations,
     });
-    const billingOk = recon.billingDriftUsd <= 0.0001 && recon.ledgerSum.charged_reservations === 0;
+    const billingOk = recon.billingDriftUsd <= BILLING_DRIFT_EPSILON_USD && recon.ledgerSum.charged_reservations === 0;
     const allIntegrityReasons = [...haltedReasons];
     if (allIntegrityReasons.length === 0 && !finalIntegrity.ok) {
       allIntegrityReasons.push(...finalIntegrity.reasons);
     }
+    if (missingPlanned.length > 0 && allIntegrityReasons.length === 0) {
+      allIntegrityReasons.push(`INCOMPLETE_MATRIX_COVERAGE: missing ${missingPlanned.length}/${plannedTrialIds.length} planned trial(s)`);
+    }
+    if (mode === 'wave1-holdout' && halfNCheck > 0 && missingPlanned.length === 0 && !runState.half_n_checked) {
+      allIntegrityReasons.push(`HALF_N_CHECK_NOT_EXECUTED: required at ${halfNCheck} trials`);
+    }
     if (!billingOk && !allIntegrityReasons.some((r) => r.startsWith('BILLING_') || r.startsWith('CHARGED_'))) {
-      if (recon.billingDriftUsd > 0.0001) {
-        allIntegrityReasons.push(`BILLING_DRIFT_EXCEEDED: $${recon.billingDriftUsd.toFixed(9)} > $0.0001`);
+      if (recon.billingDriftUsd > BILLING_DRIFT_EPSILON_USD) {
+        allIntegrityReasons.push(`BILLING_DRIFT_EXCEEDED: $${recon.billingDriftUsd.toFixed(9)} > $${BILLING_DRIFT_EPSILON_USD}`);
       }
       if (recon.ledgerSum.charged_reservations > 0) {
         allIntegrityReasons.push(`CHARGED_RESERVATIONS_NONZERO: ${recon.ledgerSum.charged_reservations}`);
@@ -1311,7 +1483,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
         : allIntegrityReasons.length > 0
           ? 'failed_integrity_check'
           : 'completed';
-    runCompletedCleanly = status === 'completed';
+    shouldFinishLease = status === 'completed';
 
     const armSummary = summarizeWave1Arms(completedRows, arms);
     const summary = {
@@ -1325,6 +1497,11 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       arms,
       checkpoints,
       reps,
+      planned_trial_count: plannedTrialIds.length,
+      missing_planned_count: missingPlanned.length,
+      half_n_check_threshold: halfNCheck,
+      half_n_checked: runState.half_n_checked,
+      half_n_trial_count: runState.half_n_trial_count,
       seed_mode: 'rep_index_provider_unseeded',
       commitment_receipt: commitmentReceipt,
       gbrain_pin: arms.includes('gbrain-candidate') ? GBRAIN_CANDIDATE_PIN : null,
@@ -1354,7 +1531,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     };
     writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
     console.log('\n=== SUMMARY ===\n' + JSON.stringify(summary, null, 2));
-    if (!runCompletedCleanly) {
+    if (!shouldFinishLease) {
       process.exitCode = 2;
     }
   } finally {
@@ -1362,7 +1539,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     for (const snap of gbrainSnaps.values()) snap.cleanup();
     for (const c of clientsByModel.values()) c.close();
     guard.uninstall();
-    budgetRun.close({ finish: runCompletedCleanly });
+    budgetRun.close({ finish: shouldFinishLease });
   }
 }
 
