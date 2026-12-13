@@ -3,7 +3,7 @@
 // model, no network.
 import { describe, expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dropLock, type IndexLine, latestOf, notifications, type Plan, publish, readIndex, type Release, resultReason, selectJobs, sendStatuses, STATUS_MAX, statusDescription, statusLines, statusPosts, statusState, takeLock, versionKey, waitForLock } from '../scripts/install-canary/canary.ts';
@@ -514,6 +514,16 @@ describe('publish', () => {
     expect(dropLock(dest, 'b')).toBe(false);
     expect(takeLock(dest, 'b', 60, NOW + 61 * 60000).ok).toBe(true);
     expect(dropLock(dest, 'b')).toBe(true);
+    // Fresh 0-byte .lock (in-progress wx write) is treated as initializing, not overwritten; an aged 0-byte file is reclaimed.
+    const emptyLock = join(dest, '.lock');
+    writeFileSync(emptyLock, '');
+    const initRes = takeLock(dest, 'c', 60);
+    expect(initRes.ok).toBe(false);
+    if (!initRes.ok) expect(initRes.holder).toBe('initializing lock');
+    const oldTime = new Date(Date.now() - 15_000);
+    utimesSync(emptyLock, oldTime, oldTime);
+    expect(takeLock(dest, 'c', 60).ok).toBe(true);
+    expect(dropLock(dest, 'c')).toBe(true);
   });
   test('waitForLock fails fast with waitSec=0, waits until holder unlocks, reclaims expired locks promptly, and honors timeout/abort', async () => {
     const dest = mkdtempSync(join(tmpdir(), 'install-canary-wait-'));
@@ -657,7 +667,17 @@ describe('publish', () => {
     expect(raceCodes.filter((c) => c === 0)).toHaveLength(1);
     expect(raceCodes.filter((c) => c === 4)).toHaveLength(3);
     expect(existsSync(join(raceDest, '.lock.reclaim'))).toBe(false);
-  }, 20000);
+
+    // 7. Concurrent waiters racing when BOTH .lock and .lock.reclaim are stale still produce at most one winner (exactly one)
+    const staleGuardDest = mkdtempSync(join(tmpdir(), 'install-canary-stale-guard-'));
+    writeFileSync(join(staleGuardDest, '.lock'), JSON.stringify({ run_id: 'dead', taken_at: new Date(Date.now() - 3600_000).toISOString(), expires_at: new Date(Date.now() - 1000).toISOString() }) + '\n');
+    writeFileSync(join(staleGuardDest, '.lock.reclaim'), JSON.stringify({ run_id: 'dead-reclaimer', expires_at: new Date(Date.now() - 30_000).toISOString() }) + '\n');
+    const staleRacers = ['s1', 's2', 's3', 's4'].map((id) => spawn(process.execPath, [canary, 'lock', '--dest', staleGuardDest, '--run-id', id, '--no-wait'], { env: { PATH: '/usr/bin:/bin' } }));
+    const staleCodes = await Promise.all(staleRacers.map((p) => new Promise<number | null>((r) => p.once('close', (c) => r(c)))));
+    expect(staleCodes.filter((c) => c === 0)).toHaveLength(1);
+    expect(staleCodes.filter((c) => c === 4)).toHaveLength(3);
+    expect(existsSync(join(staleGuardDest, '.lock.reclaim'))).toBe(false);
+  }, 25000);
 });
 
 describe('scripted model', () => {
@@ -988,6 +1008,29 @@ describe('shell scripts', () => {
     expect(readFileSync(join(dest, 'request.args'), 'utf8')).toBe('--dest ' + altDest + '\n--tag v0.60.849.0\n');
     expect(existsSync(join(dest, '.lock'))).toBe(false);
     expect(existsSync(join(altDest, '.lock'))).toBe(false);
+
+    // 6. Failed lock TTL renewal aborts with exit 4, requeues request.args, and never invokes publish
+    const publishCalled = join(root, 'publish-called');
+    writeFileSync(join(dest, 'request.args'), '--tag v0.60.850.0\n');
+    writeFileSync(join(bin, 'bun'), [
+      '#!/bin/sh',
+      'if [ "$2" = "select" ]; then',
+      '  out=""',
+      '  shift 2',
+      '  while [ $# -gt 0 ]; do case "$1" in --out) out=$2; shift 2 ;; *) shift ;; esac; done',
+      '  printf \'{"jobs":[],"skipped":[],"deferred":[]}\n\' > "$out"',
+      '  # Simulate another holder taking over .lock before TTL renewal',
+      '  printf \'{"run_id":"other-holder","taken_at":"2026-01-01T00:00:00Z","expires_at":"2099-01-01T00:00:00Z"}\n\' > "' + join(dest, '.lock') + '"',
+      '  exit 0',
+      'fi',
+      'if [ "$2" = "publish" ]; then touch "' + publishCalled + '"; exit 0; fi',
+      'exec "' + process.execPath + '" "$@"',
+    ].join('\n') + '\n', { mode: 0o755 });
+    const renewFail = spawnSync('bash', [join(ROOT, 'scripts/install-canary/run.sh'), '--dest', dest, '--no-wait'], { env: runEnv, encoding: 'utf8' });
+    expect(renewFail.status).toBe(4);
+    expect(existsSync(publishCalled)).toBe(false);
+    expect(readFileSync(join(dest, 'request.args'), 'utf8')).toBe('--tag v0.60.850.0\n');
+    expect(JSON.parse(readFileSync(join(dest, '.lock'), 'utf8')).run_id).toBe('other-holder');
   }, 25000);
 });
 

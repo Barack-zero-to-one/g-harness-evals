@@ -15,7 +15,7 @@
 // dest holds latest.json, index.jsonl, runs/<tag>/, and runs/stable-<tag>/ (docs/install-canary.md, "Where results go").
 // Every failure prints one stable error code from ERRORS with its fix line; exit 0 means the step did what it says.
 import { execFileSync } from 'node:child_process';
-import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gbrainLsRemote, tagCommit } from '../../runner/trial/install.ts';
 import { HARNESSES } from './routes.ts';
@@ -240,19 +240,66 @@ function parseLockFile(raw: string): { runId: string | null; expiresAt: number; 
   }
 }
 
+function isFreshEmpty(path: string, raw: string, wallNow = Date.now()): boolean {
+  if (raw.trim() !== '') return false;
+  try {
+    const age = wallNow - statSync(path).mtimeMs;
+    return age >= -5000 && age < 5000;
+  } catch {
+    return false;
+  }
+}
+
+function dropGuard(guard: string, runId: string): void {
+  try {
+    if (parseLockFile(readFileSync(guard, 'utf8')).runId !== runId) return;
+  } catch {
+    return;
+  }
+  rmSync(guard, { force: true });
+}
+
 function tryEnterReclaimGuard(dest: string, runId: string, now: number): string | null {
   const guard = join(dest, '.lock.reclaim');
   const guardBody = JSON.stringify({ run_id: runId, expires_at: new Date(now + 10_000).toISOString() }) + '\n';
-  if (tryCreateExclusive(guard, guardBody)) return guard;
-  try {
-    const g = parseLockFile(readFileSync(guard, 'utf8'));
+  for (let i = 0; i < 2; i++) {
+    if (tryCreateExclusive(guard, guardBody)) return guard;
+    let raw: string;
+    try {
+      raw = readFileSync(guard, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return null;
+    }
+    if (isFreshEmpty(guard, raw)) return null;
+    const g = parseLockFile(raw);
     if (g.runId && Number.isFinite(g.expiresAt) && g.expiresAt > now) return null;
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return tryCreateExclusive(guard, guardBody) ? guard : null;
+    // Stale reclaim guard (>10s old or corrupt): move aside atomically so only one contender clears it.
+    const stale = guard + '.stale.' + process.pid + '.' + Math.random().toString(36).slice(2, 8);
+    try {
+      renameSync(guard, stale);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return null;
+    }
+    try {
+      const movedRaw = readFileSync(stale, 'utf8');
+      const moved = parseLockFile(movedRaw);
+      if (isFreshEmpty(stale, movedRaw) || (moved.runId && Number.isFinite(moved.expiresAt) && moved.expiresAt > now)) {
+        try {
+          linkSync(stale, guard);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'EEXIST') {
+            try { tryCreateExclusive(guard, movedRaw); } catch { /* best-effort restore */ }
+          }
+        }
+        return null;
+      }
+    } catch { /* unreadable moved stale guard: discard */ } finally {
+      rmSync(stale, { force: true });
+    }
   }
-  // Stale reclaim guard (>10s old or corrupt): clear and race once on exclusive create.
-  rmSync(guard, { force: true });
-  return tryCreateExclusive(guard, guardBody) ? guard : null;
+  return null;
 }
 
 export function takeLock(dest: string, runId: string, ttlMin: number, now = Date.now()): { ok: true } | { ok: false; holder: string; expiresAt?: number } {
@@ -268,6 +315,7 @@ export function takeLock(dest: string, runId: string, ttlMin: number, now = Date
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw e;
     }
+    if (isFreshEmpty(p, raw)) return { ok: false, holder: 'initializing lock' };
     const existing = parseLockFile(raw);
     if (existing.runId === runId) {
       atomicWrite(p, body);
@@ -287,9 +335,10 @@ export function takeLock(dest: string, runId: string, ttlMin: number, now = Date
       return { ok: false, holder: existing.runId ? existing.runId + ' until ' + existing.rawExpiresAt : 'reclaiming lock' };
     }
     try {
-      // Re-read inside the exclusive reclaim guard so a freshly created live lock is never overwritten.
       if (tryCreateExclusive(p, body)) return { ok: true };
-      const recheck = parseLockFile(readFileSync(p, 'utf8'));
+      const recheckRaw = readFileSync(p, 'utf8');
+      if (isFreshEmpty(p, recheckRaw)) return { ok: false, holder: 'initializing lock' };
+      const recheck = parseLockFile(recheckRaw);
       if (recheck.runId && recheck.runId !== runId && Number.isFinite(recheck.expiresAt) && recheck.expiresAt > now) {
         return { ok: false, holder: recheck.runId + ' until ' + recheck.rawExpiresAt, expiresAt: recheck.expiresAt };
       }
@@ -303,7 +352,7 @@ export function takeLock(dest: string, runId: string, ttlMin: number, now = Date
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw e;
     } finally {
-      rmSync(guard, { force: true });
+      dropGuard(guard, runId);
     }
   }
   return { ok: false, holder: 'contended lock' };

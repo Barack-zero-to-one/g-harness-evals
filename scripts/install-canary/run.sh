@@ -130,8 +130,8 @@ run_lock() {
 }
 run_lock "$queue_dest" 300 "${lock_flags[@]}" || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
 locked_queue=1
-if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
-  claimed=$request.$run_id
+claimed=$request.$run_id
+if [ -f "$request" ] && mv "$request" "$claimed" 2>/dev/null; then
   read -r -a req < <(grep -m1 . "$claimed") || true
   echo "[canary] request.args: ${req[*]:-}"
   rsel=() rdest=$dest rharness=$harness ok=1 i=0
@@ -145,6 +145,8 @@ if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
   done
   if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$(norm_dir "$rdest"); harness=$rharness
   else requeue "$claimed"; claimed=; fi
+else
+  claimed=
 fi
 if ! same_dir "$dest" "$queue_dest"; then
   # Never wait on a second lock while holding queue_dest/.lock (prevents lock-order inversion and stalling on a busy target).
@@ -159,8 +161,8 @@ bun $c select --dest "$dest" --out "$work/plan.json" ${sel[@]+"${sel[@]}"} || ex
 [ -z "$harness" ] || python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); [j["args"].extend(["--harness", sys.argv[2]]) for j in p["jobs"]]; json.dump(p, open(sys.argv[1], "w"), indent=1)' "$work/plan.json" "$harness"
 njobs=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["jobs"]))' "$work/plan.json")
 ttl_min=$(( (njobs + 3) * 60 ))
-[ -z "$locked_queue" ] || bun $c lock --dest "$queue_dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null
-[ -z "$locked_dest" ] || bun $c lock --dest "$dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null
+[ -z "$locked_queue" ] || bun $c lock --dest "$queue_dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null || exit 4
+[ -z "$locked_dest" ] || bun $c lock --dest "$dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null || exit 4
 vm_error=()
 if [ "$njobs" -gt 0 ]; then
   cp "$work/plan.json" "$plan"

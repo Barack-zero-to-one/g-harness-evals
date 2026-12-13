@@ -43,7 +43,7 @@
 - `index.jsonl`: one line per release, channel and run (schema `gbrain-install-canary/1`). Append-only.
 - `runs/<tag>/result.json` and `summary.md`: the full result for a release. `runs/stable-<tag>/` for the stable-channel job.
 
-Writes go per-release files first, then the index, then `latest.json`, each by rename, so a reader never sees half a file. A run holds `.lock` (run id and expiry) while it works; overlapping triggers wait up to 45 minutes by default (`--wait-sec` / `CANARY_LOCK_WAIT_SEC`, default `2700`; `--no-wait` or `--wait-sec 0` exits `4` immediately) before reading the refreshed `index.jsonl`, so a release that finishes while another run is active is not dropped and a release already tested exits `0` with no VM booted. Publishing the same run twice adds nothing.
+Writes go per-release files first, then the index, then `latest.json`, each by rename, so a reader never sees half a file. A run holds `.lock` (run id and expiry) while it works; overlapping triggers wait up to 45 minutes by default (`--wait-sec` / `CANARY_LOCK_WAIT_SEC`, default `2700`; `--no-wait` or `--wait-sec 0` exits `4` immediately) before reading the refreshed `index.jsonl`, so a release that finishes while another run completes within `--wait-sec` is not dropped and a release already tested exits `0` with no VM booted. Publishing the same run twice adds nothing.
 
 gbrain's maintainers are told about every `fail` and `harness_or_env`, and about `incomplete` twice in a row for the same release. `run.sh` prints those lines between `CANARY_NOTIFY_BEGIN` and `CANARY_NOTIFY_END`.
 
