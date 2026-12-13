@@ -3680,6 +3680,21 @@
           "covers": "all 6 counted shard stages (Half 1 and Half 2: s01-opus, s02-neon-a, s03-neon-b; 288 trials on Pi 1.5.0 across Claude Opus 5.5 and Gemini 4 Neon on 18 public Terminal-Bench 2.1 tasks at pinned high effort), proxy captures, Pi session trajectories, ideal-exposure logs, verifier outputs, all 6 shard ledgers plus preflight and aborted s01-opus startup receipts, merged receipts, refusal audit, and contamination audit"
         }
       ]
+    },
+    "2026-12-openclaw-2026-12-10-astra": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-openclaw-2026-12-10-astra-refresh-2026-12/openclaw-2026-12-10-astra-refresh-2026-12.manifest.json",
+          "manifest_sha256": "348742b65f72af42c47cb69b06cbacca29ed04ed4dcbba15ef93d4a25b330e8e",
+          "bytes": 742716533,
+          "files": 18697,
+          "parts": 1,
+          "why_private": "raw transcripts and proxy captures carry harness vendors' system prompts, full provider responses, and shard billing ledgers, which are not ours to publish",
+          "covers": "all 6 counted shard stages (Half 1 and Half 2: s01-openclaw, s02-qm, s03-codex; 468 trials on openai:gpt-6.3-astra at reasoning_effort=high across 52 public Terminal-Bench 2.1 dev tasks), proxy captures, ATIF/agent trajectories, grader outputs, all 6 shard ledgers plus local API preflight receipts, merged receipts, scan-verifier outputs, safety-stops and silent-refusal reconciliation, and contamination audit"
+        }
+      ]
     }
   },
   "other": {

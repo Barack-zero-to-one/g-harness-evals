@@ -1,0 +1,34 @@
+{
+  "run": "2026-12-openclaw-2026-12-10-astra",
+  "about": "openclaw-2026-12-10-astra-refresh-2026-12: refreshed plain coding harnesses (OpenClaw 2026.12.10, QM main@cca4ad07, and contemporaneous Codex 0.165.0 anchor) on OpenAI GPT-6.3 Astra across 52 public Terminal-Bench 2.1 tasks (3 attempts per task, 468 counted trials).",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-harbor/analyze.ts",
+        "--results",
+        "{run}/results/merged",
+        "--spec",
+        "{run}/analysis-spec.json",
+        "--out",
+        "{run}/results/analysis",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json",
+        "results/analysis/analysis.md"
+      ]
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "The merged per-trial receipt file (results/merged/trials.jsonl) and contamination audit (results/audit.json)",
+      "reason": "scripts/frontier-harbor/merge-stages.ts and audit.ts wrote them from the six per-shard trial directories and proxy-bodies captures on the run controller; verify uses results/merged/trials.jsonl as this run's receipts. Raw shard directories and captures are in private raw release raw-openclaw-2026-12-10-astra-refresh-2026-12, listed in reproduce.md."
+    },
+    {
+      "what": "Provider safety-stop and silent-refusal reconciliation, reservation-by-cause breakdown, and effort/cache-read reconciliation (results/safety-stops.json and results/refusals.json)",
+      "reason": "Derived from each shard's proxy-usage.ndjson, ledger.sqlite, and agent trajectory logs (archived in private raw release raw-openclaw-2026-12-10-astra-refresh-2026-12, listed in reproduce.md) alongside results/merged/trials.jsonl."
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "shard": "s03-codex",
+  "cells": [
+    "astra-codex"
+  ],
+  "finished_at": "2026-12-13T17:26:53.718Z",
+  "preregistration_attestation": {
+    "preregistration": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/prereg-harbor.json",
+    "preregistration_commit": "68dfce0fdd25ba8e38656852e82983a32c04b729",
+    "runner_commit": "68dfce0fdd25ba8e38656852e82983a32c04b729",
+    "worktree_clean_for_preregistration": true,
+    "on_origin": true,
+    "attested_at": "2026-12-13T14:32:54.904Z"
+  },
+  "trials_planned": 156,
+  "trials_recorded": 78,
+  "harbor_trials": 78,
+  "cap_stop": false,
+  "by_cell": {
+    "astra-codex": {
+      "planned": 156,
+      "recorded": 78,
+      "pass": 66,
+      "infra": {
+        "unfinished": 0,
+        "lease_refused": 0,
+        "container_oom": 0,
+        "agent_timeout": 0,
+        "rate_limited": 0,
+        "setup_failed": 0,
+        "no_model_response": 0,
+        "effort_mismatch": 0,
+        "verifier_unavailable": 0,
+        "served_elsewhere": 0,
+        "openrouter_limit": 0,
+        "model_mismatch": 0,
+        "gstack_exposure_mismatch": 0,
+        "gstack_install_failed": 0,
+        "gstack_contaminated": 0,
+        "workspace_git": 0,
+        "web_tool_offered": 0
+      }
+    }
+  },
+  "spend": {
+    "authoritative": "our metering proxy and ledger.sqlite",
+    "ledger_committed_usd": 52.40243040000006,
+    "lease_usd": 135,
+    "proxy_usage_usd": 52.40215,
+    "accounting": {
+      "complete": true,
+      "finalize_ok": true,
+      "undrained_requests": 0
+    }
+  }
+}

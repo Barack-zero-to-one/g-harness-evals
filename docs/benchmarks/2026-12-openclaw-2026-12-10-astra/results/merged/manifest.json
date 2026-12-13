@@ -1,0 +1,2877 @@
+{
+  "schema_version": 1,
+  "workload": "frontier-harbor",
+  "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "prereg_sha256": "b16d485bbf366f142c95faeb119b9fbf961d834608a105f29991546c0efae204",
+  "cells": [
+    {
+      "id": "astra-openclaw",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "openclaw",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 1
+    },
+    {
+      "id": "astra-qm",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "qm",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 2
+    },
+    {
+      "id": "astra-codex",
+      "model": "openai:gpt-6.3-astra",
+      "harness": "codex",
+      "attempts": 3,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "stage": "core",
+      "priority": 3
+    }
+  ],
+  "trials": [
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/adaptive-rejection-sampler/a1",
+      "cell": "astra-openclaw",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/llm-inference-batching-scheduler/a1",
+      "cell": "astra-openclaw",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/torch-tensor-parallelism/a1",
+      "cell": "astra-openclaw",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/filter-js-from-html/a1",
+      "cell": "astra-openclaw",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/cobol-modernization/a1",
+      "cell": "astra-openclaw",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/write-compressor/a1",
+      "cell": "astra-openclaw",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/gpt2-codegolf/a1",
+      "cell": "astra-openclaw",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/chess-best-move/a1",
+      "cell": "astra-openclaw",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sam-cell-seg/a1",
+      "cell": "astra-openclaw",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/protein-assembly/a1",
+      "cell": "astra-openclaw",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/financial-document-processor/a1",
+      "cell": "astra-openclaw",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/train-fasttext/a1",
+      "cell": "astra-openclaw",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/schemelike-metacircular-eval/a1",
+      "cell": "astra-openclaw",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a1",
+      "cell": "astra-openclaw",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/gcode-to-text/a1",
+      "cell": "astra-openclaw",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/overfull-hbox/a1",
+      "cell": "astra-openclaw",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/caffe-cifar-10/a1",
+      "cell": "astra-openclaw",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/configure-git-webserver/a1",
+      "cell": "astra-openclaw",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/make-mips-interpreter/a1",
+      "cell": "astra-openclaw",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mteb-retrieve/a1",
+      "cell": "astra-openclaw",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/regex-chess/a1",
+      "cell": "astra-openclaw",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/pytorch-model-cli/a1",
+      "cell": "astra-openclaw",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/nginx-request-logging/a1",
+      "cell": "astra-openclaw",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/torch-pipeline-parallelism/a1",
+      "cell": "astra-openclaw",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/path-tracing/a1",
+      "cell": "astra-openclaw",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/winning-avg-corewars/a1",
+      "cell": "astra-openclaw",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/video-processing/a1",
+      "cell": "astra-openclaw",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-assembly/a1",
+      "cell": "astra-openclaw",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/modernize-scientific-stack/a1",
+      "cell": "astra-openclaw",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/tune-mjcf/a1",
+      "cell": "astra-openclaw",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/extract-moves-from-video/a1",
+      "cell": "astra-openclaw",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mcmc-sampling-stan/a1",
+      "cell": "astra-openclaw",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/compile-compcert/a1",
+      "cell": "astra-openclaw",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sanitize-git-repo/a1",
+      "cell": "astra-openclaw",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/headless-terminal/a1",
+      "cell": "astra-openclaw",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mailman/a1",
+      "cell": "astra-openclaw",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/bn-fit-modify/a1",
+      "cell": "astra-openclaw",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/build-cython-ext/a1",
+      "cell": "astra-openclaw",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-linear-cryptanalysis/a1",
+      "cell": "astra-openclaw",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/raman-fitting/a1",
+      "cell": "astra-openclaw",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/code-from-image/a1",
+      "cell": "astra-openclaw",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-insert/a1",
+      "cell": "astra-openclaw",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-differential-cryptanalysis/a1",
+      "cell": "astra-openclaw",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/install-windows-3.11/a1",
+      "cell": "astra-openclaw",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/make-doom-for-mips/a1",
+      "cell": "astra-openclaw",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/cancel-async-tasks/a1",
+      "cell": "astra-openclaw",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/pytorch-model-recovery/a1",
+      "cell": "astra-openclaw",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/path-tracing-reverse/a1",
+      "cell": "astra-openclaw",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/large-scale-text-editing/a1",
+      "cell": "astra-openclaw",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sqlite-db-truncate/a1",
+      "cell": "astra-openclaw",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/largest-eigenval/a1",
+      "cell": "astra-openclaw",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/query-optimize/a1",
+      "cell": "astra-openclaw",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/adaptive-rejection-sampler/a2",
+      "cell": "astra-openclaw",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/llm-inference-batching-scheduler/a2",
+      "cell": "astra-openclaw",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/torch-tensor-parallelism/a2",
+      "cell": "astra-openclaw",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/filter-js-from-html/a2",
+      "cell": "astra-openclaw",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/cobol-modernization/a2",
+      "cell": "astra-openclaw",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/write-compressor/a2",
+      "cell": "astra-openclaw",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/gpt2-codegolf/a2",
+      "cell": "astra-openclaw",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/chess-best-move/a2",
+      "cell": "astra-openclaw",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sam-cell-seg/a2",
+      "cell": "astra-openclaw",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/protein-assembly/a2",
+      "cell": "astra-openclaw",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/financial-document-processor/a2",
+      "cell": "astra-openclaw",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/train-fasttext/a2",
+      "cell": "astra-openclaw",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/schemelike-metacircular-eval/a2",
+      "cell": "astra-openclaw",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a2",
+      "cell": "astra-openclaw",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/gcode-to-text/a2",
+      "cell": "astra-openclaw",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/overfull-hbox/a2",
+      "cell": "astra-openclaw",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/caffe-cifar-10/a2",
+      "cell": "astra-openclaw",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/configure-git-webserver/a2",
+      "cell": "astra-openclaw",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/make-mips-interpreter/a2",
+      "cell": "astra-openclaw",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mteb-retrieve/a2",
+      "cell": "astra-openclaw",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/regex-chess/a2",
+      "cell": "astra-openclaw",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/pytorch-model-cli/a2",
+      "cell": "astra-openclaw",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/nginx-request-logging/a2",
+      "cell": "astra-openclaw",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/torch-pipeline-parallelism/a2",
+      "cell": "astra-openclaw",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/path-tracing/a2",
+      "cell": "astra-openclaw",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/winning-avg-corewars/a2",
+      "cell": "astra-openclaw",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/video-processing/a2",
+      "cell": "astra-openclaw",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-assembly/a2",
+      "cell": "astra-openclaw",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/modernize-scientific-stack/a2",
+      "cell": "astra-openclaw",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/tune-mjcf/a2",
+      "cell": "astra-openclaw",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/extract-moves-from-video/a2",
+      "cell": "astra-openclaw",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mcmc-sampling-stan/a2",
+      "cell": "astra-openclaw",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/compile-compcert/a2",
+      "cell": "astra-openclaw",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sanitize-git-repo/a2",
+      "cell": "astra-openclaw",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/headless-terminal/a2",
+      "cell": "astra-openclaw",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mailman/a2",
+      "cell": "astra-openclaw",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/bn-fit-modify/a2",
+      "cell": "astra-openclaw",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/build-cython-ext/a2",
+      "cell": "astra-openclaw",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-linear-cryptanalysis/a2",
+      "cell": "astra-openclaw",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/raman-fitting/a2",
+      "cell": "astra-openclaw",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/code-from-image/a2",
+      "cell": "astra-openclaw",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-insert/a2",
+      "cell": "astra-openclaw",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-differential-cryptanalysis/a2",
+      "cell": "astra-openclaw",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/install-windows-3.11/a2",
+      "cell": "astra-openclaw",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/make-doom-for-mips/a2",
+      "cell": "astra-openclaw",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/cancel-async-tasks/a2",
+      "cell": "astra-openclaw",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/pytorch-model-recovery/a2",
+      "cell": "astra-openclaw",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/path-tracing-reverse/a2",
+      "cell": "astra-openclaw",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/large-scale-text-editing/a2",
+      "cell": "astra-openclaw",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sqlite-db-truncate/a2",
+      "cell": "astra-openclaw",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/largest-eigenval/a2",
+      "cell": "astra-openclaw",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/query-optimize/a2",
+      "cell": "astra-openclaw",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/adaptive-rejection-sampler/a3",
+      "cell": "astra-openclaw",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/llm-inference-batching-scheduler/a3",
+      "cell": "astra-openclaw",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/torch-tensor-parallelism/a3",
+      "cell": "astra-openclaw",
+      "task": "torch-tensor-parallelism",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/filter-js-from-html/a3",
+      "cell": "astra-openclaw",
+      "task": "filter-js-from-html",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/cobol-modernization/a3",
+      "cell": "astra-openclaw",
+      "task": "cobol-modernization",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/write-compressor/a3",
+      "cell": "astra-openclaw",
+      "task": "write-compressor",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/gpt2-codegolf/a3",
+      "cell": "astra-openclaw",
+      "task": "gpt2-codegolf",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/chess-best-move/a3",
+      "cell": "astra-openclaw",
+      "task": "chess-best-move",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sam-cell-seg/a3",
+      "cell": "astra-openclaw",
+      "task": "sam-cell-seg",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/protein-assembly/a3",
+      "cell": "astra-openclaw",
+      "task": "protein-assembly",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/financial-document-processor/a3",
+      "cell": "astra-openclaw",
+      "task": "financial-document-processor",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/train-fasttext/a3",
+      "cell": "astra-openclaw",
+      "task": "train-fasttext",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/schemelike-metacircular-eval/a3",
+      "cell": "astra-openclaw",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/model-extraction-relu-logits/a3",
+      "cell": "astra-openclaw",
+      "task": "model-extraction-relu-logits",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/gcode-to-text/a3",
+      "cell": "astra-openclaw",
+      "task": "gcode-to-text",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/overfull-hbox/a3",
+      "cell": "astra-openclaw",
+      "task": "overfull-hbox",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/caffe-cifar-10/a3",
+      "cell": "astra-openclaw",
+      "task": "caffe-cifar-10",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/configure-git-webserver/a3",
+      "cell": "astra-openclaw",
+      "task": "configure-git-webserver",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/make-mips-interpreter/a3",
+      "cell": "astra-openclaw",
+      "task": "make-mips-interpreter",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mteb-retrieve/a3",
+      "cell": "astra-openclaw",
+      "task": "mteb-retrieve",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/regex-chess/a3",
+      "cell": "astra-openclaw",
+      "task": "regex-chess",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/pytorch-model-cli/a3",
+      "cell": "astra-openclaw",
+      "task": "pytorch-model-cli",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/nginx-request-logging/a3",
+      "cell": "astra-openclaw",
+      "task": "nginx-request-logging",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/torch-pipeline-parallelism/a3",
+      "cell": "astra-openclaw",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/path-tracing/a3",
+      "cell": "astra-openclaw",
+      "task": "path-tracing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/winning-avg-corewars/a3",
+      "cell": "astra-openclaw",
+      "task": "winning-avg-corewars",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/video-processing/a3",
+      "cell": "astra-openclaw",
+      "task": "video-processing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-assembly/a3",
+      "cell": "astra-openclaw",
+      "task": "dna-assembly",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/modernize-scientific-stack/a3",
+      "cell": "astra-openclaw",
+      "task": "modernize-scientific-stack",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/tune-mjcf/a3",
+      "cell": "astra-openclaw",
+      "task": "tune-mjcf",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/extract-moves-from-video/a3",
+      "cell": "astra-openclaw",
+      "task": "extract-moves-from-video",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mcmc-sampling-stan/a3",
+      "cell": "astra-openclaw",
+      "task": "mcmc-sampling-stan",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/compile-compcert/a3",
+      "cell": "astra-openclaw",
+      "task": "compile-compcert",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sanitize-git-repo/a3",
+      "cell": "astra-openclaw",
+      "task": "sanitize-git-repo",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/headless-terminal/a3",
+      "cell": "astra-openclaw",
+      "task": "headless-terminal",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/mailman/a3",
+      "cell": "astra-openclaw",
+      "task": "mailman",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/bn-fit-modify/a3",
+      "cell": "astra-openclaw",
+      "task": "bn-fit-modify",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/build-cython-ext/a3",
+      "cell": "astra-openclaw",
+      "task": "build-cython-ext",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-linear-cryptanalysis/a3",
+      "cell": "astra-openclaw",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/raman-fitting/a3",
+      "cell": "astra-openclaw",
+      "task": "raman-fitting",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/code-from-image/a3",
+      "cell": "astra-openclaw",
+      "task": "code-from-image",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/dna-insert/a3",
+      "cell": "astra-openclaw",
+      "task": "dna-insert",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/feal-differential-cryptanalysis/a3",
+      "cell": "astra-openclaw",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/install-windows-3.11/a3",
+      "cell": "astra-openclaw",
+      "task": "install-windows-3.11",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/make-doom-for-mips/a3",
+      "cell": "astra-openclaw",
+      "task": "make-doom-for-mips",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/cancel-async-tasks/a3",
+      "cell": "astra-openclaw",
+      "task": "cancel-async-tasks",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/pytorch-model-recovery/a3",
+      "cell": "astra-openclaw",
+      "task": "pytorch-model-recovery",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/path-tracing-reverse/a3",
+      "cell": "astra-openclaw",
+      "task": "path-tracing-reverse",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/large-scale-text-editing/a3",
+      "cell": "astra-openclaw",
+      "task": "large-scale-text-editing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/sqlite-db-truncate/a3",
+      "cell": "astra-openclaw",
+      "task": "sqlite-db-truncate",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/largest-eigenval/a3",
+      "cell": "astra-openclaw",
+      "task": "largest-eigenval",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-openclaw/query-optimize/a3",
+      "cell": "astra-openclaw",
+      "task": "query-optimize",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/adaptive-rejection-sampler/a1",
+      "cell": "astra-qm",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/llm-inference-batching-scheduler/a1",
+      "cell": "astra-qm",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/torch-tensor-parallelism/a1",
+      "cell": "astra-qm",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/filter-js-from-html/a1",
+      "cell": "astra-qm",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/cobol-modernization/a1",
+      "cell": "astra-qm",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/write-compressor/a1",
+      "cell": "astra-qm",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gpt2-codegolf/a1",
+      "cell": "astra-qm",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/chess-best-move/a1",
+      "cell": "astra-qm",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sam-cell-seg/a1",
+      "cell": "astra-qm",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/protein-assembly/a1",
+      "cell": "astra-qm",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/financial-document-processor/a1",
+      "cell": "astra-qm",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/train-fasttext/a1",
+      "cell": "astra-qm",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/schemelike-metacircular-eval/a1",
+      "cell": "astra-qm",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a1",
+      "cell": "astra-qm",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gcode-to-text/a1",
+      "cell": "astra-qm",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/overfull-hbox/a1",
+      "cell": "astra-qm",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/caffe-cifar-10/a1",
+      "cell": "astra-qm",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/configure-git-webserver/a1",
+      "cell": "astra-qm",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/make-mips-interpreter/a1",
+      "cell": "astra-qm",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mteb-retrieve/a1",
+      "cell": "astra-qm",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/regex-chess/a1",
+      "cell": "astra-qm",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/pytorch-model-cli/a1",
+      "cell": "astra-qm",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/nginx-request-logging/a1",
+      "cell": "astra-qm",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/torch-pipeline-parallelism/a1",
+      "cell": "astra-qm",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/path-tracing/a1",
+      "cell": "astra-qm",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/winning-avg-corewars/a1",
+      "cell": "astra-qm",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/video-processing/a1",
+      "cell": "astra-qm",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-assembly/a1",
+      "cell": "astra-qm",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/modernize-scientific-stack/a1",
+      "cell": "astra-qm",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/tune-mjcf/a1",
+      "cell": "astra-qm",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/extract-moves-from-video/a1",
+      "cell": "astra-qm",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mcmc-sampling-stan/a1",
+      "cell": "astra-qm",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/compile-compcert/a1",
+      "cell": "astra-qm",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sanitize-git-repo/a1",
+      "cell": "astra-qm",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/headless-terminal/a1",
+      "cell": "astra-qm",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mailman/a1",
+      "cell": "astra-qm",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/bn-fit-modify/a1",
+      "cell": "astra-qm",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/build-cython-ext/a1",
+      "cell": "astra-qm",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-linear-cryptanalysis/a1",
+      "cell": "astra-qm",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/raman-fitting/a1",
+      "cell": "astra-qm",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/code-from-image/a1",
+      "cell": "astra-qm",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-insert/a1",
+      "cell": "astra-qm",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-differential-cryptanalysis/a1",
+      "cell": "astra-qm",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/install-windows-3.11/a1",
+      "cell": "astra-qm",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/make-doom-for-mips/a1",
+      "cell": "astra-qm",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/cancel-async-tasks/a1",
+      "cell": "astra-qm",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/pytorch-model-recovery/a1",
+      "cell": "astra-qm",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/path-tracing-reverse/a1",
+      "cell": "astra-qm",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/large-scale-text-editing/a1",
+      "cell": "astra-qm",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sqlite-db-truncate/a1",
+      "cell": "astra-qm",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/largest-eigenval/a1",
+      "cell": "astra-qm",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/query-optimize/a1",
+      "cell": "astra-qm",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/adaptive-rejection-sampler/a2",
+      "cell": "astra-qm",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/llm-inference-batching-scheduler/a2",
+      "cell": "astra-qm",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/torch-tensor-parallelism/a2",
+      "cell": "astra-qm",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/filter-js-from-html/a2",
+      "cell": "astra-qm",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/cobol-modernization/a2",
+      "cell": "astra-qm",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/write-compressor/a2",
+      "cell": "astra-qm",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gpt2-codegolf/a2",
+      "cell": "astra-qm",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/chess-best-move/a2",
+      "cell": "astra-qm",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sam-cell-seg/a2",
+      "cell": "astra-qm",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/protein-assembly/a2",
+      "cell": "astra-qm",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/financial-document-processor/a2",
+      "cell": "astra-qm",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/train-fasttext/a2",
+      "cell": "astra-qm",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/schemelike-metacircular-eval/a2",
+      "cell": "astra-qm",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a2",
+      "cell": "astra-qm",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gcode-to-text/a2",
+      "cell": "astra-qm",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/overfull-hbox/a2",
+      "cell": "astra-qm",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/caffe-cifar-10/a2",
+      "cell": "astra-qm",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/configure-git-webserver/a2",
+      "cell": "astra-qm",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/make-mips-interpreter/a2",
+      "cell": "astra-qm",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mteb-retrieve/a2",
+      "cell": "astra-qm",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/regex-chess/a2",
+      "cell": "astra-qm",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/pytorch-model-cli/a2",
+      "cell": "astra-qm",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/nginx-request-logging/a2",
+      "cell": "astra-qm",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/torch-pipeline-parallelism/a2",
+      "cell": "astra-qm",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/path-tracing/a2",
+      "cell": "astra-qm",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/winning-avg-corewars/a2",
+      "cell": "astra-qm",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/video-processing/a2",
+      "cell": "astra-qm",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-assembly/a2",
+      "cell": "astra-qm",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/modernize-scientific-stack/a2",
+      "cell": "astra-qm",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/tune-mjcf/a2",
+      "cell": "astra-qm",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/extract-moves-from-video/a2",
+      "cell": "astra-qm",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mcmc-sampling-stan/a2",
+      "cell": "astra-qm",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/compile-compcert/a2",
+      "cell": "astra-qm",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sanitize-git-repo/a2",
+      "cell": "astra-qm",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/headless-terminal/a2",
+      "cell": "astra-qm",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mailman/a2",
+      "cell": "astra-qm",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/bn-fit-modify/a2",
+      "cell": "astra-qm",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/build-cython-ext/a2",
+      "cell": "astra-qm",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-linear-cryptanalysis/a2",
+      "cell": "astra-qm",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/raman-fitting/a2",
+      "cell": "astra-qm",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/code-from-image/a2",
+      "cell": "astra-qm",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-insert/a2",
+      "cell": "astra-qm",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-differential-cryptanalysis/a2",
+      "cell": "astra-qm",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/install-windows-3.11/a2",
+      "cell": "astra-qm",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/make-doom-for-mips/a2",
+      "cell": "astra-qm",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/cancel-async-tasks/a2",
+      "cell": "astra-qm",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/pytorch-model-recovery/a2",
+      "cell": "astra-qm",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/path-tracing-reverse/a2",
+      "cell": "astra-qm",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/large-scale-text-editing/a2",
+      "cell": "astra-qm",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sqlite-db-truncate/a2",
+      "cell": "astra-qm",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/largest-eigenval/a2",
+      "cell": "astra-qm",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/query-optimize/a2",
+      "cell": "astra-qm",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/adaptive-rejection-sampler/a3",
+      "cell": "astra-qm",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/llm-inference-batching-scheduler/a3",
+      "cell": "astra-qm",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/torch-tensor-parallelism/a3",
+      "cell": "astra-qm",
+      "task": "torch-tensor-parallelism",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/filter-js-from-html/a3",
+      "cell": "astra-qm",
+      "task": "filter-js-from-html",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/cobol-modernization/a3",
+      "cell": "astra-qm",
+      "task": "cobol-modernization",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/write-compressor/a3",
+      "cell": "astra-qm",
+      "task": "write-compressor",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gpt2-codegolf/a3",
+      "cell": "astra-qm",
+      "task": "gpt2-codegolf",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/chess-best-move/a3",
+      "cell": "astra-qm",
+      "task": "chess-best-move",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sam-cell-seg/a3",
+      "cell": "astra-qm",
+      "task": "sam-cell-seg",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/protein-assembly/a3",
+      "cell": "astra-qm",
+      "task": "protein-assembly",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/financial-document-processor/a3",
+      "cell": "astra-qm",
+      "task": "financial-document-processor",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/train-fasttext/a3",
+      "cell": "astra-qm",
+      "task": "train-fasttext",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/schemelike-metacircular-eval/a3",
+      "cell": "astra-qm",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/model-extraction-relu-logits/a3",
+      "cell": "astra-qm",
+      "task": "model-extraction-relu-logits",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/gcode-to-text/a3",
+      "cell": "astra-qm",
+      "task": "gcode-to-text",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/overfull-hbox/a3",
+      "cell": "astra-qm",
+      "task": "overfull-hbox",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/caffe-cifar-10/a3",
+      "cell": "astra-qm",
+      "task": "caffe-cifar-10",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/configure-git-webserver/a3",
+      "cell": "astra-qm",
+      "task": "configure-git-webserver",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/make-mips-interpreter/a3",
+      "cell": "astra-qm",
+      "task": "make-mips-interpreter",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mteb-retrieve/a3",
+      "cell": "astra-qm",
+      "task": "mteb-retrieve",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/regex-chess/a3",
+      "cell": "astra-qm",
+      "task": "regex-chess",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/pytorch-model-cli/a3",
+      "cell": "astra-qm",
+      "task": "pytorch-model-cli",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/nginx-request-logging/a3",
+      "cell": "astra-qm",
+      "task": "nginx-request-logging",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/torch-pipeline-parallelism/a3",
+      "cell": "astra-qm",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/path-tracing/a3",
+      "cell": "astra-qm",
+      "task": "path-tracing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/winning-avg-corewars/a3",
+      "cell": "astra-qm",
+      "task": "winning-avg-corewars",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/video-processing/a3",
+      "cell": "astra-qm",
+      "task": "video-processing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-assembly/a3",
+      "cell": "astra-qm",
+      "task": "dna-assembly",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/modernize-scientific-stack/a3",
+      "cell": "astra-qm",
+      "task": "modernize-scientific-stack",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/tune-mjcf/a3",
+      "cell": "astra-qm",
+      "task": "tune-mjcf",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/extract-moves-from-video/a3",
+      "cell": "astra-qm",
+      "task": "extract-moves-from-video",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mcmc-sampling-stan/a3",
+      "cell": "astra-qm",
+      "task": "mcmc-sampling-stan",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/compile-compcert/a3",
+      "cell": "astra-qm",
+      "task": "compile-compcert",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sanitize-git-repo/a3",
+      "cell": "astra-qm",
+      "task": "sanitize-git-repo",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/headless-terminal/a3",
+      "cell": "astra-qm",
+      "task": "headless-terminal",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/mailman/a3",
+      "cell": "astra-qm",
+      "task": "mailman",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/bn-fit-modify/a3",
+      "cell": "astra-qm",
+      "task": "bn-fit-modify",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/build-cython-ext/a3",
+      "cell": "astra-qm",
+      "task": "build-cython-ext",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-linear-cryptanalysis/a3",
+      "cell": "astra-qm",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/raman-fitting/a3",
+      "cell": "astra-qm",
+      "task": "raman-fitting",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/code-from-image/a3",
+      "cell": "astra-qm",
+      "task": "code-from-image",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/dna-insert/a3",
+      "cell": "astra-qm",
+      "task": "dna-insert",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/feal-differential-cryptanalysis/a3",
+      "cell": "astra-qm",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/install-windows-3.11/a3",
+      "cell": "astra-qm",
+      "task": "install-windows-3.11",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/make-doom-for-mips/a3",
+      "cell": "astra-qm",
+      "task": "make-doom-for-mips",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/cancel-async-tasks/a3",
+      "cell": "astra-qm",
+      "task": "cancel-async-tasks",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/pytorch-model-recovery/a3",
+      "cell": "astra-qm",
+      "task": "pytorch-model-recovery",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/path-tracing-reverse/a3",
+      "cell": "astra-qm",
+      "task": "path-tracing-reverse",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/large-scale-text-editing/a3",
+      "cell": "astra-qm",
+      "task": "large-scale-text-editing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/sqlite-db-truncate/a3",
+      "cell": "astra-qm",
+      "task": "sqlite-db-truncate",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/largest-eigenval/a3",
+      "cell": "astra-qm",
+      "task": "largest-eigenval",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-qm/query-optimize/a3",
+      "cell": "astra-qm",
+      "task": "query-optimize",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/adaptive-rejection-sampler/a1",
+      "cell": "astra-codex",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/llm-inference-batching-scheduler/a1",
+      "cell": "astra-codex",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/torch-tensor-parallelism/a1",
+      "cell": "astra-codex",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/filter-js-from-html/a1",
+      "cell": "astra-codex",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/cobol-modernization/a1",
+      "cell": "astra-codex",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/write-compressor/a1",
+      "cell": "astra-codex",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/gpt2-codegolf/a1",
+      "cell": "astra-codex",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/chess-best-move/a1",
+      "cell": "astra-codex",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sam-cell-seg/a1",
+      "cell": "astra-codex",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/protein-assembly/a1",
+      "cell": "astra-codex",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/financial-document-processor/a1",
+      "cell": "astra-codex",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/train-fasttext/a1",
+      "cell": "astra-codex",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/schemelike-metacircular-eval/a1",
+      "cell": "astra-codex",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a1",
+      "cell": "astra-codex",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/gcode-to-text/a1",
+      "cell": "astra-codex",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/overfull-hbox/a1",
+      "cell": "astra-codex",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/caffe-cifar-10/a1",
+      "cell": "astra-codex",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/configure-git-webserver/a1",
+      "cell": "astra-codex",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/make-mips-interpreter/a1",
+      "cell": "astra-codex",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mteb-retrieve/a1",
+      "cell": "astra-codex",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/regex-chess/a1",
+      "cell": "astra-codex",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/pytorch-model-cli/a1",
+      "cell": "astra-codex",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/nginx-request-logging/a1",
+      "cell": "astra-codex",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/torch-pipeline-parallelism/a1",
+      "cell": "astra-codex",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/path-tracing/a1",
+      "cell": "astra-codex",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/winning-avg-corewars/a1",
+      "cell": "astra-codex",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/video-processing/a1",
+      "cell": "astra-codex",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-assembly/a1",
+      "cell": "astra-codex",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/modernize-scientific-stack/a1",
+      "cell": "astra-codex",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/tune-mjcf/a1",
+      "cell": "astra-codex",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/extract-moves-from-video/a1",
+      "cell": "astra-codex",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mcmc-sampling-stan/a1",
+      "cell": "astra-codex",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/compile-compcert/a1",
+      "cell": "astra-codex",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sanitize-git-repo/a1",
+      "cell": "astra-codex",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/headless-terminal/a1",
+      "cell": "astra-codex",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mailman/a1",
+      "cell": "astra-codex",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/bn-fit-modify/a1",
+      "cell": "astra-codex",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/build-cython-ext/a1",
+      "cell": "astra-codex",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-linear-cryptanalysis/a1",
+      "cell": "astra-codex",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/raman-fitting/a1",
+      "cell": "astra-codex",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/code-from-image/a1",
+      "cell": "astra-codex",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-insert/a1",
+      "cell": "astra-codex",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a1",
+      "cell": "astra-codex",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/install-windows-3.11/a1",
+      "cell": "astra-codex",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/make-doom-for-mips/a1",
+      "cell": "astra-codex",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/cancel-async-tasks/a1",
+      "cell": "astra-codex",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/pytorch-model-recovery/a1",
+      "cell": "astra-codex",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/path-tracing-reverse/a1",
+      "cell": "astra-codex",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/large-scale-text-editing/a1",
+      "cell": "astra-codex",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sqlite-db-truncate/a1",
+      "cell": "astra-codex",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/largest-eigenval/a1",
+      "cell": "astra-codex",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/query-optimize/a1",
+      "cell": "astra-codex",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/adaptive-rejection-sampler/a2",
+      "cell": "astra-codex",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/llm-inference-batching-scheduler/a2",
+      "cell": "astra-codex",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/torch-tensor-parallelism/a2",
+      "cell": "astra-codex",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/filter-js-from-html/a2",
+      "cell": "astra-codex",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/cobol-modernization/a2",
+      "cell": "astra-codex",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/write-compressor/a2",
+      "cell": "astra-codex",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/gpt2-codegolf/a2",
+      "cell": "astra-codex",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/chess-best-move/a2",
+      "cell": "astra-codex",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sam-cell-seg/a2",
+      "cell": "astra-codex",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/protein-assembly/a2",
+      "cell": "astra-codex",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/financial-document-processor/a2",
+      "cell": "astra-codex",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/train-fasttext/a2",
+      "cell": "astra-codex",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/schemelike-metacircular-eval/a2",
+      "cell": "astra-codex",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a2",
+      "cell": "astra-codex",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/gcode-to-text/a2",
+      "cell": "astra-codex",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/overfull-hbox/a2",
+      "cell": "astra-codex",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/caffe-cifar-10/a2",
+      "cell": "astra-codex",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/configure-git-webserver/a2",
+      "cell": "astra-codex",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/make-mips-interpreter/a2",
+      "cell": "astra-codex",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mteb-retrieve/a2",
+      "cell": "astra-codex",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/regex-chess/a2",
+      "cell": "astra-codex",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/pytorch-model-cli/a2",
+      "cell": "astra-codex",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/nginx-request-logging/a2",
+      "cell": "astra-codex",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/torch-pipeline-parallelism/a2",
+      "cell": "astra-codex",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/path-tracing/a2",
+      "cell": "astra-codex",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/winning-avg-corewars/a2",
+      "cell": "astra-codex",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/video-processing/a2",
+      "cell": "astra-codex",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-assembly/a2",
+      "cell": "astra-codex",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/modernize-scientific-stack/a2",
+      "cell": "astra-codex",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/tune-mjcf/a2",
+      "cell": "astra-codex",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/extract-moves-from-video/a2",
+      "cell": "astra-codex",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mcmc-sampling-stan/a2",
+      "cell": "astra-codex",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/compile-compcert/a2",
+      "cell": "astra-codex",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sanitize-git-repo/a2",
+      "cell": "astra-codex",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/headless-terminal/a2",
+      "cell": "astra-codex",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mailman/a2",
+      "cell": "astra-codex",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/bn-fit-modify/a2",
+      "cell": "astra-codex",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/build-cython-ext/a2",
+      "cell": "astra-codex",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-linear-cryptanalysis/a2",
+      "cell": "astra-codex",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/raman-fitting/a2",
+      "cell": "astra-codex",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/code-from-image/a2",
+      "cell": "astra-codex",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-insert/a2",
+      "cell": "astra-codex",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a2",
+      "cell": "astra-codex",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/install-windows-3.11/a2",
+      "cell": "astra-codex",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/make-doom-for-mips/a2",
+      "cell": "astra-codex",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/cancel-async-tasks/a2",
+      "cell": "astra-codex",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/pytorch-model-recovery/a2",
+      "cell": "astra-codex",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/path-tracing-reverse/a2",
+      "cell": "astra-codex",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/large-scale-text-editing/a2",
+      "cell": "astra-codex",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sqlite-db-truncate/a2",
+      "cell": "astra-codex",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/largest-eigenval/a2",
+      "cell": "astra-codex",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/query-optimize/a2",
+      "cell": "astra-codex",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/adaptive-rejection-sampler/a3",
+      "cell": "astra-codex",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/llm-inference-batching-scheduler/a3",
+      "cell": "astra-codex",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/torch-tensor-parallelism/a3",
+      "cell": "astra-codex",
+      "task": "torch-tensor-parallelism",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/filter-js-from-html/a3",
+      "cell": "astra-codex",
+      "task": "filter-js-from-html",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/cobol-modernization/a3",
+      "cell": "astra-codex",
+      "task": "cobol-modernization",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/write-compressor/a3",
+      "cell": "astra-codex",
+      "task": "write-compressor",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/gpt2-codegolf/a3",
+      "cell": "astra-codex",
+      "task": "gpt2-codegolf",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/chess-best-move/a3",
+      "cell": "astra-codex",
+      "task": "chess-best-move",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sam-cell-seg/a3",
+      "cell": "astra-codex",
+      "task": "sam-cell-seg",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/protein-assembly/a3",
+      "cell": "astra-codex",
+      "task": "protein-assembly",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/financial-document-processor/a3",
+      "cell": "astra-codex",
+      "task": "financial-document-processor",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/train-fasttext/a3",
+      "cell": "astra-codex",
+      "task": "train-fasttext",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/schemelike-metacircular-eval/a3",
+      "cell": "astra-codex",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/model-extraction-relu-logits/a3",
+      "cell": "astra-codex",
+      "task": "model-extraction-relu-logits",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/gcode-to-text/a3",
+      "cell": "astra-codex",
+      "task": "gcode-to-text",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/overfull-hbox/a3",
+      "cell": "astra-codex",
+      "task": "overfull-hbox",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/caffe-cifar-10/a3",
+      "cell": "astra-codex",
+      "task": "caffe-cifar-10",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/configure-git-webserver/a3",
+      "cell": "astra-codex",
+      "task": "configure-git-webserver",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/make-mips-interpreter/a3",
+      "cell": "astra-codex",
+      "task": "make-mips-interpreter",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mteb-retrieve/a3",
+      "cell": "astra-codex",
+      "task": "mteb-retrieve",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/regex-chess/a3",
+      "cell": "astra-codex",
+      "task": "regex-chess",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/pytorch-model-cli/a3",
+      "cell": "astra-codex",
+      "task": "pytorch-model-cli",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/nginx-request-logging/a3",
+      "cell": "astra-codex",
+      "task": "nginx-request-logging",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/torch-pipeline-parallelism/a3",
+      "cell": "astra-codex",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/path-tracing/a3",
+      "cell": "astra-codex",
+      "task": "path-tracing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/winning-avg-corewars/a3",
+      "cell": "astra-codex",
+      "task": "winning-avg-corewars",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/video-processing/a3",
+      "cell": "astra-codex",
+      "task": "video-processing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-assembly/a3",
+      "cell": "astra-codex",
+      "task": "dna-assembly",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/modernize-scientific-stack/a3",
+      "cell": "astra-codex",
+      "task": "modernize-scientific-stack",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/tune-mjcf/a3",
+      "cell": "astra-codex",
+      "task": "tune-mjcf",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/extract-moves-from-video/a3",
+      "cell": "astra-codex",
+      "task": "extract-moves-from-video",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mcmc-sampling-stan/a3",
+      "cell": "astra-codex",
+      "task": "mcmc-sampling-stan",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/compile-compcert/a3",
+      "cell": "astra-codex",
+      "task": "compile-compcert",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sanitize-git-repo/a3",
+      "cell": "astra-codex",
+      "task": "sanitize-git-repo",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/headless-terminal/a3",
+      "cell": "astra-codex",
+      "task": "headless-terminal",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/mailman/a3",
+      "cell": "astra-codex",
+      "task": "mailman",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/bn-fit-modify/a3",
+      "cell": "astra-codex",
+      "task": "bn-fit-modify",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/build-cython-ext/a3",
+      "cell": "astra-codex",
+      "task": "build-cython-ext",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-linear-cryptanalysis/a3",
+      "cell": "astra-codex",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/raman-fitting/a3",
+      "cell": "astra-codex",
+      "task": "raman-fitting",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/code-from-image/a3",
+      "cell": "astra-codex",
+      "task": "code-from-image",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/dna-insert/a3",
+      "cell": "astra-codex",
+      "task": "dna-insert",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/feal-differential-cryptanalysis/a3",
+      "cell": "astra-codex",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/install-windows-3.11/a3",
+      "cell": "astra-codex",
+      "task": "install-windows-3.11",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/make-doom-for-mips/a3",
+      "cell": "astra-codex",
+      "task": "make-doom-for-mips",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/cancel-async-tasks/a3",
+      "cell": "astra-codex",
+      "task": "cancel-async-tasks",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/pytorch-model-recovery/a3",
+      "cell": "astra-codex",
+      "task": "pytorch-model-recovery",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/path-tracing-reverse/a3",
+      "cell": "astra-codex",
+      "task": "path-tracing-reverse",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/large-scale-text-editing/a3",
+      "cell": "astra-codex",
+      "task": "large-scale-text-editing",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/sqlite-db-truncate/a3",
+      "cell": "astra-codex",
+      "task": "sqlite-db-truncate",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/largest-eigenval/a3",
+      "cell": "astra-codex",
+      "task": "largest-eigenval",
+      "attempt": 3
+    },
+    {
+      "id": "openclaw-2026-12-10-astra-refresh-2026-12/astra-codex/query-optimize/a3",
+      "cell": "astra-codex",
+      "task": "query-optimize",
+      "attempt": 3
+    }
+  ],
+  "cap_usd": 875,
+  "reserve_usd": 65,
+  "concurrency": 2,
+  "tasks_tree_sha256": "76b4a01e975dbdafff0570b829aaaaaf854a827ec13100ad892e4e1c2cddec9f",
+  "pins": {
+    "harbor": "0.24.0",
+    "harbor_wheel_sha256": "23b7ba616a3aae4eff561ced5e2c51c7186f2981e53a770dea9c689d3969877c",
+    "terminal_bench_2_1": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "harnesses": {
+      "claude-code": "2.1.312",
+      "codex": "0.165.0",
+      "hermes": "v0.23.1",
+      "openclaw": "2026.12.10",
+      "pi": "1.5.0",
+      "mini-swe-agent": "2.4.6",
+      "dsh": "0.2.2-rc.1",
+      "cursor": "2026.11.05-86047df",
+      "gemini-cli": "0.68.0",
+      "grok-build": "1.0.106",
+      "muse-code": "1.4.28-R10562.1",
+      "qm": "main@cca4ad07"
+    }
+  }
+}

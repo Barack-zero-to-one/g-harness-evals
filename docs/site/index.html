@@ -394,6 +394,7 @@
                 <option value="waterfall-frontier-2026-11">Team chat: where the money goes</option>
                 <option value="gemini-neon-scoreboard-2026-12">Coding: Gemini 4 Neon</option>
                 <option value="gpt-6.3-astra-scoreboard-2026-12">Coding: GPT-6.3 Astra</option>
+                <option value="openclaw-2026-12-10-astra-refresh-2026-12">Coding: GPT-6.3 Astra (OpenClaw &amp; QM refresh)</option>
                 <option value="return-to-project-2026-12">Memory: returning to a repo</option>
                 <option value="review-proven-bugs-2026-12">Code review: catching proven bugs</option>
                 <option value="context-folding-2026-12">Context: long sessions under a cap</option>
@@ -441,7 +442,7 @@
     <section class="section section-alt" id="studies">
       <div class="container">
         <div class="section-head">
-          <h2>The 11 tests in plain English</h2>
+          <h2>The 12 tests in plain English</h2>
           <p>Each card is one test: the question, the answer with its numbers, how it ran, and its biggest limit.</p>
         </div>
         <div class="study-grid">
@@ -531,6 +532,17 @@
           <div class="card-actions">
             <a class="btn btn-small" href="#compare=gpt-6.3-astra-scoreboard-2026-12" data-jump="gpt-6.3-astra-scoreboard-2026-12">See the chart and table</a>
             <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
+        <article class="study-card" id="study-openclaw-2026-12-10-astra-refresh-2026-12">
+          <p class="study-name">Coding: GPT-6.3 Astra (OpenClaw &amp; QM refresh)</p>
+          <h3>Did OpenClaw 2026.12.10 or QM main@cca4ad07 catch Codex on GPT-6.3 Astra?</h3>
+          <p class="study-answer">Codex kept the lowest metered cost per solved task ($0.84, 79.5% pass rate) and stayed the recommended pick. QM had the highest pass rate at 80.1% ($0.95) and was fastest at 2.8 min per try; OpenClaw solved 76.3% at $0.88 with zero out-of-memory kills. Neither challenger beat Codex on pass rate or cost.</p>
+          <p class="study-how">3 setups (1 model, 3 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, December 2026. Every harness ran at the same high reasoning effort.</p>
+          <p class="study-limit"><strong>Limit:</strong> Explicit API safety stops hit 10 tries, and auditing full transcripts found 26 silent in-text refusals across 4 biology and cryptography tasks in all three harnesses, including Codex (a day-over-day shift from zero silent refusals in Codex a day earlier).</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare=openclaw-2026-12-10-astra-refresh-2026-12" data-jump="openclaw-2026-12-10-astra-refresh-2026-12">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
         </article>
         <article class="study-card" id="study-return-to-project-2026-12">
@@ -818,7 +830,7 @@ This is the person you work for. Facts they state about themselves belong on the
           </div>
         </div>
         <details class="reports" id="reports">
-          <summary>Browse all 74 published reports</summary>
+          <summary>Browse all 75 published reports</summary>
           <div class="reports-body">
             <div class="reports-controls">
               <input type="search" id="report-search" class="text-input" placeholder="Search reports" aria-label="Search reports" />

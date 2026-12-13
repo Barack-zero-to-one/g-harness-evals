@@ -1,0 +1,5 @@
+{
+  "rule": "trials a reader blind to the harness confirmed received the task answer (audit.ts + audit-blind.md, PREREGISTRATION Contamination); scored as fails",
+  "note": "All 468 counted trials were scanned by scripts/frontier-harbor/audit.ts against the pinned Terminal-Bench 2.1 answer keys (467 from proxy-bodies, 1 zero-request infra_error trial from raw-logs; 0 none, 0 broken captures; 0 gstack reads across all three harnesses). 0 trials were flagged, leaving 0 confirmed lookups.",
+  "trial_ids": []
+}

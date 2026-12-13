@@ -1021,6 +1021,37 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         ],
       };
     }
+    case 'openclaw-2026-12-10-astra-refresh-2026-12': {
+      const pick = need(b.rows.find((r) => r.rank === 1 && r.cheapest), 'astra refresh rank 1');
+      const fastest = minBy(b.rows.filter((r) => r.wall_median_s !== null), (r) => r.wall_median_s!);
+      const topPass = maxBy(b.rows, (r) => r.pass_rate);
+      const anaPath = join(dirname(b.report), 'results/analysis/analysis.json');
+      const ana = JSON.parse(readFileSync(join(root, anaPath), 'utf8')) as {
+        cells: { id: string; cost: { usd_total: number; usd_reserved: number; solves: number } }[];
+      };
+      const billedById = new Map(ana.cells.map((c) => [c.id, (c.cost.usd_total + c.cost.usd_reserved) / c.cost.solves]));
+      const safetyPath = join(dirname(b.report), 'results/safety-stops.json');
+      const safety = JSON.parse(readFileSync(join(root, safetyPath), 'utf8')) as {
+        cells: Record<string, { silent_in_text_refusal_trials: number; silent_in_text_refusals?: { task: string }[] }>;
+        totals: { explicit_api_safety_stop_trials: number; silent_in_text_refusal_trials: number; charged_reservation_calls_merged: number };
+      };
+      const silentTasks = new Set(
+        Object.values(safety.cells).flatMap((c) => (c.silent_in_text_refusals ?? []).map((r) => r.task)),
+      ).size;
+      const openclaw = b.rows.find((r) => r.harness === 'OpenClaw');
+      return {
+        ...base,
+        name: 'Coding: GPT-6.3 Astra (OpenClaw & QM refresh)',
+        question: 'Did OpenClaw 2026.12.10 or QM main@cca4ad07 catch Codex on GPT-6.3 Astra?',
+        answer: `${pick.harness} kept the lowest metered cost per solved task (${fmtUsd(need(pick.usd_per_solved, 'cost'))}, ${fmtPct(pick.pass_rate)} pass rate) and stayed the recommended pick. ${topPass.harness} had the highest pass rate at ${fmtPct(topPass.pass_rate)} (${fmtUsd(need(topPass.usd_per_solved, 'cost'))}) and was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try${openclaw ? `; ${openclaw.harness} solved ${fmtPct(openclaw.pass_rate)} at ${fmtUsd(need(openclaw.usd_per_solved, 'openclaw cost'))} with zero out-of-memory kills` : ''}. Neither challenger beat ${pick.harness} on pass rate or cost.`,
+        how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
+        limits: [
+          `Explicit API safety stops hit ${safety.totals.explicit_api_safety_stop_trials} tries, and auditing full transcripts found ${safety.totals.silent_in_text_refusal_trials} silent in-text refusals across ${silentTasks} biology and cryptography tasks in all three harnesses, including ${pick.harness} (a day-over-day shift from zero silent refusals in ${pick.harness} a day earlier).`,
+          `Cost per solved task is metered token use. It leaves out ${safety.totals.charged_reservation_calls_merged} unfinished streams that our meter charged in full; counting them gives an upper bound of ${b.rows.map((r) => `${fmtUsd(need(billedById.get(r.id), 'astra refresh billed'))} on ${r.harness}`).join(', ')}.`,
+          ...gapLimit(),
+        ],
+      };
+    }
     case 'gpt-6.3-astra-scoreboard-2026-12': {
       const pick = need(b.rows.find((r) => r.rank === 1 && r.cheapest), 'astra rank 1');
       const fastest = minBy(b.rows.filter((r) => r.wall_median_s !== null), (r) => r.wall_median_s!);

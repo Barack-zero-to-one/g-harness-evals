@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-12-12T23:42:35.287Z",
+  "generated_at": "2026-12-13T21:14:56.682Z",
   "generator": "scripts/receipts-manifest.ts",
   "runs": [
     {
@@ -12995,6 +12995,34 @@
       "trials_window": {
         "first_started_at": "2026-12-11T18:52:27.707364Z",
         "last_ended_at": "2026-12-12T22:12:57.566730Z"
+      },
+      "heldout": null
+    },
+    {
+      "directory": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra",
+      "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+      "report": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md",
+      "uncounted": null,
+      "preregistration": {
+        "path": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/PREREGISTRATION.md",
+        "first_commit": "68dfce0fdd25ba8e38656852e82983a32c04b729",
+        "amendments": []
+      },
+      "trials": 468,
+      "cells": {
+        "astra-codex": 156,
+        "astra-openclaw": 156,
+        "astra-qm": 156
+      },
+      "trials_jsonl_sha256": "93393c6ebd8a36ec7f274ca46d2c7a680ea95242344c6d86b18c3e6b02f683ee",
+      "trials_jsonl": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/results/merged/trials.jsonl",
+      "ledgers": [],
+      "proxy_usage_logs": [],
+      "summary_json": false,
+      "taxonomy": false,
+      "trials_window": {
+        "first_started_at": "2026-12-13T14:25:15.705553Z",
+        "last_ended_at": "2026-12-13T20:55:12.747881Z"
       },
       "heldout": null
     }
