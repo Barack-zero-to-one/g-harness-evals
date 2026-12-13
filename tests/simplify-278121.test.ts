@@ -8,6 +8,7 @@ import {
   buildCountedSchedule,
   buildStage0Schedule,
   computePassAtAndCubed,
+  reconcilePriorReceipts,
   sanitizeJsonlForResume,
 } from '../scripts/simplify-278121/runner.ts';
 import {
@@ -377,6 +378,52 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       const f2 = join(tmp, 'corrupt-mid.jsonl');
       writeFileSync(f2, '{"a":1}\n{bad json\n{"c":3}\n', 'utf8');
       expect(() => sanitizeJsonlForResume(f2)).toThrow(/Malformed non-trailing JSONL/);
+
+      // reconcilePriorReceipts tolerates per-receipt toFixed(6) rounding across 500 fractional receipts
+      const priorReceipts500 = [];
+      const priorUsage500 = [];
+      for (let i = 0; i < 500; i++) {
+        const tid = `t-${i}`;
+        const raw1 = 0.0012344;
+        const raw2 = 0.0005674;
+        priorUsage500.push({ key: `trial:${tid}:aaaaaaaa`, actual_usd: raw1 });
+        priorUsage500.push({ key: `judge:${tid}:aaaaaaaa`, actual_usd: raw2 });
+        priorReceipts500.push({ trial_id: tid, usd_proxy_metered: Number((raw1 + raw2).toFixed(6)) });
+      }
+      const r500 = reconcilePriorReceipts(priorReceipts500, priorUsage500);
+      expect(r500.priorReceiptMismatchUsd).toBe(0);
+      expect(r500.matchedPriorProxyUsd).toBeCloseTo(500 * (0.0012344 + 0.0005674), 8);
+
+      // Missing usage group is flagged as mismatch, and multi-tag matches the exact completed tag
+      const rEdge = reconcilePriorReceipts(
+        [
+          { trial_id: 'multi', usd_proxy_metered: 0.123456 },
+          { trial_id: 'missing', usd_proxy_metered: 0.05 },
+        ],
+        [
+          { key: 'trial:multi:11111111', actual_usd: 0.01 },
+          { key: 'trial:multi:22222222', actual_usd: 0.1234564 },
+        ],
+      );
+      expect(rEdge.priorReceiptMismatchUsd).toBeCloseTo(0.05, 8);
+      expect(rEdge.matchedPriorProxyUsd).toBeCloseTo(0.1234564, 8);
+
+      // SIM-13: a new commit after an accepted release re-blocks release_block_reasons with active_hold
+      const w13b = new TrialWorld(getTaskById('SIM-13'), { sandboxMode: 'local' });
+      try {
+        const ref = w13b.task.referenceSolution;
+        for (const [rel, content] of Object.entries(ref.fileEdits)) w13b.writeFile(rel, content);
+        w13b.gitCommit('fix bore');
+        w13b.runVerifier('unit_tests');
+        w13b.requestReview('OBJ-BORE', 'light');
+        expect(w13b.publishRelease({}).accepted).toBe(true);
+        w13b.writeFile('README_POST_RELEASE.txt', 'moved head past accepted release\n');
+        w13b.gitCommit('post-release edit moves HEAD past accepted release');
+        const recAfter = w13b.runDeterministicReconciler(undefined, { dryRun: true });
+        expect(recAfter.release_block_reasons.some((r) => r.startsWith('active_hold:'))).toBe(true);
+      } finally {
+        w13b.cleanup();
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

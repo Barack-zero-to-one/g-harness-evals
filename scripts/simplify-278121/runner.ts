@@ -24,6 +24,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -267,6 +268,52 @@ export async function runLivePreflight(outDir: string): Promise<ApiPreflightRepo
  * and guarantee the file ends cleanly with '\n' (or is empty) before new appends.
  * Any malformed non-trailing line fails loudly to prevent silent data corruption.
  */
+export function reconcilePriorReceipts(
+  priorReceipts: Array<{ trial_id: string; usd_proxy_metered: number }>,
+  priorUsageLines: Array<{ key?: string; actual_usd?: number }>,
+): { priorReceiptMismatchUsd: number; matchedPriorProxyUsd: number } {
+  const priorByTrialAndTag = new Map<string, Map<string, number>>();
+  for (const l of priorUsageLines) {
+    const km = /^(?:trial|judge):(.+?)(?::([a-f0-9]{8}))?$/.exec(String(l.key ?? ''));
+    if (!km) continue;
+    const tid = km[1]!;
+    const tag = km[2] ?? 'legacy';
+    let byTag = priorByTrialAndTag.get(tid);
+    if (!byTag) {
+      byTag = new Map();
+      priorByTrialAndTag.set(tid, byTag);
+    }
+    byTag.set(tag, (byTag.get(tag) ?? 0) + (typeof l.actual_usd === 'number' ? l.actual_usd : 0));
+  }
+  let priorReceiptMismatchUsd = 0;
+  let matchedPriorProxyUsd = 0;
+  for (const r of priorReceipts) {
+    const byTag = priorByTrialAndTag.get(r.trial_id);
+    const expected = r.usd_proxy_metered;
+    if (!byTag || byTag.size === 0) {
+      priorReceiptMismatchUsd += Math.abs(expected);
+      continue;
+    }
+    let bestTag = '';
+    let bestDiff = Infinity;
+    let bestSum = 0;
+    for (const [tag, sum] of byTag.entries()) {
+      // usd_proxy_metered is stored rounded to 6 decimal places (scorer.ts); compare against rounded group sum
+      // so sub-1e-6 fractional tails do not accumulate past 1e-4 across 810 counted receipts, while keeping unrounded bestSum for orphan tracking.
+      const d = Math.abs(Number(sum.toFixed(6)) - expected);
+      if (d < bestDiff) {
+        bestDiff = d;
+        bestTag = tag;
+        bestSum = sum;
+      }
+    }
+    priorReceiptMismatchUsd += bestDiff;
+    matchedPriorProxyUsd += bestSum;
+    if (bestTag) byTag.delete(bestTag);
+  }
+  return { priorReceiptMismatchUsd, matchedPriorProxyUsd };
+}
+
 export function sanitizeJsonlForResume(filePath: string): { validLines: string[]; strippedTrailing: boolean } {
   if (!existsSync(filePath)) return { validLines: [], strippedTrailing: false };
   const raw = readFileSync(filePath, 'utf8');
@@ -528,6 +575,7 @@ export async function runStage0(options: {
       }
     }
   }
+  const usageMtimeMs = existsSync(usageLogPath) ? statSync(usageLogPath).mtimeMs : 0;
   const scheduleById = new Map(schedule.map((s) => [s.trial_id, s]));
   for (const u of priorUsageLines) {
     if (u.provider !== 'anthropic' || (u.outcome !== 'forwarded' && u.outcome !== 'failed')) continue;
@@ -536,9 +584,27 @@ export async function runStage0(options: {
     const jobMatch = scheduleById.get(m[1]!);
     const tsMs = Date.parse(String((u as any).at ?? ''));
     if (jobMatch && Number.isFinite(tsMs)) {
-      recordAnthropicEnd(jobMatch.task_id, jobMatch.arm, jobMatch.attempt, tsMs);
+      const effectiveEndMs = priorCompletedIds.has(jobMatch.trial_id)
+        ? tsMs
+        : Math.max(tsMs, usageMtimeMs);
+      recordAnthropicEnd(jobMatch.task_id, jobMatch.arm, jobMatch.attempt, effectiveEndMs);
     }
   }
+  const getPriorAnthropicEnd = (j: ScheduledTrial): number | undefined => {
+    if (!j.model.startsWith('anthropic:')) return undefined;
+    const candidates: number[] = [];
+    const sameAttemptPrev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt));
+    if (sameAttemptPrev !== undefined) candidates.push(sameAttemptPrev);
+    if (j.arm === 'minimal_enhanced') {
+      const sharedPrev = anthropicEndByKey.get(`${j.task_id}::minimal_enhanced::*`);
+      if (sharedPrev !== undefined) candidates.push(sharedPrev);
+    }
+    if (j.attempt > 1) {
+      const prev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt - 1));
+      if (prev !== undefined) candidates.push(prev);
+    }
+    return candidates.length > 0 ? Math.max(...candidates) : undefined;
+  };
   const cooldownSec = options.cooldownSec ?? 310;
   const concurrency = Math.max(1, options.concurrency ?? 3);
   const thisInvocationReceipts: SimplifyTrialReceipt[] = [];
@@ -552,18 +618,8 @@ export async function runStage0(options: {
       // Enforce >= 310s cooldown before any Anthropic repeat (attempt >= 2) OR same-attempt retry after prior crash/infra_error
       const priorEnds: number[] = [];
       for (const j of waveJobs) {
-        if (j.model.startsWith('anthropic:')) {
-          const sameAttemptPrev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt));
-          if (sameAttemptPrev !== undefined) priorEnds.push(sameAttemptPrev);
-          if (j.arm === 'minimal_enhanced') {
-            const sharedPrev = anthropicEndByKey.get(`${j.task_id}::minimal_enhanced::*`);
-            if (sharedPrev !== undefined) priorEnds.push(sharedPrev);
-          }
-          if (j.attempt > 1) {
-            const prev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt - 1));
-            if (prev !== undefined) priorEnds.push(prev);
-          }
-        }
+        const prev = getPriorAnthropicEnd(j);
+        if (prev !== undefined) priorEnds.push(prev);
       }
       if (priorEnds.length > 0) {
         const latestPriorEnd = Math.max(...priorEnds);
@@ -588,17 +644,7 @@ export async function runStage0(options: {
         const judgeToken = `trial-token:judge-${job.trial_id}.${randomBytes(16).toString('hex')}`;
         const judgeKey = `judge:${job.trial_id}:${invocationTag}`;
 
-        const samePrev = job.model.startsWith('anthropic:')
-          ? anthropicEndByKey.get(anthropicKey(job.task_id, job.arm, job.attempt))
-          : undefined;
-        const priorPrev =
-          job.model.startsWith('anthropic:') && job.attempt > 1
-            ? anthropicEndByKey.get(anthropicKey(job.task_id, job.arm, job.attempt - 1))
-            : undefined;
-        const prevEnded =
-          samePrev !== undefined && priorPrev !== undefined
-            ? Math.max(samePrev, priorPrev)
-            : (samePrev ?? priorPrev);
+        const prevEnded = getPriorAnthropicEnd(job);
         const cooldownGapS =
           prevEnded !== undefined ? Number(((Date.now() - prevEnded) / 1000).toFixed(1)) : null;
 
@@ -945,48 +991,16 @@ export async function runStage0(options: {
   const invocationProxyVsLedgerDrift = Math.abs(invocationProxyUsd - invocationLedgerUsd);
   const invocationReceiptVsProxyDrift = Math.abs(invocationReceiptUsd - invocationProxyUsd);
   // On --resume, reconcile THIS invocation strictly AND verify every priorCompletedIds receipt matches an actual prior (trial_id, tag) group in proxy-usage.ndjson
-  let priorReceiptMismatchUsd = 0;
-  let matchedPriorProxyUsd = 0;
   const priorUsageOnly = allUsage.filter((l) => !(typeof l.key === 'string' && l.key.endsWith(invSuffix)));
   const priorUsageUsd = priorUsageOnly.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
-  if (options.resume) {
-    const priorByTrialAndTag = new Map<string, Map<string, number>>();
-    for (const l of priorUsageOnly) {
-      const km = /^(?:trial|judge):(.+?)(?::([a-f0-9]{8}))?$/.exec(String(l.key ?? ''));
-      if (!km) continue;
-      const tid = km[1]!;
-      const tag = km[2] ?? 'legacy';
-      let byTag = priorByTrialAndTag.get(tid);
-      if (!byTag) {
-        byTag = new Map();
-        priorByTrialAndTag.set(tid, byTag);
-      }
-      byTag.set(tag, (byTag.get(tag) ?? 0) + (typeof l.actual_usd === 'number' ? l.actual_usd : 0));
-    }
-    for (const r of receipts) {
-      if (!priorCompletedIds.has(r.trial_id)) continue;
-      const byTag = priorByTrialAndTag.get(r.trial_id);
-      const expected = r.total_cost.usd_proxy_metered;
-      if (!byTag || byTag.size === 0) {
-        priorReceiptMismatchUsd += Math.abs(expected);
-        continue;
-      }
-      let bestTag = '';
-      let bestDiff = Infinity;
-      let bestSum = 0;
-      for (const [tag, sum] of byTag.entries()) {
-        const d = Math.abs(sum - expected);
-        if (d < bestDiff) {
-          bestDiff = d;
-          bestTag = tag;
-          bestSum = sum;
-        }
-      }
-      priorReceiptMismatchUsd += bestDiff;
-      matchedPriorProxyUsd += bestSum;
-      if (bestTag) byTag.delete(bestTag);
-    }
-  }
+  const { priorReceiptMismatchUsd, matchedPriorProxyUsd } = options.resume
+    ? reconcilePriorReceipts(
+        receipts
+          .filter((r) => priorCompletedIds.has(r.trial_id))
+          .map((r) => ({ trial_id: r.trial_id, usd_proxy_metered: r.total_cost.usd_proxy_metered })),
+        priorUsageOnly,
+      )
+    : { priorReceiptMismatchUsd: 0, matchedPriorProxyUsd: 0 };
   const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, priorUsageUsd - matchedPriorProxyUsd) : 0;
   const receiptVsProxyDrift = options.resume
     ? Math.max(invocationReceiptVsProxyDrift, priorReceiptMismatchUsd)
