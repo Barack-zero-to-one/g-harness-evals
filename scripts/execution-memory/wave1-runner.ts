@@ -31,8 +31,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetExceededError, BudgetRun, installPaidRequestGuard } from '../../runner/ledger/budget-ledger.ts';
 import {
-  isEventAuthorizedForQuery,
   isEventAvailableAtCutoff,
+  isEventTransitivelyAuthorized,
   type ExecutionEvent,
   type QueryAuthContext,
 } from './contract.ts';
@@ -563,13 +563,13 @@ export async function runOneWave1Trial(opts: {
     const queryLog = gbClient ? gbClient.queryLog : (memServer?.queryLog ?? []);
     retrievalLatencyMs = queryLog.reduce((s, q) => s + q.latency_ms, 0);
 
-    // Runtime cutoff & scope leak check across all returned event IDs in queryLog
+    // Runtime transitive cutoff & scope leak check across all returned event IDs in queryLog
+    // Any unmapped returned ID also fails closed as a leak.
     const evById = new Map(opts.allEvents.map((e) => [e.event_id, e]));
     for (const q of queryLog) {
       for (const rawId of q.returned_event_ids) {
         const ev = evById.get(rawId);
-        if (!ev) continue;
-        if (!isEventAvailableAtCutoff(ev, opts.cutoffIso) || !isEventAuthorizedForQuery(ev, opts.auth)) {
+        if (!ev || !isEventAvailableAtCutoff(ev, opts.cutoffIso, evById) || !isEventTransitivelyAuthorized(ev, opts.auth, evById)) {
           cutoffOrScopeLeaks++;
         }
       }
@@ -924,7 +924,14 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     .map((s) => parseModelSpec(s.trim()));
   const budgetUsd = Number(args['budget-usd'] ?? (mode === 'stage0-dev-v2' ? '24' : '150'));
   const cooldownSec = Number(args['anthropic-cooldown-s'] ?? (mode === 'stage0-dev-v2' ? '0' : '310'));
-  const explicitHalfN = args['half-n-check'] !== undefined ? Number(args['half-n-check']) : null;
+  let explicitHalfN: number | null = null;
+  if (args['half-n-check'] !== undefined) {
+    const n = Number(args['half-n-check']);
+    if (!Number.isInteger(n) || n < 0 || (mode === 'wave1-holdout' && n === 0)) {
+      throw new Error(`INVALID_HALF_N_CHECK: "${args['half-n-check']}" must be a positive integer in wave1-holdout mode`);
+    }
+    explicitHalfN = n;
+  }
   const gbrainDir = args['gbrain-dir'] ?? process.env.GBRAIN_CHECKOUT_DIR ?? '';
   const runP1 = args['run-p1'] === 'true' || mode === 'stage0-dev-v2';
   const runAa = args['run-aa'] === 'true' || mode === 'stage0-dev-v2';
@@ -938,9 +945,9 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     if (!pin.ok) throw new Error(`GBRAIN_PIN_MISMATCH: ${pin.error}`);
   }
 
-  // Load tasks, events, cutoffs, auth + commitment verification
+  // Load tasks, events, cutoffs, queryAuth + commitment verification
   let allEvents: ExecutionEvent[];
-  let auth: QueryAuthContext;
+  let queryAuth: QueryAuthContext;
   let cutoffs: Record<10 | 100, string>;
   let compiledTasks: Array<{ spec: WorldStateTaskSpec; taskSlot: string; clusterSlot: string }>;
   let commitmentReceipt: Record<string, unknown> | null = null;
@@ -948,7 +955,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
   if (mode === 'stage0-dev-v2') {
     const suite = generateExecutionMemorySuite({ seed: 20261213 });
     allEvents = buildRealisticLiveEventStream(suite.events);
-    auth = suite.default_auth;
+    queryAuth = suite.default_auth;
     cutoffs = {
       10: suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff,
       100: suite.checkpoints.find((c) => c.checkpoint === 100)!.checkpoint_cutoff,
@@ -973,12 +980,12 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       identityPath: args['identity-path'],
     });
     allEvents = bundle.events;
-    auth = bundle.default_auth;
+    queryAuth = bundle.default_auth;
     cutoffs = { 10: bundle.checkpoints['10'], 100: bundle.checkpoints['100'] };
 
     // Verify truncated fixture SHA-256 and dictionary size match committed holdout-commitment.json!
-    const c10Fix = buildPhysicallyTruncatedFixture(allEvents, cutoffs[10], auth);
-    const c100Fix = buildPhysicallyTruncatedFixture(allEvents, cutoffs[100], auth);
+    const c10Fix = buildPhysicallyTruncatedFixture(allEvents, cutoffs[10], queryAuth);
+    const c100Fix = buildPhysicallyTruncatedFixture(allEvents, cutoffs[100], queryAuth);
     const c10Strict = validateStrictEngineeringFixture(c10Fix);
     const c100Strict = validateStrictEngineeringFixture(c100Fix);
     if (!c10Strict.ok) throw new Error(`STRICT_PARITY_FAILED_C10: ${c10Strict.errors.slice(0, 5).join('; ')}`);
@@ -1032,6 +1039,9 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
         }
       }
     }
+  }
+  if (new Set(plannedTrialIds).size !== plannedTrialIds.length) {
+    throw new Error('DUPLICATE_PLANNED_TRIAL_IDS: remove duplicate entries from --models/--arms/--checkpoints/--reps/--slots');
   }
   const plannedTrialIdsSha = createHash('sha256').update(plannedTrialIds.join('\n')).digest('hex');
   const halfNCheck =
@@ -1150,13 +1160,25 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     renameSync(tmpStatePath, runStatePath);
   };
 
-  // On --resume, reconcile prior logs vs ledger BEFORE dispatching any new paid calls.
+  // On --resume, recover prior client spend from durable api-calls.jsonl if a mid-trial kill
+  // happened before persistRunState(), then strictly verify ledger vs api-calls.jsonl AND 0 charged reservations.
   if (resume) {
+    const existingApiUsd = readFileSync(apiLogPath, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim().length > 0)
+      .map((l) => JSON.parse(l) as ApiCallReceipt)
+      .reduce((s, r) => s + r.cost_usd, 0);
+    if (existingApiUsd > runState.prior_client_spent_usd) {
+      runState.prior_client_spent_usd = Number(existingApiUsd.toFixed(9));
+    }
     const preRecon = computeBillingReconciliation();
     if (preRecon.billingDriftUsd > BILLING_DRIFT_EPSILON_USD) {
       throw new Error(
         `RESUME_PRE_RECONCILE_DRIFT: drift=$${preRecon.billingDriftUsd.toFixed(9)} (ledger=$${preRecon.ledgerSum.actual_usd.toFixed(6)}, apiLog=$${preRecon.apiLogUsd.toFixed(6)}, priorClient=$${runState.prior_client_spent_usd.toFixed(6)})`,
       );
+    }
+    if (preRecon.ledgerSum.charged_reservations > 0) {
+      throw new Error(`RESUME_CHARGED_RESERVATIONS_NONZERO: ${preRecon.ledgerSum.charged_reservations} unresolved charged reservation(s) in ledger`);
     }
   }
 
@@ -1215,7 +1237,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       }
 
       for (const cp of checkpoints) {
-        const expectedEventsSha = buildPhysicallyTruncatedFixture(allEvents, cutoffs[cp], auth).jsonl_sha256;
+        const expectedEventsSha = buildPhysicallyTruncatedFixture(allEvents, cutoffs[cp], queryAuth).jsonl_sha256;
         const prebuiltPath = args[`lessons-c${cp}`];
         const localResumePath = join(outDir, `lessons-c${cp}.md`);
         if (prebuiltPath) {
@@ -1230,7 +1252,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
             allEvents,
             checkpoint: cp,
             cutoffIso: cutoffs[cp],
-            auth,
+            auth: queryAuth,
           });
           sessionCurationCostUsd += cur.cost_usd;
           lessonsByCp.set(cp, cur.markdown);
@@ -1271,7 +1293,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
           gbrainDir,
           allEvents,
           checkpointCutoffIso: cutoffs[cp],
-          auth,
+          auth: queryAuth,
         });
         gbrainSnaps.set(cp, snap);
       }
@@ -1358,7 +1380,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
                   clusterSlot: t.clusterSlot,
                   allEvents,
                   cutoffIso: cutoffs[cp],
-                  auth,
+                  auth: queryAuth,
                   lessonsMarkdown: lessonsByCp.get(cp),
                   gbrainSnapshot: gbrainSnaps.get(cp),
                 });
@@ -1413,7 +1435,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
           clusterSlot: t.clusterSlot,
           allEvents,
           cutoffIso: cutoffs[100],
-          auth,
+          auth: queryAuth,
         });
         appendFileSync(trialsPath, JSON.stringify(rec) + '\n', 'utf8');
         completedRows.push(rec);

@@ -173,40 +173,22 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
     }
     const sf = ts.createSourceFile(filePath, code, ts.ScriptTarget.Latest, true);
 
-    // Collect locally declared identifiers (vars, params, functions, classes, types, imports)
-    // so benign local bindings like `const window = 60` or `function f(self: T)` are never false-positived,
-    // while keeping hard host globals (Bun, process, Deno, require, eval, Function, globalThis, Reflect, Proxy) blocked unconditionally.
-    const SHADOWABLE_BENIGN_GLOBALS = new Set(['window', 'self', 'global']);
-    const localDecls = new Set<string>();
-    const collectBindingNames = (name: ts.BindingName): void => {
-      if (ts.isIdentifier(name)) {
-        localDecls.add(name.text);
-      } else {
-        for (const el of name.elements) {
-          if (ts.isBindingElement(el)) collectBindingNames(el.name);
-        }
-      }
-    };
-    const collectDecls = (node: ts.Node): void => {
-      if (ts.isVariableDeclaration(node) || ts.isParameter(node)) {
-        collectBindingNames(node.name);
-      } else if (
-        (ts.isFunctionDeclaration(node) ||
-          ts.isClassDeclaration(node) ||
-          ts.isInterfaceDeclaration(node) ||
-          ts.isTypeAliasDeclaration(node) ||
-          ts.isEnumDeclaration(node) ||
-          ts.isImportClause(node)) &&
-        node.name &&
-        ts.isIdentifier(node.name)
-      ) {
-        localDecls.add(node.name.text);
-      } else if (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)) {
-        localDecls.add(node.name.text);
-      }
-      ts.forEachChild(node, collectDecls);
-    };
-    collectDecls(sf);
+    // Hard host globals stay blocked even in property-name position (blocks import.meta.require, (x as any).Bun, etc.);
+    // only benign object/property key names like { window: 60 }, { global: true }, o.self are exempted in key/property position.
+    const HARD_HOST_GLOBALS = new Set([
+      'require',
+      'Bun',
+      'process',
+      'Deno',
+      'fetch',
+      'WebSocket',
+      'XMLHttpRequest',
+      'eval',
+      'Function',
+      'globalThis',
+      'Reflect',
+      'Proxy',
+    ]);
 
     const isPropertyOrTypeNamePosition = (node: ts.Identifier): boolean => {
       const parent = node.parent;
@@ -306,18 +288,18 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
           astViolation = `SANDBOX_VIOLATION: disallowed host API (computed string element access) in ${filePath}`;
           return;
         }
+      } else if (ts.isMetaProperty(node)) {
+        astViolation = `SANDBOX_VIOLATION: disallowed host API (import.meta) in ${filePath}`;
+        return;
       } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         astViolation = `SANDBOX_VIOLATION: disallowed host API (dynamic import()) in ${filePath}`;
         return;
       } else if (ts.isIdentifier(node)) {
-        if (!isPropertyOrTypeNamePosition(node)) {
-          const label = FORBIDDEN_AST_GLOBALS.get(node.text);
-          if (label) {
-            const isBenignShadowed = SHADOWABLE_BENIGN_GLOBALS.has(node.text) && localDecls.has(node.text);
-            if (!isBenignShadowed) {
-              astViolation = `SANDBOX_VIOLATION: disallowed host API (${label}) in ${filePath}`;
-              return;
-            }
+        const label = FORBIDDEN_AST_GLOBALS.get(node.text);
+        if (label) {
+          if (HARD_HOST_GLOBALS.has(node.text) || !isPropertyOrTypeNamePosition(node)) {
+            astViolation = `SANDBOX_VIOLATION: disallowed host API (${label}) in ${filePath}`;
+            return;
           }
         }
       }

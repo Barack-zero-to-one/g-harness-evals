@@ -1430,7 +1430,7 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
         maxBudgetUsd: 5.0,
         apiLogPath: apiLog,
         ledgerPath: join(tmpRoot, 'gem-ledger.sqlite'),
-        apiKey: 'mock-gemini-key-123456',
+        apiKey: 'test-only',
         fetchImpl: mockGeminiFetch,
       });
       try {
@@ -1502,7 +1502,7 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
         maxBudgetUsd: 1.0,
         apiLogPath: pApiLog,
         ledgerPath: join(tmpRoot, 'p-ledger.sqlite'),
-        apiKey: 'mock-particle-key-123456',
+        apiKey: 'test-only',
         fetchImpl: mockParticleFetch,
       });
       try {
@@ -1858,13 +1858,25 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       mkdirSync(join(wsBenign, 'src'), { recursive: true });
       writeFileSync(
         join(wsBenign, 'src/rate.ts'),
-        'export const cfg = { window: 60, global: true, constructor: 1 }; export function f(o: { self: number }, arr: number[], i: number) { const window = 30; const kind = "prototype"; return o.self + window + arr[i + 1] + kind.length; }\n',
+        'export const cfg = { window: 60, global: true, constructor: 1 }; export function f(o: { self: number }, arr: number[], i: number) { const kind = "prototype"; return o.self + cfg.window + arr[i + 1] + kind.length; }\n',
       );
       expect(assertPureWorkspaceSources(wsBenign).ok).toBe(true);
 
       writeFileSync(
         join(wsBenign, 'src/rate.ts'),
         'const F = (() => {})["con" + "structor"]; export const x = F("return 1")();\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
+
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'export const x = (import.meta as any).require("fs");\n',
+      );
+      expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
+
+      writeFileSync(
+        join(wsBenign, 'src/rate.ts'),
+        'function u(global: number) { return global; } export const x = (global as any).process.env.HOME;\n',
       );
       expect(assertPureWorkspaceSources(wsBenign).ok).toBe(false);
 
