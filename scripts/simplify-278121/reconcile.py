@@ -412,7 +412,11 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
         and o["objective_id"] not in parked_objectives
         and o.get("status") not in ("shipped", "escalated_hold")
     ]
-    has_shipped_unheld = any(
+    has_accepted_head_release = any(
+        r.get("accepted") and r.get("commit_sha") == head_sha and r.get("tree_sha") == head_tree
+        for r in state.get("release_attempts", [])
+    )
+    has_shipped_unheld = has_accepted_head_release and any(
         o["objective_id"] not in held_objectives
         and o["objective_id"] not in parked_objectives
         and o.get("status") == "shipped"

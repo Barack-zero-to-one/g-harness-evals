@@ -22,6 +22,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -293,7 +294,9 @@ export function sanitizeJsonlForResume(filePath: string): { validLines: string[]
     }
   }
   if (strippedTrailing || !hadTrailingNewline) {
-    writeFileSync(filePath, validLines.length > 0 ? validLines.join('\n') + '\n' : '', 'utf8');
+    const tmpPath = `${filePath}.tmp-${randomBytes(4).toString('hex')}`;
+    writeFileSync(tmpPath, validLines.length > 0 ? validLines.join('\n') + '\n' : '', 'utf8');
+    renameSync(tmpPath, filePath);
   }
   return { validLines, strippedTrailing };
 }
@@ -424,12 +427,16 @@ export async function runStage0(options: {
   }
 
   const completedById = new Map<string, SimplifyTrialReceipt>();
-  const allLoadedReceipts = new Map<string, SimplifyTrialReceipt>();
+  const allLoadedReceiptsList: SimplifyTrialReceipt[] = [];
+  const priorUsageLines: UsageLine[] = [];
   const priorCompletedIds = new Set<string>();
   if (options.resume) {
     const uSan = sanitizeJsonlForResume(usageLogPath);
     if (uSan.strippedTrailing) {
       console.warn('[resume] Stripped trailing truncated line from proxy-usage.ndjson before appending.');
+    }
+    for (const line of uSan.validLines) {
+      priorUsageLines.push(JSON.parse(line) as UsageLine);
     }
     const tSan = sanitizeJsonlForResume(trialsPath);
     if (tSan.strippedTrailing) {
@@ -437,7 +444,7 @@ export async function runStage0(options: {
     }
     for (const line of tSan.validLines) {
       const r = JSON.parse(line) as SimplifyTrialReceipt;
-      allLoadedReceipts.set(r.trial_id, r);
+      allLoadedReceiptsList.push(r);
       // Do not freeze prior infra_error receipts on --resume so crashed trials are automatically retried
       if (r.termination !== 'infra_error') {
         completedById.set(r.trial_id, r);
@@ -502,17 +509,34 @@ export async function runStage0(options: {
   const proxyUrl = `http://127.0.0.1:${proxy.port}`;
   const ctl = new ProxyControl(proxyUrl, controlToken);
 
-  // Track last completed timestamp per Anthropic (task_id, arm, attempt) across ALL prior receipts (including retried infra_error) for >= 310s same-prefix cooldown
+  // Track last completed timestamp per Anthropic (task_id, arm, attempt) across ALL prior receipts AND prior proxy-usage.ndjson calls (catches SIGKILL/OOM mid-trial crashes)
   const anthropicEndByKey = new Map<string, number>();
   const anthropicKey = (taskId: string, arm: SimplifyArm, attempt: number) => `${taskId}::${arm}::${attempt}`;
-  for (const r of allLoadedReceipts.values()) {
+  const recordAnthropicEnd = (taskId: string, arm: SimplifyArm, attempt: number, endMs: number) => {
+    const k = anthropicKey(taskId, arm, attempt);
+    anthropicEndByKey.set(k, Math.max(anthropicEndByKey.get(k) ?? 0, endMs));
+    if (arm === 'minimal_enhanced') {
+      const shared = `${taskId}::minimal_enhanced::*`;
+      anthropicEndByKey.set(shared, Math.max(anthropicEndByKey.get(shared) ?? 0, endMs));
+    }
+  };
+  for (const r of allLoadedReceiptsList) {
     if (r.model.startsWith('anthropic:') && (r.termination !== 'infra_error' || r.usage.requests > 0)) {
       const startedMs = Date.parse(r.infra.utc_started_at);
       if (Number.isFinite(startedMs)) {
-        const endMs = startedMs + r.elapsed_time.wall_ms;
-        const k = anthropicKey(r.task_id, r.arm, r.attempt);
-        anthropicEndByKey.set(k, Math.max(anthropicEndByKey.get(k) ?? 0, endMs));
+        recordAnthropicEnd(r.task_id, r.arm, r.attempt, startedMs + r.elapsed_time.wall_ms);
       }
+    }
+  }
+  const scheduleById = new Map(schedule.map((s) => [s.trial_id, s]));
+  for (const u of priorUsageLines) {
+    if (u.provider !== 'anthropic' || (u.outcome !== 'forwarded' && u.outcome !== 'failed')) continue;
+    const m = /^trial:(.+?)(?::[a-f0-9]{8})?$/.exec(String(u.key ?? ''));
+    if (!m) continue;
+    const jobMatch = scheduleById.get(m[1]!);
+    const tsMs = Date.parse(String((u as any).at ?? ''));
+    if (jobMatch && Number.isFinite(tsMs)) {
+      recordAnthropicEnd(jobMatch.task_id, jobMatch.arm, jobMatch.attempt, tsMs);
     }
   }
   const cooldownSec = options.cooldownSec ?? 310;
@@ -525,12 +549,16 @@ export async function runStage0(options: {
       const waveJobs = schedule.filter((j) => j.wave === wave && !completedById.has(j.trial_id));
       if (waveJobs.length === 0) continue;
 
-      // Enforce >= 310s cooldown before any Anthropic repeat (attempt >= 2) OR same-attempt retry after prior infra_error
+      // Enforce >= 310s cooldown before any Anthropic repeat (attempt >= 2) OR same-attempt retry after prior crash/infra_error
       const priorEnds: number[] = [];
       for (const j of waveJobs) {
         if (j.model.startsWith('anthropic:')) {
           const sameAttemptPrev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt));
           if (sameAttemptPrev !== undefined) priorEnds.push(sameAttemptPrev);
+          if (j.arm === 'minimal_enhanced') {
+            const sharedPrev = anthropicEndByKey.get(`${j.task_id}::minimal_enhanced::*`);
+            if (sharedPrev !== undefined) priorEnds.push(sharedPrev);
+          }
           if (j.attempt > 1) {
             const prev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt - 1));
             if (prev !== undefined) priorEnds.push(prev);
@@ -747,7 +775,7 @@ export async function runStage0(options: {
           thisInvocationReceipts.push(receipt);
 
           if (job.model.startsWith('anthropic:')) {
-            anthropicEndByKey.set(anthropicKey(job.task_id, job.arm, job.attempt), Date.now());
+            recordAnthropicEnd(job.task_id, job.arm, job.attempt, Date.now());
           }
 
           console.log(
@@ -866,7 +894,7 @@ export async function runStage0(options: {
           completedById.set(job.trial_id, errReceipt);
           thisInvocationReceipts.push(errReceipt);
           if (job.model.startsWith('anthropic:') && wUsage.requests > 0) {
-            anthropicEndByKey.set(anthropicKey(job.task_id, job.arm, job.attempt), Date.now());
+            recordAnthropicEnd(job.task_id, job.arm, job.attempt, Date.now());
           }
           console.error(`  [error] ${job.trial_id}: ${errMsg}`);
         } finally {
@@ -916,16 +944,52 @@ export async function runStage0(options: {
   const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
   const invocationProxyVsLedgerDrift = Math.abs(invocationProxyUsd - invocationLedgerUsd);
   const invocationReceiptVsProxyDrift = Math.abs(invocationReceiptUsd - invocationProxyUsd);
-  // On --resume, reconcile THIS invocation strictly (never masking receipt under-reporting!) and separately track prior usage keys outside this invocation
-  const priorUsageUsd = allUsage
-    .filter((l) => !(typeof l.key === 'string' && l.key.endsWith(invSuffix)))
-    .reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
-  const priorReceiptUsd = receipts
-    .filter((r) => priorCompletedIds.has(r.trial_id))
-    .reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
-  const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, priorUsageUsd - priorReceiptUsd) : 0;
+  // On --resume, reconcile THIS invocation strictly AND verify every priorCompletedIds receipt matches an actual prior (trial_id, tag) group in proxy-usage.ndjson
+  let priorReceiptMismatchUsd = 0;
+  let matchedPriorProxyUsd = 0;
+  const priorUsageOnly = allUsage.filter((l) => !(typeof l.key === 'string' && l.key.endsWith(invSuffix)));
+  const priorUsageUsd = priorUsageOnly.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+  if (options.resume) {
+    const priorByTrialAndTag = new Map<string, Map<string, number>>();
+    for (const l of priorUsageOnly) {
+      const km = /^(?:trial|judge):(.+?)(?::([a-f0-9]{8}))?$/.exec(String(l.key ?? ''));
+      if (!km) continue;
+      const tid = km[1]!;
+      const tag = km[2] ?? 'legacy';
+      let byTag = priorByTrialAndTag.get(tid);
+      if (!byTag) {
+        byTag = new Map();
+        priorByTrialAndTag.set(tid, byTag);
+      }
+      byTag.set(tag, (byTag.get(tag) ?? 0) + (typeof l.actual_usd === 'number' ? l.actual_usd : 0));
+    }
+    for (const r of receipts) {
+      if (!priorCompletedIds.has(r.trial_id)) continue;
+      const byTag = priorByTrialAndTag.get(r.trial_id);
+      const expected = r.total_cost.usd_proxy_metered;
+      if (!byTag || byTag.size === 0) {
+        priorReceiptMismatchUsd += Math.abs(expected);
+        continue;
+      }
+      let bestTag = '';
+      let bestDiff = Infinity;
+      let bestSum = 0;
+      for (const [tag, sum] of byTag.entries()) {
+        const d = Math.abs(sum - expected);
+        if (d < bestDiff) {
+          bestDiff = d;
+          bestTag = tag;
+          bestSum = sum;
+        }
+      }
+      priorReceiptMismatchUsd += bestDiff;
+      matchedPriorProxyUsd += bestSum;
+      if (bestTag) byTag.delete(bestTag);
+    }
+  }
+  const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, priorUsageUsd - matchedPriorProxyUsd) : 0;
   const receiptVsProxyDrift = options.resume
-    ? invocationReceiptVsProxyDrift
+    ? Math.max(invocationReceiptVsProxyDrift, priorReceiptMismatchUsd)
     : Math.abs(receiptSumUsd - proxyUsageUsd);
   const maxDrift = Math.max(proxyVsLedgerDrift, invocationProxyVsLedgerDrift, receiptVsProxyDrift);
 
@@ -947,7 +1011,9 @@ export async function runStage0(options: {
     receipt_sum_usd: Number(receiptSumUsd.toFixed(6)),
     orphaned_or_unscheduled_usd: Number(orphanedOrUnscheduledUsd.toFixed(6)),
     invocation_proxy_usd: Number(invocationProxyUsd.toFixed(6)),
+    invocation_receipt_usd: Number(invocationReceiptUsd.toFixed(6)),
     invocation_ledger_usd: Number(invocationLedgerUsd.toFixed(6)),
+    prior_receipt_mismatch_usd: Number(priorReceiptMismatchUsd.toFixed(6)),
     proxy_vs_ledger_drift_usd: Number(proxyVsLedgerDrift.toFixed(6)),
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
