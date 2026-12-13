@@ -632,7 +632,20 @@ export async function runBlindCrossFamilyJudge(input: {
           error: null,
         };
       }
-      history.push(...turn.assistantPayload, formatUserNudge(judgeModel, 'Call submit_verdict now with answer YES or NO.'));
+      if (turn.calls.length > 0) {
+        history.push(
+          ...turn.assistantPayload,
+          ...formatToolResults(
+            judgeModel,
+            turn.calls.map((c) => ({
+              call: c,
+              result: 'Invalid verdict payload: call submit_verdict with exact answer "YES" or "NO" and a brief rationale.',
+            })),
+          ),
+        );
+      } else if (turn.assistantPayload.length > 0) {
+        history.push(...turn.assistantPayload, formatUserNudge(judgeModel, 'Call submit_verdict now with answer YES or NO.'));
+      }
     }
     return { answer: null, rationale: '', refusal: false, error: 'judge did not call submit_verdict' };
   };

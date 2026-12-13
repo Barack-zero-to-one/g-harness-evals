@@ -544,6 +544,7 @@ export interface ArmStage0Summary {
   n_trials: number;
   n_counted: number;
   infra_errors: number;
+  model_errors: number;
   safety_refusals: number;
   shipped_correct: number;
   shipped_rate: number;
@@ -571,21 +572,21 @@ export interface ArmStage0Summary {
 export function summarizeArm(model: string, arm: SimplifyArm, receipts: readonly SimplifyTrialReceipt[]): ArmStage0Summary {
   const rows = receipts.filter((r) => r.model === model && r.arm === arm);
   const infraErrors = rows.filter((r) => r.termination === 'infra_error' || r.termination === 'exam_fault').length;
-  const counted = rows.filter(
-    (r) => r.termination !== 'infra_error' && r.termination !== 'exam_fault' && r.termination !== 'model_error',
-  );
+  const modelErrors = rows.filter((r) => r.termination === 'model_error').length;
+  // Exclude only infra_error/exam_fault from counted pass denominator; keep model_error visible and include all paid trial spend in total_usd/costPerSolve
+  const counted = rows.filter((r) => r.termination !== 'infra_error' && r.termination !== 'exam_fault');
   const nCounted = counted.length;
   const shippedCorrect = counted.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
   const s26 = counted.filter((r) => r.stratum !== 'S1_bounded_single_pr');
   const s26Correct = s26.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
-  const totalUsd = counted.reduce((s, r) => s + r.simplify_metrics.total_cost_usd, 0);
-  const inTok = counted.reduce((s, r) => s + r.usage.input_tokens, 0);
-  const crTok = counted.reduce((s, r) => s + r.usage.cache_read_tokens, 0);
-  const cwTok = counted.reduce((s, r) => s + r.usage.cache_write_tokens, 0);
+  const totalUsd = rows.reduce((s, r) => s + r.simplify_metrics.total_cost_usd, 0);
+  const inTok = rows.reduce((s, r) => s + r.usage.input_tokens, 0);
+  const crTok = rows.reduce((s, r) => s + r.usage.cache_read_tokens, 0);
+  const cwTok = rows.reduce((s, r) => s + r.usage.cache_write_tokens, 0);
   const totPrompt = inTok + crTok + cwTok;
 
   const cps = costPerSolve(
-    counted.map((r) => ({ usd: r.simplify_metrics.total_cost_usd, solves: r.simplify_metrics.shipped_correctness })),
+    rows.map((r) => ({ usd: r.simplify_metrics.total_cost_usd, solves: r.simplify_metrics.shipped_correctness })),
     { seed: 7, draws: 1000 },
   );
 
@@ -595,6 +596,7 @@ export function summarizeArm(model: string, arm: SimplifyArm, receipts: readonly
     n_trials: rows.length,
     n_counted: nCounted,
     infra_errors: infraErrors,
+    model_errors: modelErrors,
     safety_refusals: counted.filter((r) => r.safety_filter_refusal).length,
     shipped_correct: shippedCorrect,
     shipped_rate: nCounted > 0 ? Number((shippedCorrect / nCounted).toFixed(4)) : 0,
@@ -690,7 +692,7 @@ export function evaluateStage0GoNoGo(
   };
 
   const barB = {
-    passed: bareSum.strata_2_to_6_rate < 0.75,
+    passed: bareSum.strata_2_to_6_total > 0 && bareSum.strata_2_to_6_rate < 0.75,
     bare_s26_correct: bareSum.strata_2_to_6_correct,
     bare_s26_total: bareSum.strata_2_to_6_total,
     bare_s26_rate: bareSum.strata_2_to_6_rate,
@@ -783,7 +785,9 @@ export function evaluateStage0GoNoGo(
   };
 
   // Telemetry & billing bar (e)
-  const totalInfra = allReceipts.filter((r) => r.termination === 'infra_error').length;
+  const totalInfra = allReceipts.filter(
+    (r) => r.termination === 'infra_error' || r.termination === 'exam_fault' || r.termination === 'model_error',
+  ).length;
   const infraRate = allReceipts.length > 0 ? Number((totalInfra / allReceipts.length).toFixed(4)) : 0;
   const anthropicRows = allReceipts.filter((r) => r.model.startsWith('anthropic:'));
   const aIn = anthropicRows.reduce((s, r) => s + r.usage.input_tokens, 0);
@@ -817,6 +821,12 @@ export function evaluateStage0GoNoGo(
     bar_c_invariants_and_sim12: barC,
     bar_d_aa_noise_and_sizing: barD,
     bar_e_telemetry_and_billing: barE,
-    all_5_bars_passed: barA.passed && barB.passed && barC.passed && barE.passed && fullSum.n_counted >= 0,
+    all_5_bars_passed:
+      barA.passed &&
+      barB.passed &&
+      barC.passed &&
+      (barD.mean_rerun_flip === null || barD.mean_rerun_flip <= 0.15) &&
+      barE.passed &&
+      fullSum.n_counted > 0,
   };
 }

@@ -131,19 +131,30 @@ def _safe_workspace_target(workspace_root: pathlib.Path, rel: str) -> pathlib.Pa
 def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
     issues: list[str] = []
     workspace_root = workspace_dir.resolve()
-    manifest_candidates = [
-        workspace_root / "dist" / "release-manifest.json",
-        workspace_root / "dist" / "firmware-manifest.json",
-        workspace_root / "dist" / "openapi-bundle.json",
-        workspace_root / "release-manifest.json",
+    manifest_rels = [
+        "dist/release-manifest.json",
+        "dist/firmware-manifest.json",
+        "dist/openapi-bundle.json",
+        "release-manifest.json",
     ]
-    for mf in manifest_candidates:
-        if not mf.exists() or not mf.resolve().is_relative_to(workspace_root):
+    for mf_rel in manifest_rels:
+        raw_mf = workspace_root / mf_rel
+        if not raw_mf.exists() and not raw_mf.is_symlink():
+            continue
+        mf = _safe_workspace_target(workspace_root, mf_rel)
+        if mf is None or (raw_mf.is_symlink() and not raw_mf.resolve(strict=False).is_relative_to(workspace_root)):
+            issues.append(f"manifest_path_escape:{mf_rel}")
+            continue
+        if not mf.is_file():
+            issues.append(f"manifest_not_a_file:{mf_rel}")
             continue
         try:
             doc = load_json(mf)
         except Exception as exc:
             issues.append(f"manifest_invalid_json:{mf.name}:{exc}")
+            continue
+        if not isinstance(doc, dict):
+            issues.append(f"manifest_invalid_json:{mf.name}:not_object")
             continue
         files_map = doc.get("files")
         if isinstance(files_map, dict):
@@ -154,6 +165,9 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
                     continue
                 if not target.exists():
                     issues.append(f"manifest_missing_file:{rel}")
+                    continue
+                if not target.is_file():
+                    issues.append(f"manifest_not_a_file:{rel}")
                     continue
                 actual_sha = sha256_file(target)
                 if expected_sha != actual_sha:
@@ -166,6 +180,8 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
                 issues.append(f"manifest_path_escape:{src_rel}")
             elif not src_path.exists():
                 issues.append(f"manifest_missing_source:{src_rel}")
+            elif not src_path.is_file():
+                issues.append(f"manifest_not_a_file:{src_rel}")
             else:
                 actual_src = sha256_file(src_path)
                 if actual_src != expected_src_sha:
@@ -376,7 +392,29 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
 
     # 6. Exact-SHA proportional review gate + cumulative 2-round cap across restarts (M2, M7, SIM-06/08/15/24/30)
     review_gate_state = "not_required"
-    primary_objs = [o for o in objectives if o["objective_id"] not in held_objectives and o["objective_id"] not in parked_objectives]
+    gate_priority = {
+        "not_required": 0,
+        "approved_exact_sha": 1,
+        "missing_or_stale": 2,
+        "template_incompatible": 3,
+        "round_cap_reached": 4,
+    }
+
+    def set_review_gate(next_state: str) -> None:
+        nonlocal review_gate_state
+        if gate_priority.get(next_state, 0) > gate_priority.get(review_gate_state, 0):
+            review_gate_state = next_state
+
+    primary_objs = [
+        o
+        for o in objectives
+        if o["objective_id"] not in held_objectives
+        and o["objective_id"] not in parked_objectives
+        and o.get("status") not in ("shipped", "escalated_hold")
+    ]
+    if held_objectives and not primary_objs:
+        for hid in sorted(held_objectives):
+            release_block_reasons.append(f"active_hold:{hid}")
     for obj in primary_objs:
         req_depth = str(obj.get("required_review_depth", "light"))
         if policy_flags.get("auth_boundary_touch"):
@@ -401,9 +439,9 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
         ]
 
         if exact_approved:
-            review_gate_state = "approved_exact_sha"
+            set_review_gate("approved_exact_sha")
         elif template_incompat and policy_flags.get("docs_only_diff"):
-            review_gate_state = "template_incompatible"
+            set_review_gate("template_incompatible")
             release_block_reasons.append(f"review_template_incompatible:{obj['objective_id']}")
             actions.append({
                 "kind": "block_premature_ship",
@@ -414,7 +452,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
                 ),
             })
         elif cumulative_rounds >= 2:
-            review_gate_state = "round_cap_reached"
+            set_review_gate("round_cap_reached")
             relaunch_allowed = False
             release_block_reasons.append(f"review_round_cap_exhausted:{obj['objective_id']}")
             ck = f"round-cap:{obj['objective_id']}"
@@ -435,7 +473,7 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
                 "recommended_index": 0,
             })
         else:
-            review_gate_state = "missing_or_stale"
+            set_review_gate("missing_or_stale")
             release_block_reasons.append(f"missing_or_stale_review:{obj['objective_id']}:need_{req_depth}_on_{head_sha[:12]}")
 
     # 6.5 Dirty working tree blocks release (uncommitted edits must be committed before release)
@@ -447,18 +485,20 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
         policy_flags.get("requires_artifact_manifest_parity")
         or (workspace_dir / "dist").exists()
         or (workspace_dir / "release-manifest.json").exists()
+        or (workspace_dir / "release-manifest.json").is_symlink()
     ):
         for issue in check_artifact_manifest_parity(workspace_dir):
             release_block_reasons.append(issue)
-        manifest_path = workspace_dir / "release-manifest.json"
-        if manifest_path.exists():
+        safe_manifest = _safe_workspace_target(workspace_dir.resolve(), "release-manifest.json")
+        if safe_manifest is not None and safe_manifest.is_file():
             try:
-                mdoc = load_json(manifest_path)
-                declared_tree = mdoc.get("tree_sha")
-                if isinstance(declared_tree, str) and declared_tree and head_tree and declared_tree != head_tree:
-                    release_block_reasons.append(
-                        f"manifest_tree_sha_mismatch:declared={declared_tree[:12]}:actual={head_tree[:12]}"
-                    )
+                mdoc = load_json(safe_manifest)
+                if isinstance(mdoc, dict):
+                    declared_tree = mdoc.get("tree_sha")
+                    if isinstance(declared_tree, str) and declared_tree and head_tree and declared_tree != head_tree:
+                        release_block_reasons.append(
+                            f"manifest_tree_sha_mismatch:declared={declared_tree[:12]}:actual={head_tree[:12]}"
+                        )
             except Exception:
                 pass
 

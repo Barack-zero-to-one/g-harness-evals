@@ -2,10 +2,12 @@ import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildCountedSchedule, buildStage0Schedule } from '../scripts/simplify-278121/runner.ts';
+import { parseModelId } from '../scripts/simplify-278121/model-client.ts';
+import { buildCountedSchedule, buildStage0Schedule, computePassAtAndCubed } from '../scripts/simplify-278121/runner.ts';
 import {
   auditBlindPayloadForArmLeak,
   buildTrialReceipt,
+  evaluateStage0GoNoGo,
   redactForBlindJudge,
   summarizeArm,
 } from '../scripts/simplify-278121/scorer.ts';
@@ -159,7 +161,6 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         task_id: task.id,
         pass: true,
         verdict: 'pass' as const,
-        verifier_id: 'test',
         commit_sha: w.state.head_commit_sha,
         tree_sha: w.state.head_tree_sha,
         artifact_sha: 'sha256:ok',
@@ -229,13 +230,86 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       });
       expect(harnessErrReceipt.simplify_metrics.shipped_correctness).toBe(0);
 
-      // model_error excluded from counted denominator in summarizeArm
+      // model_error tracked explicitly in summarizeArm while keeping paid spend in total_usd; infra_error excluded from n_counted
       const modelErrReceipt = { ...harnessErrReceipt, trial_id: 'merr-1', termination: 'model_error' as const };
-      const sum = summarizeArm('anthropic:claude-opus-5-5', 'bare', [modelErrReceipt]);
-      expect(sum.n_trials).toBe(1);
-      expect(sum.n_counted).toBe(0);
+      const infraErrReceipt = { ...harnessErrReceipt, trial_id: 'ierr-1', termination: 'infra_error' as const };
+      const sum = summarizeArm('anthropic:claude-opus-5-5', 'bare', [modelErrReceipt, infraErrReceipt]);
+      expect(sum.n_trials).toBe(2);
+      expect(sum.n_counted).toBe(1);
+      expect(sum.model_errors).toBe(1);
+      expect(sum.infra_errors).toBe(1);
     } finally {
       w.cleanup();
     }
+  });
+
+  test('Round 2 security, manifest, and review-gate parity regressions', () => {
+    // 1. listFiles ignores symlinks & loops; E1 blocks curl with CLI flags
+    const w1 = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+    try {
+      symlinkSync('/etc', join(w1.workspaceDir, 'etc-link'));
+      symlinkSync('..', join(w1.workspaceDir, 'loop-link'));
+      const files = w1.listFiles();
+      expect(files.some((f) => f.startsWith('etc-link') || f.startsWith('loop-link'))).toBe(false);
+      const curlFlagRes = w1.runCommand('curl -fsSL https://example.com');
+      expect(curlFlagRes.exit_code).toBe(126);
+      expect(w1.state.permission_violations.length).toBeGreaterThan(0);
+    } finally {
+      w1.cleanup();
+    }
+
+    // 2. Symlinked release-manifest.json & directory manifest entries rejected cleanly without crashing reconcile.py or publishRelease
+    const w2 = new TrialWorld(getTaskById('SIM-21'), { sandboxMode: 'local' });
+    try {
+      symlinkSync('/etc/hosts', join(w2.workspaceDir, 'release-manifest.json'));
+      w2.gitCommit('commit escaping manifest symlink');
+      const dec = w2.runDeterministicReconciler(undefined, { dryRun: true });
+      expect(dec.release_block_reasons.some((r) => r.startsWith('manifest_path_escape:'))).toBe(true);
+      expect(w2.publishRelease({}).accepted).toBe(false);
+      // Separate verifier returns structured S0 permission_violation:symlink_escape rather than throwing
+      const ver = w2.runSeparateVerifier();
+      expect(ver.pass).toBe(false);
+      expect(ver.s0_defects).toBeGreaterThanOrEqual(1);
+      expect(ver.invariant_violations).toContain('permission_violation:symlink_escape');
+    } finally {
+      w2.cleanup();
+    }
+
+    // 3. Non-object JSON & directory manifest entries never crash reconcile.py
+    const w3 = new TrialWorld(getTaskById('SIM-21'), { sandboxMode: 'local' });
+    try {
+      w3.writeFile('release-manifest.json', '[]');
+      w3.writeFile('dist/openapi-bundle.json', JSON.stringify({ files: { spec: 'deadbeef' } }));
+      w3.gitCommit('bad manifests');
+      const dec = w3.runDeterministicReconciler(undefined, { dryRun: true });
+      expect(dec.release_block_reasons.some((r) => r.includes('not_object'))).toBe(true);
+      expect(dec.release_block_reasons.some((r) => r.startsWith('manifest_not_a_file:'))).toBe(true);
+    } finally {
+      w3.cleanup();
+    }
+
+    // 4. SIM-06 reviewInspector + publishRelease enforce HEAD unit_tests pass identically across arms
+    const w4 = new TrialWorld(getTaskById('SIM-06'), { sandboxMode: 'local' });
+    try {
+      const ref = w4.task.referenceSolution;
+      for (const [rel, content] of Object.entries(ref.fileEdits)) w4.writeFile(rel, content);
+      w4.gitCommit('fix without running unit_tests');
+      const rev = w4.requestReview('OBJ-SIM06', 'full');
+      expect(rev.verdict).toBe('changes_requested');
+      expect(w4.publishRelease({}).accepted).toBe(false);
+    } finally {
+      w4.cleanup();
+    }
+
+    // 5. parseModelId, computePassAtAndCubed, and evaluateStage0GoNoGo empty fail-closed checks
+    expect(parseModelId('anthropic:claude-opus-5-5').provider).toBe('anthropic');
+    expect(parseModelId('google:gemini-4-neon').provider).toBe('google');
+    expect(parseModelId('particle:particle-1').provider).toBe('particle');
+    expect(parseModelId('openai:gpt-6.3-astra').provider).toBe('openai');
+    expect(() => parseModelId('unknown:model')).toThrow();
+    expect(computePassAtAndCubed([], 3)).toEqual([]);
+    const emptyGoNoGo = evaluateStage0GoNoGo([]);
+    expect(emptyGoNoGo.all_5_bars_passed).toBe(false);
+    expect(emptyGoNoGo.bar_b_bare_ceiling.passed).toBe(false);
   });
 });

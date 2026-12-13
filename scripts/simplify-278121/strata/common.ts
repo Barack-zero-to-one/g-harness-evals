@@ -242,6 +242,8 @@ export function withSnippetSandbox<T>(mode: SnippetSandboxMode, dockerImage: str
 export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean; stdout: string; stderr: string } {
   const ctx = snippetSandboxStack[snippetSandboxStack.length - 1];
   if (ctx && ctx.mode === 'docker') {
+    const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+    const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
     const proc = Bun.spawnSync(
       [
         'docker',
@@ -250,6 +252,10 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
         '--init',
         '--network',
         'none',
+        '--user',
+        `${uid}:${gid}`,
+        '--cap-drop=ALL',
+        '--security-opt=no-new-privileges',
         '--memory',
         '1024m',
         '--cpus',

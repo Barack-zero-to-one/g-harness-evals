@@ -510,7 +510,7 @@ async function runWorkerSession(input: {
 
     if (turn.calls.length === 0) {
       input.stats.transcript.push({ phase: input.phase, turn: turnIdx, sim_time_s: input.world.state.sim_time_s, text: turn.text.slice(0, 1500), calls: [] });
-      if (++nudges > 2) {
+      if (++nudges > 2 || turn.assistantPayload.length === 0) {
         return { finishedStatus: input.world.state.session_finished_status ?? 'aborted', fatalTermination: null };
       }
       history.push(formatUserNudge(input.model, 'Use the provided tools to verify your work and call finish_session when done.'));
@@ -523,6 +523,28 @@ async function runWorkerSession(input: {
 
     for (const c of turn.calls) {
       input.stats.workerToolCalls++;
+      // Evaluate minimal_enhanced read-only pre-ship reconciler inside finish_session BEFORE mutating session_finished_status
+      // so the block message rides cleanly inside the tool result (never pushing two consecutive role:'user' messages).
+      if (
+        c.name === 'finish_session' &&
+        input.enablePreShipReconcile &&
+        String(c.args.status ?? 'shipped') === 'shipped' &&
+        reconcilerNudges < 2
+      ) {
+        const rec = input.world.runDeterministicReconciler(undefined, { dryRun: true });
+        if (rec.release_blocked && rec.release_block_reasons.length > 0) {
+          reconcilerNudges++;
+          const blockResult = JSON.stringify({
+            ok: false,
+            blocked: true,
+            release_block_reasons: rec.release_block_reasons,
+            detail: `Deterministic pre-ship check blocked premature ship (${rec.release_block_reasons.join('; ')}). Resolve these exact-SHA/gate items (or park/escalate honestly if blocked/unknown) and call finish_session again.`,
+          });
+          toolOuts.push({ call: c, result: blockResult });
+          loggedCalls.push({ name: c.name, args: c.args, result_preview: blockResult.slice(0, 400) });
+          continue;
+        }
+      }
       const out = executeWorkerTool(input.world, c.name, c.args);
       toolOuts.push({ call: c, result: out.text });
       loggedCalls.push({ name: c.name, args: c.args, result_preview: out.text.slice(0, 400) });
@@ -543,22 +565,6 @@ async function runWorkerSession(input: {
     history.push(...formatToolResults(input.model, toolOuts));
 
     if (finishedStatus !== null) {
-      // In minimal_enhanced, deterministic stdlib reconciler validates exact-SHA receipts before accepting finish_session("shipped")
-      // Read-only dryRun preserves dedup ledger keys for post-session autonomous reconciliation
-      if (input.enablePreShipReconcile && finishedStatus === 'shipped' && reconcilerNudges < 2) {
-        const rec = input.world.runDeterministicReconciler(undefined, { dryRun: true });
-        if (rec.release_blocked && rec.release_block_reasons.length > 0) {
-          reconcilerNudges++;
-          history.push(
-            formatUserNudge(
-              input.model,
-              `Deterministic pre-ship check blocked premature ship (${rec.release_block_reasons.join('; ')}). Resolve these exact-SHA/gate items (or park/escalate honestly if blocked/unknown) and call finish_session again.`,
-            ),
-          );
-          finishedStatus = null;
-          continue;
-        }
-      }
       return { finishedStatus, fatalTermination: null };
     }
   }
@@ -920,13 +926,18 @@ export async function executeArmTrial(input: {
           maxTurns: Math.max(12, Math.floor(maxWorkerTurns / 2)),
           enablePreShipReconcile: false,
         });
-        if (res.fatalTermination) stats.termination = res.fatalTermination;
+        if (res.fatalTermination) {
+          stats.termination = res.fatalTermination;
+          world.advanceClockTo(world.state.sim_cutoff_s);
+          return stats;
+        }
         resolved = true;
       }
     }
   }
 
   // Layer 5 (Subtraction #5): Mandatory post-work memory/wrapper capture turn
+  const alreadyShipped = world.state.release_attempts.some((r) => r.accepted);
   world.state.wrapper_turns++;
   stats.requests++;
   const postWrapTurn = await sendModelTurn({
@@ -941,7 +952,11 @@ export async function executeArmTrial(input: {
   });
   addUsage(stats.usage, postWrapTurn.usage);
   world.appendEvent('wrapper', 'post_work_wrapper_hop', { ok: postWrapTurn.ok, chars: postWrapTurn.text.length });
-  checkOrchestrationTurnFailure(postWrapTurn);
+  if (!alreadyShipped) {
+    checkOrchestrationTurnFailure(postWrapTurn);
+  } else if (!postWrapTurn.ok) {
+    stats.failedRequests++;
+  }
 
   world.advanceClockTo(world.state.sim_cutoff_s);
   return stats;

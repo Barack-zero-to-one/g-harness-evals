@@ -262,10 +262,16 @@ export async function runLivePreflight(outDir: string): Promise<ApiPreflightRepo
 
 function readUsageLines(usageLogPath: string): UsageLine[] {
   if (!existsSync(usageLogPath)) return [];
-  return readFileSync(usageLogPath, 'utf8')
-    .split('\n')
-    .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as UsageLine);
+  const out: UsageLine[] = [];
+  for (const line of readFileSync(usageLogPath, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      out.push(JSON.parse(line) as UsageLine);
+    } catch {
+      // Tolerate a trailing truncated line left by an abrupt prior crash before --resume
+    }
+  }
+  return out;
 }
 
 function summarizeUsageForKey(lines: readonly UsageLine[], key: string): {
@@ -372,18 +378,30 @@ export async function runStage0(options: {
         });
 
   const trialsPath = join(outDir, 'trials.jsonl');
+  const ledgerPath = join(outDir, 'ledger.sqlite');
+  const usageLogPath = join(outDir, 'proxy-usage.ndjson');
+  if (!options.resume && (existsSync(trialsPath) || existsSync(usageLogPath))) {
+    throw new Error(`Output directory ${outDir} already contains trials.jsonl or proxy-usage.ndjson; pass --resume or use a fresh --out directory.`);
+  }
+
   const completedById = new Map<string, SimplifyTrialReceipt>();
+  const allLoadedReceipts = new Map<string, SimplifyTrialReceipt>();
   if (options.resume && existsSync(trialsPath)) {
     for (const line of readFileSync(trialsPath, 'utf8').split('\n')) {
       if (!line.trim()) continue;
-      const r = JSON.parse(line) as SimplifyTrialReceipt;
-      completedById.set(r.trial_id, r);
+      try {
+        const r = JSON.parse(line) as SimplifyTrialReceipt;
+        allLoadedReceipts.set(r.trial_id, r);
+        // Do not freeze prior infra_error receipts on --resume so crashed trials are automatically retried
+        if (r.termination !== 'infra_error') {
+          completedById.set(r.trial_id, r);
+        }
+      } catch {
+        // Tolerate trailing truncated JSONL line from prior crash
+      }
     }
-    console.log(`[stage0] Resume enabled: loaded ${completedById.size} already-completed trial(s).`);
+    console.log(`[stage0] Resume enabled: loaded ${completedById.size} completed trial(s).`);
   }
-
-  const ledgerPath = join(outDir, 'ledger.sqlite');
-  const usageLogPath = join(outDir, 'proxy-usage.ndjson');
   const controlToken = randomBytes(24).toString('hex');
   // R167 observational: generous lease headroom ($250) so Stage-0 never hits an artificial spend cap
   const leaseUsd = options.leaseUsd ?? 250.0;
@@ -510,6 +528,9 @@ export async function runStage0(options: {
         let blindJudge: BlindJudgeResult | null = null;
         let usdWorker = 0;
         let usdJudge = 0;
+        let workerFinalized = false;
+        let judgeBound = false;
+        let judgeFinalized = false;
 
         await ctl.bind(slot, meterKey, slotToken, [job.model]);
         try {
@@ -530,6 +551,7 @@ export async function runStage0(options: {
 
           const workerMeter = await ctl.finalize(meterKey, 60_000);
           usdWorker = Number(workerMeter.usd ?? 0);
+          workerFinalized = true;
 
           const verify = world.runSeparateVerifier();
 
@@ -537,6 +559,7 @@ export async function runStage0(options: {
           if (task.requiresBlindJudge && task.blindJudgeRubric) {
             const judgeModel = selectCrossFamilyJudge(job.model);
             await ctl.bind(judgeSlot, judgeKey, judgeToken, [judgeModel.id]);
+            judgeBound = true;
             try {
               const headDiff = world.getHeadDiff(16_000);
               const packet = JSON.stringify(
@@ -575,8 +598,14 @@ export async function runStage0(options: {
               });
               const jMeter = await ctl.finalize(judgeKey, 60_000);
               usdJudge = Number(jMeter.usd ?? 0);
+              judgeFinalized = true;
               blindJudge.usd = Number(usdJudge.toFixed(6));
             } finally {
+              if (!judgeFinalized) {
+                const jMeter = await ctl.finalize(judgeKey, 15_000).catch(() => ({ usd: 0 }));
+                usdJudge = Number((jMeter as any).usd ?? 0);
+                judgeFinalized = true;
+              }
               await ctl.unbind(judgeSlot).catch(() => undefined);
             }
           }
@@ -660,21 +689,29 @@ export async function runStage0(options: {
             `  [done] ${job.trial_id} pass=${receipt.simplify_metrics.shipped_correctness} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
           );
         } catch (err) {
-          // Record structured infra_error receipt instead of crashing sibling concurrent workers
+          // Record structured infra_error receipt without double-finalizing already-finalized meters
           const errMsg = err instanceof Error ? err.message : String(err);
           const wallMs = Date.now() - t0;
           const usdVm = Number(((wallMs / 60_000) * UBICLOUD_STANDARD4_USD_PER_MIN).toFixed(6));
-          const workerMeter = await ctl.finalize(meterKey, 15_000).catch(() => ({ usd: 0 }));
+          if (!workerFinalized) {
+            const workerMeter = await ctl.finalize(meterKey, 15_000).catch(() => ({ usd: 0 }));
+            usdWorker = Number((workerMeter as any).usd ?? 0);
+            workerFinalized = true;
+          }
+          if (judgeBound && !judgeFinalized) {
+            const jMeter = await ctl.finalize(judgeKey, 15_000).catch(() => ({ usd: 0 }));
+            usdJudge = Number((jMeter as any).usd ?? 0);
+            judgeFinalized = true;
+          }
           const allLines = readUsageLines(usageLogPath);
           const wUsage = summarizeUsageForKey(allLines, meterKey);
           const jUsage = summarizeUsageForKey(allLines, judgeKey);
           const totalProxyUsd = wUsage.usd + jUsage.usd;
-          const finalizedUsd = Number((workerMeter as any).usd ?? 0) + usdJudge;
+          const finalizedUsd = usdWorker + usdJudge;
           const fallbackVerify = {
             task_id: task.id,
             pass: false,
             verdict: 'fail' as const,
-            verifier_id: 'simplify-278121-separate-verifier/1',
             commit_sha: world.state.head_commit_sha,
             tree_sha: world.state.head_tree_sha,
             artifact_sha: 'sha256:error',
@@ -735,10 +772,17 @@ export async function runStage0(options: {
           });
           appendFileSync(trialsPath, JSON.stringify(errReceipt) + '\n', 'utf8');
           completedById.set(job.trial_id, errReceipt);
+          if (job.model.startsWith('anthropic:') && wUsage.requests > 0) {
+            anthropicEndByKey.set(anthropicKey(job.task_id, job.arm, job.attempt), Date.now());
+          }
           console.error(`  [error] ${job.trial_id}: ${errMsg}`);
         } finally {
           await ctl.unbind(slot).catch(() => undefined);
-          world.cleanup();
+          try {
+            world.cleanup();
+          } catch (cleanErr) {
+            console.error(`  [warn] cleanup failed for ${job.trial_id}: ${cleanErr instanceof Error ? cleanErr.message : String(cleanErr)}`);
+          }
         }
       };
 
@@ -762,16 +806,25 @@ export async function runStage0(options: {
   const receipts = schedule.map((s) => completedById.get(s.trial_id)).filter((x): x is SimplifyTrialReceipt => Boolean(x));
   assertDenominatorIntegrity(schedule.map((s) => s.trial_id), receipts);
 
-  // 3-way billing reconciliation across the entire ledger (supports --resume across multiple invocations)
+  // 3-way billing reconciliation: verify exact invocation parity AND cumulative outDir parity (with explicit accounting for prior retried/crashed invocations)
   const allUsage = readUsageLines(usageLogPath);
+  const invSuffix = `:${invocationTag}`;
+  const invocationUsage = allUsage.filter((l) => typeof l.key === 'string' && l.key.endsWith(invSuffix));
+  const invocationProxyUsd = invocationUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
   const proxyUsageUsd = allUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
   const ledgerVerify = verifyLedger(ledgerPath);
   const status = ledgerStatus({ ledgerPath, runId: leaseRunId });
+  const invocationLedgerUsd = status.run?.committed_usd ?? 0;
   const ledgerCommittedUsd = status.totals.committed_usd;
   const receiptSumUsd = receipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
   const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
-  const receiptVsProxyDrift = Math.abs(receiptSumUsd - proxyUsageUsd);
-  const maxDrift = Math.max(proxyVsLedgerDrift, receiptVsProxyDrift);
+  const invocationProxyVsLedgerDrift = Math.abs(invocationProxyUsd - invocationLedgerUsd);
+  // On --resume / sharded subsets, prior invocations or retried infra_error attempts stay accounted in orphaned_or_unscheduled_usd
+  const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, proxyUsageUsd - receiptSumUsd) : 0;
+  const receiptVsProxyDrift = options.resume
+    ? Math.abs(receiptSumUsd + orphanedOrUnscheduledUsd - proxyUsageUsd)
+    : Math.abs(receiptSumUsd - proxyUsageUsd);
+  const maxDrift = Math.max(proxyVsLedgerDrift, invocationProxyVsLedgerDrift, receiptVsProxyDrift);
 
   const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-5', maxDrift);
 
@@ -789,6 +842,9 @@ export async function runStage0(options: {
     proxy_usage_usd: Number(proxyUsageUsd.toFixed(6)),
     ledger_committed_usd: Number(ledgerCommittedUsd.toFixed(6)),
     receipt_sum_usd: Number(receiptSumUsd.toFixed(6)),
+    orphaned_or_unscheduled_usd: Number(orphanedOrUnscheduledUsd.toFixed(6)),
+    invocation_proxy_usd: Number(invocationProxyUsd.toFixed(6)),
+    invocation_ledger_usd: Number(invocationLedgerUsd.toFixed(6)),
     proxy_vs_ledger_drift_usd: Number(proxyVsLedgerDrift.toFixed(6)),
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
@@ -801,7 +857,7 @@ export async function runStage0(options: {
       {
         run_id: options.runId,
         mode,
-        attestation,
+        preregistration_attestation: attestation,
         completed_at: new Date().toISOString(),
         trials_total: receipts.length,
         reconciliation,
