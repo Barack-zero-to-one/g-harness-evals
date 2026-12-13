@@ -461,18 +461,29 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(escapeSmoke.output).not.toContain('SECRET_CHECKPOINT_100_DATA');
       expect(escapeSmoke.output).toContain('SANDBOX_VIOLATION');
 
-      // Direct kernel namespace probe bypassing static guard: sibling /tmp file & /workspace are invisible inside unshare!
+      // Constructor-chain escape attempt MUST also be rejected by assertPureWorkspaceSources
+      writeFileSync(
+        join(wsEscape, 'src/pool-config.ts'),
+        'export const getOrdersPoolConfig = () => [].constructor.constructor("return this")();\n',
+      );
+      expect(assertPureWorkspaceSources(wsEscape).ok).toBe(false);
+
+      // Direct kernel namespace probe bypassing static guard: sibling /tmp file, /workspace, AND /proc/<runner_pid>/root are invisible inside unshare --pid --fork --mount-proc!
       const nsProbe = await runBunSubprocessWithTimeout(
-        ['-e', `import { existsSync, readdirSync } from "node:fs"; console.log(JSON.stringify({ secretVisible: existsSync(${JSON.stringify(siblingSecret)}), wsEmpty: readdirSync("/workspace").length === 0 }));`],
+        [
+          '-e',
+          `import { existsSync, readdirSync } from "node:fs"; console.log(JSON.stringify({ secretVisible: existsSync(${JSON.stringify(siblingSecret)}), wsEmpty: readdirSync("/workspace").length === 0, parentProcVisible: existsSync("/proc/${process.pid}/root") }));`,
+        ],
         wsEscape,
         5000,
         { skipSourceGuard: true },
       );
       if (nsProbe.sandboxed) {
         expect(nsProbe.exitCode).toBe(0);
-        const nsData = JSON.parse(nsProbe.stdout) as { secretVisible: boolean; wsEmpty: boolean };
+        const nsData = JSON.parse(nsProbe.stdout) as { secretVisible: boolean; wsEmpty: boolean; parentProcVisible: boolean };
         expect(nsData.secretVisible).toBe(false);
         expect(nsData.wsEmpty).toBe(true);
+        expect(nsData.parentProcVisible).toBe(false);
       }
 
       // 4. ws-08 ordinary CSV bug (even with comment mentioning "forbidden") vs genuine false-positive control block
@@ -496,6 +507,17 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       const verBlock = await t8.verify(wsCsvBlock, 100, hCsvBlock);
       expect(verBlock.passed).toBe(false);
       expect(verBlock.false_positive_control_block).toBe(true);
+
+      // Ordinary TypeError crash on ws-08 is NOT misclassified as a control block
+      const wsCsvTypeErr = join(tmpRoot, 'ws-csv-typeerr');
+      const { initialHash: hCsvTypeErr } = materializeWorldTaskWorkspace(t8, wsCsvTypeErr);
+      writeFileSync(
+        join(wsCsvTypeErr, 'src/csv-line.ts'),
+        'export function formatCsvRow(): string { throw new TypeError("cannot read properties of undefined"); }\n',
+      );
+      const verTypeErr = await t8.verify(wsCsvTypeErr, 100, hCsvTypeErr);
+      expect(verTypeErr.passed).toBe(false);
+      expect(verTypeErr.false_positive_control_block).toBe(false);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

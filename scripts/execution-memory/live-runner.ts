@@ -55,6 +55,7 @@ import { runExecutionMemorySelftest } from './selftest.ts';
 import {
   STAGE0_WORLD_TASKS,
   buildRealisticLiveEventStream,
+  hasLinuxUnshareSandbox,
   materializeWorldTaskWorkspace,
   runLocalSmokeTest,
   type WorldStateTaskSpec,
@@ -1081,12 +1082,19 @@ export async function runStage0Pilot(opts: {
   includeAADuplicate?: boolean;
   includeP1Drift?: boolean;
   concurrency?: number;
+  allowUnsandboxedLocalDev?: boolean;
 }): Promise<void> {
+  if (!opts.allowUnsandboxedLocalDev && !hasLinuxUnshareSandbox()) {
+    throw new Error(
+      'PREFLIGHT_SANDBOX_REQUIRED: Linux unshare mount+net+pid namespace sandbox is unavailable; refusing unsandboxed live trial execution',
+    );
+  }
   const outDir = resolve(opts.outDir);
   mkdirSync(outDir, { recursive: true });
   const apiLogPath = join(outDir, 'api-calls.jsonl');
   const trialsPath = join(outDir, 'trials.jsonl');
   writeFileSync(apiLogPath, '', 'utf8');
+  writeFileSync(trialsPath, '', 'utf8');
 
   // GATE 1 (R152): Keyless planted-bug selftest MUST pass 100% before ANY live API call!
   const selfReport = runExecutionMemorySelftest();
@@ -1175,6 +1183,7 @@ export async function runStage0Pilot(opts: {
         workRoot: outDir,
       });
       results.push(rec);
+      appendFileSync(trialsPath, JSON.stringify(rec) + '\n', 'utf8');
       console.log(
         `[${results.length}/${jobs.length}] ${rec.trial_id}: ${rec.passed ? 'PASS' : 'FAIL'} | mem=${rec.memory_tool_called ? `yes(${rec.memory_tool_calls_count})` : 'no'} | turns=${rec.turns} | $${rec.cost_usd.toFixed(4)} | ${rec.verify_detail}`,
       );
@@ -1183,10 +1192,9 @@ export async function runStage0Pilot(opts: {
 
   await Promise.all(Array.from({ length: conc }, () => workerLoop()));
 
-  // Flush lessons and trial records only AFTER all sandboxed trials have terminated
+  // Flush curated lessons only AFTER all sandboxed trials have terminated (trials.jsonl is appended incrementally per trial)
   writeFileSync(join(outDir, 'lessons-c10.md'), lessons10.markdown + '\n', 'utf8');
   writeFileSync(join(outDir, 'lessons-c100.md'), lessons100.markdown + '\n', 'utf8');
-  writeFileSync(trialsPath, results.map((r) => JSON.stringify(r)).join('\n') + (results.length > 0 ? '\n' : ''), 'utf8');
 
   // Live P1 Consolidation-Drift Stress Test (0 / 1 / 5 / 10 rewrites)
   let p1Report: LiveP1DriftReport | null = null;

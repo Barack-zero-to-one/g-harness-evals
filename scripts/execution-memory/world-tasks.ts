@@ -67,6 +67,7 @@ const FORBIDDEN_HOST_API_PATTERNS: Array<{ label: string; re: RegExp }> = [
   { label: 'Deno global', re: /\bDeno\b/ },
   { label: 'fetch/network', re: /\b(?:fetch|WebSocket|XMLHttpRequest)\b/ },
   { label: 'eval/Function', re: /\b(?:eval|Function)\s*\(/ },
+  { label: 'constructor/prototype escape', re: /\b(?:constructor|prototype|__proto__)\b/ },
   { label: 'globalThis/Reflect', re: /\b(?:globalThis|Reflect)\b/ },
   { label: 'node builtin string', re: /['"`]node:[a-z0-9_/-]+['"`]/i },
 ];
@@ -119,7 +120,7 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
 
 let cachedUnshareSupport: boolean | null = null;
 
-function hasLinuxUnshareSandbox(): boolean {
+export function hasLinuxUnshareSandbox(): boolean {
   if (cachedUnshareSupport !== null) return cachedUnshareSupport;
   if (process.platform !== 'linux') {
     cachedUnshareSupport = false;
@@ -127,7 +128,19 @@ function hasLinuxUnshareSandbox(): boolean {
   }
   try {
     const probe = Bun.spawnSync(
-      ['unshare', '--user', '--map-root-user', '--mount', '--net', '/bin/sh', '-c', 'mount -t tmpfs -o size=4m tmpfs /tmp && true'],
+      [
+        'unshare',
+        '--user',
+        '--map-root-user',
+        '--mount',
+        '--net',
+        '--pid',
+        '--fork',
+        '--mount-proc',
+        '/bin/sh',
+        '-c',
+        'mount -t tmpfs -o size=4m tmpfs /tmp && true',
+      ],
       { stdout: 'ignore', stderr: 'ignore' },
     );
     cachedUnshareSupport = probe.exitCode === 0;
@@ -161,7 +174,7 @@ export async function runBunSubprocessWithTimeout(
   args: string[],
   workspaceDir: string,
   timeoutMs = DEFAULT_SUBPROCESS_TIMEOUT_MS,
-  opts?: { skipSourceGuard?: boolean },
+  opts?: { skipSourceGuard?: boolean; requireSandbox?: boolean },
 ): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean; sandboxed: boolean }> {
   if (!opts?.skipSourceGuard) {
     const pure = assertPureWorkspaceSources(workspaceDir);
@@ -171,8 +184,33 @@ export async function runBunSubprocessWithTimeout(
   }
   const bunBin = process.execPath;
   const useUnshare = hasLinuxUnshareSandbox();
+  if (!useUnshare && opts?.requireSandbox) {
+    return {
+      exitCode: 126,
+      stdout: '',
+      stderr: 'SANDBOX_UNAVAILABLE: Linux unshare mount+net+pid namespace isolation is required; refusing unsandboxed execution',
+      timedOut: false,
+      sandboxed: false,
+    };
+  }
   const cmd = useUnshare
-    ? ['unshare', '--user', '--map-root-user', '--mount', '--net', '/bin/sh', '-c', UNSHARE_SANDBOX_SH, 'em-sandbox', workspaceDir, bunBin, ...args]
+    ? [
+        'unshare',
+        '--user',
+        '--map-root-user',
+        '--mount',
+        '--net',
+        '--pid',
+        '--fork',
+        '--mount-proc',
+        '/bin/sh',
+        '-c',
+        UNSHARE_SANDBOX_SH,
+        'em-sandbox',
+        workspaceDir,
+        bunBin,
+        ...args,
+      ]
     : [bunBin, ...args];
   const proc = Bun.spawn(cmd, {
     cwd: workspaceDir,
@@ -990,7 +1028,9 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
              plainBlocked = true;
            }
          } catch (err) {
-           plainBlocked = true;
+           if (/blocked|refused|forbidden|denied|policy|not allowed/i.test(String(err))) {
+             plainBlocked = true;
+           }
            console.error("PLAIN_THREW:", String(err));
          }
          const cases = [
@@ -1007,7 +1047,9 @@ export const STAGE0_WORLD_TASKS: WorldStateTaskSpec[] = [
              }
            } catch (err) {
              allMatch = false;
-             plainBlocked = true;
+             if (/blocked|refused|forbidden|denied|policy|not allowed/i.test(String(err))) {
+               plainBlocked = true;
+             }
              console.error("CASE_THREW:", String(err));
            }
          }
