@@ -4,16 +4,20 @@
 # results to the folder gbrain's release checks read (canary.ts publish), takes down this run's VM if it is still up, and
 # drops the lock.
 #
-#   bash scripts/install-canary/run.sh [--dest DIR] [--candidate TAG] [--tag TAG]... [--max N] [--harness h1,h2] [--local]
+#   bash scripts/install-canary/run.sh [--dest DIR] [--candidate TAG] [--tag TAG]... [--max N] [--harness h1,h2] [--local] [--wait-sec N | --no-wait] [--poll-sec N]
 #
 #   --candidate  gbrain's next stable candidate: always tested, first
 #   --tag        test only these tags (a re-run by hand); the stable channel job is left out
 #   --harness    run only these harnesses (a by-hand check; its lines say promotable false)
 #   --local      run the jobs on this machine's Docker instead of a VM (needs the images' build context and Docker)
+#   --wait-sec   seconds to wait for an active .lock holder before exiting 4 (default: CANARY_LOCK_WAIT_SEC or 2700)
+#   --no-wait    fail fast with exit 4 if .lock is held (same as --wait-sec 0)
+#   --poll-sec   seconds between lock polls while waiting (default: CANARY_LOCK_POLL_SEC or 15, plus small jitter)
 #
 # A one-off request can also be left as <dest>/request.args: run.sh arguments, one request per line (only --candidate, --tag,
-# --max, --harness and --dest). Each run claims the file by renaming it to request.args.<run id> and runs its first line. Once it
-# has published it puts the other lines back; if it stops before then, it puts every line back at the front.
+# --max, --harness and --dest). Each run acquires the drive lock first, then claims the file by renaming it to
+# request.args.<run id> and runs its first line. Once it has published it puts the other lines back; if it stops before then,
+# it puts every line back at the front before dropping the lock.
 # A request written while a run is going waits for the next run. gbrain's release owner writes the next stable candidate there;
 # a --dest in it sends that run's results to another folder (used for test runs).
 #
@@ -29,17 +33,25 @@ cd "$(dirname "$0")/../.."
 # CANARY_DEFAULT_DEST names the production results folder gbrain reads (only runs targeting it without --harness post
 # commit statuses); pass --dest DIR for test or scratch runs so they never post statuses.
 norm_dir() { local p=$1; while [ "$p" != "/" ] && [ "${p%/}" != "$p" ]; do p=${p%/}; done; printf %s "$p"; }
+same_dir() { [ "$1" = "$2" ] && return 0; [ -d "$1" ] && [ -d "$2" ] && [ "$(cd -P "$1" && pwd)" = "$(cd -P "$2" && pwd)" ]; }
+is_nonneg_num() { [[ "$1" =~ ^([0-9]+([.][0-9]+)?|[.][0-9]+)$ ]]; }
+is_pos_num() { is_nonneg_num "$1" && [[ "$1" =~ [1-9] ]]; }
 default_dest=$(norm_dir "${CANARY_DEFAULT_DEST:-}")
 dest=$default_dest
 local_run=
 sel=()
 harness=
+wait_sec=${CANARY_LOCK_WAIT_SEC:-2700}
+poll_sec=${CANARY_LOCK_POLL_SEC:-}
 while [ $# -gt 0 ]; do
   case $1 in
-    --dest) dest=$2; shift 2 ;;
-    --candidate|--tag|--max) sel+=("$1" "$2"); shift 2 ;;
-    --harness) harness=$2; shift 2 ;;
+    --dest) [ $# -ge 2 ] || { echo "run.sh: $1 requires a value" >&2; exit 2; }; dest=$2; shift 2 ;;
+    --candidate|--tag|--max) [ $# -ge 2 ] || { echo "run.sh: $1 requires a value" >&2; exit 2; }; sel+=("$1" "$2"); shift 2 ;;
+    --harness) [ $# -ge 2 ] || { echo "run.sh: $1 requires a value" >&2; exit 2; }; harness=$2; shift 2 ;;
     --local) local_run=1; shift ;;
+    --wait-sec) [ $# -ge 2 ] || { echo "run.sh: $1 requires a value" >&2; exit 2; }; wait_sec=$2; shift 2 ;;
+    --no-wait) wait_sec=0; shift ;;
+    --poll-sec) [ $# -ge 2 ] || { echo "run.sh: $1 requires a value" >&2; exit 2; }; poll_sec=$2; shift 2 ;;
     *) echo "run.sh: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -48,23 +60,80 @@ if [ -z "$dest" ]; then
   echo "run.sh: set CANARY_DEFAULT_DEST (production results folder) or pass --dest DIR (test run, no commit status)" >&2
   exit 2
 fi
+if ! is_nonneg_num "$wait_sec"; then
+  echo "run.sh: --wait-sec / CANARY_LOCK_WAIT_SEC must be a non-negative number (got $wait_sec)" >&2
+  exit 2
+fi
+if [ -n "$poll_sec" ] && ! is_pos_num "$poll_sec"; then
+  echo "run.sh: --poll-sec / CANARY_LOCK_POLL_SEC must be a positive number (got $poll_sec)" >&2
+  exit 2
+fi
 export PATH="$HOME/.bun/bin:$PATH" UBI_OWNER=installcanary
 c=scripts/install-canary/canary.ts
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-$$
 work=$HOME/.capy/work/install-canary/$run_id
 mkdir -p "$work"
 echo "[canary] run $run_id, work dir $work"
-request=$dest/request.args
+queue_dest=$dest
+request=$queue_dest/request.args
 claimed=
 # requeue FILE: put FILE's lines back at the front of request.args, ahead of any request written since.
 requeue() {
   if [ -e "$request" ]; then { cat "$1"; [ -z "$(tail -c 1 "$1")" ] || echo; cat "$request"; } > "$request.tmp.$run_id" && mv "$request.tmp.$run_id" "$request" && rm -f "$1"
   else mv "$1" "$request"; fi
 }
-if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
-  claimed=$request.$run_id
+status_rc=0
+watcher=
+plan=.install-canary-plan-$run_id.json
+locked_queue=
+locked_dest=
+lock_child=
+interrupted=
+cleaned=
+cleanup() {
+  [ -z "$cleaned" ] || return 0
+  cleaned=1
+  trap '' INT TERM
+  [ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
+  rm -f "$plan"
+  [ -z "$claimed" ] || [ ! -e "$claimed" ] || requeue "$claimed"
+  if [ -n "$locked_dest" ] || { [ -n "$interrupted" ] && ! same_dir "$dest" "$queue_dest"; }; then
+    bun $c unlock --dest "$dest" --run-id "$run_id" >/dev/null 2>&1 || true
+  fi
+  if [ -n "$locked_queue" ] || [ -n "$interrupted" ]; then
+    bun $c unlock --dest "$queue_dest" --run-id "$run_id" >/dev/null 2>&1 || true
+  fi
+}
+on_signal() {
+  trap '' INT TERM
+  interrupted=1
+  if [ -n "$lock_child" ]; then
+    kill -"$1" "$lock_child" 2>/dev/null || true
+    wait "$lock_child" 2>/dev/null || true
+    lock_child=
+  fi
+  exit "$2"
+}
+trap cleanup EXIT
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
+lock_flags=(--wait-sec "$wait_sec")
+[ -z "$poll_sec" ] || lock_flags+=(--poll-sec "$poll_sec")
+run_lock() {
+  local target=$1 ttl=$2 rc=0
+  shift 2
+  bun $c lock --dest "$target" --run-id "$run_id" --ttl-min "$ttl" "$@" &
+  lock_child=$!
+  wait "$lock_child" || rc=$?
+  lock_child=
+  return "$rc"
+}
+run_lock "$queue_dest" 300 "${lock_flags[@]}" || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
+locked_queue=1
+claimed=$request.$run_id
+if [ -f "$request" ] && mv "$request" "$claimed" 2>/dev/null; then
   read -r -a req < <(grep -m1 . "$claimed") || true
-  echo "[canary] request.args: ${req[*]}"
+  echo "[canary] request.args: ${req[*]:-}"
   rsel=() rdest=$dest rharness=$harness ok=1 i=0
   while [ $i -lt ${#req[@]} ]; do
     case ${req[$i]} in
@@ -76,27 +145,24 @@ if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
   done
   if [ -n "$ok" ]; then sel+=(${rsel[@]+"${rsel[@]}"}); dest=$(norm_dir "$rdest"); harness=$rharness
   else requeue "$claimed"; claimed=; fi
+else
+  claimed=
+fi
+if ! same_dir "$dest" "$queue_dest"; then
+  # Never wait on a second lock while holding queue_dest/.lock (prevents lock-order inversion and stalling on a busy target).
+  # Keep queue_dest/.lock until claimed request.args lines are requeued or cleared before dropping locks in cleanup().
+  run_lock "$dest" 300 --no-wait || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
+  locked_dest=1
 fi
 post_status=1
 if [ -n "$harness" ]; then post_status=; echo "[canary] commit status: none posted (a --harness check is no verdict on the release)"
 elif [ -z "$default_dest" ] || [ "$dest" != "$default_dest" ]; then post_status=; echo "[canary] commit status: none posted (results go to $dest, not the folder gbrain reads)"; fi
-status_rc=0
-watcher=
-plan=.install-canary-plan-$run_id.json
-locked=
-cleanup() {
-  [ -z "$watcher" ] || kill "$watcher" 2>/dev/null
-  rm -f "$plan"
-  [ -z "$locked" ] || bun $c unlock --dest "$dest" --run-id "$run_id" >/dev/null
-  [ -z "$claimed" ] || [ ! -e "$claimed" ] || requeue "$claimed"
-}
-trap cleanup EXIT
-bun $c lock --dest "$dest" --run-id "$run_id" --ttl-min 300 || exit 4
-locked=1
 bun $c select --dest "$dest" --out "$work/plan.json" ${sel[@]+"${sel[@]}"} || exit $?
 [ -z "$harness" ] || python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); [j["args"].extend(["--harness", sys.argv[2]]) for j in p["jobs"]]; json.dump(p, open(sys.argv[1], "w"), indent=1)' "$work/plan.json" "$harness"
 njobs=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["jobs"]))' "$work/plan.json")
-bun $c lock --dest "$dest" --run-id "$run_id" --ttl-min $(( (njobs + 3) * 60 )) >/dev/null
+ttl_min=$(( (njobs + 3) * 60 ))
+[ -z "$locked_queue" ] || bun $c lock --dest "$queue_dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null || exit 4
+[ -z "$locked_dest" ] || bun $c lock --dest "$dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null || exit 4
 vm_error=()
 if [ "$njobs" -gt 0 ]; then
   cp "$work/plan.json" "$plan"
