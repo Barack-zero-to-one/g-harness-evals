@@ -2,7 +2,7 @@
 // internal-task: the install canary's controller side. run.sh calls it to take the lock, choose which gbrain releases to test,
 // and publish the results to the folder gbrain's release checks read. Never runs a harness itself (run-tag.ts does, on the VM).
 //
-//   bun scripts/install-canary/canary.ts lock    --dest <dir> --run-id <id> [--ttl-min 240]
+//   bun scripts/install-canary/canary.ts lock    --dest <dir> --run-id <id> [--ttl-min 240] [--wait-sec <N> | --no-wait] [--poll-sec <N>]
 //   bun scripts/install-canary/canary.ts unlock  --dest <dir> --run-id <id>
 //   bun scripts/install-canary/canary.ts select  --dest <dir> --out <plan.json> [--max 4] [--candidate <tag>] [--tag <tag>]...
 //   bun scripts/install-canary/canary.ts publish --dest <dir> --plan <plan.json> --results <dir> --run-id <id> [--vm-error <code>]
@@ -15,7 +15,7 @@
 // dest holds latest.json, index.jsonl, runs/<tag>/, and runs/stable-<tag>/ (docs/install-canary.md, "Where results go").
 // Every failure prints one stable error code from ERRORS with its fix line; exit 0 means the step did what it says.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gbrainLsRemote, tagCommit } from '../../runner/trial/install.ts';
 import { HARNESSES } from './routes.ts';
@@ -40,6 +40,7 @@ export const MAX_TAGS = 4;
 export const INCOMPLETE_TRIES = 3;
 export const ASSET = 'gbrain-linux-x64';
 export const ASSET_GRACE_MS = 2 * 3600 * 1000;
+export const DEFAULT_LOCK_POLL_SEC = 15;
 export type Channel = 'tag' | 'stable';
 const SEVERITY: Record<Status, number> = { fail: 4, harness_or_env: 3, incomplete: 2, skipped: 1, pass: 0 };
 
@@ -107,7 +108,16 @@ export function indexLineFrom(r: TagResult, resultPath: string): IndexLine {
 const bareLine = (tag: string, channel: Channel, run_id: string, status: Status, reason: string, prerelease: boolean | null, now: string): IndexLine =>
   ({ schema: SCHEMA, tag, channel, run_id, status, failed: [], blocks_stable: false, tested: status !== 'skipped', promotable: false, stable_channel: channel === 'stable', prerelease, commit: null, finished_at: now, result: null, reason });
 
-const atomicWrite = (path: string, body: string) => { writeFileSync(path + '.tmp', body); renameSync(path + '.tmp', path); };
+const atomicWrite = (path: string, body: string) => {
+  const tmp = path + '.tmp.' + process.pid + '.' + Math.random().toString(36).slice(2, 8);
+  try {
+    writeFileSync(tmp, body);
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
+};
 
 /** The lines this run adds, given what the VM produced. A job with no result.json becomes an incomplete line naming why. */
 export function runLines(plan: Plan, resultsDir: string, runId: string, vmError: ErrorCode | null, now: string): Array<{ line: IndexLine; result: TagResult | null; dir: string }> {
@@ -166,10 +176,11 @@ export function summaryMd(l: IndexLine, r: TagResult | null): string {
 
 /** Writes per-tag files, then the index, then latest.json, each by rename. Idempotent on (tag, channel, run_id). */
 export function publish(dest: string, plan: Plan, resultsDir: string, runId: string, vmError: ErrorCode | null, now = new Date().toISOString()): { added: IndexLine[]; notify: IndexLine[]; latest: IndexLine | null } {
-  mkdirSync(join(dest, 'runs'), { recursive: true });
   const before = readIndex(dest);
   const seen = new Set(before.map((l) => l.tag + ' ' + l.channel + ' ' + l.run_id));
   const fresh = runLines(plan, resultsDir, runId, vmError, now).filter((x) => !seen.has(x.line.tag + ' ' + x.line.channel + ' ' + x.line.run_id));
+  if (!fresh.length) return { added: [], notify: [], latest: latestOf(before, []) };
+  mkdirSync(join(dest, 'runs'), { recursive: true });
   for (const x of fresh) {
     if (x.line.status === 'skipped') continue;
     const d = join(dest, 'runs', x.dir);
@@ -185,19 +196,126 @@ export function publish(dest: string, plan: Plan, resultsDir: string, runId: str
   return { added, notify: notifications(before, added), latest };
 }
 
-export function takeLock(dest: string, runId: string, ttlMin: number, now = Date.now()): { ok: true } | { ok: false; holder: string } {
+function tryCreateExclusive(p: string, body: string): boolean {
+  const tmp = p + '.tmp.' + process.pid + '.' + Math.random().toString(36).slice(2, 8);
+  try {
+    writeFileSync(tmp, body);
+    try {
+      linkSync(tmp, p);
+      return true;
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === 'EEXIST') return false;
+      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'ENOSYS' && code !== 'EXDEV' && code !== 'EINVAL') throw e;
+    }
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  try {
+    writeFileSync(p, body, { flag: 'wx' });
+    return true;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'EEXIST') return false;
+    throw e;
+  }
+}
+
+export function takeLock(dest: string, runId: string, ttlMin: number, now = Date.now()): { ok: true } | { ok: false; holder: string; expiresAt?: number } {
   mkdirSync(dest, { recursive: true });
   const p = join(dest, '.lock');
   const body = JSON.stringify({ run_id: runId, taken_at: new Date(now).toISOString(), expires_at: new Date(now + ttlMin * 60000).toISOString() }) + '\n';
-  try { writeFileSync(p, body, { flag: 'wx' }); return { ok: true }; }
-  catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
-  try {
-    const l = JSON.parse(readFileSync(p, 'utf8'));
-    if (l.run_id !== runId && Date.parse(l.expires_at) > now) return { ok: false, holder: l.run_id + ' until ' + l.expires_at };
-  } catch { /* unreadable lock: treat as expired */ }
-  atomicWrite(p, body);
-  try { const l = JSON.parse(readFileSync(p, 'utf8')); if (l.run_id !== runId) return { ok: false, holder: l.run_id + ' until ' + l.expires_at }; } catch { return { ok: false, holder: 'unreadable lock' }; }
-  return { ok: true };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (tryCreateExclusive(p, body)) return { ok: true };
+    let raw: string;
+    try {
+      raw = readFileSync(p, 'utf8');
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw e;
+    }
+    let existing: { run_id?: unknown; expires_at?: unknown } | null = null;
+    try { existing = JSON.parse(raw); } catch { existing = null; }
+    const existingRunId = typeof existing?.run_id === 'string' ? existing.run_id : null;
+    const existingExpiresAt = typeof existing?.expires_at === 'string' ? Date.parse(existing.expires_at) : NaN;
+    if (existingRunId && existingRunId !== runId && Number.isFinite(existingExpiresAt) && existingExpiresAt > now) {
+      return { ok: false, holder: existingRunId + ' until ' + existing!.expires_at, expiresAt: existingExpiresAt };
+    }
+    atomicWrite(p, body);
+    try {
+      const after = JSON.parse(readFileSync(p, 'utf8'));
+      if (after.run_id !== runId) {
+        const exp = typeof after.expires_at === 'string' ? Date.parse(after.expires_at) : NaN;
+        return { ok: false, holder: after.run_id + ' until ' + after.expires_at, ...(Number.isFinite(exp) ? { expiresAt: exp } : {}) };
+      }
+    } catch {
+      return { ok: false, holder: 'unreadable lock' };
+    }
+    return { ok: true };
+  }
+  return { ok: false, holder: 'contended lock' };
+}
+
+function interruptibleSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => { clearTimeout(t); resolve(); };
+    const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve(); }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export interface WaitForLockOptions {
+  waitSec: number;
+  pollSec?: number;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  jitter?: (pollMs: number) => number;
+  onWait?: (info: { holder: string; elapsedMs: number; remainingMs: number; sleepMs: number }) => void;
+  signal?: AbortSignal;
+}
+
+export async function waitForLock(
+  dest: string,
+  runId: string,
+  ttlMin: number,
+  opts: WaitForLockOptions,
+): Promise<{ ok: true; waitedMs: number; attempts: number } | { ok: false; holder: string; waitedMs: number; attempts: number; aborted?: boolean }> {
+  const nowFn = opts.now ?? Date.now;
+  const sleepFn = opts.sleep ?? ((ms: number) => interruptibleSleep(ms, opts.signal));
+  const pollMs = Math.max(1, Math.round((opts.pollSec ?? DEFAULT_LOCK_POLL_SEC) * 1000));
+  const jitterFn = opts.jitter ?? ((ms: number) => Math.floor(Math.random() * Math.min(2000, Math.max(1, Math.round(ms * 0.2)))));
+  const waitMs = Math.max(0, Math.round(opts.waitSec * 1000));
+  const start = nowFn();
+  const deadline = start + waitMs;
+  let attempts = 0;
+  let lastHolder = 'unknown';
+
+  for (;;) {
+    if (opts.signal?.aborted) {
+      return { ok: false, holder: lastHolder, waitedMs: Math.max(0, nowFn() - start), attempts, aborted: true };
+    }
+    const now = nowFn();
+    attempts++;
+    const res = takeLock(dest, runId, ttlMin, now);
+    if (res.ok) {
+      return { ok: true, waitedMs: Math.max(0, now - start), attempts };
+    }
+    lastHolder = res.holder;
+    const remainingMs = deadline - now;
+    if (remainingMs <= 0) {
+      return { ok: false, holder: lastHolder, waitedMs: Math.max(0, now - start), attempts };
+    }
+    let sleepMs = pollMs + Math.max(0, jitterFn(pollMs));
+    if (res.expiresAt !== undefined && Number.isFinite(res.expiresAt)) {
+      const untilExpiry = res.expiresAt - now + 25;
+      if (untilExpiry > 0 && untilExpiry < sleepMs) {
+        sleepMs = Math.max(Math.min(pollMs, 50), untilExpiry);
+      }
+    }
+    sleepMs = Math.min(sleepMs, remainingMs);
+    opts.onWait?.({ holder: lastHolder, elapsedMs: Math.max(0, now - start), remainingMs, sleepMs });
+    await sleepFn(sleepMs);
+  }
 }
 export function dropLock(dest: string, runId: string): boolean {
   const p = join(dest, '.lock');
@@ -344,10 +462,60 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'lock' || cmd === 'unlock') {
     if (!runId) { console.error('--run-id is required'); return 2; }
     if (cmd === 'unlock') { console.log(dropLock(dest, runId) ? 'unlocked' : 'no lock of ours'); return 0; }
-    const r = takeLock(dest, runId, Number(flag('--ttl-min') ?? 240));
-    if (!r.ok) { console.error(errorLine('CANARY_LOCKED', 'held by ' + r.holder)); return 4; }
-    console.log('locked ' + runId);
-    return 0;
+    const parseNum = (name: string, envName: string | undefined, def: number, strictPositive: boolean): { ok: true; value: number } | { ok: false; error: string } => {
+      const hasFlag = argv.includes(name);
+      const raw = hasFlag ? flag(name) : (envName ? process.env[envName] : undefined);
+      if (!hasFlag && (raw === undefined || raw === '')) return { ok: true, value: def };
+      if (raw === undefined || raw.trim() === '') return { ok: false, error: name + ' requires a number' };
+      const n = Number(raw);
+      if (!Number.isFinite(n) || (strictPositive ? n <= 0 : n < 0)) return { ok: false, error: (hasFlag ? name : envName!) + ' must be a ' + (strictPositive ? 'positive' : 'non-negative') + ' number' };
+      return { ok: true, value: n };
+    };
+    const noWait = argv.includes('--no-wait');
+    if (noWait && argv.includes('--wait-sec')) { console.error('cannot combine --no-wait and --wait-sec'); return 2; }
+    const ttl = parseNum('--ttl-min', undefined, 240, true);
+    if (!ttl.ok) { console.error(ttl.error); return 2; }
+    const wait = noWait ? { ok: true as const, value: 0 } : parseNum('--wait-sec', 'CANARY_LOCK_WAIT_SEC', 0, false);
+    if (!wait.ok) { console.error(wait.error); return 2; }
+    const poll = parseNum('--poll-sec', 'CANARY_LOCK_POLL_SEC', DEFAULT_LOCK_POLL_SEC, true);
+    if (!poll.ok) { console.error(poll.error); return 2; }
+
+    const ac = new AbortController();
+    let signalCode = 0;
+    const onInt = () => { signalCode = 130; ac.abort(); };
+    const onTerm = () => { signalCode = 143; ac.abort(); };
+    process.on('SIGINT', onInt);
+    process.on('SIGTERM', onTerm);
+    let lastLogAt = -Infinity;
+    let lastLogHolder = '';
+    try {
+      const r = await waitForLock(dest, runId, ttl.value, {
+        waitSec: wait.value,
+        pollSec: poll.value,
+        signal: ac.signal,
+        onWait: ({ holder, elapsedMs }) => {
+          if (holder !== lastLogHolder || elapsedMs - lastLogAt >= 60_000) {
+            console.log('waiting for lock (' + holder + '; elapsed ' + Math.round(elapsedMs / 1000) + 's/' + Math.round(wait.value) + 's)');
+            lastLogAt = elapsedMs;
+            lastLogHolder = holder;
+          }
+        },
+      });
+      if (signalCode) {
+        if (r.ok) dropLock(dest, runId);
+        return signalCode;
+      }
+      if (!r.ok) {
+        const suffix = wait.value > 0 ? ' (waited ' + Math.round(r.waitedMs / 1000) + 's)' : '';
+        console.error(errorLine('CANARY_LOCKED', 'held by ' + r.holder + suffix));
+        return 4;
+      }
+      console.log('locked ' + runId + (r.waitedMs > 0 ? ' (after waiting ' + Math.round(r.waitedMs / 1000) + 's)' : ''));
+      return 0;
+    } finally {
+      process.off('SIGINT', onInt);
+      process.off('SIGTERM', onTerm);
+    }
   }
   if (cmd === 'select') {
     const out = flag('--out');

@@ -43,7 +43,7 @@
 - `index.jsonl`: one line per release, channel and run (schema `gbrain-install-canary/1`). Append-only.
 - `runs/<tag>/result.json` and `summary.md`: the full result for a release. `runs/stable-<tag>/` for the stable-channel job.
 
-Writes go per-release files first, then the index, then `latest.json`, each by rename, so a reader never sees half a file. A run holds `.lock` (run id and expiry) while it works. Publishing the same run twice adds nothing.
+Writes go per-release files first, then the index, then `latest.json`, each by rename, so a reader never sees half a file. A run holds `.lock` (run id and expiry) while it works; overlapping triggers wait up to 45 minutes by default (`--wait-sec` / `CANARY_LOCK_WAIT_SEC`, default `2700`; `--no-wait` or `--wait-sec 0` exits `4` immediately) before reading the refreshed `index.jsonl`, so a release that finishes while another run is active is not dropped and a release already tested exits `0` with no VM booted. Publishing the same run twice adds nothing.
 
 gbrain's maintainers are told about every `fail` and `harness_or_env`, and about `incomplete` twice in a row for the same release. `run.sh` prints those lines between `CANARY_NOTIFY_BEGIN` and `CANARY_NOTIFY_END`.
 
@@ -90,7 +90,7 @@ Every failure prints one code and a fix line. Codes are stable.
 
 | Code | What happened | Retry |
 |---|---|---|
-| `CANARY_LOCKED` | another run holds the lock | next trigger |
+| `CANARY_LOCKED` | another run still holds the lock after `--wait-sec` | next trigger |
 | `CANARY_GITHUB` | the releases call failed | next trigger |
 | `CANARY_LS_REMOTE` | `git ls-remote` on gbrain failed | next trigger |
 | `CANARY_DOC_FETCH` | the guide couldn't be read at the tag | 3 incomplete tries |
@@ -110,6 +110,6 @@ bash scripts/install-canary/run.sh --dest /tmp/canary                           
 bash scripts/install-canary/run.sh --dest /tmp/canary --tag v0.60.757.0 --harness claude-code,codex   # some harnesses only (not promotable)
 ```
 
-The same arguments (`--candidate`, `--tag`, `--max`, `--harness`, `--dest`) can be left in `request.args` in the results folder, one request per line. The next run claims the file by renaming it and runs the first line. Once it has published it puts the other lines back; if it stops before then, it puts every line back ahead of any request written in the meantime. That is how the next stable candidate gets tested first.
+The same arguments (`--candidate`, `--tag`, `--max`, `--harness`, `--dest`) can be left in `request.args` in the results folder, one request per line. Each run acquires `.lock` first, then claims the file by renaming it and runs the first line. Once it has published it puts the other lines back; if it stops before then, it puts every line back ahead of any request written in the meantime before dropping the lock. That is how the next stable candidate gets tested first.
 
 `run.sh` needs `UBICLOUD_API_KEY` and `CANARY_DEFAULT_DEST` (or `--dest` for a non-status test run) and tags its VM with owner `installcanary` (building four Docker images and running sequential harness trials with TTL-based cleanup `UBI_TTL_HOURS = njobs + 2`; override VM size with `UBI_SIZE` if needed). To run one release on a machine that already has the images built: `bun scripts/install-canary/run-tag.ts --out /tmp/x --tag v0.60.757.0`.
