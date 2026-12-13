@@ -617,8 +617,9 @@ function escapeRegex(s: string): string {
 
 /** Word/token-boundary match so "114 seconds" does NOT match "14 seconds". */
 function containsTokenExact(haystack: string, needle: string): boolean {
+  const normalized = haystack.replace(/\*\*|__|`/g, '');
   const pattern = new RegExp(`(?<![a-z0-9_])${escapeRegex(needle)}(?![a-z0-9_])`, 'i');
-  return pattern.test(haystack);
+  return pattern.test(normalized);
 }
 
 export function evaluateConsolidationDrift(

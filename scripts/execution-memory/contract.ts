@@ -53,7 +53,7 @@ export type EventKind =
 
 export type Provenance = 'observed' | 'agent_reported' | 'derived';
 
-export type ToolStatus = 'pending' | 'ok' | 'error' | 'timeout' | 'cancelled' | 'crashed';
+export type ToolStatus = 'pending' | 'waiting' | 'blocked' | 'ok' | 'error' | 'timeout' | 'cancelled' | 'crashed';
 export type ExperimentOutcome = 'failed' | 'discarded' | 'passed' | 'unknown';
 export type VerificationVerdict = 'confirmed' | 'disproved' | 'inconclusive' | 'unknown';
 export type SkillStage = 'suggested' | 'read' | 'applied';
@@ -172,6 +172,10 @@ export interface ExecutionEvent {
   preconditions?: string[];
   /** P3: explicit applicability boundary for a scoped reusable lesson. */
   applicability_scope?: string | null;
+  /** Expiry / applicability timestamp distinct from storage retention (expiry != retention). */
+  valid_until?: string | null;
+  /** Optional storage retention policy tag (never conflated with semantic validity/expiry). */
+  retention_policy?: string | null;
   payload: EventPayload;
 }
 

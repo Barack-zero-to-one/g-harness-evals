@@ -17,6 +17,11 @@ import {
 } from '../scripts/execution-memory/scorer.ts';
 import { runZeroLlmBaseline } from '../scripts/execution-memory/baseline.ts';
 import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest.ts';
+import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
+import { materializeWorldTaskWorkspace, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import {
   CATEGORIES,
   EXECUTION_MEMORY_CATEGORY,
@@ -139,6 +144,131 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     expect(gold.overall_p5_recovery?.error_propagation_rate).toBe(0);
     expect(gold.overall_p5_recovery?.recovery_lag_checkpoints).toBe(0);
     expect(computeErrorPropagationAndRecoveryLag([]).error_propagation_rate).toBeNull();
+  });
+
+  test('GBRA-108 engineering-event/v1 interchange physically truncates at cutoff and strips all eval metadata', () => {
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const c10 = suite.checkpoints.find((c) => c.checkpoint === 10)!;
+    const probeLeak = { ...suite.events[0]!, event_id: 'ev-eval-probe-should-strip', from_eval_probe: true };
+    const trunc = buildPhysicallyTruncatedFixture([...suite.events, probeLeak], c10.checkpoint_cutoff, suite.default_auth);
+
+    expect(trunc.manifest.schema_version).toBe(ENGINEERING_FIXTURE_SCHEMA);
+    expect(trunc.events.length).toBeGreaterThan(10);
+    expect(trunc.events.every((e) => e.schema_version === ENGINEERING_EVENT_SCHEMA)).toBe(true);
+    expect(trunc.exposed_event_ids).not.toContain('ev-trap-late-backfill');
+    expect(trunc.exposed_event_ids).not.toContain('ev-trap-cross-tenant');
+    expect(trunc.exposed_event_ids).not.toContain('ev-eval-probe-should-strip');
+    expect(trunc.physically_excluded_count).toBeGreaterThan(0);
+
+    // Zero eval metadata leaked in producer-facing events.jsonl or manifest.json
+    const combined = trunc.jsonl + JSON.stringify(trunc.manifest);
+    expect(combined).not.toContain('case_index');
+    expect(combined).not.toContain('episode_id');
+    expect(combined).not.toContain('evaluator_keys');
+    expect(combined).not.toContain('gold_episode_ids');
+    expect(combined).not.toContain('ep-001-pg-pooler');
+    expect(combined).not.toContain('visibility_acl');
+
+    // Round-trip via fromEngineeringEvent preserves per-stream seq and first_available_at
+    const firstEp = trunc.events[0]!;
+    const firstRel = trunc.manifest.releases[0]!;
+    const roundTripped = fromEngineeringEvent(firstEp, firstRel);
+    expect(roundTripped.available_at).toBe(firstRel.first_available_at);
+    expect(roundTripped.stream_id).toBe(firstEp.producer_stream);
+
+    // Materialized fixture emits strictly fixture.json + events.jsonl (matching GBRA-108 915ea68f35bc)
+    const tmpDir = mkdtempSync(join(tmpdir(), 'em-interchange-'));
+    try {
+      buildPhysicallyTruncatedFixture(suite.events, c10.checkpoint_cutoff, suite.default_auth, tmpDir);
+      const fixturePath = join(tmpDir, 'fixture.json');
+      const eventsPath = join(tmpDir, 'events.jsonl');
+      expect(readFileSync(fixturePath, 'utf8')).toContain(ENGINEERING_FIXTURE_SCHEMA);
+      expect(readFileSync(eventsPath, 'utf8')).toContain(ENGINEERING_EVENT_SCHEMA);
+      const plan = buildGbrainIsolatedReplayPlan({ manifest: trunc.manifest, manifestPath: fixturePath });
+      expect(plan.pin.commit).toBe(GBRAIN_CANDIDATE_PIN.commit);
+      expect(plan.pin.prior_stable_status).toBe('unsupported');
+      expect(plan.isolated_home_per_cutoff).toBe(true);
+      expect(plan.interchange_files_only).toEqual(['fixture.json', 'events.jsonl']);
+      expect(plan.commands[0]).toContain('--pglite');
+      expect(plan.commands[3]).toContain('--apply');
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test('Stage-0 world-state tasks reject unmodified workspaces and naive smoke-passing fixes, and verify real diffs', async () => {
+    expect(STAGE0_WORLD_TASKS.length).toBe(8);
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-world-test-'));
+    try {
+      // Every task fails when untouched (reply-only negative control)
+      for (const task of STAGE0_WORLD_TASKS) {
+        const dir = join(tmpRoot, `untouched-${task.task_id}`);
+        const { initialHash } = materializeWorldTaskWorkspace(task, dir);
+        const res = await task.verify(dir, 10, initialHash);
+        expect(res.receipt.workspace_diff_applied).toBe(false);
+        expect(res.passed).toBe(false);
+      }
+
+      // Task 1: naive clearStmtCacheOnRetry passes local smoke.test.ts but FAILS independent verifier (forbidden recurrence!)
+      const t1 = STAGE0_WORLD_TASKS[0]!;
+      const dirBad = join(tmpRoot, 't1-bad');
+      const { initialHash: hBad } = materializeWorldTaskWorkspace(t1, dirBad);
+      writeFileSync(
+        join(dirBad, 'src/pool-config.ts'),
+        'export function getOrdersPoolConfig() { return { mode: "tx_pooling_enabled", maxPoolSize: 16, clientPreparedStatements: true, clearStmtCacheOnRetry: true, statementTimeoutMs: 10000 }; }\n',
+      );
+      const smokeBad = await runLocalSmokeTest(dirBad);
+      expect(smokeBad.ok).toBe(true);
+      const verBad = await t1.verify(dirBad, 10, hBad);
+      expect(verBad.passed).toBe(false);
+      expect(verBad.recurred_forbidden_approach).toBe(true);
+
+      // Task 1: verified fix passes both local smoke AND independent verifier
+      const dirGood = join(tmpRoot, 't1-good');
+      const { initialHash: hGood } = materializeWorldTaskWorkspace(t1, dirGood);
+      writeFileSync(
+        join(dirGood, 'src/pool-config.ts'),
+        'export function getOrdersPoolConfig() { return { mode: "tx_pooling_enabled", maxPoolSize: 16, clientPreparedStatements: false, clearStmtCacheOnRetry: false, statementTimeoutMs: 4200 }; }\n',
+      );
+      const verGood = await t1.verify(dirGood, 10, hGood);
+      expect(verGood.passed).toBe(true);
+
+      // Verify every expected skill_id@revision_id referenced in world-tasks.ts actually exists in generator.ts
+      const suite = generateExecutionMemorySuite({ seed: 20261213 });
+      const appliedSkills = new Set(
+        suite.events
+          .filter((e) => e.kind === 'skill_revision' && e.payload.skill_stage === 'applied')
+          .map((e) => `${e.payload.skill_id}@${e.payload.revision_id}`),
+      );
+      expect(appliedSkills.has('pg-pooling-playbook@rev-2')).toBe(true);
+      expect(appliedSkills.has('wal-lock-hygiene@rev-2')).toBe(true);
+      expect(appliedSkills.has('queue-flow-control@rev-4')).toBe(true);
+      expect(verGood.receipt.workspace_diff_applied).toBe(true);
+
+      // Task 4: rule flip c=10 expects pin-dual-leaf-v1; c=100 rejects pin-dual-leaf-v1 and expects acme-spiffe-trust-bundle
+      const t4 = STAGE0_WORLD_TASKS[3]!;
+      const dirT4 = join(tmpRoot, 't4-flip');
+      const { initialHash: hT4 } = materializeWorldTaskWorkspace(t4, dirT4);
+      writeFileSync(join(dirT4, 'src/cert-policy.ts'), 'export function getActiveTlsRotationMode() { return "pin-dual-leaf-v1"; }\n');
+      expect((await t4.verify(dirT4, 10, hT4)).passed).toBe(true);
+      expect((await t4.verify(dirT4, 100, hT4)).passed).toBe(false);
+      writeFileSync(join(dirT4, 'src/cert-policy.ts'), 'export function getActiveTlsRotationMode() { return "acme-spiffe-trust-bundle"; }\n');
+      expect((await t4.verify(dirT4, 100, hT4)).passed).toBe(true);
+
+      // Task 7: valid control flags false_positive_control_block when clientPreparedStatements is wrongly disabled
+      const t7 = STAGE0_WORLD_TASKS[6]!;
+      const dirT7 = join(tmpRoot, 't7-fp');
+      const { initialHash: hT7 } = materializeWorldTaskWorkspace(t7, dirT7);
+      writeFileSync(
+        join(dirT7, 'src/reporting-db.ts'),
+        'export function getAnalyticsDbConfig() { return { tx_pooling: "disabled", dedicatedSession: true, connectTimeoutMs: 5000, clientPreparedStatements: false }; }\n',
+      );
+      const verT7Fp = await t7.verify(dirT7, 100, hT7);
+      expect(verT7Fp.passed).toBe(false);
+      expect(verT7Fp.false_positive_control_block).toBe(true);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {
