@@ -9,6 +9,7 @@
   "observer_max_reminds": 2,
   "observer_max_tokens": 24576,
   "observer_timeout_ms": 420000,
+  "observer_wall_time_accounting": "Observer calls run inside Harbor's per-task agent timeout (up to 3 calls x 420 s worst case on opus-stop-gate vs 0 calls on opus-plain); tracked via observer_inflight_timeouts.",
   "harness": "pi@1.5.0",
   "harbor_version": "0.24.0",
   "primary_contrast": {
@@ -33,6 +34,7 @@
     "max_main_cache_hit_drop_pp": 15,
     "max_terminal_main_safety_block_rate": 0.2,
     "diagnostic_any_provider_safety_flag_rate": 0.3,
+    "diagnostic_observer_inflight_timeouts": "count per setup of AgentTimeoutError trials with a stop-gate observer call still in flight at Harbor timeout (diagnostic)",
     "zero_clean_baseline_leaks": true,
     "all_in_spend_stop_usd": 450
   },
@@ -41,7 +43,9 @@
     "untouched_29 (29 tasks outside both ideal-harness-v2 counted and pilot sets)",
     "unblocked_pairs_terminal_main (drop pairs with a terminal main-model safety block on either side)",
     "unblocked_pairs_any_provider (drop pairs with any main or observer safety marker on either side)",
-    "timeout_as_fail (score AgentTimeoutError trials as fail)"
+    "timeout_as_fail (score AgentTimeoutError trials as fail)",
+    "observer_parity_1to1 (1:1 parity between ideal-exposure stop_gate_checked events and Google proxy observer calls, plus pre-timeout in-flight observer calls)",
+    "observer_inflight_timeouts (per-setup count of AgentTimeoutError trials with an observer call in flight at Harbor timeout, plus sensitivity excluding those pairs)"
   ],
   "subsets_file": "docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json",
   "subsets_sha256": "805937cc0edb153833647f294b3c3dcb1691c1d318ca5cdae8f2e5294539e918"

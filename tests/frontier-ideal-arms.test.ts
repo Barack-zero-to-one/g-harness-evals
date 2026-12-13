@@ -100,15 +100,45 @@ print(json.dumps({
     const neonObs = py(`
 sg = ia.resolve("pi", {"arm": "stop-gate", "stop_gate_model": "google:gemini-4-neon"}, "anthropic:claude-opus-5-5")
 s = fs.harness_settings("pi", "anthropic:claude-opus-5-5", None, None, None, sg)
+sg_carbon = ia.resolve("pi", {"arm": "stop-gate", "stop_gate_model": "google:gemini-4-carbon"}, "anthropic:claude-opus-5-5")
+s_carbon = fs.harness_settings("pi", "anthropic:claude-opus-5-5", None, None, None, sg_carbon)
 print(json.dumps({
   "env": ia.container_env(sg, "http://172.17.0.1:8790/t3", "trial-token:t3.xyz", "t3"),
   "slot_models": s["endpoint"]["slot_models"],
+  "ideal": s["ideal"],
+  "carbon_env": ia.container_env(sg_carbon, "http://172.17.0.1:8790/t4", "trial-token:t4.xyz", "t4"),
+  "carbon_ideal": s_carbon["ideal"],
 }))`);
     const neonObsCfg = JSON.parse(neonObs.env.HE_IDEAL_HARNESS_CONFIG);
     expect(neonObsCfg.stopGate.model).toBe('google:gemini-4-neon');
     expect(neonObsCfg.stopGate.maxTokens).toBe(24576);
     expect(neonObsCfg.stopGate.timeoutMs).toBe(420000);
     expect(neonObs.slot_models).toEqual(['anthropic:claude-opus-5-5', 'google:gemini-4-neon']);
+    expect(neonObs.ideal.stop_gate).toEqual({
+      model: 'google:gemini-4-neon',
+      effort: 'high',
+      max_reminds: 2,
+      max_tokens: 24576,
+      timeout_ms: 420000,
+    });
+    const carbonCfg = JSON.parse(neonObs.carbon_env.HE_IDEAL_HARNESS_CONFIG);
+    expect(carbonCfg.stopGate.model).toBe('google:gemini-4-carbon');
+    expect(carbonCfg.stopGate.maxTokens).toBe(24576);
+    expect(carbonCfg.stopGate.timeoutMs).toBe(300000);
+    expect(neonObs.carbon_ideal.stop_gate).toEqual({
+      model: 'google:gemini-4-carbon',
+      effort: 'high',
+      max_reminds: 2,
+      max_tokens: 24576,
+      timeout_ms: 300000,
+    });
+    expect(got.settings_ideal.stop_gate).toEqual({
+      model: 'anthropic:claude-opus-5-5',
+      effort: 'high',
+      max_reminds: 2,
+      max_tokens: 8000,
+      timeout_ms: 90000,
+    });
     expect(got.full_cli).toContain('-e /opt/ideal-harness/extension.ts');
     expect(got.full_cli).toContain('--folding');
     expect(got.full_cli).toContain('--memory-notes');

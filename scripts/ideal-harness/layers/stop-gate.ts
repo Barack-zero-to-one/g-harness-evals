@@ -16,6 +16,8 @@
  * - Registers ZERO hooks and makes ZERO calls when flags.stopGate === false.
  */
 
+import * as http from 'node:http';
+import * as https from 'node:https';
 import type { ExposureRecorder } from '../exposure.ts';
 import type {
   IdealHarnessConfig,
@@ -591,8 +593,114 @@ async function resolveApiKey(
   return null;
 }
 
+export interface StopGateHttpResponse {
+  ok: boolean;
+  status: number;
+  json(): Promise<unknown>;
+}
+
+const STOP_GATE_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * POST JSON with an explicit wall-clock deadline via node:http / node:https.
+ * Avoids Node undici global fetch's hardcoded 300s headersTimeout (UND_ERR_HEADERS_TIMEOUT)
+ * so long non-streaming reasoning observer calls (e.g. 420s for Gemini 4 Neon) are honored end to end.
+ */
+export function postJsonWithDeadline(
+  url: string,
+  headers: Record<string, string>,
+  body: string,
+  timeoutMs: number,
+): Promise<StopGateHttpResponse> {
+  const deadlineMs = Math.max(1, Math.floor(timeoutMs));
+  const parsed = new URL(url);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return Promise.reject(new Error(`Unsupported stop-gate HTTP protocol: ${parsed.protocol}`));
+  }
+  const payload = Buffer.from(body, 'utf8');
+  const reqHeaders: Record<string, string> = { ...headers };
+  const lowerKeys = new Set(Object.keys(reqHeaders).map((k) => k.toLowerCase()));
+  if (!lowerKeys.has('content-length')) {
+    reqHeaders['content-length'] = String(payload.byteLength);
+  }
+  if (!lowerKeys.has('accept-encoding')) {
+    reqHeaders['accept-encoding'] = 'identity';
+  }
+
+  return new Promise<StopGateHttpResponse>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+
+    const transport = parsed.protocol === 'https:' ? https : http;
+    const req = transport.request(
+      parsed,
+      {
+        method: 'POST',
+        headers: reqHeaders,
+        agent: false,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        res.on('data', (chunk: Buffer | string) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          totalBytes += buf.byteLength;
+          if (totalBytes > STOP_GATE_MAX_RESPONSE_BYTES) {
+            req.destroy();
+            finish(() => reject(new Error(`Stop-gate HTTP response exceeded ${STOP_GATE_MAX_RESPONSE_BYTES} bytes`)));
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on('end', () => {
+          const status = res.statusCode ?? 0;
+          const rawBuf = Buffer.concat(chunks);
+          finish(() =>
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              json: async () => JSON.parse(rawBuf.toString('utf8')),
+            }),
+          );
+        });
+        res.on('aborted', () => {
+          finish(() => reject(new Error('Stop-gate HTTP response aborted before completion')));
+        });
+        res.on('error', (err) => {
+          finish(() => reject(err));
+        });
+        res.on('close', () => {
+          if (!settled && !res.complete) {
+            finish(() => reject(new Error('Stop-gate HTTP response closed before completion')));
+          }
+        });
+      },
+    );
+
+    const onTimeout = () => {
+      const err = new Error(`Stop-gate HTTP request timed out after ${deadlineMs} ms`);
+      finish(() => reject(err));
+      req.destroy(err);
+    };
+    const timer = setTimeout(onTimeout, deadlineMs);
+    req.setTimeout(deadlineMs, onTimeout);
+
+    req.on('error', (err) => {
+      finish(() => reject(err));
+    });
+
+    req.end(payload);
+  });
+}
+
 export function createDefaultHttpStopGateEvaluator(
-  fetchImpl: typeof fetch = fetch,
+  fetchImpl?: typeof fetch,
   capturedProxyToken?: string | null,
 ): StopGateEvaluatorFn {
   return async (input: StopGateEvalInput): Promise<StopGateVerdict> => {
@@ -615,40 +723,49 @@ export function createDefaultHttpStopGateEvaluator(
       fallbackBaseUrl,
     );
 
-    const ac = new AbortController();
     const effectiveTimeoutMs = resolveEffectiveStopGateTimeoutMs(input.target, input.config.timeoutMs);
-    const timer = setTimeout(() => ac.abort(), Math.max(5_000, effectiveTimeoutMs));
-    try {
-      const resp = await fetchImpl(reqSpec.url, {
-        method: 'POST',
-        headers: reqSpec.headers,
-        body: JSON.stringify(reqSpec.body),
-        signal: ac.signal,
-      });
-      if (!resp.ok) {
-        // R60 secret safety: NEVER persist raw upstream response text (which may echo credentials).
-        // Extract only an allowlisted short alphanumeric error type/code if JSON.
-        let safeCode = '';
-        try {
-          const parsed = (await resp.json()) as any;
-          const rawCode = parsed?.error?.code ?? parsed?.error?.type ?? parsed?.error?.status ?? parsed?.code;
-          if (typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,48}$/.test(rawCode)) {
-            safeCode = ` (${rawCode})`;
-          }
-        } catch {
-          // Discard raw body without logging or persisting it.
-        }
-        throw new Error(`HTTP ${resp.status} from stop-gate ${input.target.canonical}${safeCode}`);
+    const deadlineMs = Math.max(5_000, effectiveTimeoutMs);
+    const bodyText = JSON.stringify(reqSpec.body);
+
+    let resp: StopGateHttpResponse;
+    if (fetchImpl !== undefined) {
+      const ac = new AbortController();
+      const timer = setTimeout(() => ac.abort(), deadlineMs);
+      try {
+        resp = await fetchImpl(reqSpec.url, {
+          method: 'POST',
+          headers: reqSpec.headers,
+          body: bodyText,
+          signal: ac.signal,
+        });
+      } finally {
+        clearTimeout(timer);
       }
-      const json = await resp.json();
-      const verdict = parseProviderStopGateResponse(input.target.provider, json);
-      if (!verdict) {
-        throw new Error(`Could not parse stop-gate decision from ${input.target.canonical}`);
-      }
-      return verdict;
-    } finally {
-      clearTimeout(timer);
+    } else {
+      resp = await postJsonWithDeadline(reqSpec.url, reqSpec.headers, bodyText, deadlineMs);
     }
+
+    if (!resp.ok) {
+      // R60 secret safety: NEVER persist raw upstream response text (which may echo credentials).
+      // Extract only an allowlisted short alphanumeric error type/code if JSON.
+      let safeCode = '';
+      try {
+        const parsed = (await resp.json()) as any;
+        const rawCode = parsed?.error?.code ?? parsed?.error?.type ?? parsed?.error?.status ?? parsed?.code;
+        if (typeof rawCode === 'string' && /^[A-Za-z0-9_.-]{1,48}$/.test(rawCode)) {
+          safeCode = ` (${rawCode})`;
+        }
+      } catch {
+        // Discard raw body without logging or persisting it.
+      }
+      throw new Error(`HTTP ${resp.status} from stop-gate ${input.target.canonical}${safeCode}`);
+    }
+    const json = await resp.json();
+    const verdict = parseProviderStopGateResponse(input.target.provider, json);
+    if (!verdict) {
+      throw new Error(`Could not parse stop-gate decision from ${input.target.canonical}`);
+    }
+    return verdict;
   };
 }
 
@@ -687,7 +804,7 @@ export function registerStopGateLayer(
     }
   }
 
-  const evaluator = evaluatorOverride ?? createDefaultHttpStopGateEvaluator(fetch, capturedProxyToken);
+  const evaluator = evaluatorOverride ?? createDefaultHttpStopGateEvaluator(undefined, capturedProxyToken);
   const alreadyReminded: StopGateReminderRecord[] = [];
   const seenNextSteps = new Set<string>();
   let remindsIssued = 0;

@@ -22,7 +22,7 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [p
 - Plain-arm false-positive marker rate: 0.0% (0/4 calibration, 0/9 combined)
 - Stage-0 spend: $8.29 ($8.294002 exact; $10.79 all-in across preflights, calibration, and pilot; $0.000000 ledger diff)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: 91efdffcd86e4c39fbb78004fefa2b259ace5c57ce0de5abcc1290913bdd1597
+- Stage-0 receipt sha256: 3566dd0123fda2bb8e6943356b9dee9279746712c18df13bd0d8e0dadf5d8e18
 
 ## Pilot
 
@@ -47,4 +47,4 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Plan: [p
 
 ## Design and analysis
 
-Both setups run `anthropic:claude-opus-5-5` at `high` effort on Pi `1.5.0` and Harbor `0.24.0` (`prices-2026-12-11.json`), `concurrency: 1`, `override_cpus: 2`, `override_memory_mb: 8192`, interleaved on `s01-opus` (`interleave_chunk: 13`). Secondary checks in [analysis-spec.json](analysis-spec.json) report the 34 fresh tasks outside [ideal-harness-v2-2026-12](../2026-12-ideal-harness-v2/report.md) (plus 29 untouched tasks), matched unblocked pairs, timeout-as-fail, and 1:1 observer parity.
+Both setups run `anthropic:claude-opus-5-5` at `high` effort on Pi `1.5.0` and Harbor `0.24.0` (`prices-2026-12-11.json`), `concurrency: 1`, `override_cpus: 2`, `override_memory_mb: 8192`, interleaved on `s01-opus` (`interleave_chunk: 13`). Observer calls share Harbor's task timeout; [analysis-spec.json](analysis-spec.json) adds checks on 34 fresh tasks outside [ideal-harness-v2-2026-12](../2026-12-ideal-harness-v2/report.md) (29 untouched), unblocked pairs, timeout-as-fail, in-flight observer timeouts, and 1:1 parity.

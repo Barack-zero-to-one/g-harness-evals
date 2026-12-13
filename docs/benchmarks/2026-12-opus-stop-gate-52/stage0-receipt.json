@@ -31,12 +31,39 @@
   "baseline_pass_rate_denominator": "2/4 = 50.0% on opus-plain across the 4 Stage-0 calibration tasks (pytorch-model-cli pass, filter-js-from-html pass, extract-moves-from-video timeout fail, make-doom-for-mips timeout fail; strictly below the 75% ceiling)",
   "plain_arm_fp_rate": 0,
   "plain_arm_fp_denominator": "0/4 = 0.0% on Stage-0 (0/9 = 0.0% combined with the 5-task disjoint pilot): zero ideal-exposure files and zero Google proxy calls on opus-plain",
+  "effort_audit": "174/174 Stage-0 Anthropic calls HTTP 200 with output_config.effort=high and thinking.type=adaptive; 4/4 Stage-0 Google calls HTTP 200 with thinkingLevel=high and submit_stop_gate_decision (220/220 Anthropic and 10/10 Google combined across Stage-0 and the 5-task disjoint pilot; 0 effort mismatches, 0 observer errors)",
   "spend_usd": 8.29,
-  "spend_note": "Stage-0 calibration run spent $8.294002 exact ($0.000000 3-way reconciliation diff across ledger.sqlite, proxy-usage.ndjson, and trials.jsonl), well under the $25 Stage-0 cap. Total cumulative paid API spend across all pre-counted work (standalone preflights $0.012583 + initial 3600s-interrupted probe $1.123074 + 5-task disjoint pilot $1.356358 + Stage-0 $8.294002) is $10.786018 ($0.000000 reconciliation diff on all completed runs, 0 Ubicloud VMs), priced in plan-cost-receipt.json.",
+  "spend_note": "Stage-0 calibration run ledger totaled $8.2940022 ($8.2933282 across 8 trials in proxy-usage.ndjson and trials.jsonl plus $0.0006740 for 2 in-run api-preflight.ts probes charged to the same ledger before the trial proxy starts; $0.0000000 trial reconciliation diff after subtracting non-trial preflight probes), well under the $25 Stage-0 cap. Total cumulative paid API spend across all pre-counted work (standalone preflights $0.012583 + initial 3600s-interrupted probe $1.123074 + 5-task disjoint pilot $1.3563582 + Stage-0 $8.2940022) is $10.786018 ($0.0000000 trial reconciliation diff on all completed runs, 0 Ubicloud VMs), priced in plan-cost-receipt.json.",
+  "reconciliation": {
+    "pilot": {
+      "ledger_usd": 1.3563582,
+      "in_run_preflight_usd": 0.000509,
+      "in_run_preflight_calls": 2,
+      "trial_ledger_usd": 1.3558492,
+      "proxy_usage_usd": 1.3558492,
+      "trials_jsonl_usd": 1.3558492,
+      "diff_usd": 0
+    },
+    "stage0": {
+      "ledger_usd": 8.2940022,
+      "in_run_preflight_usd": 0.000674,
+      "in_run_preflight_calls": 2,
+      "trial_ledger_usd": 8.2933282,
+      "proxy_usage_usd": 8.2933282,
+      "trials_jsonl_usd": 8.2933282,
+      "diff_usd": 0
+    },
+    "combined_completed": {
+      "ledger_usd": 9.6503604,
+      "in_run_preflight_usd": 0.001183,
+      "trial_spend_usd": 9.6491774,
+      "diff_usd": 0
+    }
+  },
   "gates": {
-    "selftest": "13/13 scripts/ideal-harness/selftest.ts, 5/5 clean + 19/19 planted mutations scripts/eval-rigor/selftest.ts, 31/31 ideal-harness unit tests, 46/46 api-preflight-gates tests",
+    "selftest": "13/13 scripts/ideal-harness/selftest.ts, 5/5 clean + 19/19 planted mutations scripts/eval-rigor/selftest.ts, 29/29 ideal-harness + 6/6 frontier-ideal-arms unit tests, 46/46 api-preflight-gates tests",
     "api_preflight": "2/2 HTTP 200 (anthropic:claude-opus-5-5, google:gemini-4-neon) after bumping Anthropic probe max_tokens from 16 to 256 in scripts/eval-rigor/api-preflight.ts to prevent adaptive-thinking empty-200 replies",
-    "observer_budget_fix": "Raised google:gemini-4-neon observer maxTokens from 8,000 to 24,576 and timeoutMs from 90,000 to 420,000 in scripts/frontier-harbor/ideal_arms.py; proven necessary live when extract-moves-from-video used 10,428 output tokens (9,891 reasoning tokens) and returned clean HTTP 200 STOP",
+    "observer_budget_fix": "Raised google:gemini-4-neon observer maxTokens from 8,000 to 24,576 and timeoutMs from 90,000 to 420,000 in scripts/frontier-harbor/ideal_arms.py (recorded in harness_settings.json), and switched scripts/ideal-harness/layers/stop-gate.ts default HTTP transport from Node undici fetch (hardcoded 300s headersTimeout) to node:http/node:https postJsonWithDeadline so 420s deadlines are honored end to end; proven necessary live when extract-moves-from-video used 10,428 output tokens (9,891 reasoning tokens) and returned clean HTTP 200 STOP",
     "keyless_harbor_smoke": "2/2 trials completed locally in Docker with --fake-upstream, 0 errors, $0.000000 diff, verified maxOutputTokens=24576, thinkingLevel=high, submit_stop_gate_decision on wire, and clean opus-plain isolation",
     "local_docker_calibration_note": "Pre-counted calibration ran locally in Docker (0 Ubicloud VMs) inside a clean runner container (clean-arm-preflight clean: true) using Harbor egress:CapDropDockerEnvironment because the Capy sandbox kernel (6.1.158+) lacks nftables inet; counted execution runs on Ubicloud standard-4 VMs through unmodified scripts/frontier-harbor/vm-run.sh with egress:BlocklistDockerEnvironment."
   },
