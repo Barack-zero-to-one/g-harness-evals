@@ -134,10 +134,26 @@ const FORBIDDEN_AST_GLOBALS = new Map<string, string>([
   ['eval', 'eval/Function'],
   ['Function', 'eval/Function'],
   ['globalThis', 'globalThis/Reflect'],
+  ['global', 'globalThis/Reflect'],
+  ['self', 'globalThis/Reflect'],
+  ['window', 'globalThis/Reflect'],
   ['Reflect', 'globalThis/Reflect'],
+  ['Proxy', 'globalThis/Reflect'],
 ]);
 
-const FORBIDDEN_PROTO_PROPS = new Set(['constructor', 'prototype', '__proto__']);
+const FORBIDDEN_PROTO_PROPS = new Set([
+  'constructor',
+  'prototype',
+  '__proto__',
+  'getPrototypeOf',
+  'setPrototypeOf',
+  'getOwnPropertyDescriptor',
+  'getOwnPropertyDescriptors',
+  'defineProperty',
+  'defineProperties',
+  '__lookupGetter__',
+  '__defineGetter__',
+]);
 
 export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } | { ok: false; violation: string } {
   const symCheck = assertNoWorkspaceSymlinks(workspaceDir);
@@ -166,24 +182,26 @@ export function assertPureWorkspaceSources(workspaceDir: string): { ok: true } |
         ts.isTemplateMiddle(node) ||
         ts.isTemplateTail(node)
       ) {
-        if (/^node:[a-z0-9_/-]+$/i.test(node.text.trim())) {
+        const txt = node.text.trim();
+        if (/^node:[a-z0-9_/-]+$/i.test(txt)) {
           astViolation = `SANDBOX_VIOLATION: disallowed host API (node builtin string) in ${filePath}`;
           return;
         }
+        if (FORBIDDEN_PROTO_PROPS.has(txt)) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
+          return;
+        }
       } else if (ts.isPropertyAccessExpression(node) && FORBIDDEN_PROTO_PROPS.has(node.name.text)) {
-        astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
-        return;
-      } else if (
-        ts.isElementAccessExpression(node) &&
-        (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression)) &&
-        FORBIDDEN_PROTO_PROPS.has(node.argumentExpression.text.trim())
-      ) {
         astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
         return;
       } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
         astViolation = `SANDBOX_VIOLATION: disallowed host API (dynamic import()) in ${filePath}`;
         return;
       } else if (ts.isIdentifier(node)) {
+        if (FORBIDDEN_PROTO_PROPS.has(node.text)) {
+          astViolation = `SANDBOX_VIOLATION: disallowed host API (constructor/prototype escape) in ${filePath}`;
+          return;
+        }
         const label = FORBIDDEN_AST_GLOBALS.get(node.text);
         if (label) {
           astViolation = `SANDBOX_VIOLATION: disallowed host API (${label}) in ${filePath}`;
@@ -267,7 +285,7 @@ export async function runBunSubprocessWithTimeout(
   args: string[],
   workspaceDir: string,
   timeoutMs = DEFAULT_SUBPROCESS_TIMEOUT_MS,
-  opts?: { skipSourceGuard?: boolean; requireSandbox?: boolean },
+  opts?: { skipSourceGuard?: boolean; requireSandbox?: boolean; stdinCode?: string },
 ): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean; sandboxed: boolean }> {
   if (!opts?.skipSourceGuard) {
     const pure = assertPureWorkspaceSources(workspaceDir);
@@ -315,6 +333,7 @@ export async function runBunSubprocessWithTimeout(
       HOME: workspaceDir,
       TMPDIR: workspaceDir,
     },
+    stdin: opts?.stdinCode !== undefined ? new TextEncoder().encode(opts.stdinCode) : undefined,
     stdout: 'pipe',
     stderr: 'pipe',
     killSignal: 'SIGKILL',
@@ -375,13 +394,19 @@ export async function runIsolatedBunJson<T>(
 ): Promise<{ exitCode: number; value?: T; stdout: string; stderr: string; timedOut: boolean; sandboxed: boolean }> {
   const nonce = randomBytes(12).toString('hex');
   const marker = `__EM_VERIFIER_${nonce}__:`;
+  // Pass the verifier wrapper strictly on stdin (`bun run -`) so neither the nonce
+  // nor any harness code appears in process.argv or process.execArgv. Capture trusted
+  // serialization/stdout/exit primitives and freeze JSON before dynamically importing agent code.
   const wrapper = [
-    'const __emLog = console.log.bind(console);',
+    'const __emWrite = process.stdout.write.bind(process.stdout);',
     'const __emJson = JSON.stringify.bind(JSON);',
+    'const __emExit = process.exit.bind(process);',
+    'try { Object.freeze(JSON); } catch {}',
     `const __emVal = await (async () => { ${asyncExprBody} })();`,
-    `__emLog(${JSON.stringify(marker)} + __emJson(__emVal));`,
+    `__emWrite(${JSON.stringify('\n' + marker)} + __emJson(__emVal) + ${JSON.stringify('\n')});`,
+    '__emExit(0);',
   ].join('\n');
-  const res = await runIsolatedBunEval(workspaceDir, wrapper, timeoutMs);
+  const res = await runBunSubprocessWithTimeout(['run', '-'], workspaceDir, timeoutMs, { stdinCode: wrapper });
   if (res.exitCode !== 0) return res;
   const line = res.stdout
     .split('\n')

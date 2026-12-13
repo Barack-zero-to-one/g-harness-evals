@@ -430,6 +430,8 @@ export class MeteredMultiModelClient {
         throw bErr;
       }
 
+      const beforeLedgerUsd = this.budgetRun.summary().actual_usd;
+      const callsBefore = this.callCounter;
       try {
         const resp = await fetch(url, {
           method: 'POST',
@@ -626,14 +628,41 @@ export class MeteredMultiModelClient {
           latency_ms: latencyMs,
         };
       } catch (err) {
+        // Reconcile any reservation charged by installPaidRequestGuard when fetch threw (e.g., timeout/network error)
+        // without double-counting responses already recorded before throwing (e.g. safetyFilterRefusal).
+        const alreadyRecorded = this.callCounter > callsBefore;
+        const afterLedgerUsd = this.budgetRun.summary().actual_usd;
+        const chargedDelta = alreadyRecorded ? 0 : Number(Math.max(0, afterLedgerUsd - beforeLedgerUsd).toFixed(9));
+        if (chargedDelta > 0) {
+          retryCostUsd += chargedDelta;
+          this.recordCall(
+            params.phase,
+            params.trialId,
+            'charged-reservation',
+            {
+              cost_usd: chargedDelta,
+              input_tokens: 0,
+              output_tokens: 0,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 0,
+            },
+            Math.round(performance.now() - t0),
+          );
+        }
         if (err instanceof BudgetExceededError) {
           if (retryCostUsd > 0 && typeof (err as { retryCostUsd?: number }).retryCostUsd !== 'number') {
             (err as { retryCostUsd?: number }).retryCostUsd = retryCostUsd;
           }
           throw err;
         }
-        if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) throw err;
-        if (String(err).includes(' HTTP 4')) throw err;
+        if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) {
+          if (retryCostUsd > 0) (err as { retryCostUsd?: number }).retryCostUsd = retryCostUsd;
+          throw err;
+        }
+        if (String(err).includes(' HTTP 4')) {
+          if (retryCostUsd > 0) (err as { retryCostUsd?: number }).retryCostUsd = retryCostUsd;
+          throw err;
+        }
         lastErr = scrubKeyFromText(String(err), this.apiKey);
         await Bun.sleep(Math.min(15_000, 1500 * (attempt + 1)));
       }

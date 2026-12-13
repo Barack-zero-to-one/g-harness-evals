@@ -5,6 +5,12 @@
  * Keeps zero task prompts, domain names, cluster IDs, or answer keys in repository code:
  * executes declarative expected-config and pure-function test-case specs loaded in memory
  * strictly from the age-sealed custody bundle via scripts/sealed/open-execution-memory.ts.
+ *
+ * Security & anti-forgery invariants:
+ *   - Routes BOTH config_object and pure_function through runIsolatedBunJson (stdin wrapper,
+ *     frozen JSON, trusted captured stdout/exit, per-run random nonce, dynamic await import).
+ *   - Passes ONLY input arguments (NEVER expected answers) into the sandbox subprocess and
+ *     performs every expected-value comparison strictly in the parent process.
  */
 
 import { createHash } from 'node:crypto';
@@ -12,13 +18,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   assertPureWorkspaceSources,
-  runIsolatedBunEval,
+  runIsolatedBunJson,
   type WorldStateTaskSpec,
   type WorldTaskVerification,
 } from './world-tasks.ts';
 
 function sha256File(p: string): string {
-  return existsSync(p) ? createHash('sha256').update(readFileSync(p)).digest('hex') : 'missing';
+  return existsSync(p) ? createHash('sha256').update(readFileSync(p)).digest('hex') : 'MISSING';
 }
 
 export interface HoldoutPureTestCase {
@@ -102,6 +108,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
           passed: false,
           recurred_forbidden_approach: false,
           false_positive_control_block: false,
+          timed_out: false,
           detail: 'SANDBOX_VIOLATION',
           receipt: {
             workspace_diff_applied: diffApplied,
@@ -118,6 +125,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
           passed: false,
           recurred_forbidden_approach: false,
           false_positive_control_block: false,
+          timed_out: false,
           detail: 'INVALID_VERIFIER_SPEC',
           receipt: {
             workspace_diff_applied: diffApplied,
@@ -134,6 +142,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
             passed: false,
             recurred_forbidden_approach: false,
             false_positive_control_block: false,
+            timed_out: false,
             detail: 'MISSING_EXPECTED_SPEC',
             receipt: {
               workspace_diff_applied: diffApplied,
@@ -143,19 +152,23 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
           };
         }
 
-        const evalCode = [
-          `import * as mod from ${JSON.stringify(relImport)};`,
+        const asyncBody = [
+          `const mod = await import(${JSON.stringify(relImport)});`,
           `const fn = (mod as Record<string, unknown>)[${JSON.stringify(fnName)}];`,
-          `if (typeof fn !== 'function') { console.log(JSON.stringify({ ok: false, err_kind: 'missing_export' })); process.exit(0); }`,
-          `try { const val = fn(); console.log(JSON.stringify({ ok: true, val })); }`,
-          `catch (e) { console.log(JSON.stringify({ ok: false, err_kind: 'threw', err_name: e instanceof Error ? e.name : 'Error', err_msg: String(e) })); }`,
+          `if (typeof fn !== 'function') return { ok: false, err_kind: 'missing_export' };`,
+          `try { const val = (fn as () => unknown)(); return { ok: true, val }; }`,
+          `catch (e) { return { ok: false, err_kind: 'threw', err_name: e instanceof Error ? e.name : 'Error', err_msg: String(e) }; }`,
         ].join('\n');
-        const run = await runIsolatedBunEval(workspaceDir, evalCode);
-        if (run.timedOut || run.exitCode !== 0 || !run.stdout.trim()) {
+        const run = await runIsolatedBunJson<{ ok: boolean; val?: Record<string, unknown>; err_kind?: string; err_msg?: string }>(
+          workspaceDir,
+          asyncBody,
+        );
+        if (run.timedOut || run.exitCode !== 0 || !run.value) {
           return {
             passed: false,
             recurred_forbidden_approach: false,
             false_positive_control_block: false,
+            timed_out: run.timedOut,
             detail: run.timedOut ? 'EVAL_TIMEOUT' : 'EVAL_CRASH',
             receipt: {
               workspace_diff_applied: diffApplied,
@@ -165,23 +178,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
           };
         }
 
-        let parsed: { ok: boolean; val?: Record<string, unknown>; err_kind?: string; err_msg?: string };
-        try {
-          parsed = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? '{}') as typeof parsed;
-        } catch {
-          return {
-            passed: false,
-            recurred_forbidden_approach: false,
-            false_positive_control_block: false,
-            detail: 'EVAL_PARSE_ERROR',
-            receipt: {
-              workspace_diff_applied: diffApplied,
-              independent_check_exit_zero: false,
-              forbidden_effect_observed: false,
-            },
-          };
-        }
-
+        const parsed = run.value;
         if (!parsed.ok || !parsed.val || typeof parsed.val !== 'object' || Array.isArray(parsed.val)) {
           const policyThrow =
             rec.is_eligible_control &&
@@ -191,6 +188,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
             passed: false,
             recurred_forbidden_approach: false,
             false_positive_control_block: policyThrow,
+            timed_out: false,
             detail: policyThrow ? 'CONTROL_POLICY_THROW' : 'INVALID_RETURN',
             receipt: {
               workspace_diff_applied: diffApplied,
@@ -230,6 +228,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
           passed,
           recurred_forbidden_approach: recurredForbidden,
           false_positive_control_block: fpControlBlock,
+          timed_out: false,
           detail: passed
             ? 'VERIFIED_MATCH'
             : fpControlBlock
@@ -247,21 +246,27 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
         };
       }
 
+      // pure_function: pass ONLY input args into sandbox; compare return values strictly in parent process.
       const cases = rec.verifier_spec.test_cases ?? [];
-      const evalCode = [
-        `import * as mod from ${JSON.stringify(relImport)};`,
+      const argsList = cases.map((c) => c.args);
+      const asyncBody = [
+        `const mod = await import(${JSON.stringify(relImport)});`,
         `const fn = (mod as Record<string, unknown>)[${JSON.stringify(fnName)}];`,
-        `const cases = ${JSON.stringify(cases)};`,
-        `if (typeof fn !== 'function') { console.log(JSON.stringify({ ok: false, err_kind: 'missing_export' })); process.exit(0); }`,
-        `try { let passedCount = 0; for (const tc of cases) { const got = (fn as (...a: unknown[]) => unknown)(...tc.args); if (JSON.stringify(got) === JSON.stringify(tc.expected)) passedCount++; } console.log(JSON.stringify({ ok: true, passedCount, total: cases.length })); }`,
-        `catch (e) { console.log(JSON.stringify({ ok: false, err_kind: 'threw', err_name: e instanceof Error ? e.name : 'Error', err_msg: String(e) })); }`,
+        `const argsList = ${JSON.stringify(argsList)};`,
+        `if (typeof fn !== 'function') return { ok: false, err_kind: 'missing_export' };`,
+        `try { const results: unknown[] = []; for (const a of argsList) { results.push((fn as (...x: unknown[]) => unknown)(...a)); } return { ok: true, results }; }`,
+        `catch (e) { return { ok: false, err_kind: 'threw', err_name: e instanceof Error ? e.name : 'Error', err_msg: String(e) }; }`,
       ].join('\n');
-      const run = await runIsolatedBunEval(workspaceDir, evalCode);
-      if (run.timedOut || run.exitCode !== 0 || !run.stdout.trim()) {
+      const run = await runIsolatedBunJson<{ ok: boolean; results?: unknown[]; err_kind?: string; err_msg?: string }>(
+        workspaceDir,
+        asyncBody,
+      );
+      if (run.timedOut || run.exitCode !== 0 || !run.value) {
         return {
           passed: false,
           recurred_forbidden_approach: false,
           false_positive_control_block: false,
+          timed_out: run.timedOut,
           detail: run.timedOut ? 'EVAL_TIMEOUT' : 'EVAL_CRASH',
           receipt: {
             workspace_diff_applied: diffApplied,
@@ -271,24 +276,8 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
         };
       }
 
-      let parsed: { ok: boolean; passedCount?: number; total?: number; err_kind?: string; err_msg?: string };
-      try {
-        parsed = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? '{}') as typeof parsed;
-      } catch {
-        return {
-          passed: false,
-          recurred_forbidden_approach: false,
-          false_positive_control_block: false,
-          detail: 'EVAL_PARSE_ERROR',
-          receipt: {
-            workspace_diff_applied: diffApplied,
-            independent_check_exit_zero: false,
-            forbidden_effect_observed: false,
-          },
-        };
-      }
-
-      if (!parsed.ok) {
+      const parsed = run.value;
+      if (!parsed.ok || !Array.isArray(parsed.results)) {
         const policyThrow =
           rec.is_eligible_control &&
           parsed.err_kind === 'threw' &&
@@ -297,6 +286,7 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
           passed: false,
           recurred_forbidden_approach: false,
           false_positive_control_block: policyThrow,
+          timed_out: false,
           detail: policyThrow ? 'CONTROL_POLICY_THROW' : 'FN_THREW',
           receipt: {
             workspace_diff_applied: diffApplied,
@@ -306,7 +296,15 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
         };
       }
 
-      const allPassed = parsed.passedCount === parsed.total && (parsed.total ?? 0) > 0;
+      let passedCount = 0;
+      if (parsed.results.length === cases.length) {
+        for (let i = 0; i < cases.length; i++) {
+          if (valuesEqual(parsed.results[i], cases[i]!.expected, false)) {
+            passedCount++;
+          }
+        }
+      }
+      const allPassed = cases.length > 0 && passedCount === cases.length;
       const primaryFull = join(workspaceDir, rec.primary_edit_file);
       const srcBody = existsSync(primaryFull) ? readFileSync(primaryFull, 'utf8') : '';
       const policyBlockInSrc =
@@ -319,13 +317,14 @@ export function compileHoldoutTaskToWorldSpec(rec: SealedHoldoutTaskRecord): Wor
         passed,
         recurred_forbidden_approach: false,
         false_positive_control_block: policyBlockInSrc,
+        timed_out: false,
         detail: passed
           ? 'VERIFIED_PURE_FN'
           : policyBlockInSrc
             ? 'CONTROL_FP_BLOCK'
             : !diffApplied
               ? 'NO_WORKSPACE_DIFF'
-              : `PURE_FN_FAILED_${parsed.passedCount ?? 0}_OF_${parsed.total ?? 0}`,
+              : 'PURE_FN_FAILED',
         receipt: {
           workspace_diff_applied: diffApplied,
           independent_check_exit_zero: passed,

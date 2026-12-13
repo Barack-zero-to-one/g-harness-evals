@@ -18,11 +18,11 @@ Written 2026-12-13 before any counted trial; amended pre-data (zero counted tria
 ## Stage 0
 
 - Unforced activation: 81.3% (13/16 overall; 12/12 = 100.0% on memory-dependent tasks on strict-schema simple-search and isolated gbrain replay)
-- Baseline pass rate: 25.0% (4/16 on plain no-memory baseline, 0/12 on memory-dependent tasks; simple-search scored 8/12 = 66.7% on memory-dependent tasks, 12/16 = 75.0% overall including 4/4 controls)
+- Baseline pass rate: 25.0% (4/16 on plain no-memory baseline, 0/12 on memory-dependent tasks, governing the `<75%` ceiling; primary comparator simple-search scored 8/12 = 66.7% on memory-dependent tasks and 12/16 = 75.0% overall including 4/4 controls, sitting at the 75% overall ceiling with 33.3% headroom on memory-dependent tasks)
 - Plain-arm false-positive marker rate: 0.0% (0/16 memory calls on no-memory; 0/4 no-memory control blocks, 0/20 across all 5 setups)
-- Stage-0 spend: $16.73 (strict dev v2 smoke across all 5 setups including live isolated gbrain@7da23de9c1c3 replay, 362 API calls, $0.000000000 SQLite BudgetRun drift)
+- Stage-0 spend: $16.81 (strict dev v2 smoke across all 5 setups including live isolated gbrain@7da23de9c1c3 replay and text-extracted live P1 drift verification, 373 API calls, $0.000000000 SQLite BudgetRun drift)
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: 800b3f2517d5cf2f45656ce974aa6a7c811d03533e94e3f27aa67cf7058a7378
+- Stage-0 receipt sha256: 6b004eac4236ce8d408819e72eeacdfe0a908ddb0814ea6bb3c570b6212b5976
 
 ## Pilot
 

@@ -155,7 +155,6 @@ export async function auditSealedBundleStructure(opts: OpenExecutionMemoryOption
     }
     if (typeof ev.kind === 'string') eventKinds[ev.kind] = (eventKinds[ev.kind] ?? 0) + 1;
     if (typeof ev.stream_id === 'string') uniqueStreams.add(ev.stream_id);
-    if (ev.supersedes_id) eventsWithSupersedes++;
     const p = (ev.payload && typeof ev.payload === 'object' ? ev.payload : {}) as Record<string, unknown>;
     let hasGb = false;
     for (const [pk, pv] of Object.entries(p)) {
@@ -167,7 +166,7 @@ export async function auditSealedBundleStructure(opts: OpenExecutionMemoryOption
     if (p.summary) eventsWithSummary++;
     if (p.corrected_claim) eventsWithCorrectedClaim++;
     if (p.rule_id) eventsWithRuleId++;
-    if (p.supersedes_event_id) eventsWithSupersedes++;
+    if (ev.supersedes_id || p.supersedes_event_id) eventsWithSupersedes++;
     if (hasGb) eventsWithAnyStructuredGbrainSignal++;
   }
 

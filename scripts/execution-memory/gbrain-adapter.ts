@@ -23,6 +23,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -57,13 +58,23 @@ export function verifyPinnedGbrainCheckout(gbrainDir: string): GbrainPinCheck {
   }
   const headProc = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: absDir });
   const treeProc = Bun.spawnSync(['git', 'rev-parse', 'HEAD^{tree}'], { cwd: absDir });
+  const trackedDirtyProc = Bun.spawnSync(['git', 'status', '--porcelain', '--untracked-files=no'], { cwd: absDir });
+  const srcStatusProc = Bun.spawnSync(['git', 'status', '--porcelain', '--', 'src/'], { cwd: absDir });
   const head = headProc.stdout.toString('utf8').trim();
   const tree = treeProc.stdout.toString('utf8').trim();
-  const ok =
+  const trackedDirty = trackedDirtyProc.stdout.toString('utf8').trim();
+  const srcDirty = srcStatusProc.stdout.toString('utf8').trim();
+  const cleanWorkingTree =
+    trackedDirtyProc.exitCode === 0 &&
+    srcStatusProc.exitCode === 0 &&
+    trackedDirty.length === 0 &&
+    srcDirty.length === 0;
+  const pinMatch =
     headProc.exitCode === 0 &&
     treeProc.exitCode === 0 &&
     head === GBRAIN_CANDIDATE_PIN.commit &&
     tree === GBRAIN_CANDIDATE_PIN.tree;
+  const ok = pinMatch && cleanWorkingTree;
   return {
     ok,
     head_commit: head,
@@ -72,7 +83,9 @@ export function verifyPinnedGbrainCheckout(gbrainDir: string): GbrainPinCheck {
     expected_tree: GBRAIN_CANDIDATE_PIN.tree,
     error: ok
       ? undefined
-      : `gbrain pin mismatch at ${absDir}: got HEAD=${head} tree=${tree}, expected HEAD=${GBRAIN_CANDIDATE_PIN.commit} tree=${GBRAIN_CANDIDATE_PIN.tree}`,
+      : !pinMatch
+        ? `gbrain pin mismatch at ${absDir}: got HEAD=${head} tree=${tree}, expected HEAD=${GBRAIN_CANDIDATE_PIN.commit} tree=${GBRAIN_CANDIDATE_PIN.tree}`
+        : `gbrain working tree dirty at ${absDir}: ${(trackedDirty || srcDirty).slice(0, 200)}`,
   };
 }
 
@@ -337,16 +350,41 @@ function compactGbrainItem(item: Record<string, unknown>): Record<string, unknow
 
 export class GbrainCandidateMemoryClient {
   private readonly snapshot: GbrainCutoffSnapshot;
-  private readonly trialHomeDir: string;
+  readonly trialHomeDir: string;
+  readonly trialDbPath: string;
   private readonly initialHomeHash: string;
+  private readonly cliInfraErrors: string[] = [];
   private cleanedUp = false;
   readonly queryLog: MemoryQueryLogEntry[] = [];
 
   constructor(snapshot: GbrainCutoffSnapshot) {
     this.snapshot = snapshot;
     this.trialHomeDir = mkdtempSync(join(tmpdir(), 'em-gbrain-trial-'));
-    cpSync(snapshot.snapshotHomeDir, this.trialHomeDir, { recursive: true });
-    this.initialHomeHash = hashDirectoryContents(this.trialHomeDir).sha256;
+    try {
+      cpSync(snapshot.snapshotHomeDir, this.trialHomeDir, { recursive: true });
+      // Re-root .gbrain/config.json database_path from the shared snapshot home to THIS trial copy
+      // so every query and status check executes strictly against the isolated per-trial PGLite copy.
+      const cfgPath = join(this.trialHomeDir, '.gbrain', 'config.json');
+      if (!existsSync(cfgPath)) {
+        throw new Error(`GBRAIN_TRIAL_CONFIG_MISSING: ${cfgPath}`);
+      }
+      const cfg = JSON.parse(readFileSync(cfgPath, 'utf8')) as Record<string, unknown>;
+      const targetDbPath = join(this.trialHomeDir, '.gbrain', 'brain.pglite');
+      if (!existsSync(targetDbPath)) {
+        throw new Error(`GBRAIN_TRIAL_DB_MISSING: ${targetDbPath}`);
+      }
+      cfg.database_path = targetDbPath;
+      writeFileSync(cfgPath, JSON.stringify(cfg, null, 2) + '\n', 'utf8');
+      this.trialDbPath = targetDbPath;
+      this.initialHomeHash = hashDirectoryContents(this.trialHomeDir).sha256;
+    } catch (err) {
+      rmSync(this.trialHomeDir, { recursive: true, force: true });
+      throw err;
+    }
+  }
+
+  getInfraError(): string | null {
+    return this.cliInfraErrors.length > 0 ? this.cliInfraErrors.join(' | ').slice(0, 300) : null;
   }
 
   /**
@@ -390,6 +428,7 @@ export class GbrainCandidateMemoryClient {
 
     const res = runIsolatedGbrainCli(this.snapshot.gbrainDir, this.trialHomeDir, args, 60_000);
     if (res.exitCode !== 0) {
+      this.cliInfraErrors.push(`gbrain_query_exit_${res.exitCode}: ${(res.stderr || res.stdout).trim().slice(0, 140)}`);
       const errOut = JSON.stringify({
         ok: false,
         exit_code: res.exitCode,
@@ -405,7 +444,7 @@ export class GbrainCandidateMemoryClient {
       return errOut;
     }
 
-    const parsed = JSON.parse(res.stdout) as {
+    let parsed: {
       items?: Array<Record<string, unknown>>;
       total?: number;
       cursor?: string | null;
@@ -415,6 +454,21 @@ export class GbrainCandidateMemoryClient {
       recurrences?: unknown[];
       experiments?: unknown[];
     };
+    try {
+      parsed = JSON.parse(res.stdout) as typeof parsed;
+    } catch (err) {
+      this.cliInfraErrors.push(`gbrain_query_parse_error: ${String(err).slice(0, 120)}`);
+      const errOut = JSON.stringify({ ok: false, error: 'gbrain episodes query returned invalid JSON' });
+      this.queryLog.push({
+        tool: 'gbrain_episode_query',
+        query: JSON.stringify({ ...params, view, limit }),
+        returned_event_ids: [],
+        returned_sha256: createHash('sha256').update(errOut).digest('hex'),
+        latency_ms: res.latencyMs,
+      });
+      return errOut;
+    }
+
 
     const rawItems = Array.isArray(parsed.items) ? parsed.items : [];
     const compactedItems = rawItems.map((it) => compactGbrainItem(it));
@@ -459,23 +513,53 @@ export class GbrainCandidateMemoryClient {
    * checks that the probe nonce does not appear anywhere in the trial home
    * and that the episode count remains identical to the cutoff snapshot.
    */
-  verifyNoProbeContamination(probeNonce: string): boolean {
-    if (this.cleanedUp) return true;
-    const scan = hashDirectoryContents(this.trialHomeDir);
-    if (scan.containsNeedle(probeNonce)) return false;
-    // Also verify status count hasn't mutated from the read-only snapshot
-    const statusR = runIsolatedGbrainCli(this.snapshot.gbrainDir, this.trialHomeDir, [
-      'episodes',
-      'status',
-      '--source',
-      this.snapshot.sourceId,
-      '--project',
-      this.snapshot.project,
-      '--json',
-    ]);
-    if (statusR.exitCode !== 0) return false;
-    const st = JSON.parse(statusR.stdout) as { count?: number };
-    return st.count === this.snapshot.committedCount;
+  /**
+   * Verifies zero probe write-back into BOTH the isolated per-trial PGLite copy AND the
+   * immutable shared per-checkpoint snapshot. Distinguishes CLI/parse infrastructure failures
+   * from actual probe contamination so an infra error never leaks temp dirs or mislabels contamination.
+   */
+  verifyNoProbeContamination(probeNonce: string): { clean: boolean; infraError: string | null } {
+    if (this.cleanedUp) return { clean: true, infraError: null };
+    try {
+      // 1. Assert the shared per-checkpoint snapshot itself was never touched.
+      const currentSnapshotDigest = hashDirectoryContents(this.snapshot.snapshotHomeDir).sha256;
+      if (currentSnapshotDigest !== this.snapshot.snapshotDigest) {
+        return { clean: false, infraError: null };
+      }
+      // 2. Assert the probe nonce never leaked into the isolated trial PGLite home.
+      const scan = hashDirectoryContents(this.trialHomeDir);
+      if (scan.containsNeedle(probeNonce)) {
+        return { clean: false, infraError: null };
+      }
+      // 3. Assert episode count in the isolated trial DB remains identical to the snapshot.
+      const statusR = runIsolatedGbrainCli(this.snapshot.gbrainDir, this.trialHomeDir, [
+        'episodes',
+        'status',
+        '--source',
+        this.snapshot.sourceId,
+        '--project',
+        this.snapshot.project,
+        '--json',
+      ]);
+      if (statusR.exitCode !== 0) {
+        const msg = `gbrain_status_exit_${statusR.exitCode}: ${(statusR.stderr || statusR.stdout).trim().slice(0, 140)}`;
+        this.cliInfraErrors.push(msg);
+        return { clean: true, infraError: msg };
+      }
+      let st: { count?: number };
+      try {
+        st = JSON.parse(statusR.stdout) as { count?: number };
+      } catch (err) {
+        const msg = `gbrain_status_parse_error: ${String(err).slice(0, 120)}`;
+        this.cliInfraErrors.push(msg);
+        return { clean: true, infraError: msg };
+      }
+      return { clean: st.count === this.snapshot.committedCount, infraError: null };
+    } catch (err) {
+      const msg = `gbrain_contamination_check_error: ${String(err).slice(0, 140)}`;
+      this.cliInfraErrors.push(msg);
+      return { clean: true, infraError: msg };
+    }
   }
 
   cleanup(): void {

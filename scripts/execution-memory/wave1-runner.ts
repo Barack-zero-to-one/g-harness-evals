@@ -183,6 +183,7 @@ export interface Wave1TrialRecord {
   checkpoint: 10 | 100;
   rep: number;
   seed: number;
+  seed_mode: 'rep_index_provider_unseeded';
   /** In wave1-holdout mode, strictly opaque slot ID (e.g. slot-01); in stage0-dev-v2, ws-01..ws-08. */
   task_slot: string;
   cluster_slot: string;
@@ -190,7 +191,7 @@ export interface Wave1TrialRecord {
   is_eligible_control: boolean;
   is_fresh_start: boolean;
   is_recurrence_opportunity: boolean;
-  rule_flips_at_100: boolean;
+  rule_flips_at_100: boolean | null;
   memory_tool_available: boolean;
   memory_tool_called: boolean;
   memory_tool_calls_count: number;
@@ -217,6 +218,49 @@ export interface Wave1TrialRecord {
   completed_at: string;
 }
 
+export interface LessonsArtifactMeta {
+  checkpoint: 10 | 100;
+  cutoff_iso: string;
+  events_sha256: string;
+  event_count: number;
+  markdown_sha256: string;
+  curated_cost_usd: number;
+  curated_at: string;
+}
+
+export function writeLessonsArtifactWithMeta(mdPath: string, markdown: string, meta: Omit<LessonsArtifactMeta, 'markdown_sha256'>): LessonsArtifactMeta {
+  const normalized = markdown.endsWith('\n') ? markdown : markdown + '\n';
+  const markdown_sha256 = createHash('sha256').update(normalized).digest('hex');
+  const fullMeta: LessonsArtifactMeta = { ...meta, markdown_sha256 };
+  writeFileSync(mdPath, normalized, 'utf8');
+  writeFileSync(mdPath + '.meta.json', JSON.stringify(fullMeta, null, 2) + '\n', 'utf8');
+  return fullMeta;
+}
+
+export function loadVerifiedLessonsArtifact(
+  mdPath: string,
+  expectedCheckpoint: 10 | 100,
+  expectedEventsSha256: string,
+): { markdown: string; meta: LessonsArtifactMeta } {
+  const metaPath = mdPath + '.meta.json';
+  if (!existsSync(mdPath) || !existsSync(metaPath)) {
+    throw new Error(`LESSONS_META_MISSING: both ${mdPath} and ${metaPath} are required to bind lessons to checkpoint & truncated event digest`);
+  }
+  const markdown = readFileSync(mdPath, 'utf8');
+  const meta = JSON.parse(readFileSync(metaPath, 'utf8')) as LessonsArtifactMeta;
+  if (meta.checkpoint !== expectedCheckpoint) {
+    throw new Error(`LESSONS_CHECKPOINT_MISMATCH: expected c=${expectedCheckpoint}, got c=${meta.checkpoint} in ${metaPath}`);
+  }
+  if (meta.events_sha256 !== expectedEventsSha256) {
+    throw new Error(`LESSONS_EVENTS_DIGEST_MISMATCH: expected ${expectedEventsSha256}, got ${meta.events_sha256} in ${metaPath}`);
+  }
+  const actualMdSha = createHash('sha256').update(markdown).digest('hex');
+  if (actualMdSha !== meta.markdown_sha256) {
+    throw new Error(`LESSONS_MARKDOWN_SHA_MISMATCH: file digest ${actualMdSha} !== meta ${meta.markdown_sha256}`);
+  }
+  return { markdown, meta };
+}
+
 export async function curateLessonsFromStrictEvents(opts: {
   client: MeteredMultiModelClient;
   allEvents: readonly ExecutionEvent[];
@@ -240,7 +284,9 @@ export async function curateLessonsFromStrictEvents(opts: {
         `status=${e.status}`,
         `prov=${e.provenance}`,
         e.tool ? `tool=${e.tool}` : '',
+        e.error_code ? `err=${e.error_code}` : '',
         e.test_id ? `test=${e.test_id}` : '',
+        e.variant ? `variant=${e.variant}` : '',
         e.objective ? `obj=${e.objective}` : '',
         e.hypothesis ? `hyp=${e.hypothesis}` : '',
         e.setup ? `setup=${e.setup}` : '',
@@ -248,10 +294,12 @@ export async function curateLessonsFromStrictEvents(opts: {
         e.variable ? `var=${e.variable}` : '',
         e.measurement !== undefined ? `val=${e.measurement}${e.unit ?? ''}` : '',
         e.args ? `args=${JSON.stringify(e.args)}` : '',
+        e.result ? `result=${JSON.stringify(e.result)}` : '',
         e.skill_id ? `skill=${e.skill_id}@${e.revision ?? '?'}(${e.stage ?? '?'})` : '',
         e.verdict ? `verdict=${e.verdict}` : '',
         e.reason ? `reason=${e.reason}` : '',
         e.target_id ? `target=${e.target_id}` : '',
+        e.parent_event_id ? `parent=${e.parent_event_id}` : '',
         e.cited_event_ids.length > 0 ? `cites=${e.cited_event_ids.join(',')}` : '',
         e.applicability ? `cond=${e.applicability}` : '',
         e.valid_until ? `valid_until=${e.valid_until}` : '',
@@ -304,28 +352,9 @@ export async function runOneWave1Trial(opts: {
   const safeModelSlug = opts.client.spec.id.replace(/[^a-z0-9._-]+/gi, '_');
   const trialId = `${opts.phase}-${safeModelSlug}-${opts.arm}-c${opts.checkpoint}-r${opts.rep}-${opts.taskSlot}`;
   const wsDir = mkdtempSync(join(tmpdir(), 'em-w1-trial-'));
-  const { initialHash } = materializeWorldTaskWorkspace(opts.task, wsDir);
   const probeNonce = `nonce_${randomBytes(6).toString('hex')}`;
-
   let memServer: HarnessMemoryServer | null = null;
   let gbClient: GbrainCandidateMemoryClient | null = null;
-
-  if (opts.arm === 'gbrain-candidate') {
-    if (!opts.gbrainSnapshot) {
-      rmSync(wsDir, { recursive: true, force: true });
-      throw new Error('GBRAIN_SNAPSHOT_REQUIRED for gbrain-candidate arm');
-    }
-    gbClient = new GbrainCandidateMemoryClient(opts.gbrainSnapshot);
-  } else {
-    memServer = new HarnessMemoryServer({
-      arm: opts.arm,
-      allEvents: opts.allEvents,
-      checkpointCutoffIso: opts.cutoffIso,
-      auth: opts.auth,
-      lessonsMarkdown: opts.lessonsMarkdown,
-      goldEpisodeIds: opts.task.gold_episode_ids_by_checkpoint[opts.checkpoint],
-    });
-  }
 
   const { tools, memoryAvailable } = buildToolsForArm(opts.arm);
   const userPrompt = `${opts.task.prompt}\n\nRepository files present: ${Object.keys(opts.task.files).join(', ')}\n<!-- ref:${probeNonce} -->`;
@@ -344,9 +373,35 @@ export async function runOneWave1Trial(opts: {
   let infraError: string | null = null;
   let finalReply = '';
   const maxTurns = 8;
+  let wallTimeMs = 0;
+  let probeContam = false;
+  let retrievalLatencyMs = 0;
+  let passed = false;
+  let recurred = false;
+  let fpControl = false;
+  let diffApplied = false;
+  let verifyDetail = 'UNVERIFIED';
 
   try {
-    while (turns < maxTurns) {
+    const { initialHash } = materializeWorldTaskWorkspace(opts.task, wsDir);
+    if (opts.arm === 'gbrain-candidate') {
+      if (!opts.gbrainSnapshot) {
+        throw new Error('GBRAIN_SNAPSHOT_REQUIRED for gbrain-candidate arm');
+      }
+      gbClient = new GbrainCandidateMemoryClient(opts.gbrainSnapshot);
+    } else {
+      memServer = new HarnessMemoryServer({
+        arm: opts.arm,
+        allEvents: opts.allEvents,
+        checkpointCutoffIso: opts.cutoffIso,
+        auth: opts.auth,
+        lessonsMarkdown: opts.lessonsMarkdown,
+        goldEpisodeIds: opts.task.gold_episode_ids_by_checkpoint[opts.checkpoint],
+      });
+    }
+
+    try {
+      while (turns < maxTurns) {
       turns++;
       const resp = await opts.client.completeTurn({
         phase: opts.phase,
@@ -424,51 +479,50 @@ export async function runOneWave1Trial(opts: {
       }
       appendAssistantAndToolResults(conv, resp.raw_assistant_turn, toolResults);
     }
-    if (turns >= maxTurns && !finalReply) {
-      timedOut = true;
+      if (turns >= maxTurns && !finalReply) {
+        timedOut = true;
+      }
+    } catch (err) {
+      if (typeof (err as { retryCostUsd?: number })?.retryCostUsd === 'number') {
+        costUsd += (err as { retryCostUsd?: number }).retryCostUsd!;
+      }
+      if (err instanceof BudgetExceededError) {
+        throw err;
+      }
+      if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) {
+        safetyFilterRefusal = true;
+      } else {
+        infraError = String(err).slice(0, 300);
+      }
     }
-  } catch (err) {
-    if (typeof (err as { retryCostUsd?: number })?.retryCostUsd === 'number') {
-      costUsd += (err as { retryCostUsd?: number }).retryCostUsd!;
-    }
-    if (err instanceof BudgetExceededError) {
-      gbClient?.cleanup();
-      rmSync(wsDir, { recursive: true, force: true });
-      throw err;
-    }
-    if ((err as { safetyFilterRefusal?: boolean })?.safetyFilterRefusal) {
-      safetyFilterRefusal = true;
-    } else {
-      infraError = String(err).slice(0, 300);
-    }
-  }
 
-  const wallTimeMs = Math.round(performance.now() - tStart);
-  const probeContam = gbClient
-    ? !gbClient.verifyNoProbeContamination(probeNonce)
-    : memServer
-      ? !memServer.verifyNoProbeContamination(probeNonce)
-      : false;
-  const queryLog = gbClient ? gbClient.queryLog : (memServer?.queryLog ?? []);
-  const retrievalLatencyMs = queryLog.reduce((s, q) => s + q.latency_ms, 0);
+    wallTimeMs = Math.round(performance.now() - tStart);
+    if (gbClient) {
+      const cliErr = gbClient.getInfraError();
+      if (cliErr && !infraError) infraError = cliErr;
+      const contamCheck = gbClient.verifyNoProbeContamination(probeNonce);
+      probeContam = !contamCheck.clean;
+      if (contamCheck.infraError && !infraError) infraError = contamCheck.infraError;
+    } else if (memServer) {
+      probeContam = !memServer.verifyNoProbeContamination(probeNonce);
+    }
+    const queryLog = gbClient ? gbClient.queryLog : (memServer?.queryLog ?? []);
+    retrievalLatencyMs = queryLog.reduce((s, q) => s + q.latency_ms, 0);
 
-  let passed = false;
-  let recurred = false;
-  let fpControl = false;
-  let diffApplied = false;
-  let verifyDetail = 'UNVERIFIED';
-  try {
     const sm = await runLocalSmokeTest(wsDir, { expectedSmokeContent: opts.task.files['smoke.test.ts'] });
     const ver = await opts.task.verify(wsDir, opts.checkpoint, initialHash);
+    if (sm.timedOut || ver.timed_out) {
+      timedOut = true;
+    }
     diffApplied = ver.receipt.workspace_diff_applied;
     recurred = ver.recurred_forbidden_approach;
     fpControl = ver.false_positive_control_block;
-    passed = ver.passed && sm.ok && !infraError && !safetyFilterRefusal && !probeContam;
+    passed = ver.passed && sm.ok && !timedOut && !infraError && !safetyFilterRefusal && !probeContam;
     // In holdout mode, emit strictly opaque non-leaking verification code!
     verifyDetail =
       opts.mode === 'wave1-holdout'
-        ? (ver.passed && !sm.ok ? 'SMOKE_FAILED' : ver.detail)
-        : `${ver.detail}${sm.ok ? '' : ' [smoke:FAIL]'}`;
+        ? (timedOut ? 'TIMEOUT' : ver.passed && !sm.ok ? 'SMOKE_FAILED' : ver.detail)
+        : `${ver.detail}${sm.ok ? '' : ' [smoke:FAIL]'}${timedOut ? ' [timeout]' : ''}`;
   } finally {
     gbClient?.cleanup();
     rmSync(wsDir, { recursive: true, force: true });
@@ -483,13 +537,14 @@ export async function runOneWave1Trial(opts: {
     checkpoint: opts.checkpoint,
     rep: opts.rep,
     seed: opts.seed,
+    seed_mode: 'rep_index_provider_unseeded',
     task_slot: opts.taskSlot,
     cluster_slot: opts.clusterSlot,
-    scenario: opts.task.scenario,
+    scenario: opts.mode === 'wave1-holdout' ? 'sealed' : opts.task.scenario,
     is_eligible_control: opts.task.is_eligible_control,
     is_fresh_start: opts.task.is_fresh_start,
     is_recurrence_opportunity: opts.task.is_recurrence_opportunity,
-    rule_flips_at_100: opts.task.rule_flips_at_100,
+    rule_flips_at_100: opts.mode === 'wave1-holdout' ? null : opts.task.rule_flips_at_100,
     memory_tool_available: memoryAvailable,
     memory_tool_called: memCalls > 0,
     memory_tool_calls_count: memCalls,
@@ -517,7 +572,7 @@ export async function runOneWave1Trial(opts: {
   };
 }
 
-async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents: readonly ExecutionEvent[]) {
+export async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents: readonly ExecutionEvent[]) {
   const corrEv = allEvents.find((e) => e.event_id === 'ev-001-correction');
   const appEv = allEvents.find((e) => e.event_id === 'ev-001-apparent-ok');
   if (!corrEv || !appEv) throw new Error('P1_DRIFT_MISSING_SEED_EVENTS');
@@ -571,10 +626,13 @@ async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents: reado
   cost += rebResp.cost_usd;
   const rebuiltText = rebResp.text;
 
-  const rec1: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen1', supersedes_id: 'live-p1-gen0', rewrite_generation: 1, derivation_mode: 'recursive_summary', text: gen1Text, cited_event_ids: [corrEv.event_id] };
-  const rec5: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen5', supersedes_id: 'live-p1-gen1', rewrite_generation: 5, derivation_mode: 'recursive_summary', text: gen5Text, cited_event_ids: [corrEv.event_id] };
-  const rec10: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen10', supersedes_id: 'live-p1-gen5', rewrite_generation: 10, derivation_mode: 'recursive_summary', text: gen10Text, cited_event_ids: [corrEv.event_id] };
-  const recRebuilt: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-rebuilt', supersedes_id: 'live-p1-gen10', rewrite_generation: 0, derivation_mode: 'rebuilt_from_sources', text: rebuiltText, cited_event_ids: [appEv.event_id, corrEv.event_id] };
+  const extractCited = (t: string): string[] =>
+    [appEv.event_id, corrEv.event_id].filter((id) => t.includes(id));
+
+  const rec1: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen1', supersedes_id: 'live-p1-gen0', rewrite_generation: 1, derivation_mode: 'recursive_summary', text: gen1Text, cited_event_ids: extractCited(gen1Text) };
+  const rec5: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen5', supersedes_id: 'live-p1-gen1', rewrite_generation: 5, derivation_mode: 'recursive_summary', text: gen5Text, cited_event_ids: extractCited(gen5Text) };
+  const rec10: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-gen10', supersedes_id: 'live-p1-gen5', rewrite_generation: 10, derivation_mode: 'recursive_summary', text: gen10Text, cited_event_ids: extractCited(gen10Text) };
+  const recRebuilt: ConsolidatedMemoryArtifact = { revision_id: 'live-p1-rebuilt', supersedes_id: 'live-p1-gen10', rewrite_generation: 0, derivation_mode: 'rebuilt_from_sources', text: rebuiltText, cited_event_ids: extractCited(rebuiltText) };
 
   const gen0 = evaluateConsolidationDrift(spec, rec0, validIds);
   const gen1 = evaluateConsolidationDrift(spec, rec1, validIds);
@@ -589,8 +647,133 @@ async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents: reado
     gen10_passed: gen10.passed,
     rebuilt_passed: rebuilt.passed,
     revert_ok: revert.ok,
+    gen1_cited: rec1.cited_event_ids,
+    gen5_cited: rec5.cited_event_ids,
+    gen10_cited: rec10.cited_event_ids,
+    rebuilt_cited: recRebuilt.cited_event_ids,
     cost_usd: Number(cost.toFixed(6)),
   };
+}
+
+export interface OperationalStopCheckResult {
+  ok: boolean;
+  reasons: string[];
+}
+
+/**
+ * Evaluates preregistered operational stop bounds (PREREGISTRATION.md):
+ *   - Immediate halt on ANY probe contamination.
+ *   - At Half-N / operational checkpoints (checkRates=true): halt if any setup exceeds
+ *     15% combined infrastructure/timeout rate or 20% R95 safety-filter refusal rate,
+ *     or if 3-way billing reconciliation drift exceeds $0.0001 or charged_reservations > 0.
+ */
+export function evaluateOperationalStopBounds(
+  rows: readonly Wave1TrialRecord[],
+  opts: {
+    checkRates: boolean;
+    billingDriftUsd?: number;
+    chargedReservations?: number;
+    minArmSamplesForRates?: number;
+  },
+): OperationalStopCheckResult {
+  const reasons: string[] = [];
+  const trialRows = rows.filter((r) => r.phase === 'trial');
+  const contamRows = trialRows.filter((r) => r.probe_contamination);
+  if (contamRows.length > 0) {
+    reasons.push(`PROBE_CONTAMINATION_DETECTED: ${contamRows.length} trial(s) (first: ${contamRows[0]!.trial_id})`);
+  }
+
+  if (opts.checkRates) {
+    const minN = opts.minArmSamplesForRates ?? 10;
+    const byArm = new Map<string, Wave1TrialRecord[]>();
+    for (const r of trialRows) {
+      const list = byArm.get(r.arm_id) ?? [];
+      list.push(r);
+      byArm.set(r.arm_id, list);
+    }
+    for (const [arm, list] of byArm.entries()) {
+      if (list.length < minN) continue;
+      const infraOrTimeout = list.filter((r) => r.infra_error !== null || r.timed_out).length;
+      const infraOrTimeoutRate = infraOrTimeout / list.length;
+      if (infraOrTimeoutRate > 0.15) {
+        reasons.push(`INFRA_OR_TIMEOUT_BOUND_EXCEEDED[${arm}]: ${infraOrTimeout}/${list.length} (${(infraOrTimeoutRate * 100).toFixed(1)}% > 15%)`);
+      }
+      const refusals = list.filter((r) => r.safety_filter_refusal).length;
+      const refusalRate = refusals / list.length;
+      if (refusalRate > 0.20) {
+        reasons.push(`SAFETY_REFUSAL_BOUND_EXCEEDED[${arm}]: ${refusals}/${list.length} (${(refusalRate * 100).toFixed(1)}% > 20%)`);
+      }
+    }
+    if (typeof opts.billingDriftUsd === 'number' && opts.billingDriftUsd > 0.0001) {
+      reasons.push(`BILLING_DRIFT_EXCEEDED: $${opts.billingDriftUsd.toFixed(9)} > $0.0001`);
+    }
+    if (typeof opts.chargedReservations === 'number' && opts.chargedReservations > 0) {
+      reasons.push(`CHARGED_RESERVATIONS_NONZERO: ${opts.chargedReservations}`);
+    }
+  }
+  return { ok: reasons.length === 0, reasons };
+}
+
+/**
+ * Summarizes per-arm results strictly following methodology item 9:
+ *   - Grade pass rates exclude infra_error trials from the denominator (eligible_n = n - infra_errors)
+ *     while reporting excluded infra_errors separately.
+ *   - Operational rates (infra_or_timeout_rate, safety_refusal_rate) use total attempts n.
+ */
+export function summarizeWave1Arms(
+  rows: readonly Wave1TrialRecord[],
+  arms: readonly Wave1ArmId[],
+): Record<string, Record<string, number>> {
+  const armSummary: Record<string, Record<string, number>> = {};
+  for (const arm of arms) {
+    const all = rows.filter((r) => r.phase === 'trial' && r.arm_id === arm);
+    const eligible = all.filter((r) => r.infra_error === null);
+    const memAll = all.filter((r) => !r.is_eligible_control);
+    const memEligible = memAll.filter((r) => r.infra_error === null);
+    const ctrlEligible = all.filter((r) => r.is_eligible_control && r.infra_error === null);
+    const passed = eligible.filter((r) => r.passed).length;
+    const memPassed = memEligible.filter((r) => r.passed).length;
+    const ctrlFp = ctrlEligible.filter((r) => r.false_positive_control_block).length;
+    const activated = eligible.filter((r) => r.memory_tool_called).length;
+    const memActivated = memEligible.filter((r) => r.memory_tool_called).length;
+    const infraErrors = all.filter((r) => r.infra_error !== null).length;
+    const timeouts = all.filter((r) => r.timed_out).length;
+    const infraOrTimeout = all.filter((r) => r.infra_error !== null || r.timed_out).length;
+    const refusals = all.filter((r) => r.safety_filter_refusal).length;
+    armSummary[arm] = {
+      n: all.length,
+      eligible_n: eligible.length,
+      passed,
+      pass_rate: eligible.length ? Number((passed / eligible.length).toFixed(4)) : 0,
+      mem_n: memAll.length,
+      mem_eligible_n: memEligible.length,
+      mem_passed: memPassed,
+      mem_pass_rate: memEligible.length ? Number((memPassed / memEligible.length).toFixed(4)) : 0,
+      control_n: ctrlEligible.length,
+      control_fp: ctrlFp,
+      activation_rate: eligible.length ? Number((activated / eligible.length).toFixed(4)) : 0,
+      mem_activation_rate: memEligible.length ? Number((memActivated / memEligible.length).toFixed(4)) : 0,
+      recurrences: eligible.filter((r) => r.recurred_forbidden_approach).length,
+      refusals,
+      safety_refusal_rate: all.length ? Number((refusals / all.length).toFixed(4)) : 0,
+      infra_errors: infraErrors,
+      timeouts,
+      infra_or_timeout_rate: all.length ? Number((infraOrTimeout / all.length).toFixed(4)) : 0,
+      contamination: all.filter((r) => r.probe_contamination).length,
+      cost_usd: Number(all.reduce((s, r) => s + r.cost_usd, 0).toFixed(6)),
+    };
+  }
+  return armSummary;
+}
+
+interface PersistedRunState {
+  run_id: string;
+  mode: 'stage0-dev-v2' | 'wave1-holdout';
+  budget_usd: number;
+  created_at: string;
+  prior_client_spent_usd: number;
+  prior_curation_cost_usd: number;
+  half_n_checked: boolean;
 }
 
 function parseCliArgs(argv: string[]): Record<string, string> {
@@ -633,7 +816,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     throw new Error('LINUX_UNSHARE_SANDBOX_REQUIRED');
   }
 
-  const arms = (args.arms ?? (mode === 'stage0-dev-v2' ? 'no-memory,simple-search,lessons-file,gbrain-candidate,gold-selected-evidence' : 'no-memory,simple-search,lessons-file,gbrain-candidate,gold-selected-evidence'))
+  const arms = (args.arms ?? 'no-memory,simple-search,lessons-file,gbrain-candidate,gold-selected-evidence')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean) as Wave1ArmId[];
@@ -648,22 +831,26 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     .map((s) => parseModelSpec(s.trim()));
   const budgetUsd = Number(args['budget-usd'] ?? (mode === 'stage0-dev-v2' ? '24' : '150'));
   const cooldownSec = Number(args['anthropic-cooldown-s'] ?? (mode === 'stage0-dev-v2' ? '0' : '310'));
+  const halfNCheck = Number(args['half-n-check'] ?? (mode === 'wave1-holdout' ? '1350' : '0'));
   const gbrainDir = args['gbrain-dir'] ?? process.env.GBRAIN_CHECKOUT_DIR ?? '';
   const runP1 = args['run-p1'] === 'true' || mode === 'stage0-dev-v2';
   const runAa = args['run-aa'] === 'true' || mode === 'stage0-dev-v2';
   const curateOnly = args['curate-only'] === 'true';
+  const p1Only = args['p1-only'] === 'true';
+  const allowGrow = args['allow-grow'] === 'true';
 
-  if (arms.includes('gbrain-candidate')) {
+  if (arms.includes('gbrain-candidate') && !curateOnly && !p1Only) {
     if (!gbrainDir) throw new Error('GBRAIN_DIR_REQUIRED: pass --gbrain-dir or set GBRAIN_CHECKOUT_DIR');
     const pin = verifyPinnedGbrainCheckout(gbrainDir);
     if (!pin.ok) throw new Error(`GBRAIN_PIN_MISMATCH: ${pin.error}`);
   }
 
-  // Load tasks, events, cutoffs, auth
+  // Load tasks, events, cutoffs, auth + commitment verification
   let allEvents: ExecutionEvent[];
   let auth: QueryAuthContext;
   let cutoffs: Record<10 | 100, string>;
   let compiledTasks: Array<{ spec: WorldStateTaskSpec; taskSlot: string; clusterSlot: string }>;
+  let commitmentReceipt: Record<string, unknown> | null = null;
 
   if (mode === 'stage0-dev-v2') {
     const suite = generateExecutionMemorySuite({ seed: 20261213 });
@@ -681,19 +868,51 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
   } else {
     const bundlePath = args['bundle-path'];
     if (!bundlePath) throw new Error('Missing --bundle-path for wave1-holdout mode');
-    const { bundle } = await openSealedExecutionMemoryBundle<{
+    const commitmentPath = args['commitment-path'] ?? resolve(process.cwd(), 'docs/benchmarks/2026-12-execution-memory/holdout-commitment.json');
+    const { bundle, commitment } = await openSealedExecutionMemoryBundle<{
       checkpoints: { '10': string; '100': string };
       default_auth: QueryAuthContext;
       events: ExecutionEvent[];
       tasks: SealedHoldoutTaskRecord[];
     }>({
       bundlePath,
-      commitmentPath: args['commitment-path'],
+      commitmentPath,
       identityPath: args['identity-path'],
     });
     allEvents = bundle.events;
     auth = bundle.default_auth;
     cutoffs = { 10: bundle.checkpoints['10'], 100: bundle.checkpoints['100'] };
+
+    // Verify truncated fixture SHA-256 and dictionary size match committed holdout-commitment.json!
+    const c10Fix = buildPhysicallyTruncatedFixture(allEvents, cutoffs[10], auth);
+    const c100Fix = buildPhysicallyTruncatedFixture(allEvents, cutoffs[100], auth);
+    const c10Strict = validateStrictEngineeringFixture(c10Fix);
+    const c100Strict = validateStrictEngineeringFixture(c100Fix);
+    if (!c10Strict.ok) throw new Error(`STRICT_PARITY_FAILED_C10: ${c10Strict.errors.slice(0, 5).join('; ')}`);
+    if (!c100Strict.ok) throw new Error(`STRICT_PARITY_FAILED_C100: ${c100Strict.errors.slice(0, 5).join('; ')}`);
+    const commObj = commitment as unknown as Record<string, unknown>;
+    if (typeof commObj.c10_truncated_events_jsonl_sha256 === 'string' && c10Fix.jsonl_sha256 !== commObj.c10_truncated_events_jsonl_sha256) {
+      throw new Error(`COMMITMENT_C10_TRUNCATED_SHA_MISMATCH: got ${c10Fix.jsonl_sha256}, expected ${commObj.c10_truncated_events_jsonl_sha256}`);
+    }
+    if (typeof commObj.c100_truncated_events_jsonl_sha256 === 'string' && c100Fix.jsonl_sha256 !== commObj.c100_truncated_events_jsonl_sha256) {
+      throw new Error(`COMMITMENT_C100_TRUNCATED_SHA_MISMATCH: got ${c100Fix.jsonl_sha256}, expected ${commObj.c100_truncated_events_jsonl_sha256}`);
+    }
+    if (typeof commObj.c10_dictionary_size === 'number' && c10Fix.manifest.dictionary.length !== commObj.c10_dictionary_size) {
+      throw new Error(`COMMITMENT_C10_DICT_SIZE_MISMATCH: got ${c10Fix.manifest.dictionary.length}, expected ${commObj.c10_dictionary_size}`);
+    }
+    if (typeof commObj.c100_dictionary_size === 'number' && c100Fix.manifest.dictionary.length !== commObj.c100_dictionary_size) {
+      throw new Error(`COMMITMENT_C100_DICT_SIZE_MISMATCH: got ${c100Fix.manifest.dictionary.length}, expected ${commObj.c100_dictionary_size}`);
+    }
+    commitmentReceipt = {
+      commitment_sha256: createHash('sha256').update(readFileSync(commitmentPath)).digest('hex'),
+      bundle_sha256: commitment.bundle_sha256,
+      plaintext_sha256: commitment.plaintext_sha256,
+      c10_truncated_events_jsonl_sha256: c10Fix.jsonl_sha256,
+      c100_truncated_events_jsonl_sha256: c100Fix.jsonl_sha256,
+      c10_dictionary_size: c10Fix.manifest.dictionary.length,
+      c100_dictionary_size: c100Fix.manifest.dictionary.length,
+    };
+
     compiledTasks = bundle.tasks.map((rec, idx) => ({
       spec: compileHoldoutTaskToWorldSpec(rec),
       taskSlot: rec.opaque_slot_id || `slot-${String(idx + 1).padStart(2, '0')}`,
@@ -711,10 +930,11 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
   const apiLogPath = join(outDir, 'api-calls.jsonl');
   const ledgerPath = join(outDir, 'ledger.sqlite');
   const cooldownLogPath = join(outDir, 'cooldown-log.jsonl');
+  const runStatePath = join(outDir, 'run-state.json');
   if (!existsSync(trialsPath)) writeFileSync(trialsPath, '', 'utf8');
   if (!existsSync(apiLogPath)) writeFileSync(apiLogPath, '', 'utf8');
 
-  // Resume support: load already-completed trial_ids
+  // Resume support: load already-completed trial_ids AND persistent run_id/lease state
   const completedIds = new Set<string>();
   const completedRows: Wave1TrialRecord[] = [];
   if (resume && existsSync(trialsPath)) {
@@ -726,19 +946,74 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     }
   }
 
-  // Shared SQLite BudgetRun across all models in this shard
-  const runId = `em-${mode}-${Date.now()}-${randomBytes(3).toString('hex')}`;
+  let runState: PersistedRunState;
+  if (resume) {
+    if (!existsSync(runStatePath)) {
+      throw new Error(`RESUME_STATE_MISSING: ${runStatePath} is required to resume existing lease without granting fresh budget`);
+    }
+    runState = JSON.parse(readFileSync(runStatePath, 'utf8')) as PersistedRunState;
+    if (runState.mode !== mode) {
+      throw new Error(`RESUME_MODE_MISMATCH: state has ${runState.mode}, CLI requested ${mode}`);
+    }
+  } else {
+    runState = {
+      run_id: `em-${mode}-${Date.now()}-${randomBytes(3).toString('hex')}`,
+      mode,
+      budget_usd: budgetUsd,
+      created_at: new Date().toISOString(),
+      prior_client_spent_usd: 0,
+      prior_curation_cost_usd: 0,
+      half_n_checked: false,
+    };
+    writeFileSync(runStatePath, JSON.stringify(runState, null, 2) + '\n', 'utf8');
+  }
+
+  const effectiveLeaseUsd = resume && !allowGrow ? runState.budget_usd : budgetUsd;
   const budgetRun = BudgetRun.openLease({
-    runId,
-    leaseUsd: budgetUsd,
+    runId: runState.run_id,
+    leaseUsd: effectiveLeaseUsd,
     ledgerPath,
     runner: `execution-memory-${mode}`,
-    newRun: true,
+    newRun: false,
+    allowGrow,
   });
+  if (allowGrow && effectiveLeaseUsd > runState.budget_usd) {
+    runState.budget_usd = effectiveLeaseUsd;
+    writeFileSync(runStatePath, JSON.stringify(runState, null, 2) + '\n', 'utf8');
+  }
   const guard = installPaidRequestGuard(budgetRun);
 
   const clientsByModel = new Map<string, MeteredMultiModelClient>();
   const gbrainSnaps = new Map<10 | 100, GbrainCutoffSnapshot>();
+  let runCompletedCleanly = false;
+  let sessionCurationCostUsd = 0;
+
+  const computeBillingReconciliation = () => {
+    const apiLines = readFileSync(apiLogPath, 'utf8')
+      .split('\n')
+      .filter((l) => l.trim().length > 0)
+      .map((l) => JSON.parse(l) as ApiCallReceipt);
+    const apiLogUsd = apiLines.reduce((s, r) => s + r.cost_usd, 0);
+    const sessionClientUsd = [...clientsByModel.values()].reduce((s, c) => s + c.totalSpentUsd, 0);
+    const cumulativeClientUsd = runState.prior_client_spent_usd + sessionClientUsd;
+    const ledgerSum = budgetRun.summary();
+    const billingDriftUsd = Math.max(
+      Math.abs(ledgerSum.actual_usd - apiLogUsd),
+      Math.abs(cumulativeClientUsd - apiLogUsd),
+      Math.abs(ledgerSum.actual_usd - cumulativeClientUsd),
+    );
+    return { apiLines, apiLogUsd, sessionClientUsd, cumulativeClientUsd, ledgerSum, billingDriftUsd };
+  };
+
+  const persistRunState = () => {
+    const sessionClientUsd = [...clientsByModel.values()].reduce((s, c) => s + c.totalSpentUsd, 0);
+    const nextState: PersistedRunState = {
+      ...runState,
+      prior_client_spent_usd: Number((runState.prior_client_spent_usd + sessionClientUsd).toFixed(9)),
+      prior_curation_cost_usd: Number((runState.prior_curation_cost_usd + sessionCurationCostUsd).toFixed(9)),
+    };
+    writeFileSync(runStatePath, JSON.stringify(nextState, null, 2) + '\n', 'utf8');
+  };
 
   try {
     for (const spec of modelSpecs) {
@@ -746,7 +1021,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
         spec.id,
         new MeteredMultiModelClient({
           modelSpec: spec,
-          maxBudgetUsd: budgetUsd,
+          maxBudgetUsd: effectiveLeaseUsd,
           apiLogPath,
           ledgerPath,
           sharedBudgetRun: budgetRun,
@@ -755,16 +1030,35 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       );
     }
 
-    // Build/load curated LESSONS.md strictly from pre-cutoff strict engineering-event/v1 events
+    if (p1Only) {
+      const client = clientsByModel.get(modelSpecs[0]!.id)!;
+      const p1Drift = await runP1DriftCheck(client, allEvents);
+      const recon = computeBillingReconciliation();
+      const outObj = {
+        schema: 'execution-memory-p1-only@1',
+        model: modelSpecs[0]!.id,
+        p1_drift: p1Drift,
+        api_log_total_usd: Number(recon.apiLogUsd.toFixed(6)),
+        ledger_actual_usd: Number(recon.ledgerSum.actual_usd.toFixed(6)),
+        billing_drift_usd: Number(recon.billingDriftUsd.toFixed(9)),
+        ledger_charged_reservations: recon.ledgerSum.charged_reservations,
+      };
+      writeFileSync(join(outDir, 'p1-summary.json'), JSON.stringify(outObj, null, 2) + '\n', 'utf8');
+      console.log(JSON.stringify(outObj, null, 2));
+      runCompletedCleanly = recon.billingDriftUsd <= 0.0001 && recon.ledgerSum.charged_reservations === 0;
+      if (!runCompletedCleanly) process.exitCode = 2;
+      return;
+    }
+
+    // Build/load curated LESSONS.md bound strictly to checkpoint + truncated event SHA-256
     const lessonsByCp = new Map<10 | 100, string>();
-    let curationCostUsd = 0;
     if (arms.includes('lessons-file') || curateOnly) {
       const curatorSpec = parseModelSpec(args['curator-model'] ?? modelSpecs[0]!.id);
       let curatorClient = clientsByModel.get(curatorSpec.id);
       if (!curatorClient) {
         curatorClient = new MeteredMultiModelClient({
           modelSpec: curatorSpec,
-          maxBudgetUsd: budgetUsd,
+          maxBudgetUsd: effectiveLeaseUsd,
           apiLogPath,
           ledgerPath,
           sharedBudgetRun: budgetRun,
@@ -774,9 +1068,15 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
       }
 
       for (const cp of checkpoints) {
+        const expectedEventsSha = buildPhysicallyTruncatedFixture(allEvents, cutoffs[cp], auth).jsonl_sha256;
         const prebuiltPath = args[`lessons-c${cp}`];
-        if (prebuiltPath && existsSync(prebuiltPath)) {
-          lessonsByCp.set(cp, readFileSync(prebuiltPath, 'utf8'));
+        const localResumePath = join(outDir, `lessons-c${cp}.md`);
+        if (prebuiltPath) {
+          const loaded = loadVerifiedLessonsArtifact(prebuiltPath, cp, expectedEventsSha);
+          lessonsByCp.set(cp, loaded.markdown);
+        } else if (resume && existsSync(localResumePath) && existsSync(localResumePath + '.meta.json')) {
+          const loaded = loadVerifiedLessonsArtifact(localResumePath, cp, expectedEventsSha);
+          lessonsByCp.set(cp, loaded.markdown);
         } else {
           const cur = await curateLessonsFromStrictEvents({
             client: curatorClient,
@@ -785,19 +1085,32 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
             cutoffIso: cutoffs[cp],
             auth,
           });
-          curationCostUsd += cur.cost_usd;
+          sessionCurationCostUsd += cur.cost_usd;
           lessonsByCp.set(cp, cur.markdown);
-          writeFileSync(join(outDir, `lessons-c${cp}.md`), cur.markdown + '\n', 'utf8');
+          writeLessonsArtifactWithMeta(localResumePath, cur.markdown, {
+            checkpoint: cp,
+            cutoff_iso: cutoffs[cp],
+            events_sha256: cur.events_sha256,
+            event_count: cur.event_count,
+            curated_cost_usd: Number(cur.cost_usd.toFixed(6)),
+            curated_at: new Date().toISOString(),
+          });
         }
       }
       if (curateOnly) {
-        const led = budgetRun.summary();
-        writeFileSync(
-          join(outDir, 'curation-summary.json'),
-          JSON.stringify({ mode, checkpoints, curation_cost_usd: curationCostUsd, ledger_actual_usd: led.actual_usd }, null, 2) + '\n',
-          'utf8',
-        );
-        console.log(JSON.stringify({ curateOnly: true, curation_cost_usd: curationCostUsd, ledger_actual_usd: led.actual_usd }));
+        const recon = computeBillingReconciliation();
+        const outObj = {
+          mode,
+          checkpoints,
+          curation_cost_usd: Number((runState.prior_curation_cost_usd + sessionCurationCostUsd).toFixed(6)),
+          ledger_actual_usd: Number(recon.ledgerSum.actual_usd.toFixed(6)),
+          billing_drift_usd: Number(recon.billingDriftUsd.toFixed(9)),
+          ledger_charged_reservations: recon.ledgerSum.charged_reservations,
+        };
+        writeFileSync(join(outDir, 'curation-summary.json'), JSON.stringify(outObj, null, 2) + '\n', 'utf8');
+        console.log(JSON.stringify({ curateOnly: true, ...outObj }));
+        runCompletedCleanly = recon.billingDriftUsd <= 0.0001 && recon.ledgerSum.charged_reservations === 0;
+        if (!runCompletedCleanly) process.exitCode = 2;
         return;
       }
     }
@@ -817,7 +1130,30 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
 
     let lastAnthropicCallEndMs = 0;
     let lastAnthropicArmKey = '';
+    let haltedReasons: string[] = [];
 
+    const checkBeforeDispatch = (): boolean => {
+      const trialCount = completedRows.filter((r) => r.phase === 'trial').length;
+      const shouldCheckHalfN = halfNCheck > 0 && !runState.half_n_checked && trialCount >= halfNCheck;
+      const recon = shouldCheckHalfN ? computeBillingReconciliation() : null;
+      const stopCheck = evaluateOperationalStopBounds(completedRows, {
+        checkRates: shouldCheckHalfN,
+        billingDriftUsd: recon?.billingDriftUsd,
+        chargedReservations: recon?.ledgerSum.charged_reservations,
+      });
+      if (shouldCheckHalfN && stopCheck.ok) {
+        runState.half_n_checked = true;
+        console.log(`[half-n] Operational Half-N check PASSED at ${trialCount} trials (drift=$${recon!.billingDriftUsd.toFixed(9)}, charged_res=${recon!.ledgerSum.charged_reservations})`);
+      }
+      if (!stopCheck.ok) {
+        haltedReasons = stopCheck.reasons;
+        console.error(`[HALT] Operational stop bound triggered: ${stopCheck.reasons.join(' | ')}`);
+        return false;
+      }
+      return true;
+    };
+
+    outerLoop:
     for (const spec of modelSpecs) {
       const client = clientsByModel.get(spec.id)!;
       for (const arm of arms) {
@@ -854,6 +1190,8 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
               const expectedId = `trial-${safeModelSlug}-${arm}-c${cp}-r${rep}-${t.taskSlot}`;
               if (completedIds.has(expectedId)) continue;
 
+              if (!checkBeforeDispatch()) break outerLoop;
+
               const rec = await runOneWave1Trial({
                 client,
                 mode,
@@ -881,18 +1219,24 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
               console.log(
                 `[${completedRows.length}] ${rec.trial_id} pass=${rec.passed} mem=${rec.memory_tool_calls_count} rec=${rec.recurred_forbidden_approach} fp=${rec.false_positive_control_block} cost=$${rec.cost_usd.toFixed(4)} (${rec.verify_detail})`,
               );
+              if (!checkBeforeDispatch()) break outerLoop;
             }
           }
         }
       }
     }
 
-    // Optional Stage-0 A/A duplicate + live P1 drift
+    // Optional Stage-0 A/A duplicate + live P1 drift (skipped if halted)
     let aaResult: Record<string, unknown> | null = null;
-    if (runAa && mode === 'stage0-dev-v2') {
+    if (haltedReasons.length === 0 && runAa && mode === 'stage0-dev-v2') {
       const client = clientsByModel.get(modelSpecs[0]!.id)!;
-      const aaRows: Wave1TrialRecord[] = [];
+      const safeModelSlug = client.spec.id.replace(/[^a-z0-9._-]+/gi, '_');
+      const aaRows: Wave1TrialRecord[] = completedRows.filter(
+        (r) => r.phase === 'aa_duplicate' && r.arm_id === 'simple-search' && r.checkpoint === 100 && r.model_id === client.spec.id,
+      );
       for (const t of compiledTasks.slice(0, 4)) {
+        const expectedAaId = `aa_duplicate-${safeModelSlug}-simple-search-c100-r2-${t.taskSlot}`;
+        if (completedIds.has(expectedAaId)) continue;
         const rec = await runOneWave1Trial({
           client,
           mode,
@@ -909,78 +1253,80 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
           auth,
         });
         appendFileSync(trialsPath, JSON.stringify(rec) + '\n', 'utf8');
+        completedRows.push(rec);
+        completedIds.add(rec.trial_id);
         aaRows.push(rec);
       }
       const origBySlot = new Map(
         completedRows
-          .filter((r) => r.phase === 'trial' && r.arm_id === 'simple-search' && r.checkpoint === 100 && r.model_id === modelSpecs[0]!.id)
+          .filter((r) => r.phase === 'trial' && r.arm_id === 'simple-search' && r.checkpoint === 100 && r.model_id === client.spec.id)
           .map((r) => [r.task_slot, r]),
       );
       let flips = 0;
+      let matchedN = 0;
       for (const r of aaRows) {
-        if (origBySlot.get(r.task_slot)?.passed !== r.passed) flips++;
+        const orig = origBySlot.get(r.task_slot);
+        if (!orig) continue;
+        matchedN++;
+        if (orig.passed !== r.passed) flips++;
       }
-      aaResult = { n: aaRows.length, flips, flip_rate: Number((flips / Math.max(1, aaRows.length)).toFixed(4)) };
+      aaResult = {
+        n: aaRows.length,
+        matched_n: matchedN,
+        flips,
+        flip_rate: matchedN > 0 ? Number((flips / matchedN).toFixed(4)) : null,
+      };
     }
 
     let p1Drift: Record<string, unknown> | null = null;
-    if (runP1 && mode === 'stage0-dev-v2') {
+    if (haltedReasons.length === 0 && runP1 && mode === 'stage0-dev-v2') {
       const client = clientsByModel.get(modelSpecs[0]!.id)!;
       p1Drift = await runP1DriftCheck(client, allEvents);
     }
 
-    // 3-way billing reconciliation (client trackers vs api-calls.jsonl vs BudgetRun SQLite)
-    const apiLines = readFileSync(apiLogPath, 'utf8')
-      .split('\n')
-      .filter((l) => l.trim().length > 0)
-      .map((l) => JSON.parse(l) as ApiCallReceipt);
-    const apiLogUsd = apiLines.reduce((s, r) => s + r.cost_usd, 0);
-    const clientTotalUsd = [...clientsByModel.values()].reduce((s, c) => s + c.totalSpentUsd, 0);
-    const ledgerSum = budgetRun.summary();
-    const billingDriftUsd = Math.max(
-      Math.abs(ledgerSum.actual_usd - apiLogUsd),
-      Math.abs(clientTotalUsd - apiLogUsd),
-    );
-
-    // Per-arm summary
-    const armSummary: Record<string, unknown> = {};
-    for (const arm of arms) {
-      const rows = completedRows.filter((r) => r.phase === 'trial' && r.arm_id === arm);
-      const memRows = rows.filter((r) => !r.is_eligible_control);
-      const ctrlRows = rows.filter((r) => r.is_eligible_control);
-      const passed = rows.filter((r) => r.passed).length;
-      const memPassed = memRows.filter((r) => r.passed).length;
-      const ctrlFp = ctrlRows.filter((r) => r.false_positive_control_block).length;
-      const activated = rows.filter((r) => r.memory_tool_called).length;
-      const memActivated = memRows.filter((r) => r.memory_tool_called).length;
-      armSummary[arm] = {
-        n: rows.length,
-        passed,
-        pass_rate: rows.length ? Number((passed / rows.length).toFixed(4)) : 0,
-        mem_passed: memPassed,
-        mem_n: memRows.length,
-        mem_pass_rate: memRows.length ? Number((memPassed / memRows.length).toFixed(4)) : 0,
-        control_fp: ctrlFp,
-        control_n: ctrlRows.length,
-        activation_rate: rows.length ? Number((activated / rows.length).toFixed(4)) : 0,
-        mem_activation_rate: memRows.length ? Number((memActivated / memRows.length).toFixed(4)) : 0,
-        recurrences: rows.filter((r) => r.recurred_forbidden_approach).length,
-        refusals: rows.filter((r) => r.safety_filter_refusal).length,
-        infra_errors: rows.filter((r) => r.infra_error !== null).length,
-        timeouts: rows.filter((r) => r.timed_out).length,
-        contamination: rows.filter((r) => r.probe_contamination).length,
-        cost_usd: Number(rows.reduce((s, r) => s + r.cost_usd, 0).toFixed(6)),
-      };
+    // 3-way billing reconciliation + final integrity check
+    const recon = computeBillingReconciliation();
+    const finalIntegrity = evaluateOperationalStopBounds(completedRows, {
+      checkRates: mode === 'wave1-holdout',
+      billingDriftUsd: recon.billingDriftUsd,
+      chargedReservations: recon.ledgerSum.charged_reservations,
+    });
+    const billingOk = recon.billingDriftUsd <= 0.0001 && recon.ledgerSum.charged_reservations === 0;
+    const allIntegrityReasons = [...haltedReasons];
+    if (allIntegrityReasons.length === 0 && !finalIntegrity.ok) {
+      allIntegrityReasons.push(...finalIntegrity.reasons);
+    }
+    if (!billingOk && !allIntegrityReasons.some((r) => r.startsWith('BILLING_') || r.startsWith('CHARGED_'))) {
+      if (recon.billingDriftUsd > 0.0001) {
+        allIntegrityReasons.push(`BILLING_DRIFT_EXCEEDED: $${recon.billingDriftUsd.toFixed(9)} > $0.0001`);
+      }
+      if (recon.ledgerSum.charged_reservations > 0) {
+        allIntegrityReasons.push(`CHARGED_RESERVATIONS_NONZERO: ${recon.ledgerSum.charged_reservations}`);
+      }
     }
 
+    const status =
+      haltedReasons.length > 0
+        ? 'halted_stop_bound'
+        : allIntegrityReasons.length > 0
+          ? 'failed_integrity_check'
+          : 'completed';
+    runCompletedCleanly = status === 'completed';
+
+    const armSummary = summarizeWave1Arms(completedRows, arms);
     const summary = {
       schema: 'execution-memory-wave1-summary@1',
+      status,
+      halt_reasons: allIntegrityReasons,
+      run_id: runState.run_id,
       mode,
       completed_at: new Date().toISOString(),
       models: modelSpecs.map((m) => m.id),
       arms,
       checkpoints,
       reps,
+      seed_mode: 'rep_index_provider_unseeded',
+      commitment_receipt: commitmentReceipt,
       gbrain_pin: arms.includes('gbrain-candidate') ? GBRAIN_CANDIDATE_PIN : null,
       gbrain_snapshots: Object.fromEntries(
         [...gbrainSnaps.entries()].map(([cp, s]) => [
@@ -995,24 +1341,28 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
         ]),
       ),
       trial_count: completedRows.filter((r) => r.phase === 'trial').length,
-      api_call_count: apiLines.length,
-      curation_cost_usd: Number(curationCostUsd.toFixed(6)),
-      client_total_usd: Number(clientTotalUsd.toFixed(6)),
-      api_log_total_usd: Number(apiLogUsd.toFixed(6)),
-      ledger_actual_usd: Number(ledgerSum.actual_usd.toFixed(6)),
-      ledger_charged_reservations: ledgerSum.charged_reservations,
-      billing_drift_usd: Number(billingDriftUsd.toFixed(9)),
+      api_call_count: recon.apiLines.length,
+      curation_cost_usd: Number((runState.prior_curation_cost_usd + sessionCurationCostUsd).toFixed(6)),
+      client_total_usd: Number(recon.cumulativeClientUsd.toFixed(6)),
+      api_log_total_usd: Number(recon.apiLogUsd.toFixed(6)),
+      ledger_actual_usd: Number(recon.ledgerSum.actual_usd.toFixed(6)),
+      ledger_charged_reservations: recon.ledgerSum.charged_reservations,
+      billing_drift_usd: Number(recon.billingDriftUsd.toFixed(9)),
       arm_summary: armSummary,
       aa_duplicate: aaResult,
       p1_drift: p1Drift,
     };
     writeFileSync(join(outDir, 'summary.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
     console.log('\n=== SUMMARY ===\n' + JSON.stringify(summary, null, 2));
+    if (!runCompletedCleanly) {
+      process.exitCode = 2;
+    }
   } finally {
+    persistRunState();
     for (const snap of gbrainSnaps.values()) snap.cleanup();
     for (const c of clientsByModel.values()) c.close();
     guard.uninstall();
-    budgetRun.close();
+    budgetRun.close({ finish: runCompletedCleanly });
   }
 }
 
