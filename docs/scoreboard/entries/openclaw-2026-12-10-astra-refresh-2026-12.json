@@ -3,7 +3,7 @@
   "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
   "report": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md",
   "role": "main",
-  "results_pr": "TBD",
+  "results_pr": "#80",
   "claim_check": null,
   "task_set": {
     "id": "terminal-bench-2.1-dev-public",
