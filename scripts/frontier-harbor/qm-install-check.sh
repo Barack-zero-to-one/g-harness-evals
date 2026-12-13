@@ -25,8 +25,27 @@ set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-out=${1:?usage: qm-install-check.sh <out dir>}
+usage() { echo "usage: qm-install-check.sh <out dir> [--prereg <cells file>]" >&2; exit 2; }
+out=${1:?usage: qm-install-check.sh <out dir> [--prereg <cells file>]}
+shift
 cells_file=$here/install-check-qm-prereg.json
+while [ $# -gt 0 ]; do
+  case $1 in
+    --prereg) [ -f "${2:-}" ] || usage; cells_file=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
+    *) usage ;;
+  esac
+done
+python3 - "$cells_file" "$here/install-check-qm-prereg.json" <<'PY' || exit 2
+import json, os, sys
+path, full_path = sys.argv[1], sys.argv[2]
+if os.path.realpath(path) == os.path.realpath(full_path): sys.exit(0)
+full = json.load(open(full_path))["cells"]
+cells = json.load(open(path)).get("cells") or []
+bad = [c.get("id") for c in cells if c not in full]
+if not cells or bad:
+    print(f"qm-install-check: cell {','.join(map(str, bad)) or '(none)'} of {path} is not a cell of install-check-qm-prereg.json; a --prereg file can only drop its cells", file=sys.stderr)
+    sys.exit(1)
+PY
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 [ ! -e "$out/agents" ] || { echo "qm-install-check: $out already holds a run (agents/); give an empty directory" >&2; exit 2; }
@@ -54,4 +73,4 @@ web_rc=$?
 set -e
 say "agents: vm-run.sh exited $agents_rc; zdr-check.ts exited $zdr_rc; web-tools-check.ts exited $web_rc"
 canary_files=$( [ -s "$out/agents/canary.txt" ] && grep -rlF -f "$out/agents/canary.txt" "$out/agents" --exclude=canary.txt 2>/dev/null | sed "s#^$out/##" || true)
-python3 "$here/qm-install-report.py" "$out" "$here" "$repo" "$agents_rc" "$zdr_rc" "$web_rc" "$canary_files"
+python3 "$here/qm-install-report.py" "$out" "$here" "$repo" "$agents_rc" "$zdr_rc" "$web_rc" "$canary_files" "$cells_file"

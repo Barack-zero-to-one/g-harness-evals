@@ -1,12 +1,12 @@
 {
   "schema": "plan-cost/1",
-  "generated_at": "2026-12-13T10:17:45.796Z",
+  "generated_at": "2026-12-13T10:48:48.929Z",
   "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
   "verdict": "under",
   "plan_files": [
     {
       "path": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/prereg-harbor.json",
-      "sha256": "91192c01bc8037bee9658dfe037f4eeb9c8dbdb279f90294eaa98ee74d5196ef"
+      "sha256": "b16d485bbf366f142c95faeb119b9fbf961d834608a105f29991546c0efae204"
     }
   ],
   "stop_usd": 900,

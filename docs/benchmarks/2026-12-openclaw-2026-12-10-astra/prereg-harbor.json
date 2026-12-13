@@ -10,8 +10,8 @@
     "qm": "main@cca4ad07",
     "codex": "0.165.0"
   },
-  "cap_usd": 885,
-  "reserve_usd": 75,
+  "cap_usd": 875,
+  "reserve_usd": 65,
   "concurrency": 2,
   "cells": [
     {

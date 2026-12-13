@@ -207,12 +207,51 @@ if [ "$workload" = frontier-harbor ]; then
     # its own fake-key canary or packet-capture failure, is never retried. A zdr no_capture on a cell whose own trial ended
     # in AgentSetupTimeoutError does not stop it (that cell sent nothing to check). A results directory that cannot be
     # cleared ends the retries, so the shard stops on that try's report.
+    smoke_args=()
+    smoke_prereg="$shard/smoke/smoke-prereg.json"
+    if python3 - "$prereg" "$cells" "$n_qm" "$smoke_prereg" <<'PY'
+import json, os, sys
+prereg_path, cells_csv, n_qm, out_path = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+p = json.load(open(prereg_path))
+hv = p.get("harness_versions") or {}
+if not hv:
+    sys.exit(1)
+wanted_ids = set(cells_csv.split(","))
+shard_cells = [c for c in p.get("cells") or [] if c.get("id") in wanted_ids]
+pin_path = "scripts/frontier-harbor/pin.json"
+pin = json.load(open(pin_path)) if os.path.exists(pin_path) else {"harnesses": {}}
+overrides = {}
+for h in sorted({c.get("harness") for c in shard_cells}):
+    if h in hv:
+        default_v = (pin.get("harnesses") or {}).get(h, {}).get("version")
+        if hv[h] != default_v:
+            overrides[h] = hv[h]
+if not overrides:
+    sys.exit(1)
+base_file = "scripts/frontier-harbor/install-check-qm-prereg.json" if n_qm > 0 else "scripts/frontier-harbor/install-check-prereg.json"
+if not os.path.exists(base_file):
+    sys.exit(1)
+base = json.load(open(base_file))
+if n_qm == 0:
+    shard_pairs = {(c.get("harness"), (c.get("model") or "").split(":")[0]) for c in shard_cells}
+    filtered = [c for c in base["cells"] if (c.get("harness"), (c.get("model") or "").split(":")[0]) in shard_pairs]
+    if filtered:
+        base["cells"] = filtered
+        base["shards"][0]["cells"] = [c["id"] for c in filtered]
+base["harness_versions"] = overrides
+json.dump(base, open(out_path, "w"), indent=2)
+sys.exit(0)
+PY
+    then
+      smoke_args=(--prereg "$smoke_prereg")
+      log "smoke: applying shard harness_versions override via $smoke_prereg"
+    fi
     smoke_tries=${HE_SMOKE_TRIES:-4} wait_s=${HE_RETRY_BASE_S:-30}
     for ((try = 1; ; try++)); do
       if [ "$n_qm" -gt 0 ]; then
-        "${keyless[@]}" bash scripts/frontier-harbor/qm-install-check.sh "$shard/smoke/results" > "$shard/smoke/results/run.stdout.log" 2>&1
+        "${keyless[@]}" bash scripts/frontier-harbor/qm-install-check.sh "$shard/smoke/results" ${smoke_args[@]+"${smoke_args[@]}"} > "$shard/smoke/results/run.stdout.log" 2>&1
       else
-        "${keyless[@]}" bash scripts/frontier-harbor/install-check.sh "$shard/smoke/results" > "$shard/smoke/results/run.stdout.log" 2>&1
+        "${keyless[@]}" bash scripts/frontier-harbor/install-check.sh "$shard/smoke/results" ${smoke_args[@]+"${smoke_args[@]}"} > "$shard/smoke/results/run.stdout.log" 2>&1
       fi
       rc=$?
       [ "$rc" -ne 0 ] && [ "$try" -lt "$smoke_tries" ] && grep -rqs --exclude-dir=runtime --include='*.log' --include=result.json AgentSetupTimeoutError "$shard/smoke/results" &&

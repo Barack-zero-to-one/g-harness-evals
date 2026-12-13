@@ -15,7 +15,8 @@ out, here, repo = sys.argv[1], sys.argv[2], sys.argv[3]
 agents_rc, zdr_rc, web_rc = int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6])
 canary_files = [f for f in sys.argv[7].splitlines() if f]
 pin = json.load(open(f"{here}/pin.json"))
-cells = json.load(open(f"{here}/install-check-qm-prereg.json"))["cells"]
+cells_path = sys.argv[8] if len(sys.argv) > 8 and sys.argv[8] else f"{here}/install-check-qm-prereg.json"
+cells = json.load(open(cells_path))["cells"]
 SHIM_CALLS = {"version", "image inspect", "inspect", "volume inspect", "volume create", "volume rm", "network inspect", "network create", "run", "start", "stop", "rm", "port", "ps"}
 LEAK_SHAPE = re.compile(r"trial-token:[A-Za-z0-9._-]+\.[0-9a-f]{32}")
 
