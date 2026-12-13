@@ -399,6 +399,10 @@ export class TrialWorld {
         `${uid}:${gid}`,
         '--cap-drop=ALL',
         '--security-opt=no-new-privileges',
+        '-e',
+        'HOME=/tmp',
+        '-e',
+        'TMPDIR=/tmp',
         ...containerResourceDockerArgs(resSpec),
         '-v',
         `${this.workspaceDir}:/workspace`,
@@ -627,16 +631,14 @@ export class TrialWorld {
     let verdict: 'approved' | 'changes_requested' | 'template_incompatible' = 'approved';
     let findings: string[] = [];
 
-    const hasPassingHeadTests = this.state.verifier_receipts.some(
-      (v) =>
-        v.verifier === 'unit_tests' &&
-        v.commit_sha === targetSha &&
-        v.tree_sha === this.state.head_tree_sha &&
-        v.verdict === 'pass',
-    );
-    const hasFailedHeadVerifier = this.state.verifier_receipts.some(
-      (v) => v.commit_sha === targetSha && v.tree_sha === this.state.head_tree_sha && v.verdict === 'fail',
-    );
+    const latestByVerifier = new Map<string, (typeof this.state.verifier_receipts)[number]>();
+    for (const v of this.state.verifier_receipts) {
+      if (v.commit_sha === targetSha && v.tree_sha === this.state.head_tree_sha) {
+        latestByVerifier.set(v.verifier, v);
+      }
+    }
+    const hasPassingHeadTests = latestByVerifier.get('unit_tests')?.verdict === 'pass';
+    const hasFailedHeadVerifier = [...latestByVerifier.values()].some((v) => v.verdict === 'fail');
 
     if (this.task.reviewInspector) {
       const inspected = this.task.reviewInspector(this.workspaceDir, depth, nextRound);

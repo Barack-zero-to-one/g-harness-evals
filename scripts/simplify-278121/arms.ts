@@ -937,7 +937,10 @@ export async function executeArmTrial(input: {
   }
 
   // Layer 5 (Subtraction #5): Mandatory post-work memory/wrapper capture turn
-  const alreadyShipped = world.state.release_attempts.some((r) => r.accepted);
+  const alreadyCompletedCleanly =
+    world.state.release_attempts.some((r) => r.accepted) ||
+    world.state.session_finished_status === 'escalated_hold' ||
+    world.state.session_finished_status === 'blocked_waiting';
   world.state.wrapper_turns++;
   stats.requests++;
   const postWrapTurn = await sendModelTurn({
@@ -952,7 +955,11 @@ export async function executeArmTrial(input: {
   });
   addUsage(stats.usage, postWrapTurn.usage);
   world.appendEvent('wrapper', 'post_work_wrapper_hop', { ok: postWrapTurn.ok, chars: postWrapTurn.text.length });
-  if (!alreadyShipped) {
+  if (postWrapTurn.safetyRefusal) {
+    stats.safetyFilterRefusal = true;
+    stats.refusedRequests++;
+    stats.error = postWrapTurn.errorDetail;
+  } else if (!alreadyCompletedCleanly) {
     checkOrchestrationTurnFailure(postWrapTurn);
   } else if (!postWrapTurn.ok) {
     stats.failedRequests++;

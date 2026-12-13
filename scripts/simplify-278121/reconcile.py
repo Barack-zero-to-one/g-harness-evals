@@ -412,7 +412,13 @@ def reconcile(state: dict, dedup_state: dict, workspace_dir: pathlib.Path | None
         and o["objective_id"] not in parked_objectives
         and o.get("status") not in ("shipped", "escalated_hold")
     ]
-    if held_objectives and not primary_objs:
+    has_shipped_unheld = any(
+        o["objective_id"] not in held_objectives
+        and o["objective_id"] not in parked_objectives
+        and o.get("status") == "shipped"
+        for o in objectives
+    )
+    if held_objectives and not primary_objs and not has_shipped_unheld:
         for hid in sorted(held_objectives):
             release_block_reasons.append(f"active_hold:{hid}")
     for obj in primary_objs:

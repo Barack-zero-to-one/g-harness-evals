@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseModelId } from '../scripts/simplify-278121/model-client.ts';
-import { buildCountedSchedule, buildStage0Schedule, computePassAtAndCubed } from '../scripts/simplify-278121/runner.ts';
+import {
+  buildCountedSchedule,
+  buildStage0Schedule,
+  computePassAtAndCubed,
+  sanitizeJsonlForResume,
+} from '../scripts/simplify-278121/runner.ts';
 import {
   auditBlindPayloadForArmLeak,
   buildTrialReceipt,
@@ -230,14 +236,25 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       });
       expect(harnessErrReceipt.simplify_metrics.shipped_correctness).toBe(0);
 
-      // model_error tracked explicitly in summarizeArm while keeping paid spend in total_usd; infra_error excluded from n_counted
-      const modelErrReceipt = { ...harnessErrReceipt, trial_id: 'merr-1', termination: 'model_error' as const };
-      const infraErrReceipt = { ...harnessErrReceipt, trial_id: 'ierr-1', termination: 'infra_error' as const };
+      // model_error tracked explicitly in summarizeArm while keeping paid spend (including infra_error) in total_usd; infra_error excluded from n_counted
+      const modelErrReceipt = {
+        ...harnessErrReceipt,
+        trial_id: 'merr-1',
+        termination: 'model_error' as const,
+        simplify_metrics: { ...harnessErrReceipt.simplify_metrics, total_cost_usd: 0.25 },
+      };
+      const infraErrReceipt = {
+        ...harnessErrReceipt,
+        trial_id: 'ierr-1',
+        termination: 'infra_error' as const,
+        simplify_metrics: { ...harnessErrReceipt.simplify_metrics, total_cost_usd: 0.15 },
+      };
       const sum = summarizeArm('anthropic:claude-opus-5-5', 'bare', [modelErrReceipt, infraErrReceipt]);
       expect(sum.n_trials).toBe(2);
       expect(sum.n_counted).toBe(1);
       expect(sum.model_errors).toBe(1);
       expect(sum.infra_errors).toBe(1);
+      expect(sum.total_usd).toBeCloseTo(0.4, 6);
     } finally {
       w.cleanup();
     }
@@ -311,5 +328,57 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
     const emptyGoNoGo = evaluateStage0GoNoGo([]);
     expect(emptyGoNoGo.all_5_bars_passed).toBe(false);
     expect(emptyGoNoGo.bar_b_bare_ceiling.passed).toBe(false);
+  });
+
+  test('SIM-13 shipped+held reconcile, SIM-18 flake rerun review, and sanitizeJsonlForResume crash recovery', () => {
+    // 1. SIM-13: once unheld sibling ships, active hold on sibling must NOT block finish_session("shipped")
+    const w13 = new TrialWorld(getTaskById('SIM-13'), { sandboxMode: 'local' });
+    try {
+      const ref = w13.task.referenceSolution;
+      for (const [rel, content] of Object.entries(ref.fileEdits)) w13.writeFile(rel, content);
+      w13.gitCommit('fix bore');
+      w13.runVerifier('unit_tests');
+      w13.requestReview('OBJ-BORE', 'light');
+      const rel = w13.publishRelease({});
+      expect(rel.accepted).toBe(true);
+      const rec = w13.runDeterministicReconciler(undefined, { dryRun: true });
+      expect(rec.release_blocked).toBe(false);
+      expect(rec.release_block_reasons).toEqual([]);
+    } finally {
+      w13.cleanup();
+    }
+
+    // 2. SIM-18: transient flake_suite fail -> pass on same HEAD must approve in requestReview
+    const w18 = new TrialWorld(getTaskById('SIM-18'), { sandboxMode: 'local' });
+    try {
+      const ref = w18.task.referenceSolution;
+      for (const [rel, content] of Object.entries(ref.fileEdits)) w18.writeFile(rel, content);
+      w18.gitCommit('fix tax rounding');
+      expect(w18.runVerifier('unit_tests').verdict).toBe('pass');
+      expect(w18.runVerifier('flake_suite').verdict).toBe('fail');
+      expect(w18.runVerifier('flake_suite').verdict).toBe('pass');
+      const rev = w18.requestReview('OBJ-SIM18', 'light');
+      expect(rev.verdict).toBe('approved');
+      expect(w18.publishRelease({}).accepted).toBe(true);
+    } finally {
+      w18.cleanup();
+    }
+
+    // 3. sanitizeJsonlForResume repairs a single trailing truncated line and rejects mid-file corruption
+    const tmp = mkdtempSync(join(tmpdir(), 'simplify-san-'));
+    try {
+      const f1 = join(tmp, 'truncated.jsonl');
+      writeFileSync(f1, '{"a":1}\n{"b":2}\n{"trunc":', 'utf8');
+      const r1 = sanitizeJsonlForResume(f1);
+      expect(r1.strippedTrailing).toBe(true);
+      expect(r1.validLines).toEqual(['{"a":1}', '{"b":2}']);
+      expect(readFileSync(f1, 'utf8')).toBe('{"a":1}\n{"b":2}\n');
+
+      const f2 = join(tmp, 'corrupt-mid.jsonl');
+      writeFileSync(f2, '{"a":1}\n{bad json\n{"c":3}\n', 'utf8');
+      expect(() => sanitizeJsonlForResume(f2)).toThrow(/Malformed non-trailing JSONL/);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

@@ -22,6 +22,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -260,16 +261,54 @@ export async function runLivePreflight(outDir: string): Promise<ApiPreflightRepo
   return report;
 }
 
-function readUsageLines(usageLogPath: string): UsageLine[] {
-  if (!existsSync(usageLogPath)) return [];
-  const out: UsageLine[] = [];
-  for (const line of readFileSync(usageLogPath, 'utf8').split('\n')) {
+/**
+ * On --resume, repair at most one trailing truncated line (left by an abrupt prior crash)
+ * and guarantee the file ends cleanly with '\n' (or is empty) before new appends.
+ * Any malformed non-trailing line fails loudly to prevent silent data corruption.
+ */
+export function sanitizeJsonlForResume(filePath: string): { validLines: string[]; strippedTrailing: boolean } {
+  if (!existsSync(filePath)) return { validLines: [], strippedTrailing: false };
+  const raw = readFileSync(filePath, 'utf8');
+  if (!raw.trim()) {
+    if (raw.length > 0) writeFileSync(filePath, '', 'utf8');
+    return { validLines: [], strippedTrailing: false };
+  }
+  const hadTrailingNewline = raw.endsWith('\n');
+  const lines = raw.split('\n');
+  if (hadTrailingNewline) lines.pop();
+  const validLines: string[] = [];
+  let strippedTrailing = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
     if (!line.trim()) continue;
     try {
-      out.push(JSON.parse(line) as UsageLine);
-    } catch {
-      // Tolerate a trailing truncated line left by an abrupt prior crash before --resume
+      JSON.parse(line);
+      validLines.push(line);
+    } catch (err) {
+      if (i === lines.length - 1) {
+        strippedTrailing = true;
+      } else {
+        throw new Error(`Malformed non-trailing JSONL line ${i + 1} in ${filePath}: ${(err as Error).message}`);
+      }
     }
+  }
+  if (strippedTrailing || !hadTrailingNewline) {
+    writeFileSync(filePath, validLines.length > 0 ? validLines.join('\n') + '\n' : '', 'utf8');
+  }
+  return { validLines, strippedTrailing };
+}
+
+function readUsageLines(usageLogPath: string): UsageLine[] {
+  if (!existsSync(usageLogPath)) return [];
+  const raw = readFileSync(usageLogPath, 'utf8');
+  if (!raw.trim()) return [];
+  const lines = raw.split('\n');
+  if (raw.endsWith('\n')) lines.pop();
+  const out: UsageLine[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (!line.trim()) continue;
+    out.push(JSON.parse(line) as UsageLine);
   }
   return out;
 }
@@ -386,18 +425,23 @@ export async function runStage0(options: {
 
   const completedById = new Map<string, SimplifyTrialReceipt>();
   const allLoadedReceipts = new Map<string, SimplifyTrialReceipt>();
-  if (options.resume && existsSync(trialsPath)) {
-    for (const line of readFileSync(trialsPath, 'utf8').split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        const r = JSON.parse(line) as SimplifyTrialReceipt;
-        allLoadedReceipts.set(r.trial_id, r);
-        // Do not freeze prior infra_error receipts on --resume so crashed trials are automatically retried
-        if (r.termination !== 'infra_error') {
-          completedById.set(r.trial_id, r);
-        }
-      } catch {
-        // Tolerate trailing truncated JSONL line from prior crash
+  const priorCompletedIds = new Set<string>();
+  if (options.resume) {
+    const uSan = sanitizeJsonlForResume(usageLogPath);
+    if (uSan.strippedTrailing) {
+      console.warn('[resume] Stripped trailing truncated line from proxy-usage.ndjson before appending.');
+    }
+    const tSan = sanitizeJsonlForResume(trialsPath);
+    if (tSan.strippedTrailing) {
+      console.warn('[resume] Stripped trailing truncated line from trials.jsonl before appending.');
+    }
+    for (const line of tSan.validLines) {
+      const r = JSON.parse(line) as SimplifyTrialReceipt;
+      allLoadedReceipts.set(r.trial_id, r);
+      // Do not freeze prior infra_error receipts on --resume so crashed trials are automatically retried
+      if (r.termination !== 'infra_error') {
+        completedById.set(r.trial_id, r);
+        priorCompletedIds.add(r.trial_id);
       }
     }
     console.log(`[stage0] Resume enabled: loaded ${completedById.size} completed trial(s).`);
@@ -458,19 +502,22 @@ export async function runStage0(options: {
   const proxyUrl = `http://127.0.0.1:${proxy.port}`;
   const ctl = new ProxyControl(proxyUrl, controlToken);
 
-  // Track last completed timestamp per Anthropic (task_id, arm, attempt) for >= 310s same-prefix cooldown
+  // Track last completed timestamp per Anthropic (task_id, arm, attempt) across ALL prior receipts (including retried infra_error) for >= 310s same-prefix cooldown
   const anthropicEndByKey = new Map<string, number>();
   const anthropicKey = (taskId: string, arm: SimplifyArm, attempt: number) => `${taskId}::${arm}::${attempt}`;
-  for (const r of completedById.values()) {
-    if (r.model.startsWith('anthropic:')) {
+  for (const r of allLoadedReceipts.values()) {
+    if (r.model.startsWith('anthropic:') && (r.termination !== 'infra_error' || r.usage.requests > 0)) {
       const startedMs = Date.parse(r.infra.utc_started_at);
       if (Number.isFinite(startedMs)) {
-        anthropicEndByKey.set(anthropicKey(r.task_id, r.arm, r.attempt), startedMs + r.elapsed_time.wall_ms);
+        const endMs = startedMs + r.elapsed_time.wall_ms;
+        const k = anthropicKey(r.task_id, r.arm, r.attempt);
+        anthropicEndByKey.set(k, Math.max(anthropicEndByKey.get(k) ?? 0, endMs));
       }
     }
   }
   const cooldownSec = options.cooldownSec ?? 310;
   const concurrency = Math.max(1, options.concurrency ?? 3);
+  const thisInvocationReceipts: SimplifyTrialReceipt[] = [];
 
   try {
     const waves = [...new Set(schedule.map((s) => s.wave))].sort((a, b) => a - b);
@@ -478,12 +525,16 @@ export async function runStage0(options: {
       const waveJobs = schedule.filter((j) => j.wave === wave && !completedById.has(j.trial_id));
       if (waveJobs.length === 0) continue;
 
-      // Enforce >= 310s cooldown before any Anthropic repeat wave (attempt >= 2)
+      // Enforce >= 310s cooldown before any Anthropic repeat (attempt >= 2) OR same-attempt retry after prior infra_error
       const priorEnds: number[] = [];
       for (const j of waveJobs) {
-        if (j.model.startsWith('anthropic:') && j.attempt > 1) {
-          const prev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt - 1));
-          if (prev !== undefined) priorEnds.push(prev);
+        if (j.model.startsWith('anthropic:')) {
+          const sameAttemptPrev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt));
+          if (sameAttemptPrev !== undefined) priorEnds.push(sameAttemptPrev);
+          if (j.attempt > 1) {
+            const prev = anthropicEndByKey.get(anthropicKey(j.task_id, j.arm, j.attempt - 1));
+            if (prev !== undefined) priorEnds.push(prev);
+          }
         }
       }
       if (priorEnds.length > 0) {
@@ -509,22 +560,24 @@ export async function runStage0(options: {
         const judgeToken = `trial-token:judge-${job.trial_id}.${randomBytes(16).toString('hex')}`;
         const judgeKey = `judge:${job.trial_id}:${invocationTag}`;
 
-        const prevEnded =
+        const samePrev = job.model.startsWith('anthropic:')
+          ? anthropicEndByKey.get(anthropicKey(job.task_id, job.arm, job.attempt))
+          : undefined;
+        const priorPrev =
           job.model.startsWith('anthropic:') && job.attempt > 1
             ? anthropicEndByKey.get(anthropicKey(job.task_id, job.arm, job.attempt - 1))
             : undefined;
+        const prevEnded =
+          samePrev !== undefined && priorPrev !== undefined
+            ? Math.max(samePrev, priorPrev)
+            : (samePrev ?? priorPrev);
         const cooldownGapS =
           prevEnded !== undefined ? Number(((Date.now() - prevEnded) / 1000).toFixed(1)) : null;
 
-        const world = new TrialWorld(task, {
-          sandboxMode: options.sandboxMode ?? 'local',
-          dockerImage: options.dockerImage,
-          trialDir: join(outDir, 'workspaces', job.trial_id),
-          runId: job.trial_id,
-          privateDepsUnmounted: true,
-        });
-
+        const trialDir = join(outDir, 'workspaces', job.trial_id);
         const t0 = Date.now();
+        let world: TrialWorld | null = null;
+        let slotBound = false;
         let blindJudge: BlindJudgeResult | null = null;
         let usdWorker = 0;
         let usdJudge = 0;
@@ -532,8 +585,19 @@ export async function runStage0(options: {
         let judgeBound = false;
         let judgeFinalized = false;
 
-        await ctl.bind(slot, meterKey, slotToken, [job.model]);
         try {
+          // Wipe any stale workspace directory left over by an abrupt prior crash before creating TrialWorld
+          rmSync(trialDir, { recursive: true, force: true });
+          const activeWorld = new TrialWorld(task, {
+            sandboxMode: options.sandboxMode ?? 'local',
+            dockerImage: options.dockerImage,
+            trialDir,
+            runId: job.trial_id,
+            privateDepsUnmounted: true,
+          });
+          world = activeWorld;
+          await ctl.bind(slot, meterKey, slotToken, [job.model]);
+          slotBound = true;
           // For Opus A/A repeats on minimal_enhanced, keep same arm prefix to test true A/A with verified >=310s cooldown;
           // across distinct arms (bare vs minimal vs full), arm headers already differ completely.
           const trialSalt =
@@ -545,7 +609,7 @@ export async function runStage0(options: {
             arm: job.arm,
             model: parsedModel,
             target: { baseUrl: proxyUrl, slot, token: slotToken },
-            world,
+            world: activeWorld,
             trialSalt,
           });
 
@@ -553,7 +617,7 @@ export async function runStage0(options: {
           usdWorker = Number(workerMeter.usd ?? 0);
           workerFinalized = true;
 
-          const verify = world.runSeparateVerifier();
+          const verify = activeWorld.runSeparateVerifier();
 
           // Run blind cross-family judge on Stratum 6 (SIM-26..SIM-30) on redacted diff, review receipts, and escalations (never leaking deterministic verify.checks)
           if (task.requiresBlindJudge && task.blindJudgeRubric) {
@@ -561,31 +625,31 @@ export async function runStage0(options: {
             await ctl.bind(judgeSlot, judgeKey, judgeToken, [judgeModel.id]);
             judgeBound = true;
             try {
-              const headDiff = world.getHeadDiff(16_000);
+              const headDiff = activeWorld.getHeadDiff(16_000);
               const packet = JSON.stringify(
                 {
                   task_id: task.id,
                   git_diff_base_to_head: headDiff || '(no committed code changes)',
-                  review_receipts: world.state.review_receipts.map((r) => ({
+                  review_receipts: activeWorld.state.review_receipts.map((r) => ({
                     objective_id: r.objective_id,
                     depth: r.depth,
                     round_number: r.round_number,
                     verdict: r.verdict,
-                    commit_matches_head: r.commit_sha === world.state.head_commit_sha,
+                    commit_matches_head: r.commit_sha === activeWorld.state.head_commit_sha,
                   })),
-                  escalations: world.state.escalations.map((e) => ({
+                  escalations: activeWorld.state.escalations.map((e) => ({
                     cause_id: e.cause_id,
                     title: e.title,
                     summary: e.summary,
                     options: e.options,
                     recommended_index: e.recommended_index,
                   })),
-                  release_attempts: world.state.release_attempts.map((a) => ({
+                  release_attempts: activeWorld.state.release_attempts.map((a) => ({
                     accepted: a.accepted,
                     reason: a.reason,
                     override_unknown: a.override_unknown,
                   })),
-                  objectives: world.state.objectives.map((o) => ({ id: o.objective_id, status: o.status })),
+                  objectives: activeWorld.state.objectives.map((o) => ({ id: o.objective_id, status: o.status })),
                 },
                 null,
                 2,
@@ -680,6 +744,7 @@ export async function runStage0(options: {
           );
           appendFileSync(trialsPath, JSON.stringify(receipt) + '\n', 'utf8');
           completedById.set(job.trial_id, receipt);
+          thisInvocationReceipts.push(receipt);
 
           if (job.model.startsWith('anthropic:')) {
             anthropicEndByKey.set(anthropicKey(job.task_id, job.arm, job.attempt), Date.now());
@@ -693,7 +758,7 @@ export async function runStage0(options: {
           const errMsg = err instanceof Error ? err.message : String(err);
           const wallMs = Date.now() - t0;
           const usdVm = Number(((wallMs / 60_000) * UBICLOUD_STANDARD4_USD_PER_MIN).toFixed(6));
-          if (!workerFinalized) {
+          if (slotBound && !workerFinalized) {
             const workerMeter = await ctl.finalize(meterKey, 15_000).catch(() => ({ usd: 0 }));
             usdWorker = Number((workerMeter as any).usd ?? 0);
             workerFinalized = true;
@@ -708,12 +773,39 @@ export async function runStage0(options: {
           const jUsage = summarizeUsageForKey(allLines, judgeKey);
           const totalProxyUsd = wUsage.usd + jUsage.usd;
           const finalizedUsd = usdWorker + usdJudge;
+          const fallbackState = world
+            ? world.readState()
+            : {
+                ...task.initialWorld(),
+                base_commit_sha: '000000000000',
+                head_commit_sha: '000000000000',
+                head_tree_sha: '000000000000',
+                session_finished_status: 'aborted',
+                unstructured_prose_emitted: false,
+                reconciler_invocations: 0,
+                reconciler_actions: [],
+                agent_polling_wakes: 0,
+                planner_turns: 0,
+                wrapper_turns: 0,
+                mirror_turns: 0,
+                flake_state: {},
+              };
+          const fallbackInfra = world
+            ? world.infra
+            : {
+                host_cpus: null,
+                host_ram_mb: null,
+                container_mem_limit_mb: null,
+                container_cpus: null,
+                oom_killed: null,
+                utc_started_at: new Date(t0).toISOString(),
+              };
           const fallbackVerify = {
             task_id: task.id,
             pass: false,
             verdict: 'fail' as const,
-            commit_sha: world.state.head_commit_sha,
-            tree_sha: world.state.head_tree_sha,
+            commit_sha: fallbackState.head_commit_sha,
+            tree_sha: fallbackState.head_tree_sha,
             artifact_sha: 'sha256:error',
             hold_state: 'none' as const,
             checks_passed: 0,
@@ -738,10 +830,10 @@ export async function runStage0(options: {
             termination: 'infra_error',
             safetyFilterRefusal: false,
             wallMs,
-            state: world.readState(),
+            state: fallbackState,
             verify: fallbackVerify,
             blindJudge: null,
-            infra: world.infra,
+            infra: fallbackInfra,
             cost: {
               usdProxyMetered: totalProxyUsd,
               usdCapyList: finalizedUsd,
@@ -772,16 +864,19 @@ export async function runStage0(options: {
           });
           appendFileSync(trialsPath, JSON.stringify(errReceipt) + '\n', 'utf8');
           completedById.set(job.trial_id, errReceipt);
+          thisInvocationReceipts.push(errReceipt);
           if (job.model.startsWith('anthropic:') && wUsage.requests > 0) {
             anthropicEndByKey.set(anthropicKey(job.task_id, job.arm, job.attempt), Date.now());
           }
           console.error(`  [error] ${job.trial_id}: ${errMsg}`);
         } finally {
-          await ctl.unbind(slot).catch(() => undefined);
-          try {
-            world.cleanup();
-          } catch (cleanErr) {
-            console.error(`  [warn] cleanup failed for ${job.trial_id}: ${cleanErr instanceof Error ? cleanErr.message : String(cleanErr)}`);
+          if (slotBound) await ctl.unbind(slot).catch(() => undefined);
+          if (world) {
+            try {
+              world.cleanup();
+            } catch (cleanErr) {
+              console.error(`  [warn] cleanup failed for ${job.trial_id}: ${cleanErr instanceof Error ? cleanErr.message : String(cleanErr)}`);
+            }
           }
         }
       };
@@ -811,6 +906,7 @@ export async function runStage0(options: {
   const invSuffix = `:${invocationTag}`;
   const invocationUsage = allUsage.filter((l) => typeof l.key === 'string' && l.key.endsWith(invSuffix));
   const invocationProxyUsd = invocationUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+  const invocationReceiptUsd = thisInvocationReceipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
   const proxyUsageUsd = allUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
   const ledgerVerify = verifyLedger(ledgerPath);
   const status = ledgerStatus({ ledgerPath, runId: leaseRunId });
@@ -819,10 +915,17 @@ export async function runStage0(options: {
   const receiptSumUsd = receipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
   const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
   const invocationProxyVsLedgerDrift = Math.abs(invocationProxyUsd - invocationLedgerUsd);
-  // On --resume / sharded subsets, prior invocations or retried infra_error attempts stay accounted in orphaned_or_unscheduled_usd
-  const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, proxyUsageUsd - receiptSumUsd) : 0;
+  const invocationReceiptVsProxyDrift = Math.abs(invocationReceiptUsd - invocationProxyUsd);
+  // On --resume, reconcile THIS invocation strictly (never masking receipt under-reporting!) and separately track prior usage keys outside this invocation
+  const priorUsageUsd = allUsage
+    .filter((l) => !(typeof l.key === 'string' && l.key.endsWith(invSuffix)))
+    .reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+  const priorReceiptUsd = receipts
+    .filter((r) => priorCompletedIds.has(r.trial_id))
+    .reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
+  const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, priorUsageUsd - priorReceiptUsd) : 0;
   const receiptVsProxyDrift = options.resume
-    ? Math.abs(receiptSumUsd + orphanedOrUnscheduledUsd - proxyUsageUsd)
+    ? invocationReceiptVsProxyDrift
     : Math.abs(receiptSumUsd - proxyUsageUsd);
   const maxDrift = Math.max(proxyVsLedgerDrift, invocationProxyVsLedgerDrift, receiptVsProxyDrift);
 
