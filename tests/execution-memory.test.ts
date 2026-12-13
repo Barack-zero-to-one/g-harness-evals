@@ -1941,6 +1941,53 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     }
   });
 
+  test('openPreOpenedExecutionMemoryBundle enforces non-git path and exact plaintext_sha256 commitment', async () => {
+    const { createHash: shaHash } = await import('node:crypto');
+    const { resolve: resolvePath } = await import('node:path');
+    const { openPreOpenedExecutionMemoryBundle } = await import('../scripts/sealed/open-execution-memory.ts');
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-opened-bundle-'));
+    try {
+      const payload = JSON.stringify({ tasks: [], events: [] });
+      const goodSha = shaHash('sha256').update(payload).digest('hex');
+      const commitPath = join(tmpRoot, 'commitment.json');
+      writeFileSync(
+        commitPath,
+        JSON.stringify({
+          schema: 'execution-memory-holdout-commitment@2',
+          set_id: 'test-holdout',
+          custody_mode: 'procedural-custody',
+          recipient: 'age1test',
+          bundle_sha256: '0'.repeat(64),
+          plaintext_sha256: goodSha,
+          c10_truncated_events_jsonl_sha256: '0'.repeat(64),
+          c100_truncated_events_jsonl_sha256: '0'.repeat(64),
+          cluster_count: 0,
+          event_count: 0,
+          dev_overlap_count: 0,
+          verified_executable_tasks: 0,
+        }),
+        'utf8',
+      );
+      const outsideGood = join(tmpRoot, 'opened.json');
+      writeFileSync(outsideGood, payload, { encoding: 'utf8', mode: 0o600 });
+      const ok = openPreOpenedExecutionMemoryBundle({ openedBundlePath: outsideGood, commitmentPath: commitPath });
+      expect(ok.commitment.plaintext_sha256).toBe(goodSha);
+
+      const outsideBad = join(tmpRoot, 'tampered.json');
+      writeFileSync(outsideBad, payload + ' ', 'utf8');
+      expect(() =>
+        openPreOpenedExecutionMemoryBundle({ openedBundlePath: outsideBad, commitmentPath: commitPath }),
+      ).toThrow('SEALED_PLAINTEXT_SHA_MISMATCH');
+
+      const insideGit = resolvePath('docs/benchmarks/2026-12-execution-memory/holdout-commitment.json');
+      expect(() =>
+        openPreOpenedExecutionMemoryBundle({ openedBundlePath: insideGit, commitmentPath: commitPath }),
+      ).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {
     const cat: SiteCategory = 'execution-memory';
     expect(cat).toBe('execution-memory');

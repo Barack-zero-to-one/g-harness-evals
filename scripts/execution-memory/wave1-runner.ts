@@ -83,7 +83,7 @@ import {
   STAGE0_WORLD_TASKS,
   type WorldStateTaskSpec,
 } from './world-tasks.ts';
-import { openSealedExecutionMemoryBundle } from '../sealed/open-execution-memory.ts';
+import { openPreOpenedExecutionMemoryBundle, openSealedExecutionMemoryBundle } from '../sealed/open-execution-memory.ts';
 
 export type Wave1ArmId = LiveArmId | 'gbrain-candidate';
 export const ALL_WAVE1_ARMS: readonly Wave1ArmId[] = [
@@ -967,18 +967,30 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
     }));
   } else {
     const bundlePath = args['bundle-path'];
-    if (!bundlePath) throw new Error('Missing --bundle-path for wave1-holdout mode');
+    const openedBundlePath = args['opened-bundle'];
+    if (bundlePath && openedBundlePath) {
+      throw new Error('Pass either --bundle-path or --opened-bundle, not both');
+    }
+    if (!bundlePath && !openedBundlePath) {
+      throw new Error('Missing --bundle-path or --opened-bundle for wave1-holdout mode');
+    }
     const commitmentPath = args['commitment-path'] ?? resolve(process.cwd(), 'docs/benchmarks/2026-12-execution-memory/holdout-commitment.json');
-    const { bundle, commitment } = await openSealedExecutionMemoryBundle<{
+    type Wave1HoldoutBundle = {
       checkpoints: { '10': string; '100': string };
       default_auth: QueryAuthContext;
       events: ExecutionEvent[];
       tasks: SealedHoldoutTaskRecord[];
-    }>({
-      bundlePath,
-      commitmentPath,
-      identityPath: args['identity-path'],
-    });
+    };
+    const { bundle, commitment } = openedBundlePath
+      ? openPreOpenedExecutionMemoryBundle<Wave1HoldoutBundle>({
+          openedBundlePath,
+          commitmentPath,
+        })
+      : await openSealedExecutionMemoryBundle<Wave1HoldoutBundle>({
+          bundlePath: bundlePath!,
+          commitmentPath,
+          identityPath: args['identity-path'],
+        });
     allEvents = bundle.events;
     queryAuth = bundle.default_auth;
     cutoffs = { 10: bundle.checkpoints['10'], 100: bundle.checkpoints['100'] };
