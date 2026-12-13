@@ -769,12 +769,17 @@ class FrontierOpenClaw(_VendoredNvm, _Frontier, OpenClaw):
         res = await environment.exec(command=". ~/.nvm/nvm.sh >/dev/null && nvm use %s >/dev/null && node -v && openclaw --version" % self.NODE)
         words = (res.stdout or "").split()
         self._frontier_checks.update({"node": words[0] if words else None, "openclaw_version": " ".join(words[1:]) or None})
-        if self._frontier_version is not None:
-            want = fs.harness_pin(self.HARNESS, self._frontier_version)["version"]
-            if len(words) < 3 or words[2] != want:
-                if self._frontier_context is not None:
-                    raise cx.ContextRefused("HE-CONTEXT-003", f"the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}; fix: set harness_versions.openclaw to a pin.json release with context_engine: true and check its npm install in agent/install logs")
-                raise RuntimeError(f"HE-FRONTIER-010: the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}")
+        frontier_v = getattr(self, "_frontier_version", None)
+        if frontier_v is not None:
+            want = fs.harness_pin(self.HARNESS, frontier_v)["version"]
+        elif self._frontier_context is not None:
+            want = getattr(self, "_version", None)
+        else:
+            want = None
+        if want and (len(words) < 3 or words[2] != want):
+            if self._frontier_context is not None:
+                raise cx.ContextRefused("HE-CONTEXT-003", f"the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}; fix: set harness_versions.openclaw to a pin.json release with context_engine: true and check its npm install in agent/install logs")
+            raise RuntimeError(f"HE-FRONTIER-010: the job asks for openclaw {want}, but the task container runs {' '.join(words[1:]) or 'none'}")
         if self._frontier_context is None:
             return
         files = cx.files(self._frontier_context)
