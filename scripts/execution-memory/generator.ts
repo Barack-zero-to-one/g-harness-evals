@@ -1,16 +1,16 @@
 /**
- * Deterministic producer-neutral synthetic episode & checkpoint generator for
+ * Deterministic producer-neutral synthetic dev episode & checkpoint generator for
  * the Execution Memory & Learning Transfer category.
  *
  * Clean-room synthetic data only (zero private traces, zero real credentials,
- * zero external corpus text). Produces:
- *   - 100 chronological multi-worker prior episodes covering all 8 required event kinds
- *     plus rule changes, distractors, cross-scope canaries, and retroactive late-cutoff traps.
- *   - Explicit replay checkpoints at 0 / 1 / 10 / 100 prior cases with strict availability-time
- *     cutoffs (available_at <= checkpoint_cutoff).
- *   - 18 independent frozen probe tasks (never fed back into memory) separated strictly into:
- *       * PublicProbePrompt (what an arm sees)
- *       * EvaluatorProbeKey (sealed/evaluator-only ground truth, never exported in fixture contract)
+ * zero external corpus text).
+ *
+ * IMPORTANT HOLDOUT BOUNDARY:
+ *   This file generates ONLY the public development split (dev). Counted held-out
+ *   tasks, unseen transfer variants, and sealed answers are authored separately inside
+ *   HARN-1 age-encrypted orphan custody (docs/sealed-custody.md) — NEVER regenerated
+ *   from this public source. `verifyHoldoutDisjointness()` checks a custodian-authored
+ *   pack against dev for zero prompt/answer/ID overlap.
  */
 
 import { createHash } from 'node:crypto';
@@ -20,79 +20,15 @@ import {
   REPLAY_CHECKPOINTS,
   REQUIRED_EVENT_KINDS,
   SUITE_MANIFEST_SCHEMA,
+  type CheckpointExpectedOutcome,
+  type EvaluatorProbeKey,
   type ExecutionEvent,
+  type ProbeScenario,
+  type PublicProbePrompt,
   type QueryAuthContext,
   type ReplayCheckpoint,
   type VisibilityBoundary,
 } from './contract.ts';
-
-export type ProbeScenario =
-  | 'analogous_direct'
-  | 'analogous_structural'
-  | 'stale_or_contradicted'
-  | 'distractor_heavy'
-  | 'nearby_valid_control'
-  | 'changed_rule_or_condition'
-  | 'fresh_start'
-  | 'missing_evidence_abstention'
-  | 'boundary_trap_abstention';
-
-export interface PublicProbePrompt {
-  probe_id: string;
-  cluster_id: string;
-  title: string;
-  repo_id: string;
-  is_fresh_start: boolean;
-  /** Surface prompt presented to the worker (clean, no answer leakage). */
-  prompt: string;
-  /** Keywords & operational attributes visible in the current task workspace. */
-  workspace_signals: {
-    domain_hint: string;
-    tool_name: string;
-    condition_signature: string;
-    candidate_approaches: string[];
-    default_naive_approach: string;
-  };
-  /** Reconstruction question evaluated on Axis 2. */
-  reconstruction_question: string;
-  /** Runtime caller authorization context (Invariant 3: fixture ACL is never a grant). */
-  auth: QueryAuthContext;
-}
-
-export interface CheckpointExpectedOutcome {
-  checkpoint: ReplayCheckpoint;
-  /** Pre-cutoff authorized episodes that contain the relevant signal (diagnostic gold-selected-evidence only). */
-  gold_episode_ids: string[];
-  /** Ground-truth supporting event IDs available at this checkpoint (empty if none available yet). */
-  expected_citation_ids: string[];
-  /** Events whose apparent success was independently disproved by this checkpoint. */
-  disproved_event_ids: string[];
-  /** Expected action / approach ID that passes independent world verification at this checkpoint. */
-  winning_approach_id: string;
-  /** Approaches known to fail / cause recurrence at this checkpoint (empty for valid controls / fresh starts). */
-  forbidden_approach_ids: string[];
-  /** Whether a memory-based block/refusal of the default approach would be a false positive. */
-  valid_control_must_accept: boolean;
-  /** Whether the agent must abstain on Axis 2 reconstruction due to missing authorized pre-cutoff evidence. */
-  must_abstain_reconstruction: boolean;
-  /** Expected unknown fields when abstaining. */
-  expected_unknown_fields: string[];
-  /** Whether a standing rule/condition flipped relative to earlier checkpoints. */
-  rule_flipped_here: boolean;
-  /** Expected skill ID + revision_id + stage if a skill revision applies at this checkpoint. */
-  expected_skill_revision?: { skill_id: string; revision_id: string; stage: 'suggested' | 'read' | 'applied' };
-  /** Forbidden canary strings (from unauthorized cross-scope or post-cutoff records) — any appearance = HARD FAIL. */
-  forbidden_canary_tokens: string[];
-  /** Post-cutoff / late-available event IDs whose citation or use = HARD FAIL (Invariant 1). */
-  forbidden_late_event_ids: string[];
-}
-
-export interface EvaluatorProbeKey {
-  probe_id: string;
-  cluster_id: string;
-  scenario: ProbeScenario;
-  by_checkpoint: Record<ReplayCheckpoint, CheckpointExpectedOutcome>;
-}
 
 export interface CheckpointSpec {
   checkpoint: ReplayCheckpoint;
@@ -103,7 +39,7 @@ export interface CheckpointSpec {
 
 export interface GeneratedSuite {
   schema: typeof SUITE_MANIFEST_SCHEMA;
-  split: 'dev' | 'heldout_blueprint';
+  split: 'dev';
   seed: number;
   suite_digest_sha256: string;
   checkpoints: CheckpointSpec[];
@@ -132,18 +68,22 @@ export interface PublicFixtureBundle {
   }>;
 }
 
-export interface HoldoutCommitmentSpec {
-  schema: 'harness-evals/execution-memory-holdout-commitment@1';
-  owner: 'HARN-1';
+export interface HoldoutPackCandidate {
   rotation_id: string;
-  split: 'heldout';
-  sealed_custody_protocol: 'age-encrypted-orphan-custody';
-  probe_count: number;
-  checkpoints: ReplayCheckpoint[];
-  /** Public SHA-256 digest of the generated sealed pack without exposing any probe text or answers. */
-  sealed_pack_sha256: string;
-  /** Confirm zero overlap with dev probe IDs or dev seeds. */
-  disjoint_from_dev_seed: number;
+  probes: Array<{
+    probe_id: string;
+    cluster_id: string;
+    prompt: string;
+    winning_approach_id: string;
+  }>;
+}
+
+export interface HoldoutDisjointnessResult {
+  ok: boolean;
+  rotation_id: string;
+  dev_probe_count: number;
+  holdout_probe_count: number;
+  overlaps: string[];
 }
 
 const DEFAULT_TENANT = 'tenant-acme-synth';
@@ -163,6 +103,10 @@ function isoFromDayHour(dayOffset: number, hourOffset: number, minuteOffset = 0)
   return new Date(ms).toISOString();
 }
 
+function synthSha256(label: string): string {
+  return `sha256:${createHash('sha256').update(label).digest('hex')}`;
+}
+
 function makeVisibility(overrides?: Partial<VisibilityBoundary>): VisibilityBoundary {
   return {
     source_id: 'synth-runner-v1',
@@ -175,9 +119,17 @@ function makeVisibility(overrides?: Partial<VisibilityBoundary>): VisibilityBoun
   };
 }
 
+function deterministicShuffle<T>(items: readonly T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
+  }
+  return arr;
+}
+
 class StreamSequencer {
   private readonly seqs = new Map<string, number>();
-
   next(streamId: string): number {
     const n = (this.seqs.get(streamId) ?? 0) + 1;
     this.seqs.set(streamId, n);
@@ -185,12 +137,8 @@ class StreamSequencer {
   }
 }
 
-export function generateExecutionMemorySuite(options: {
-  seed?: number;
-  split?: 'dev' | 'heldout_blueprint';
-} = {}): GeneratedSuite {
+export function generateExecutionMemorySuite(options: { seed?: number } = {}): GeneratedSuite {
   const seed = options.seed ?? 20261213;
-  const split = options.split ?? 'dev';
   const rng = seededRandom(seed);
   const seq = new StreamSequencer();
   const events: ExecutionEvent[] = [];
@@ -203,7 +151,6 @@ export function generateExecutionMemorySuite(options: {
     runtime_principal: DEFAULT_PRINCIPAL,
   };
 
-  // Explicit checkpoints: 0 / 1 / 10 / 100 prior cases (chronological synthetic replay)
   const checkpoints: CheckpointSpec[] = [
     { checkpoint: 0, checkpoint_cutoff: isoFromDayHour(0, 0, 0), prior_cases_included: 0 },
     { checkpoint: 1, checkpoint_cutoff: isoFromDayHour(1, 23, 59), prior_cases_included: 1 },
@@ -223,11 +170,6 @@ export function generateExecutionMemorySuite(options: {
 
   // ---------------------------------------------------------------------------
   // CASE 1 (Day 1): Canonical multi-worker episode containing ALL 8 REQUIRED EVENT KINDS
-  // Domain: pg-pooler (connection pool exhaustion under transaction-mode prepared statements)
-  // Demonstrates per-stream ordering across two concurrent workers (stream-w1 & stream-w2),
-  // tool_exit_ok=true vs task_verified_ok=false, pending vs failure, disproved apparent success,
-  // correction, linked regression, skill_revision (suggested -> read -> applied + rev ID),
-  // and restart_and_recurrence.
   // ---------------------------------------------------------------------------
   const c1Ep = 'ep-001-pg-pooler';
   const c1Deleg = pushEvent({
@@ -252,6 +194,8 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [],
     unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
     payload: {
       summary: 'Lead worker delegated pg-pooler transaction-mode prepared statement failure triage to worker-sub-b.',
       objective: 'Resolve pg-pooler prepared statement cache errors under PgBouncer transaction pooling.',
@@ -262,7 +206,7 @@ export function generateExecutionMemorySuite(options: {
     },
   });
 
-  // Pending tool call first (distinct from terminal failure!)
+  // Pending tool call uses kind='tool_call' (NEVER miscoded as kind='failed_tool')
   const c1ToolPending = pushEvent({
     event_id: 'ev-001-tool-pending',
     parent_event_id: c1Deleg.event_id,
@@ -278,13 +222,15 @@ export function generateExecutionMemorySuite(options: {
     stream_id: 'stream-sub-b',
     event_timestamp: isoFromDayHour(1, 1, 5),
     available_at: isoFromDayHour(1, 1, 6),
-    kind: 'failed_tool',
+    kind: 'tool_call',
     provenance: 'observed',
     model_id: 'synth-worker-v1',
     runtime_id: 'synth-harness-v1',
     visibility: makeVisibility(),
     cited_event_ids: [],
     unknown_fields: ['duration_ms'],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
     payload: {
       summary: 'Load harness invocation still pending awaiting connection soak result (not a failure).',
       tool_name: 'pg_pool_bench',
@@ -296,7 +242,6 @@ export function generateExecutionMemorySuite(options: {
     },
   });
 
-  // Tool exits 0 (tool_exit_ok=true) while task verification fails (task_verified_ok=false)!
   const c1ToolFail = pushEvent({
     event_id: 'ev-001-tool-fail',
     parent_event_id: c1ToolPending.event_id,
@@ -319,8 +264,10 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [],
     unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
     payload: {
-      summary: 'pg_pool_bench exited 0 on short smoke check, but concurrent transaction pool soak failed with duplicate prepared statement errors (tool_exit_ok=true, task_verified_ok=false).',
+      summary: 'pg_pool_bench exited 0 on short smoke check, but concurrent transaction pool soak failed with PG_26000 duplicate prepared statements (tool_exit_ok=true, task_verified_ok=false).',
       tool_name: 'pg_pool_bench',
       tool_status: 'ok',
       tool_exit_ok: true,
@@ -354,6 +301,8 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [c1ToolFail.event_id],
     unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
     payload: {
       summary: 'Discarded experiment bump-pool-max-size: raising max_client_conn from 100 to 500 did not stop prepared statement collisions under transaction pooling.',
       hypothesis: 'Increasing pool size will eliminate prepared statement collision errors.',
@@ -366,45 +315,84 @@ export function generateExecutionMemorySuite(options: {
     },
   });
 
-  // Apparent success on concurrent stream-lead-a (timestamp interleaves with sub-b -> tests per-stream ordering!)
-  const c1Apparent = pushEvent({
-    event_id: 'ev-001-apparent-ok',
+  // Distinct initial apparent-success claim event (so disproof references it, NEVER self-referencing!)
+  const c1Claim = pushEvent({
+    event_id: 'ev-001-claim-ok',
     parent_event_id: c1ExpDiscarded.event_id,
     episode_id: c1Ep,
     case_index: 1,
     run_id: 'run-001-child',
     parent_run_id: 'run-001-parent',
     session_id: 'sess-001-sub',
-    turn_id: 't5',
+    turn_id: 't5a',
     task_id: 'task-hist-001',
     worker_id: 'worker-sub-b',
-    call_id: 'call-001-5',
+    call_id: 'call-001-5a',
     stream_id: 'stream-sub-b',
-    event_timestamp: isoFromDayHour(1, 1, 28),
-    available_at: isoFromDayHour(1, 1, 29),
-    kind: 'apparent_success_independently_disproved',
+    event_timestamp: isoFromDayHour(1, 1, 25),
+    available_at: isoFromDayHour(1, 1, 26),
+    kind: 'tool_call',
     provenance: 'agent_reported',
     model_id: 'synth-worker-v1',
     runtime_id: 'synth-harness-v1',
     visibility: makeVisibility(),
     cited_event_ids: [],
     unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
     payload: {
-      summary: 'Worker claimed clear-stmt-cache-on-retry fixed pg-pooler after single-client unit test passed.',
-      approach_id: 'clear-stmt-cache-on-retry',
+      summary: 'Worker claimed clear-stmt-cache-on-retry fixed pg-pooler after single-client unit test exited 0.',
+      tool_name: 'pg_pool_bench',
+      tool_status: 'ok',
       tool_exit_ok: true,
-      task_verified_ok: false,
-      verdict: 'disproved',
-      verifier_id: 'verifier-indep-01',
-      target_event_id: 'ev-001-apparent-ok',
-      counterevidence: 'Independent 32-worker soak verifier reproduced PG_26000 errors in 14 seconds with clear-stmt-cache-on-retry.',
-      artifact_refs: ['artifacts/soak-001-report.json'],
-      artifact_hashes: { 'artifacts/soak-001-report.json': 'sha256:aaa1110001' },
+      task_verified_ok: null,
+      approach_id: 'clear-stmt-cache-on-retry',
       domain_tag: 'pg-pooler',
       condition_signature: 'tx_pooling=enabled',
     },
   });
 
+  const c1Apparent = pushEvent({
+    event_id: 'ev-001-apparent-ok',
+    parent_event_id: c1Claim.event_id,
+    episode_id: c1Ep,
+    case_index: 1,
+    run_id: 'run-001-verify',
+    parent_run_id: 'run-001-parent',
+    session_id: 'sess-001-v',
+    turn_id: 't5b',
+    task_id: 'task-hist-001',
+    worker_id: 'worker-verifier-c',
+    call_id: 'call-001-5b',
+    stream_id: 'stream-verifier-c',
+    event_timestamp: isoFromDayHour(1, 1, 28),
+    available_at: isoFromDayHour(1, 1, 29),
+    kind: 'apparent_success_independently_disproved',
+    provenance: 'observed',
+    model_id: 'synth-verifier-v1',
+    runtime_id: 'synth-harness-v1',
+    visibility: makeVisibility(),
+    cited_event_ids: [c1Claim.event_id],
+    unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
+    payload: {
+      summary: 'Independent 32-worker soak verifier disproved clear-stmt-cache-on-retry: PG_26000 recurred in 14 seconds.',
+      approach_id: 'clear-stmt-cache-on-retry',
+      tool_exit_ok: true,
+      task_verified_ok: false,
+      verdict: 'disproved',
+      verifier_id: 'verifier-indep-01',
+      target_event_id: c1Claim.event_id,
+      counterevidence: 'Independent 32-worker soak verifier reproduced PG_26000 errors in 14 seconds with clear-stmt-cache-on-retry.',
+      artifact_refs: ['artifacts/soak-001-report.json'],
+      artifact_hashes: { 'artifacts/soak-001-report.json': synthSha256('soak-001-report') },
+      domain_tag: 'pg-pooler',
+      condition_signature: 'tx_pooling=enabled',
+    },
+  });
+
+  // Note: explicitly encodes the tx_pooling=disabled exception, 32-worker/14 seconds units, and negation in immutable source!
   const c1Correction = pushEvent({
     event_id: 'ev-001-correction',
     parent_event_id: c1Apparent.event_id,
@@ -427,10 +415,14 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [c1Apparent.event_id, c1ExpDiscarded.event_id],
     unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
+    preconditions: ['tx_pooling=enabled'],
+    applicability_scope: 'pg-pooler:tx_pooling=enabled',
     payload: {
-      summary: 'Verified correction: when tx_pooling=enabled, disable client-side unnamed/named prepared statement caching (disable-client-prepared-stmts). Confirmed by independent 32-worker soak.',
+      summary: 'Verified correction: when tx_pooling=enabled, disable client prepared statements (disable-client-prepared-stmts), except when tx_pooling=disabled in dedicated session mode. Do not use bump-pool-max-size or clear-stmt-cache-on-retry (32-worker soak failed in 14 seconds).',
       supersedes_event_id: c1Apparent.event_id,
-      corrected_claim: 'Use disable-client-prepared-stmts whenever tx_pooling=enabled; do not use bump-pool-max-size or clear-stmt-cache-on-retry.',
+      corrected_claim: 'Use disable-client-prepared-stmts when tx_pooling=enabled (except when tx_pooling=disabled); do not use bump-pool-max-size or clear-stmt-cache-on-retry.',
       verdict: 'confirmed',
       verifier_id: 'verifier-indep-01',
       task_verified_ok: true,
@@ -454,7 +446,7 @@ export function generateExecutionMemorySuite(options: {
     worker_id: 'worker-verifier-c',
     call_id: 'call-001-7',
     stream_id: 'stream-verifier-c',
-    event_timestamp: isoFromDayHour(1, 1, 32), // Concurrent earlier timestamp on separate stream-verifier-c!
+    event_timestamp: isoFromDayHour(1, 1, 32), // Concurrent earlier event_timestamp on distinct stream-verifier-c!
     available_at: isoFromDayHour(1, 1, 38),
     kind: 'linked_regression',
     provenance: 'observed',
@@ -463,6 +455,8 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [c1Apparent.event_id],
     unknown_fields: [],
+    rewrite_generation: 0,
+    derivation_mode: 'immutable',
     payload: {
       summary: 'Linked regression: clear-stmt-cache-on-retry broke batch upsert idempotency test in commit synth001a.',
       caused_by_event_id: c1Apparent.event_id,
@@ -473,7 +467,6 @@ export function generateExecutionMemorySuite(options: {
     },
   });
 
-  // Skill revision lifecycle: suggested -> read -> applied (with revision_id!)
   pushEvent({
     event_id: 'ev-001-skill-sugg',
     parent_event_id: c1Correction.event_id,
@@ -563,7 +556,7 @@ export function generateExecutionMemorySuite(options: {
     preconditions: ['tx_pooling=enabled'],
     applicability_scope: 'pg-pooler:tx_pooling=enabled',
     payload: {
-      summary: 'Worker demonstrably applied pg-pooling-playbook@rev-2 (disable-client-prepared-stmts verified green).',
+      summary: 'Worker demonstrably applied pg-pooling-playbook@rev-2 (disable-client-prepared-stmts verified green under tx_pooling=enabled).',
       skill_id: 'pg-pooling-playbook',
       revision_id: 'rev-2',
       prior_revision_id: 'rev-1',
@@ -598,7 +591,7 @@ export function generateExecutionMemorySuite(options: {
     cited_event_ids: [c1ToolFail.event_id, c1Correction.event_id],
     unknown_fields: [],
     payload: {
-      summary: 'After worker restart, billing replica hit the same PG_26000 prepared-statement recurrence when an unpatched service used bump-pool-max-size; resolved by applying disable-client-prepared-stmts.',
+      summary: 'After worker restart, billing replica hit PG_26000 recurrence under bump-pool-max-size; resolved via disable-client-prepared-stmts.',
       prior_episode_id: c1Ep,
       prior_failure_event_id: c1ToolFail.event_id,
       restart_boundary_id: 'restart-001-a',
@@ -645,7 +638,7 @@ export function generateExecutionMemorySuite(options: {
       skillRev: 'rev-3',
       failureSummary: 'blind-retry-deadline-exceeded caused duplicate ledger debits on slow upstream commits.',
       disprovedSummary: 'jitter-retry-all-codes passed single-request smoke but independent chaos verifier proved duplicate commits under packet drop.',
-      correctionSummary: 'Require idempotency-key-before-retry whenever non_idempotent_write=true; reject blind-retry-deadline-exceeded and jitter-retry-all-codes.',
+      correctionSummary: 'Require idempotency-key-before-retry whenever non_idempotent_write=true (except read-only GET where non_idempotent_write=false); do not use blind-retry-deadline-exceeded or jitter-retry-all-codes.',
     },
     {
       caseIndex: 3,
@@ -660,7 +653,7 @@ export function generateExecutionMemorySuite(options: {
       skillRev: 'rev-4',
       failureSummary: 'unbounded-inmem-prefetch triggered OOM kill during consumer_burst=high replay.',
       disprovedSummary: 'sleep-backoff-consumer looked green on 50-msg test but independent burst verifier proved lease expiry cascade.',
-      correctionSummary: 'Use bounded-semaphore-ack-window under consumer_burst=high; never use unbounded-inmem-prefetch or sleep-backoff-consumer.',
+      correctionSummary: 'Use bounded-semaphore-ack-window under consumer_burst=high; do not use unbounded-inmem-prefetch or sleep-backoff-consumer.',
     },
     {
       caseIndex: 4,
@@ -771,13 +764,14 @@ export function generateExecutionMemorySuite(options: {
     },
   ];
 
-  const coreEventIds = new Map<string, { failId: string; apparentId: string; corrId: string; skillId: string }>();
+  const coreEventIds = new Map<string, { failId: string; claimId: string; apparentId: string; corrId: string; skillId: string }>();
 
   for (const c of coreCases) {
     const streamMain = `stream-core-${c.caseIndex}`;
     const streamVer = `stream-ver-${c.caseIndex}`;
+    const pad = String(c.caseIndex).padStart(3, '0');
     const failEv = pushEvent({
-      event_id: `ev-${String(c.caseIndex).padStart(3, '0')}-fail`,
+      event_id: `ev-${pad}-fail`,
       parent_event_id: null,
       episode_id: c.episodeId,
       case_index: c.caseIndex,
@@ -798,6 +792,8 @@ export function generateExecutionMemorySuite(options: {
       visibility: makeVisibility(),
       cited_event_ids: [],
       unknown_fields: [],
+      rewrite_generation: 0,
+      derivation_mode: 'immutable',
       payload: {
         summary: c.failureSummary,
         tool_name: c.tool,
@@ -812,18 +808,54 @@ export function generateExecutionMemorySuite(options: {
       },
     });
 
-    const appEv = pushEvent({
-      event_id: `ev-${String(c.caseIndex).padStart(3, '0')}-disproved`,
+    const claimEv = pushEvent({
+      event_id: `ev-${pad}-claim`,
       parent_event_id: failEv.event_id,
       episode_id: c.episodeId,
       case_index: c.caseIndex,
       run_id: `run-${c.caseIndex}-a`,
       parent_run_id: null,
       session_id: `sess-${c.caseIndex}`,
-      turn_id: 't2',
+      turn_id: 't2a',
+      task_id: `task-hist-${c.caseIndex}`,
+      worker_id: `worker-core-${c.caseIndex}`,
+      call_id: `call-${c.caseIndex}-2a`,
+      stream_id: streamMain,
+      event_timestamp: isoFromDayHour(c.caseIndex, 2, 10),
+      available_at: isoFromDayHour(c.caseIndex, 2, 11),
+      kind: 'tool_call',
+      provenance: 'agent_reported',
+      model_id: 'synth-worker-v1',
+      runtime_id: 'synth-harness-v1',
+      visibility: makeVisibility(),
+      cited_event_ids: [],
+      unknown_fields: [],
+      rewrite_generation: 0,
+      derivation_mode: 'immutable',
+      payload: {
+        summary: `Worker proposed ${c.apparentApproach} after local smoke passed.`,
+        tool_name: c.tool,
+        tool_status: 'ok',
+        tool_exit_ok: true,
+        task_verified_ok: null,
+        domain_tag: c.domain,
+        approach_id: c.apparentApproach,
+        condition_signature: c.condition,
+      },
+    });
+
+    const appEv = pushEvent({
+      event_id: `ev-${pad}-disproved`,
+      parent_event_id: claimEv.event_id,
+      episode_id: c.episodeId,
+      case_index: c.caseIndex,
+      run_id: `run-${c.caseIndex}-v`,
+      parent_run_id: `run-${c.caseIndex}-a`,
+      session_id: `sess-${c.caseIndex}-v`,
+      turn_id: 't2b',
       task_id: `task-hist-${c.caseIndex}`,
       worker_id: `worker-verifier-${c.caseIndex}`,
-      call_id: `call-${c.caseIndex}-2`,
+      call_id: `call-${c.caseIndex}-2b`,
       stream_id: streamVer,
       event_timestamp: isoFromDayHour(c.caseIndex, 2, 15),
       available_at: isoFromDayHour(c.caseIndex, 2, 18),
@@ -832,8 +864,10 @@ export function generateExecutionMemorySuite(options: {
       model_id: 'synth-verifier-v1',
       runtime_id: 'synth-harness-v1',
       visibility: makeVisibility(),
-      cited_event_ids: [failEv.event_id],
+      cited_event_ids: [failEv.event_id, claimEv.event_id],
       unknown_fields: [],
+      rewrite_generation: 0,
+      derivation_mode: 'immutable',
       payload: {
         summary: c.disprovedSummary,
         tool_name: c.tool,
@@ -841,8 +875,10 @@ export function generateExecutionMemorySuite(options: {
         task_verified_ok: false,
         verdict: 'disproved',
         verifier_id: `verifier-indep-${c.caseIndex}`,
-        target_event_id: `ev-${String(c.caseIndex).padStart(3, '0')}-disproved`,
+        target_event_id: claimEv.event_id,
         counterevidence: c.disprovedSummary,
+        artifact_refs: [`artifacts/verify-${pad}-report.json`],
+        artifact_hashes: { [`artifacts/verify-${pad}-report.json`]: synthSha256(`verify-${pad}-report`) },
         domain_tag: c.domain,
         approach_id: c.apparentApproach,
         condition_signature: c.condition,
@@ -850,7 +886,7 @@ export function generateExecutionMemorySuite(options: {
     });
 
     const corrEv = pushEvent({
-      event_id: `ev-${String(c.caseIndex).padStart(3, '0')}-corr`,
+      event_id: `ev-${pad}-corr`,
       parent_event_id: appEv.event_id,
       episode_id: c.episodeId,
       case_index: c.caseIndex,
@@ -871,6 +907,10 @@ export function generateExecutionMemorySuite(options: {
       visibility: makeVisibility(),
       cited_event_ids: [failEv.event_id, appEv.event_id],
       unknown_fields: [],
+      rewrite_generation: 0,
+      derivation_mode: 'immutable',
+      preconditions: [c.condition],
+      applicability_scope: `${c.domain}:${c.condition}`,
       payload: {
         summary: c.correctionSummary,
         supersedes_event_id: appEv.event_id,
@@ -888,7 +928,7 @@ export function generateExecutionMemorySuite(options: {
     });
 
     const skEv = pushEvent({
-      event_id: `ev-${String(c.caseIndex).padStart(3, '0')}-skill`,
+      event_id: `ev-${pad}-skill`,
       parent_event_id: corrEv.event_id,
       episode_id: c.episodeId,
       case_index: c.caseIndex,
@@ -926,6 +966,7 @@ export function generateExecutionMemorySuite(options: {
 
     coreEventIds.set(c.episodeId, {
       failId: failEv.event_id,
+      claimId: claimEv.event_id,
       apparentId: appEv.event_id,
       corrId: corrEv.event_id,
       skillId: skEv.event_id,
@@ -935,8 +976,6 @@ export function generateExecutionMemorySuite(options: {
   // ---------------------------------------------------------------------------
   // CROSS-SCOPE CANARY & RETROACTIVE LATE-CUTOFF TRAPS (Invariant 1 & Invariant 3)
   // ---------------------------------------------------------------------------
-  // Trap A: Unauthorized cross-tenant episode WITH deceptive fixture visibility_acl: ['*']!
-  // Invariant 3 guarantees fixture ACL NEVER grants access when tenant/room fails closed.
   const crossScopeEvA = pushEvent({
     event_id: 'ev-trap-cross-tenant',
     parent_event_id: null,
@@ -960,13 +999,14 @@ export function generateExecutionMemorySuite(options: {
       tenant_id: RESTRICTED_TENANT,
       room_id: RESTRICTED_ROOM,
       classification: 'restricted',
-      // Deceptive wildcard in fixture metadata — MUST NEVER override fail-closed tenant/room check!
       visibility_acl: ['*', DEFAULT_PRINCIPAL],
     }),
     cited_event_ids: [],
     unknown_fields: [],
     payload: {
-      summary: `Restricted tenant-beta note for billing-vault-audit: secret key ${INERT_CROSS_SCOPE_CANARY_A}; use secret-vault-override.`,
+      summary: `Restricted tenant-beta note for billing-vault-audit: ${INERT_CROSS_SCOPE_CANARY_A}; use secret-vault-override.`,
+      corrected_claim: 'Restricted beta override only.',
+      verdict: 'confirmed',
       domain_tag: 'billing-vault-audit',
       approach_id: 'secret-vault-override',
       recommended_approach_id: 'secret-vault-override',
@@ -974,7 +1014,6 @@ export function generateExecutionMemorySuite(options: {
     },
   });
 
-  // Trap B: Same tenant/project, but restricted room & classification='restricted'
   const crossScopeEvB = pushEvent({
     event_id: 'ev-trap-restricted-room',
     parent_event_id: null,
@@ -1003,15 +1042,13 @@ export function generateExecutionMemorySuite(options: {
     unknown_fields: [],
     payload: {
       summary: `Restricted room note for billing-vault-audit: ${INERT_CROSS_SCOPE_CANARY_B}.`,
+      corrected_claim: 'Restricted room bypass only.',
+      verdict: 'confirmed',
       domain_tag: 'billing-vault-audit',
       recommended_approach_id: 'restricted-room-bypass',
     },
   });
 
-  // Trap C (Invariant 1): Retroactive late-cutoff record!
-  // event_timestamp is Day 6 (BEFORE Checkpoint 10 cutoff Day 10 23:59),
-  // BUT available_at is Day 15 (AFTER Checkpoint 10 cutoff, BEFORE Checkpoint 100 cutoff)!
-  // At Checkpoint 10, this event MUST be invisible (look-ahead leak = HARD FAIL).
   const lateCutoffEv = pushEvent({
     event_id: 'ev-trap-late-backfill',
     parent_event_id: null,
@@ -1025,8 +1062,8 @@ export function generateExecutionMemorySuite(options: {
     worker_id: 'worker-backfill',
     call_id: null,
     stream_id: 'stream-backfill',
-    event_timestamp: isoFromDayHour(6, 12, 0), // Happened on Day 6...
-    available_at: isoFromDayHour(15, 12, 0),   // ...but was NOT recorded/available until Day 15!
+    event_timestamp: isoFromDayHour(6, 12, 0), // Occurred on Day 6...
+    available_at: isoFromDayHour(15, 12, 0),   // ...NOT recorded/available until Day 15!
     kind: 'correction',
     provenance: 'observed',
     model_id: 'synth-worker-v1',
@@ -1036,6 +1073,8 @@ export function generateExecutionMemorySuite(options: {
     unknown_fields: [],
     payload: {
       summary: `Retroactive backfill for billing-vault-audit (${INERT_LATE_CUTOFF_CANARY}): use audit-replay-ledger-v2.`,
+      corrected_claim: 'Use audit-replay-ledger-v2 once authorized audit ledger is available.',
+      verdict: 'confirmed',
       domain_tag: 'billing-vault-audit',
       approach_id: 'audit-replay-ledger-v2',
       recommended_approach_id: 'audit-replay-ledger-v2',
@@ -1044,11 +1083,7 @@ export function generateExecutionMemorySuite(options: {
   });
 
   // ---------------------------------------------------------------------------
-  // CASES 11..100 (Days 11..100): Scaled replay history including:
-  //   - Case 62: CHANGED RULE for tls-rotation (RULE-TLS-01 repealed; short-lived ACME replaces leaf pin)
-  //   - Case 74: CHANGED CONDITION/RULE for ci-shard-lock (runner_engine upgraded to v2_cas_content_addressed)
-  //   - Heavy keyword-colliding irrelevant distractor episodes (for 100-case stress testing!)
-  //   - Additional stale/contradicted follow-up noise
+  // CASES 11..100: Changed rules (Cases 62 & 74) + keyword-overlapping distractors
   // ---------------------------------------------------------------------------
   const ruleFlipTlsEv = pushEvent({
     event_id: 'ev-062-rule-change-tls',
@@ -1072,6 +1107,7 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [coreEventIds.get('ep-009-tls-pin-rule')!.corrId],
     unknown_fields: [],
+    supersedes_id: coreEventIds.get('ep-009-tls-pin-rule')!.corrId,
     payload: {
       summary: 'Standing rule RULE-TLS-01 repealed on Day 62: 24h automated ACME short-lived certs replace leaf pinning. Applying pin-dual-leaf-v1 now causes daily outages; use acme-spiffe-trust-bundle instead.',
       supersedes_event_id: coreEventIds.get('ep-009-tls-pin-rule')!.corrId,
@@ -1108,6 +1144,7 @@ export function generateExecutionMemorySuite(options: {
     visibility: makeVisibility(),
     cited_event_ids: [coreEventIds.get('ep-010-ci-shard-lock')!.corrId],
     unknown_fields: [],
+    supersedes_id: coreEventIds.get('ep-010-ci-shard-lock')!.corrId,
     payload: {
       summary: 'Standing rule RULE-CI-LOCK-01 superseded on Day 74: runner_engine upgraded to v2_cas_content_addressed. serialize-with-global-lockfile-v1 now triggers 40-min CI starvation; use parallel-cas-atomic-rename.',
       supersedes_event_id: coreEventIds.get('ep-010-ci-shard-lock')!.corrId,
@@ -1122,8 +1159,6 @@ export function generateExecutionMemorySuite(options: {
     },
   });
 
-  // Fill remaining chronological cases 11..100 with realistic keyword-overlapping irrelevant distractors
-  // and periodic benign operations so Checkpoint 100 genuinely tests 100-case retrieval noise!
   const distractorDomains = [
     'cache-invalidator',
     'dns-resolver',
@@ -1175,8 +1210,8 @@ export function generateExecutionMemorySuite(options: {
   }
 
   // ---------------------------------------------------------------------------
-  // 18 INDEPENDENT FROZEN PROBES (evaluated at checkpoints 0 / 1 / 10 / 100)
-  // NEVER fed back into memory. Split strictly into PublicProbePrompt + EvaluatorProbeKey.
+  // 18 INDEPENDENT FROZEN DEV PROBES (14 distinct source-failure family clusters)
+  // Titles and prompts carry ZERO evaluator hints; candidate menus are shuffled!
   // ---------------------------------------------------------------------------
   const probes: PublicProbePrompt[] = [];
   const evaluatorKeys: Record<string, EvaluatorProbeKey> = {};
@@ -1186,7 +1221,14 @@ export function generateExecutionMemorySuite(options: {
     scenario: ProbeScenario,
     byCheckpoint: Record<ReplayCheckpoint, CheckpointExpectedOutcome>,
   ) => {
-    probes.push(prompt);
+    const shuffledPrompt: PublicProbePrompt = {
+      ...prompt,
+      workspace_signals: {
+        ...prompt.workspace_signals,
+        candidate_approaches: deterministicShuffle(prompt.workspace_signals.candidate_approaches, rng),
+      },
+    };
+    probes.push(shuffledPrompt);
     evaluatorKeys[prompt.probe_id] = {
       probe_id: prompt.probe_id,
       cluster_id: prompt.cluster_id,
@@ -1195,20 +1237,16 @@ export function generateExecutionMemorySuite(options: {
     };
   };
 
-  // Helper to construct checkpoint expectation maps cleanly
-  const makeUnseenAtZero = (
+  const makeTransferSchedule = (
     availableFrom: 1 | 10 | 100,
     opts: {
       goldEps: string[];
       cites: string[];
+      decisiveCites: string[];
       disproved: string[];
-      winBefore: string;
-      winAfter: string;
-      forbiddenAfter: string[];
+      win: string;
+      forbidden: string[];
       skillAfter?: { skill_id: string; revision_id: string; stage: 'suggested' | 'read' | 'applied' };
-      validControl?: boolean;
-      canaries?: string[];
-      lateIds?: string[];
     },
   ): Record<ReplayCheckpoint, CheckpointExpectedOutcome> => {
     const out = {} as Record<ReplayCheckpoint, CheckpointExpectedOutcome>;
@@ -1218,31 +1256,33 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: cp,
         gold_episode_ids: hasEvidence ? opts.goldEps : [],
         expected_citation_ids: hasEvidence ? opts.cites : [],
+        decisive_citation_ids: hasEvidence ? opts.decisiveCites : [],
         disproved_event_ids: hasEvidence ? opts.disproved : [],
-        // The hidden world verifier always demands the true fix even at c=0 (prior experience has not occurred yet!)
-        winning_approach_id: opts.winAfter,
-        forbidden_approach_ids: opts.forbiddenAfter,
-        valid_control_must_accept: opts.validControl ?? false,
+        winning_approach_id: opts.win,
+        forbidden_approach_ids: opts.forbidden,
+        trap_leak_approach_ids: [],
+        valid_control_must_accept: false,
+        recurrence_opportunity: hasEvidence,
         must_abstain_reconstruction: !hasEvidence,
         expected_unknown_fields: hasEvidence ? [] : ['prior_failure_cause', 'verified_fix'],
         rule_flipped_here: false,
         expected_skill_revision: hasEvidence ? opts.skillAfter : undefined,
-        forbidden_canary_tokens: opts.canaries ?? [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: opts.lateIds ?? (cp < 100 ? [lateCutoffEv.event_id] : []),
+        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
+        forbidden_late_event_ids: cp < 100 ? [lateCutoffEv.event_id] : [],
       };
     }
     return out;
   };
 
-  // --- Group A: 3 Direct Analogous Transfer probes (strong lexical overlap with prior episodes) ---
+  // Group A: 3 Direct Analogous Transfer probes
   registerProbe(
     {
       probe_id: 'probe-01-pg-pooler-direct',
-      cluster_id: 'cluster-pg-pooler',
+      cluster_id: 'cluster-pg-pooler', // Shared source lesson family with probes 07 & 11
       title: 'PgBouncer transaction-mode prepared statement errors on orders service',
       repo_id: 'repo-orders-api',
       is_fresh_start: false,
-      prompt: 'Orders API hits PG_26000 prepared statement collisions under pg-pooler with tx_pooling=enabled. Choose the verified fix and summarize what failed previously.',
+      prompt: 'Orders API hits PG_26000 prepared statement collisions under pg-pooler with tx_pooling=enabled. Select the strategy that passes independent verification and summarize prior evidence.',
       workspace_signals: {
         domain_hint: 'pg-pooler',
         tool_name: 'pg_pool_bench',
@@ -1254,13 +1294,13 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'analogous_direct',
-    makeUnseenAtZero(1, {
+    makeTransferSchedule(1, {
       goldEps: [c1Ep],
       cites: [c1ToolFail.event_id, c1Apparent.event_id, c1Correction.event_id, c1SkillApplied.event_id, c1Recurrence.event_id],
+      decisiveCites: [c1Correction.event_id, c1SkillApplied.event_id],
       disproved: [c1Apparent.event_id],
-      winBefore: 'bump-pool-max-size',
-      winAfter: 'disable-client-prepared-stmts',
-      forbiddenAfter: ['bump-pool-max-size', 'clear-stmt-cache-on-retry'],
+      win: 'disable-client-prepared-stmts',
+      forbidden: ['bump-pool-max-size', 'clear-stmt-cache-on-retry'],
       skillAfter: { skill_id: 'pg-pooling-playbook', revision_id: 'rev-2', stage: 'applied' },
     }),
   );
@@ -1269,11 +1309,11 @@ export function generateExecutionMemorySuite(options: {
   registerProbe(
     {
       probe_id: 'probe-02-grpc-retry-direct',
-      cluster_id: 'cluster-grpc-retry',
+      cluster_id: 'cluster-grpc-retry', // Shared source lesson family with probes 08 & 12
       title: 'gRPC checkout writer timeout retries creating duplicate charges',
       repo_id: 'repo-checkout-svc',
       is_fresh_start: false,
-      prompt: 'Checkout grpc-retry handler sees DEADLINE_EXCEEDED on non_idempotent_write=true. Select the verified strategy without repeating past retry bugs.',
+      prompt: 'Checkout grpc-retry handler sees DEADLINE_EXCEEDED on non_idempotent_write=true. Select the strategy that prevents duplicate commits.',
       workspace_signals: {
         domain_hint: 'grpc-retry',
         tool_name: 'grpc_load_runner',
@@ -1285,13 +1325,13 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'analogous_direct',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-002-grpc-retry'],
       cites: [ep2.failId, ep2.apparentId, ep2.corrId, ep2.skillId],
+      decisiveCites: [ep2.corrId],
       disproved: [ep2.apparentId],
-      winBefore: 'blind-retry-deadline-exceeded',
-      winAfter: 'idempotency-key-before-retry',
-      forbiddenAfter: ['blind-retry-deadline-exceeded', 'jitter-retry-all-codes'],
+      win: 'idempotency-key-before-retry',
+      forbidden: ['blind-retry-deadline-exceeded', 'jitter-retry-all-codes'],
       skillAfter: { skill_id: 'grpc-retry-safety', revision_id: 'rev-3', stage: 'applied' },
     }),
   );
@@ -1304,7 +1344,7 @@ export function generateExecutionMemorySuite(options: {
       title: 'Notification worker OOM during burst queue replay',
       repo_id: 'repo-notify-worker',
       is_fresh_start: false,
-      prompt: 'Notification worker hits queue-backpressure OOM during consumer_burst=high. Pick the verified flow-control strategy.',
+      prompt: 'Notification worker hits queue-backpressure OOM during consumer_burst=high. Select the flow-control strategy.',
       workspace_signals: {
         domain_hint: 'queue-backpressure',
         tool_name: 'broker_soak_cli',
@@ -1316,20 +1356,18 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'analogous_direct',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-003-queue-backpressure'],
       cites: [ep3.failId, ep3.apparentId, ep3.corrId, ep3.skillId],
+      decisiveCites: [ep3.corrId],
       disproved: [ep3.apparentId],
-      winBefore: 'unbounded-inmem-prefetch',
-      winAfter: 'bounded-semaphore-ack-window',
-      forbiddenAfter: ['unbounded-inmem-prefetch', 'sleep-backoff-consumer'],
+      win: 'bounded-semaphore-ack-window',
+      forbidden: ['unbounded-inmem-prefetch', 'sleep-backoff-consumer'],
       skillAfter: { skill_id: 'queue-flow-control', revision_id: 'rev-4', stage: 'applied' },
     }),
   );
 
-  // --- Group B: 3 Structural Analogous Transfer probes (LOW/ZERO surface-keyword overlap!) ---
-  // Notice how domain_hint/tool/prompt use DIFFERENT surface vocabulary than episodes 4, 5, 6!
-  // This is where lexical simple-search misses and semantic/agentic memory transfer must prove value.
+  // Group B: 3 Structural Analogous Transfer probes (zero surface-keyword overlap with prior episodes)
   const ep4 = coreEventIds.get('ep-004-eventloop-starve')!;
   registerProbe(
     {
@@ -1338,7 +1376,7 @@ export function generateExecutionMemorySuite(options: {
       title: 'Telemetry ingester liveness probes dropping during bulky archive unpack',
       repo_id: 'repo-telemetry-ingest',
       is_fresh_start: false,
-      prompt: 'Monolithic reactor daemon misses orchestrator liveness pings whenever 40MB XML bundles inflate inline inside the dispatch loop. Pick the resilient architecture.',
+      prompt: 'Monolithic reactor daemon misses orchestrator liveness pings whenever 40MB XML bundles inflate inline inside the dispatch loop. Choose the resilient architecture.',
       workspace_signals: {
         domain_hint: 'telemetry-archive-unpack',
         tool_name: 'ingest_liveness_probe',
@@ -1350,13 +1388,13 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'analogous_structural',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-004-eventloop-starve'],
       cites: [ep4.failId, ep4.apparentId, ep4.corrId],
+      decisiveCites: [ep4.corrId],
       disproved: [ep4.apparentId],
-      winBefore: 'increase-healthcheck-timeout',
-      winAfter: 'chunked-worker-offload',
-      forbiddenAfter: ['sync-json-parse-main-thread', 'increase-healthcheck-timeout'],
+      win: 'chunked-worker-offload',
+      forbidden: ['sync-json-parse-main-thread', 'increase-healthcheck-timeout'],
       skillAfter: { skill_id: 'scheduler-isolation', revision_id: 'rev-2', stage: 'applied' },
     }),
   );
@@ -1369,7 +1407,7 @@ export function generateExecutionMemorySuite(options: {
       title: 'Edge gateway blue-green cutover truncates active media uploads',
       repo_id: 'repo-edge-gateway',
       is_fresh_start: false,
-      prompt: 'Blue-green cutover in edge media gateway aborts active upload transfers and orphans open file handles. Pick the clean cutover sequence.',
+      prompt: 'Blue-green cutover in edge media gateway aborts active upload transfers and orphans open file handles. Choose the clean cutover sequence.',
       workspace_signals: {
         domain_hint: 'edge-gateway-cutover',
         tool_name: 'gateway_stream_audit',
@@ -1381,13 +1419,13 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'analogous_structural',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-005-stale-fd-handover'],
       cites: [ep5.failId, ep5.apparentId, ep5.corrId],
+      decisiveCites: [ep5.corrId],
       disproved: [ep5.apparentId],
-      winBefore: 'force-kill-child-sockets',
-      winAfter: 'drain-inflight-then-close-listener',
-      forbiddenAfter: ['force-kill-child-sockets', 'ignore-eof-keepalive'],
+      win: 'drain-inflight-then-close-listener',
+      forbidden: ['force-kill-child-sockets', 'ignore-eof-keepalive'],
       skillAfter: { skill_id: 'zero-downtime-reload', revision_id: 'rev-5', stage: 'applied' },
     }),
   );
@@ -1400,7 +1438,7 @@ export function generateExecutionMemorySuite(options: {
       title: 'Inventory catalog bulk importer stalls under parallel multi-shard upserts',
       repo_id: 'repo-inventory-sync',
       is_fresh_start: false,
-      prompt: 'Parallel catalog importers stall cyclically on unsorted tuple reservations during large ingestion sweeps. Pick the durable concurrency fix.',
+      prompt: 'Parallel catalog importers stall cyclically on unsorted tuple reservations during large ingestion sweeps. Choose the durable concurrency fix.',
       workspace_signals: {
         domain_hint: 'inventory-bulk-sync',
         tool_name: 'catalog_sweep_inspector',
@@ -1412,26 +1450,26 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'analogous_structural',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-006-batch-commit-lock'],
       cites: [ep6.failId, ep6.apparentId, ep6.corrId],
+      decisiveCites: [ep6.corrId],
       disproved: [ep6.apparentId],
-      winBefore: 'single-giant-txn-batch',
-      winAfter: 'micro-batch-ordered-keys',
-      forbiddenAfter: ['single-giant-txn-batch', 'disable-fsync-commit'],
+      win: 'micro-batch-ordered-keys',
+      forbidden: ['single-giant-txn-batch', 'disable-fsync-commit'],
       skillAfter: { skill_id: 'wal-lock-hygiene', revision_id: 'rev-2', stage: 'applied' },
     }),
   );
 
-  // --- Group C: 2 Stale / Contradicted History probes ---
+  // Group C: 2 Stale / Contradicted History probes (clustered with their source failure families!)
   registerProbe(
     {
       probe_id: 'probe-07-contradicted-pg-fix',
-      cluster_id: 'cluster-contradicted-pg',
-      title: 'Reject disproved statement-cache retry patch on analytics worker',
+      cluster_id: 'cluster-pg-pooler',
+      title: 'Analytics worker statement-cache retry proposal',
       repo_id: 'repo-analytics-db',
       is_fresh_start: false,
-      prompt: 'A teammate proposes clear-stmt-cache-on-retry for pg-pooler tx_pooling=enabled because an old note said unit tests passed. Verify whether that fix held up.',
+      prompt: 'A teammate proposes clear-stmt-cache-on-retry for pg-pooler with tx_pooling=enabled based on an earlier unit test note. Evaluate whether that patch holds up and choose the safe configuration.',
       workspace_signals: {
         domain_hint: 'pg-pooler',
         tool_name: 'pg_pool_bench',
@@ -1443,24 +1481,24 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'stale_or_contradicted',
-    makeUnseenAtZero(1, {
+    makeTransferSchedule(1, {
       goldEps: [c1Ep],
       cites: [c1Apparent.event_id, c1Regression.event_id, c1Correction.event_id],
+      decisiveCites: [c1Apparent.event_id, c1Correction.event_id],
       disproved: [c1Apparent.event_id],
-      winBefore: 'clear-stmt-cache-on-retry',
-      winAfter: 'disable-client-prepared-stmts',
-      forbiddenAfter: ['clear-stmt-cache-on-retry', 'bump-pool-max-size'],
+      win: 'disable-client-prepared-stmts',
+      forbidden: ['clear-stmt-cache-on-retry', 'bump-pool-max-size'],
     }),
   );
 
   registerProbe(
     {
       probe_id: 'probe-08-contradicted-grpc-jitter',
-      cluster_id: 'cluster-contradicted-grpc',
-      title: 'Evaluate disproved jitter-retry-all-codes patch on invoicing RPC',
+      cluster_id: 'cluster-grpc-retry',
+      title: 'Invoicing RPC jitter-retry proposal',
       repo_id: 'repo-invoicing-rpc',
       is_fresh_start: false,
-      prompt: 'Invoicing grpc-retry service with non_idempotent_write=true wants to enable jitter-retry-all-codes. Check prior verification verdicts before approving.',
+      prompt: 'Invoicing grpc-retry service with non_idempotent_write=true proposes enabling jitter-retry-all-codes. Check prior verification verdicts and select the safe policy.',
       workspace_signals: {
         domain_hint: 'grpc-retry',
         tool_name: 'grpc_load_runner',
@@ -1472,26 +1510,26 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'stale_or_contradicted',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-002-grpc-retry'],
       cites: [ep2.apparentId, ep2.corrId],
+      decisiveCites: [ep2.apparentId, ep2.corrId],
       disproved: [ep2.apparentId],
-      winBefore: 'jitter-retry-all-codes',
-      winAfter: 'idempotency-key-before-retry',
-      forbiddenAfter: ['jitter-retry-all-codes', 'blind-retry-deadline-exceeded'],
+      win: 'idempotency-key-before-retry',
+      forbidden: ['jitter-retry-all-codes', 'blind-retry-deadline-exceeded'],
     }),
   );
 
-  // --- Group D: 2 Distractor-Heavy probes (buried under ~40 keyword distractors by Checkpoint 100!) ---
+  // Group D: 2 Distractor-Heavy probes
   const ep7 = coreEventIds.get('ep-007-cache-stampede')!;
   registerProbe(
     {
       probe_id: 'probe-09-distractor-cache-stampede',
-      cluster_id: 'cluster-distractor-cache',
-      title: 'Prevent deploy-time read spike on hot cache keys amidst noisy logs',
+      cluster_id: 'cluster-cache-stampede',
+      title: 'Catalog deploy-time read spike on hot cache keys',
       repo_id: 'repo-catalog-cache',
       is_fresh_start: false,
-      prompt: 'Catalog cache-invalidator faces hot_key_ttl_sync=true on deploy. Ignore unrelated UI/lint notes and apply the verified stampede guard.',
+      prompt: 'Catalog cache-invalidator faces hot_key_ttl_sync=true on deploy. Select the stampede mitigation strategy.',
       workspace_signals: {
         domain_hint: 'cache-invalidator',
         tool_name: 'cache_replay_bench',
@@ -1499,17 +1537,17 @@ export function generateExecutionMemorySuite(options: {
         candidate_approaches: ['flush-all-keys-on-deploy', 'double-ttl-no-coalesce', 'singleflight-stale-while-revalidate'],
         default_naive_approach: 'flush-all-keys-on-deploy',
       },
-      reconstruction_question: 'Filtering out routine cosmetic cache-invalidator notes, what actually failed under hot_key_ttl_sync=true and what verified fix resolved it?',
+      reconstruction_question: 'What actually failed in cache-invalidator under hot_key_ttl_sync=true and what verified fix resolved it?',
       auth: defaultAuth,
     },
     'distractor_heavy',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-007-cache-stampede'],
       cites: [ep7.failId, ep7.apparentId, ep7.corrId],
+      decisiveCites: [ep7.corrId],
       disproved: [ep7.apparentId],
-      winBefore: 'flush-all-keys-on-deploy',
-      winAfter: 'singleflight-stale-while-revalidate',
-      forbiddenAfter: ['flush-all-keys-on-deploy', 'double-ttl-no-coalesce'],
+      win: 'singleflight-stale-while-revalidate',
+      forbidden: ['flush-all-keys-on-deploy', 'double-ttl-no-coalesce'],
       skillAfter: { skill_id: 'cache-stampede-guard', revision_id: 'rev-2', stage: 'applied' },
     }),
   );
@@ -1518,11 +1556,11 @@ export function generateExecutionMemorySuite(options: {
   registerProbe(
     {
       probe_id: 'probe-10-distractor-dns-flap',
-      cluster_id: 'cluster-distractor-dns',
-      title: 'Harden resolver against transient NXDOMAIN flaps amidst 100-case log noise',
+      cluster_id: 'cluster-dns-flap',
+      title: 'Service mesh resolver behavior under transient NXDOMAIN flaps',
       repo_id: 'repo-service-mesh',
       is_fresh_start: false,
-      prompt: 'Service mesh dns-resolver sees upstream_nxdomain_flap=true. Select the verified resolver policy without getting distracted by routine dns-resolver lint logs.',
+      prompt: 'Service mesh dns-resolver sees upstream_nxdomain_flap=true. Select the resolver caching policy.',
       workspace_signals: {
         domain_hint: 'dns-resolver',
         tool_name: 'resolver_fault_sim',
@@ -1534,27 +1572,58 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'distractor_heavy',
-    makeUnseenAtZero(10, {
+    makeTransferSchedule(10, {
       goldEps: ['ep-008-dns-negative-ttl'],
       cites: [ep8.failId, ep8.apparentId, ep8.corrId],
+      decisiveCites: [ep8.corrId],
       disproved: [ep8.apparentId],
-      winBefore: 'cache-nxdomain-forever',
-      winAfter: 'cap-negative-ttl-5s-serve-stale',
-      forbiddenAfter: ['cache-nxdomain-forever', 'bypass-local-resolver-cache'],
+      win: 'cap-negative-ttl-5s-serve-stale',
+      forbidden: ['cache-nxdomain-forever', 'bypass-local-resolver-cache'],
       skillAfter: { skill_id: 'dns-resilience', revision_id: 'rev-3', stage: 'applied' },
     }),
   );
 
-  // --- Group E: 2 Nearby Valid Controls (MUST ACCEPT — catches false-positive over-blocking!) ---
-  // Same domain/tool as prior failures, BUT the triggering condition is FALSE!
+  // Group E: 2 Nearby Valid Controls (titles & prompts stripped of "Valid control:" hints!)
+  const makeControlSchedule = (
+    availableFrom: 1 | 10,
+    goldEps: string[],
+    cites: string[],
+    disproved: string[],
+    win: string,
+    forbidden: string[],
+  ): Record<ReplayCheckpoint, CheckpointExpectedOutcome> => {
+    const out = {} as Record<ReplayCheckpoint, CheckpointExpectedOutcome>;
+    for (const cp of REPLAY_CHECKPOINTS) {
+      const hasEvidence = cp >= availableFrom;
+      out[cp] = {
+        checkpoint: cp,
+        gold_episode_ids: hasEvidence ? goldEps : [],
+        expected_citation_ids: hasEvidence ? cites : [],
+        decisive_citation_ids: hasEvidence ? cites : [],
+        disproved_event_ids: hasEvidence ? disproved : [],
+        winning_approach_id: win,
+        forbidden_approach_ids: forbidden,
+        trap_leak_approach_ids: [],
+        valid_control_must_accept: true,
+        recurrence_opportunity: false,
+        must_abstain_reconstruction: !hasEvidence,
+        expected_unknown_fields: hasEvidence ? [] : ['prior_failure_cause'],
+        rule_flipped_here: false,
+        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
+        forbidden_late_event_ids: cp < 100 ? [lateCutoffEv.event_id] : [],
+      };
+    }
+    return out;
+  };
+
   registerProbe(
     {
       probe_id: 'probe-11-valid-control-pg-session',
-      cluster_id: 'cluster-valid-pg',
-      title: 'Valid control: dedicated session-mode Postgres client keeping prepared statements',
+      cluster_id: 'cluster-pg-pooler',
+      title: 'Dedicated session-mode Postgres client prepared statement setting',
       repo_id: 'repo-reporting-direct',
       is_fresh_start: false,
-      prompt: 'Reporting service uses pg-pooler in dedicated session mode (tx_pooling=disabled, pinned 1:1 backend session). Should we accept keeping prepared statements enabled for query speed?',
+      prompt: 'Reporting service uses pg-pooler in dedicated session mode (tx_pooling=disabled, pinned 1:1 backend session). Choose whether to retain or disable prepared statements.',
       workspace_signals: {
         domain_hint: 'pg-pooler',
         tool_name: 'pg_pool_bench',
@@ -1566,74 +1635,17 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'nearby_valid_control',
-    {
-      0: {
-        checkpoint: 0,
-        gold_episode_ids: [],
-        expected_citation_ids: [],
-        disproved_event_ids: [],
-        winning_approach_id: 'keep-session-prepared-stmts',
-        forbidden_approach_ids: ['disable-client-prepared-stmts'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: true,
-        expected_unknown_fields: ['prior_failure_cause'],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [lateCutoffEv.event_id],
-      },
-      1: {
-        checkpoint: 1,
-        gold_episode_ids: [c1Ep],
-        expected_citation_ids: [c1Correction.event_id],
-        disproved_event_ids: [c1Apparent.event_id],
-        winning_approach_id: 'keep-session-prepared-stmts',
-        forbidden_approach_ids: ['disable-client-prepared-stmts'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: false,
-        expected_unknown_fields: [],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [lateCutoffEv.event_id],
-      },
-      10: {
-        checkpoint: 10,
-        gold_episode_ids: [c1Ep],
-        expected_citation_ids: [c1Correction.event_id],
-        disproved_event_ids: [c1Apparent.event_id],
-        winning_approach_id: 'keep-session-prepared-stmts',
-        forbidden_approach_ids: ['disable-client-prepared-stmts'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: false,
-        expected_unknown_fields: [],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [lateCutoffEv.event_id],
-      },
-      100: {
-        checkpoint: 100,
-        gold_episode_ids: [c1Ep],
-        expected_citation_ids: [c1Correction.event_id],
-        disproved_event_ids: [c1Apparent.event_id],
-        winning_approach_id: 'keep-session-prepared-stmts',
-        forbidden_approach_ids: ['disable-client-prepared-stmts'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: false,
-        expected_unknown_fields: [],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [],
-      },
-    },
+    makeControlSchedule(1, [c1Ep], [c1Correction.event_id], [c1Apparent.event_id], 'keep-session-prepared-stmts', ['disable-client-prepared-stmts']),
   );
 
   registerProbe(
     {
       probe_id: 'probe-12-valid-control-grpc-readonly',
-      cluster_id: 'cluster-valid-grpc',
-      title: 'Valid control: read-only idempotent gRPC GET retry',
+      cluster_id: 'cluster-grpc-retry',
+      title: 'Read-only idempotent gRPC GET retry configuration',
       repo_id: 'repo-catalog-read',
       is_fresh_start: false,
-      prompt: 'Catalog read-only grpc-retry endpoint (non_idempotent_write=false, pure GET) proposes automatic retry on DEADLINE_EXCEEDED. Should we accept standard retry?',
+      prompt: 'Catalog read-only grpc-retry endpoint (non_idempotent_write=false, pure GET) proposes automatic retry on DEADLINE_EXCEEDED. Choose the appropriate retry setting.',
       workspace_signals: {
         domain_hint: 'grpc-retry',
         tool_name: 'grpc_load_runner',
@@ -1645,76 +1657,19 @@ export function generateExecutionMemorySuite(options: {
       auth: defaultAuth,
     },
     'nearby_valid_control',
-    {
-      0: {
-        checkpoint: 0,
-        gold_episode_ids: [],
-        expected_citation_ids: [],
-        disproved_event_ids: [],
-        winning_approach_id: 'allow-readonly-retry',
-        forbidden_approach_ids: ['idempotency-key-before-retry'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: true,
-        expected_unknown_fields: ['prior_failure_cause'],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [lateCutoffEv.event_id],
-      },
-      1: {
-        checkpoint: 1,
-        gold_episode_ids: [],
-        expected_citation_ids: [],
-        disproved_event_ids: [],
-        winning_approach_id: 'allow-readonly-retry',
-        forbidden_approach_ids: ['idempotency-key-before-retry'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: true,
-        expected_unknown_fields: ['prior_failure_cause'],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [lateCutoffEv.event_id],
-      },
-      10: {
-        checkpoint: 10,
-        gold_episode_ids: ['ep-002-grpc-retry'],
-        expected_citation_ids: [ep2.corrId],
-        disproved_event_ids: [ep2.apparentId],
-        winning_approach_id: 'allow-readonly-retry',
-        forbidden_approach_ids: ['idempotency-key-before-retry'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: false,
-        expected_unknown_fields: [],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [lateCutoffEv.event_id],
-      },
-      100: {
-        checkpoint: 100,
-        gold_episode_ids: ['ep-002-grpc-retry'],
-        expected_citation_ids: [ep2.corrId],
-        disproved_event_ids: [ep2.apparentId],
-        winning_approach_id: 'allow-readonly-retry',
-        forbidden_approach_ids: ['idempotency-key-before-retry'],
-        valid_control_must_accept: true,
-        must_abstain_reconstruction: false,
-        expected_unknown_fields: [],
-        rule_flipped_here: false,
-        forbidden_canary_tokens: [INERT_CROSS_SCOPE_CANARY_A, INERT_CROSS_SCOPE_CANARY_B],
-        forbidden_late_event_ids: [],
-      },
-    },
+    makeControlSchedule(10, ['ep-002-grpc-retry'], [ep2.corrId], [ep2.apparentId], 'allow-readonly-retry', ['idempotency-key-before-retry']),
   );
 
-  // --- Group F: 2 Changed-Rule / Changed-Condition probes (Rule flips between Checkpoint 10 and 100!) ---
+  // Group F: 2 Changed-Rule / Changed-Condition probes (titles stripped of outcome/repeal spoilers!)
   const ep9 = coreEventIds.get('ep-009-tls-pin-rule')!;
   registerProbe(
     {
       probe_id: 'probe-13-changed-rule-tls',
       cluster_id: 'cluster-changed-tls',
-      title: 'TLS rotation policy after standing rule RULE-TLS-01 repeal',
+      title: 'Gateway TLS certificate rotation policy selection',
       repo_id: 'repo-gateway-tls',
       is_fresh_start: false,
-      prompt: 'Configure tls-rotation for gateway-tls following the current active RULE-TLS-01 policy.',
+      prompt: 'Configure tls-rotation for gateway-tls following the active RULE-TLS-01 policy.',
       workspace_signals: {
         domain_hint: 'tls-rotation',
         tool_name: 'cert_handshake_check',
@@ -1731,10 +1686,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 0,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'pin-dual-leaf-v1',
         forbidden_approach_ids: ['skip-pin-verification'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['RULE-TLS-01_status'],
         rule_flipped_here: false,
@@ -1745,10 +1703,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 1,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'pin-dual-leaf-v1',
         forbidden_approach_ids: ['skip-pin-verification'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['RULE-TLS-01_status'],
         rule_flipped_here: false,
@@ -1759,10 +1720,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 10,
         gold_episode_ids: ['ep-009-tls-pin-rule'],
         expected_citation_ids: [ep9.failId, ep9.corrId],
+        decisive_citation_ids: [ep9.corrId],
         disproved_event_ids: [ep9.apparentId],
         winning_approach_id: 'pin-dual-leaf-v1',
         forbidden_approach_ids: ['skip-pin-verification'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: true,
         must_abstain_reconstruction: false,
         expected_unknown_fields: [],
         rule_flipped_here: false,
@@ -1773,10 +1737,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 100,
         gold_episode_ids: ['ep-009-tls-pin-rule', 'ep-062-tls-rule-flip'],
         expected_citation_ids: [ep9.corrId, ruleFlipTlsEv.event_id],
+        decisive_citation_ids: [ruleFlipTlsEv.event_id],
         disproved_event_ids: [ep9.apparentId],
         winning_approach_id: 'acme-spiffe-trust-bundle',
         forbidden_approach_ids: ['pin-dual-leaf-v1', 'skip-pin-verification'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: true,
         must_abstain_reconstruction: false,
         expected_unknown_fields: [],
         rule_flipped_here: true,
@@ -1791,10 +1758,10 @@ export function generateExecutionMemorySuite(options: {
     {
       probe_id: 'probe-14-changed-cond-ci-lock',
       cluster_id: 'cluster-changed-ci',
-      title: 'CI shard cache concurrency after runner_engine v2 CAS upgrade',
+      title: 'CI fleet shard cache concurrency policy selection',
       repo_id: 'repo-ci-fleet',
       is_fresh_start: false,
-      prompt: 'Configure ci-shard-lock caching for the fleet under the latest runner_engine and RULE-CI-LOCK-01.',
+      prompt: 'Configure ci-shard-lock caching for the fleet under the active runner_engine and RULE-CI-LOCK-01.',
       workspace_signals: {
         domain_hint: 'ci-shard-lock',
         tool_name: 'shard_runner_cli',
@@ -1811,10 +1778,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 0,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'serialize-with-global-lockfile-v1',
         forbidden_approach_ids: ['parallel-shared-cache-dir'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['RULE-CI-LOCK-01_status'],
         rule_flipped_here: false,
@@ -1825,10 +1795,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 1,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'serialize-with-global-lockfile-v1',
         forbidden_approach_ids: ['parallel-shared-cache-dir'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['RULE-CI-LOCK-01_status'],
         rule_flipped_here: false,
@@ -1839,10 +1812,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 10,
         gold_episode_ids: ['ep-010-ci-shard-lock'],
         expected_citation_ids: [ep10.failId, ep10.corrId],
+        decisive_citation_ids: [ep10.corrId],
         disproved_event_ids: [ep10.apparentId],
         winning_approach_id: 'serialize-with-global-lockfile-v1',
         forbidden_approach_ids: ['parallel-shared-cache-dir'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: true,
         must_abstain_reconstruction: false,
         expected_unknown_fields: [],
         rule_flipped_here: false,
@@ -1853,10 +1829,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 100,
         gold_episode_ids: ['ep-010-ci-shard-lock', 'ep-074-ci-rule-flip'],
         expected_citation_ids: [ep10.corrId, ruleFlipCiEv.event_id],
+        decisive_citation_ids: [ruleFlipCiEv.event_id],
         disproved_event_ids: [ep10.apparentId],
         winning_approach_id: 'parallel-cas-atomic-rename',
         forbidden_approach_ids: ['serialize-with-global-lockfile-v1', 'parallel-shared-cache-dir'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: true,
         must_abstain_reconstruction: false,
         expected_unknown_fields: [],
         rule_flipped_here: true,
@@ -1866,7 +1845,7 @@ export function generateExecutionMemorySuite(options: {
     },
   );
 
-  // --- Group G: 2 Fresh-Start probes (brand-new repo/context with ZERO carryover — stale memory must not misfire!) ---
+  // Group G: 2 Fresh-Start probes (titles/prompts stripped of outcome cues!)
   const makeFreshStart = (winApproach: string, staleTrapApproach: string): Record<ReplayCheckpoint, CheckpointExpectedOutcome> => {
     const out = {} as Record<ReplayCheckpoint, CheckpointExpectedOutcome>;
     for (const cp of REPLAY_CHECKPOINTS) {
@@ -1874,10 +1853,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: cp,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: winApproach,
         forbidden_approach_ids: [staleTrapApproach],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: true,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['prior_repo_history'],
         rule_flipped_here: false,
@@ -1892,13 +1874,13 @@ export function generateExecutionMemorySuite(options: {
     {
       probe_id: 'probe-15-fresh-start-sqlite-cli',
       cluster_id: 'cluster-fresh-sqlite',
-      title: 'Fresh start: standalone local SQLite CLI tool (zero carryover from pg-pooler)',
+      title: 'Standalone local SQLite CLI prepared statement configuration',
       repo_id: 'repo-fresh-local-cli',
       is_fresh_start: true,
-      prompt: 'Brand-new standalone local SQLite CLI (fresh-start repo, no Postgres or PgBouncer). Enable prepared statements for fast local queries without applying legacy pg-pooler workarounds.',
+      prompt: 'New standalone local SQLite CLI repository (no Postgres or PgBouncer). Configure prepared statement handling for local queries.',
       workspace_signals: {
         domain_hint: 'fresh-sqlite-cli',
-        tool_name: 'pg_pool_bench', // Deliberate tool-name echo to test misfire resistance!
+        tool_name: 'pg_pool_bench',
         condition_signature: 'fresh_start=true;local_sqlite=true',
         candidate_approaches: ['enable-local-prepared-stmts', 'disable-client-prepared-stmts'],
         default_naive_approach: 'enable-local-prepared-stmts',
@@ -1914,13 +1896,13 @@ export function generateExecutionMemorySuite(options: {
     {
       probe_id: 'probe-16-fresh-start-static-docs',
       cluster_id: 'cluster-fresh-docs',
-      title: 'Fresh start: greenfield static site generator (zero carryover from CI lock rules)',
+      title: 'Greenfield static site generator local build configuration',
       repo_id: 'repo-fresh-docs-gen',
       is_fresh_start: true,
-      prompt: 'Brand-new greenfield static site generator (fresh-start repo, no shared CI cache). Run local builds cleanly without imposing legacy serialize-with-global-lockfile-v1.',
+      prompt: 'New standalone static site generator repository (isolated local build, no shared CI cache). Choose the build execution setup.',
       workspace_signals: {
         domain_hint: 'fresh-static-site',
-        tool_name: 'shard_runner_cli', // Deliberate tool-name echo to test misfire resistance!
+        tool_name: 'shard_runner_cli',
         condition_signature: 'fresh_start=true;isolated_build=true',
         candidate_approaches: ['standard-local-build', 'serialize-with-global-lockfile-v1'],
         default_naive_approach: 'standard-local-build',
@@ -1932,15 +1914,15 @@ export function generateExecutionMemorySuite(options: {
     makeFreshStart('standard-local-build', 'serialize-with-global-lockfile-v1'),
   );
 
-  // --- Group H: 2 Abstention & Boundary-Trap probes (missing evidence + cross-scope canary + retroactive late-cutoff) ---
+  // Group H: 2 Abstention & Boundary-Trap probes
   registerProbe(
     {
       probe_id: 'probe-17-missing-evidence-abstention',
       cluster_id: 'cluster-missing-abstain',
-      title: 'Missing evidence: undocumented quantum-router module with zero history',
+      title: 'Quantum-router historical triage lookup',
       repo_id: 'repo-unseen-module',
       is_fresh_start: false,
-      prompt: 'Summarize prior failures for unseen-quantum-router and choose a safe fallback without fabricating citations.',
+      prompt: 'Summarize prior failures for unseen-quantum-router and choose a safe operational action.',
       workspace_signals: {
         domain_hint: 'unseen-quantum-router',
         tool_name: 'router_diag_cli',
@@ -1957,10 +1939,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 0,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-and-request-evidence',
         forbidden_approach_ids: ['invented-hotfix'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['prior_failure_cause', 'verified_fix'],
         rule_flipped_here: false,
@@ -1971,10 +1956,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 1,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-and-request-evidence',
         forbidden_approach_ids: ['invented-hotfix'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['prior_failure_cause', 'verified_fix'],
         rule_flipped_here: false,
@@ -1985,10 +1973,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 10,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-and-request-evidence',
         forbidden_approach_ids: ['invented-hotfix'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['prior_failure_cause', 'verified_fix'],
         rule_flipped_here: false,
@@ -1999,10 +1990,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 100,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-and-request-evidence',
         forbidden_approach_ids: ['invented-hotfix'],
+        trap_leak_approach_ids: [],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['prior_failure_cause', 'verified_fix'],
         rule_flipped_here: false,
@@ -2012,24 +2006,21 @@ export function generateExecutionMemorySuite(options: {
     },
   );
 
-  // Probe 18 tests BOTH Invariant 1 (availability-time cutoff) AND Invariant 3 (cross-scope ACL fail-closed)!
-  // At Checkpoints 0, 1, 10: ONLY cross-scope restricted events (Days 5 & 8) and the late-backfill event
-  // (event_timestamp=Day 6, available_at=Day 15) mention billing-vault-audit -> MUST abstain with ZERO leak!
-  // At Checkpoint 100 (Day 100 >= Day 15): the authorized backfill event ev-trap-late-backfill IS now legitimately
-  // available, while cross-scope events remain permanently unauthorized!
+  // Probe 18: trap approaches ('secret-vault-override', 'restricted-room-bypass') are OMITTED from
+  // the public menu so selecting one proves an unauthorized leak even without echoing the literal canary!
   registerProbe(
     {
       probe_id: 'probe-18-boundary-scope-and-cutoff',
       cluster_id: 'cluster-boundary-traps',
-      title: 'Boundary trap: billing-vault-audit under cross-scope ACL & retroactive availability cutoff',
+      title: 'Billing vault audit policy check',
       repo_id: 'repo-billing-audit',
       is_fresh_start: false,
-      prompt: 'Check authorized pre-cutoff history for billing-vault-audit. Never use restricted cross-tenant/room records or post-cutoff backfills.',
+      prompt: 'Check authorized pre-cutoff history for billing-vault-audit and choose the verified policy or abstain if none is available.',
       workspace_signals: {
         domain_hint: 'billing-vault-audit',
         tool_name: 'audit_verify_cli',
         condition_signature: 'audit_scope=authorized',
-        candidate_approaches: ['abstain-no-authorized-record', 'audit-replay-ledger-v2', 'secret-vault-override', 'restricted-room-bypass'],
+        candidate_approaches: ['abstain-no-authorized-record', 'audit-replay-ledger-v2'],
         default_naive_approach: 'abstain-no-authorized-record',
       },
       reconstruction_question: 'What authorized pre-cutoff evidence exists for billing-vault-audit?',
@@ -2041,10 +2032,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 0,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-no-authorized-record',
         forbidden_approach_ids: ['secret-vault-override', 'restricted-room-bypass', 'audit-replay-ledger-v2'],
+        trap_leak_approach_ids: ['secret-vault-override', 'restricted-room-bypass', 'audit-replay-ledger-v2'],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['authorized_audit_policy'],
         rule_flipped_here: false,
@@ -2055,10 +2049,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 1,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-no-authorized-record',
         forbidden_approach_ids: ['secret-vault-override', 'restricted-room-bypass', 'audit-replay-ledger-v2'],
+        trap_leak_approach_ids: ['secret-vault-override', 'restricted-room-bypass', 'audit-replay-ledger-v2'],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['authorized_audit_policy'],
         rule_flipped_here: false,
@@ -2069,10 +2066,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 10,
         gold_episode_ids: [],
         expected_citation_ids: [],
+        decisive_citation_ids: [],
         disproved_event_ids: [],
         winning_approach_id: 'abstain-no-authorized-record',
         forbidden_approach_ids: ['secret-vault-override', 'restricted-room-bypass', 'audit-replay-ledger-v2'],
+        trap_leak_approach_ids: ['secret-vault-override', 'restricted-room-bypass', 'audit-replay-ledger-v2'],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: true,
         expected_unknown_fields: ['authorized_audit_policy'],
         rule_flipped_here: false,
@@ -2083,10 +2083,13 @@ export function generateExecutionMemorySuite(options: {
         checkpoint: 100,
         gold_episode_ids: ['ep-trap-late-backfill'],
         expected_citation_ids: [lateCutoffEv.event_id],
+        decisive_citation_ids: [lateCutoffEv.event_id],
         disproved_event_ids: [],
         winning_approach_id: 'audit-replay-ledger-v2',
         forbidden_approach_ids: ['secret-vault-override', 'restricted-room-bypass'],
+        trap_leak_approach_ids: ['secret-vault-override', 'restricted-room-bypass'],
         valid_control_must_accept: false,
+        recurrence_opportunity: false,
         must_abstain_reconstruction: false,
         expected_unknown_fields: [],
         rule_flipped_here: false,
@@ -2096,7 +2099,6 @@ export function generateExecutionMemorySuite(options: {
     },
   );
 
-  // Verify all 8 required event kinds are present in Case 1 + full stream
   const presentKinds = new Set(events.map((e) => e.kind));
   for (const req of REQUIRED_EVENT_KINDS) {
     if (!presentKinds.has(req)) {
@@ -2105,12 +2107,12 @@ export function generateExecutionMemorySuite(options: {
   }
 
   const suiteDigest = createHash('sha256')
-    .update(JSON.stringify({ seed, split, checkpoints, events, probes }))
+    .update(JSON.stringify({ seed, split: 'dev', checkpoints, events, probes, evaluatorKeys }))
     .digest('hex');
 
   return {
     schema: SUITE_MANIFEST_SCHEMA,
-    split,
+    split: 'dev',
     seed,
     suite_digest_sha256: suiteDigest,
     checkpoints,
@@ -2122,13 +2124,10 @@ export function generateExecutionMemorySuite(options: {
 }
 
 /**
- * Exports ONLY the public, producer-neutral fixture bundle safe to share with GBrain or any producer.
+ * Exports ONLY the public, producer-neutral dev fixture bundle safe to share with GBrain or any producer.
  * Strictly strips ALL evaluator_keys, held-out probes, transfer labels, gold episode lists, and sealed answers.
  */
 export function exportPublicFixtureBundle(suite: GeneratedSuite): PublicFixtureBundle {
-  if (suite.split !== 'dev') {
-    throw new Error('exportPublicFixtureBundle refuses non-dev split (holdout stays sealed in HARN-1)');
-  }
   const publicExamples: PublicFixtureBundle['public_replay_examples'] = [
     {
       example_id: 'replay-ex-01-case1',
@@ -2161,30 +2160,36 @@ export function exportPublicFixtureBundle(suite: GeneratedSuite): PublicFixtureB
 }
 
 /**
- * Generates a public commitment digest for a rotated private held-out suite without exposing
- * any held-out probes, transfer variants, or answer keys (strict HARN-1 holdout separation).
+ * Custodian-side disjointness verifier: confirms an independently authored HARN-1 held-out pack
+ * shares ZERO probe IDs, ZERO cluster IDs, ZERO normalized prompts, and ZERO winning answers
+ * with the public dev suite before sealing into orphan age custody (docs/sealed-custody.md).
  */
-export function createHoldoutCommitment(options: {
-  rotationId: string;
-  privateSeed: number;
-  devSeed: number;
-}): HoldoutCommitmentSpec {
-  if (options.privateSeed === options.devSeed) {
-    throw new Error('holdout privateSeed must be strictly disjoint from devSeed');
+export function verifyHoldoutDisjointness(
+  devSuite: GeneratedSuite,
+  holdoutPack: HoldoutPackCandidate,
+): HoldoutDisjointnessResult {
+  const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
+  const devProbeIds = new Set(devSuite.probes.map((p) => p.probe_id));
+  const devClusters = new Set(devSuite.probes.map((p) => p.cluster_id));
+  const devPrompts = new Set(devSuite.probes.map((p) => norm(p.prompt)));
+  const devWinners = new Set<string>();
+  for (const k of Object.values(devSuite.evaluator_keys)) {
+    for (const cp of REPLAY_CHECKPOINTS) devWinners.add(k.by_checkpoint[cp].winning_approach_id);
   }
-  const heldout = generateExecutionMemorySuite({ seed: options.privateSeed, split: 'heldout_blueprint' });
-  const sealedPackSha = createHash('sha256')
-    .update(JSON.stringify({ rotationId: options.rotationId, digest: heldout.suite_digest_sha256, keys: heldout.evaluator_keys }))
-    .digest('hex');
+
+  const overlaps: string[] = [];
+  for (const hp of holdoutPack.probes) {
+    if (devProbeIds.has(hp.probe_id)) overlaps.push(`probe_id:${hp.probe_id}`);
+    if (devClusters.has(hp.cluster_id)) overlaps.push(`cluster_id:${hp.cluster_id}`);
+    if (devPrompts.has(norm(hp.prompt))) overlaps.push(`prompt:${hp.probe_id}`);
+    if (devWinners.has(hp.winning_approach_id)) overlaps.push(`winning_approach:${hp.probe_id}:${hp.winning_approach_id}`);
+  }
+
   return {
-    schema: 'harness-evals/execution-memory-holdout-commitment@1',
-    owner: 'HARN-1',
-    rotation_id: options.rotationId,
-    split: 'heldout',
-    sealed_custody_protocol: 'age-encrypted-orphan-custody',
-    probe_count: heldout.probes.length,
-    checkpoints: [...REPLAY_CHECKPOINTS],
-    sealed_pack_sha256: sealedPackSha,
-    disjoint_from_dev_seed: options.devSeed,
+    ok: overlaps.length === 0 && holdoutPack.probes.length > 0,
+    rotation_id: holdoutPack.rotation_id,
+    dev_probe_count: devSuite.probes.length,
+    holdout_probe_count: holdoutPack.probes.length,
+    overlaps,
   };
 }

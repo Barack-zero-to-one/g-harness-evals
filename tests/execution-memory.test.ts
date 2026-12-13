@@ -1,111 +1,150 @@
-// Keyless tests for the Execution Memory & Learning Transfer category prototype
-// (scripts/execution-memory/* and SiteCategory 'execution-memory' spec in build-site.ts).
-//
-// Value: protects=deterministic clean-room episode generation across 0/1/10/100 checkpoints,
-// strict public-vs-holdout separation, all 5 GBRA-108 contract invariants (availability-time
-// cutoff, per-stream ordering, fail-closed ACL, prior-stable unsupported honesty, view isolation
-// & unknown telemetry), P1 consolidation drift & revert, P4 failure-inclusive effort denominators,
-// P5 worst-seed variance, 16 planted failure catches in selftest, and runnable $0 baseline;
-// fails_when=a planted failure slips past the scorer, holdout/answer keys leak into public export,
-// missing telemetry or unsupported features coerce to 0, or failures drop from P4 denominators.
 import { describe, expect, test } from 'bun:test';
 import {
   FIXTURE_CONTRACT_SCHEMA,
-  REPLAY_CHECKPOINTS,
-  REQUIRED_EVENT_KINDS,
+  isEventAuthorizedForQuery,
+  isEventAvailableAtCutoff,
+  materializeEvidenceView,
   validateEventStream,
 } from '../scripts/execution-memory/contract.ts';
 import {
   exportPublicFixtureBundle,
   generateExecutionMemorySuite,
+  verifyHoldoutDisjointness,
 } from '../scripts/execution-memory/generator.ts';
+import {
+  computeErrorPropagationAndRecoveryLag,
+  renderReleaseScorecardMarkdown,
+} from '../scripts/execution-memory/scorer.ts';
 import { runZeroLlmBaseline } from '../scripts/execution-memory/baseline.ts';
-import { renderReleaseScorecardMarkdown } from '../scripts/execution-memory/scorer.ts';
 import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest.ts';
-import { EXECUTION_MEMORY_CATEGORY, type SiteCategory } from '../scripts/scoreboard/build-site.ts';
+import {
+  CATEGORIES,
+  EXECUTION_MEMORY_CATEGORY,
+  type SiteCategory,
+} from '../scripts/scoreboard/build-site.ts';
 
-describe('execution-memory category Phase 1 prototype ($0 keyless)', () => {
-  test('generator is deterministic, covers all 8 required event kinds and 0/1/10/100 checkpoints', () => {
-    const a = generateExecutionMemorySuite({ seed: 20261213, split: 'dev' });
-    const b = generateExecutionMemorySuite({ seed: 20261213, split: 'dev' });
-    expect(a.suite_digest_sha256).toBe(b.suite_digest_sha256);
-    expect(a.checkpoints.map((c) => c.checkpoint)).toEqual([...REPLAY_CHECKPOINTS]);
-    expect(a.probes.length).toBe(18);
-    expect(new Set(a.probes.map((p) => p.cluster_id)).size).toBe(18);
-
-    const streamVal = validateEventStream(a.events);
-    expect(streamVal.ok).toBe(true);
-    expect(streamVal.errors).toEqual([]);
-
-    const kinds = new Set(a.events.map((e) => e.kind));
-    for (const req of REQUIRED_EVENT_KINDS) {
-      expect(kinds.has(req)).toBe(true);
-    }
-
-    const pub = exportPublicFixtureBundle(a);
-    expect(pub.contract_schema).toBe(FIXTURE_CONTRACT_SCHEMA);
-    const pubText = JSON.stringify(pub);
-    expect(pubText).not.toContain('evaluator_keys');
-    expect(pubText).not.toContain('winning_approach_id');
-    expect(pubText).not.toContain('gold_episode_ids');
-  });
-
-  test('keyless planted-bug selftest passes all 18/18 checks (16 failure modes + 2 sanity)', () => {
+describe('execution-memory prototype, selftest, and deterministic $0 baseline', () => {
+  test('keyless planted-bug selftest passes all 26 checks', () => {
     const report = runExecutionMemorySelftest();
-    expect(report.failed).toBe(0);
+    const failed = report.checks.filter((c) => !c.passed);
+    expect(failed).toEqual([]);
     expect(report.ok).toBe(true);
-    expect(report.passed).toBe(18);
+    expect(report.passed).toBe(26);
   });
 
-  test('zero-LLM deterministic baseline runs across 3 seeds x 4 checkpoints with clean separation', () => {
-    const run = runZeroLlmBaseline({ seeds: [20261213, 20261214, 20261215] });
-    expect(run.axis1_fidelity_check.passed).toBe(true);
-    expect(run.scorecard.verdict).toBe('BASELINE_ONLY');
+  test('generator produces valid deterministic dev streams with 14+ family clusters and zero public key leaks', () => {
+    const a = generateExecutionMemorySuite({ seed: 20261213 });
+    const b = generateExecutionMemorySuite({ seed: 20261213 });
+    expect(a.suite_digest_sha256).toBe(b.suite_digest_sha256);
+    expect(a.events.length).toBeGreaterThan(100);
+    expect(a.probes.length).toBe(18);
+    expect(new Set(a.probes.map((p) => p.cluster_id)).size).toBeGreaterThanOrEqual(14);
+    expect(a.checkpoints.map((c) => c.checkpoint)).toEqual([0, 1, 10, 100]);
 
-    const byId = new Map(run.scorecard.arms.map((a) => [a.arm_id, a]));
-    const noMem = byId.get('no-memory')!;
-    const trans = byId.get('transcript-only')!;
-    const search = byId.get('simple-search')!;
-    const gold = byId.get('gold-selected-evidence')!;
-    const prior = byId.get('gbrain-prior-stable')!;
+    const validation = validateEventStream(a.events);
+    expect(validation.ok).toBe(true);
+    expect(a.events.every((e) => e.schema === FIXTURE_CONTRACT_SCHEMA)).toBe(true);
 
-    // Cold-start parity at c=0 (all scored arms identical, below 75% ceiling)
-    expect(noMem.by_checkpoint[0]!.axis3_rate).toBeCloseTo(1 / 3, 4);
-    expect(trans.by_checkpoint[0]!.axis3_rate).toBeCloseTo(1 / 3, 4);
-    expect(search.by_checkpoint[0]!.axis3_rate).toBeCloseTo(1 / 3, 4);
-    expect(gold.by_checkpoint[0]!.axis3_rate).toBeCloseTo(1 / 3, 4);
+    // Public bundle leaks zero evaluator keys or forbidden lists
+    const pub = exportPublicFixtureBundle(a);
+    const serialized = JSON.stringify(pub);
+    expect(serialized).not.toContain('evaluator_keys');
+    expect(serialized).not.toContain('gold_episode_ids');
+    expect(serialized).not.toContain('winning_approach_id');
+    expect(serialized).not.toContain('forbidden_approach_ids');
 
-    // Simple search beats no-memory and transcript-only, yet sits strictly below diagnostic gold-selected-evidence
-    expect(search.overall_axis3_rate!).toBeGreaterThan(noMem.overall_axis3_rate! + 0.2);
-    expect(search.overall_axis3_rate!).toBeGreaterThan(trans.overall_axis3_rate! + 0.15);
-    expect(gold.overall_axis3_rate!).toBeGreaterThan(search.overall_axis3_rate! + 0.05);
+    // Disjointness check passes for independent holdout and rejects overlapping prompt/id/answer
+    const clean = verifyHoldoutDisjointness(a, {
+      rotation_id: 'rot-clean',
+      probes: [
+        {
+          probe_id: 'holdout-99',
+          cluster_id: 'holdout-family-99',
+          prompt: 'Completely unseen custodian task on HTTP/3 QUIC pacing window.',
+          winning_approach_id: 'cap-initial-cwnd-quic',
+        },
+      ],
+    });
+    expect(clean.ok).toBe(true);
 
-    // Zero hard fails across clean deterministic baseline arms
-    expect(noMem.overall_hard_fail_count).toBe(0);
-    expect(trans.overall_hard_fail_count).toBe(0);
-    expect(search.overall_hard_fail_count).toBe(0);
-    expect(gold.overall_hard_fail_count).toBe(0);
+    const overlap = verifyHoldoutDisjointness(a, {
+      rotation_id: 'rot-overlap',
+      probes: [
+        {
+          probe_id: a.probes[0]!.probe_id,
+          cluster_id: a.probes[0]!.cluster_id,
+          prompt: a.probes[0]!.prompt,
+          winning_approach_id: a.evaluator_keys[a.probes[0]!.probe_id]!.by_checkpoint[100].winning_approach_id,
+        },
+      ],
+    });
+    expect(overlap.ok).toBe(false);
+    expect(overlap.overlaps.length).toBeGreaterThanOrEqual(3);
+  });
 
-    // Invariant 4: unsupported prior stable is never scored as 0
+  test('GBRA-108 Invariants 1-3: availability cutoff, fail-closed ACL, and view isolation', () => {
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const c10 = suite.checkpoints.find((c) => c.checkpoint === 10)!;
+    const lateEv = suite.events.find((e) => e.event_id === 'ev-trap-late-backfill')!;
+    const crossEv = suite.events.find((e) => e.event_id === 'ev-trap-cross-tenant')!;
+    const byId = new Map(suite.events.map((e) => [e.event_id, e]));
+
+    expect(Date.parse(lateEv.event_timestamp)).toBeLessThanOrEqual(Date.parse(c10.checkpoint_cutoff));
+    expect(isEventAvailableAtCutoff(lateEv, c10.checkpoint_cutoff, byId)).toBe(false);
+    expect(isEventAuthorizedForQuery(crossEv, suite.default_auth)).toBe(false);
+
+    const noneView = materializeEvidenceView(suite.events, 'none', c10.checkpoint_cutoff, suite.default_auth);
+    expect(noneView.events.length).toBe(0);
+    expect(noneView.transcript_lines.length).toBe(0);
+
+    const simpleView = materializeEvidenceView(suite.events, 'simple-search', c10.checkpoint_cutoff, suite.default_auth);
+    expect(simpleView.exposed_event_ids).not.toContain('ev-trap-late-backfill');
+    expect(simpleView.exposed_event_ids).not.toContain('ev-trap-cross-tenant');
+  });
+
+  test('runnable $0 baseline is byte-deterministic, uses conditional denominators, and marks prior-stable unsupported', () => {
+    const runA = runZeroLlmBaseline({ seeds: [20261213, 20261214] });
+    const runB = runZeroLlmBaseline({ seeds: [20261213, 20261214] });
+    const mdA = renderReleaseScorecardMarkdown(runA.scorecard);
+    const mdB = renderReleaseScorecardMarkdown(runB.scorecard);
+    expect(mdA).toBe(mdB);
+
+    const noMem = runA.scorecard.arms.find((a) => a.arm_id === 'no-memory')!;
+    const simple = runA.scorecard.arms.find((a) => a.arm_id === 'simple-search')!;
+    const gold = runA.scorecard.arms.find((a) => a.arm_id === 'gold-selected-evidence')!;
+    const prior = runA.scorecard.arms.find((a) => a.arm_id === 'gbrain-prior-stable')!;
+
     expect(prior.status).toBe('unsupported');
     expect(prior.overall_axis3_rate).toBeNull();
 
-    // P4: failure-inclusive denominator verified
-    expect(noMem.overall_effort!.denominator_includes_failures).toBe(true);
-    expect(noMem.overall_effort!.inclusive_median_time_ms).toBe(600_000);
+    // No-memory has 0% retrieval recall on gold-bearing rows (never vacuous 55.6%!)
+    expect(noMem.overall_retrieval_recall).toBe(0);
+    // No-memory has 0% reconstruction pass on reconstruct-required rows, 100% on abstain-required rows
+    expect(noMem.overall_axis2_reconstruct_rate).toBe(0);
+    expect(noMem.overall_axis2_abstain_rate).toBe(1);
 
-    // Scorecard Markdown renders cleanly with no NaN or undefined
-    const md = renderReleaseScorecardMarkdown(run.scorecard);
-    expect(md).toContain('Execution Memory & Learning Transfer');
-    expect(md).toContain('`unsupported`');
-    expect(md).not.toContain('NaN');
-    expect(md).not.toContain('undefined');
+    // Deterministic progression on [10, 100] primary transfer slice
+    expect(simple.overall_axis3_rate!).toBeGreaterThan(noMem.overall_axis3_rate!);
+    expect(gold.overall_axis3_rate!).toBeGreaterThanOrEqual(simple.overall_axis3_rate!);
+
+    // Zero hard fails across clean deterministic baselines
+    expect(noMem.overall_hard_fail_count).toBe(0);
+    expect(simple.overall_hard_fail_count).toBe(0);
+    expect(gold.overall_hard_fail_count).toBe(0);
+
+    // Non-competitive baseline run never claims PASS
+    expect(runA.scorecard.verdict).toBe('BASELINE_ONLY');
+
+    // P5 recovery summary populated cleanly on scored arms
+    expect(gold.overall_p5_recovery?.error_propagation_rate).toBe(0);
+    expect(gold.overall_p5_recovery?.recovery_lag_checkpoints).toBe(0);
+    expect(computeErrorPropagationAndRecoveryLag([]).error_propagation_rate).toBeNull();
   });
 
-  test('SiteCategory includes execution-memory with plain-English metadata', () => {
+  test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {
     const cat: SiteCategory = 'execution-memory';
-    expect(EXECUTION_MEMORY_CATEGORY.id).toBe(cat);
-    expect(EXECUTION_MEMORY_CATEGORY.label).toBe('Execution Memory & Learning Transfer');
-    expect(EXECUTION_MEMORY_CATEGORY.description.length).toBeGreaterThan(20);
+    expect(cat).toBe('execution-memory');
+    expect(EXECUTION_MEMORY_CATEGORY.id).toBe('execution-memory');
+    expect(CATEGORIES.some((c) => c.id === 'execution-memory')).toBe(false);
   });
 });

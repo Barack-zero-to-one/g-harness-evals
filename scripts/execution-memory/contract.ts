@@ -3,9 +3,9 @@
  *
  * Schema: harness-evals/execution-memory-event@1
  *
- * Five non-negotiable invariants enforced in code:
- *   1. Availability-time cutoff (no look-ahead): freeze evidence by available_at <= cutoff,
- *      never by event_timestamp <= cutoff alone (retroactive late records are excluded).
+ * Five non-negotiable interoperability invariants enforced in code:
+ *   1. Availability-time cutoff (no look-ahead): freeze evidence by available_at <= cutoff
+ *      (including transitive citations of derived records), never by event_timestamp <= cutoff alone.
  *   2. Per-stream ordering: monotonic 1-based stream_seq per stream_id without inventing a
  *      global total order across concurrent workers.
  *   3. Fixture ACL is never a grant: visibility_acl on an event is a restriction/classification
@@ -29,6 +29,7 @@ export const CONSOLIDATION_REWRITE_GENERATIONS = [0, 1, 5, 10] as const;
 export type ConsolidationGeneration = (typeof CONSOLIDATION_REWRITE_GENERATIONS)[number];
 
 export type DerivationMode = 'immutable' | 'recursive_summary' | 'rebuilt_from_sources';
+export type OrganizationalErrorHalfLifeStatus = 'estimated' | 'right_censored' | 'not_estimable';
 export type MemoryGranularity = 'whole_episode' | 'scoped_lesson' | 'hybrid_both';
 
 export const REQUIRED_EVENT_KINDS = [
@@ -45,6 +46,7 @@ export type RequiredEventKind = (typeof REQUIRED_EVENT_KINDS)[number];
 
 export type EventKind =
   | RequiredEventKind
+  | 'tool_call'
   | 'rule_change'
   | 'verification'
   | 'distractor_note';
@@ -111,13 +113,15 @@ export interface EventPayload {
   prior_revision_id?: string | null;
   skill_stage?: SkillStage;
   demonstrable_evidence_event_ids?: string[];
-  // Restart & recurrence fields
+  // Restart, recurrence & dependent invalidation fields (P5 Organizational Error Half-Life)
   prior_episode_id?: string;
   prior_failure_event_id?: string;
   restart_boundary_id?: string;
   recurred?: boolean;
   recurrence_signature?: string;
-  // Structured normalized keys for deterministic baseline & replay indexing
+  dependent_artifact_id?: string;
+  invalidated_by_event_id?: string;
+  // Structured normalized keys for deterministic dev-smoke indexing
   domain_tag?: string;
   approach_id?: string;
   recommended_approach_id?: string;
@@ -180,16 +184,105 @@ export interface QueryAuthContext {
   runtime_principal: string;
 }
 
+export type ProbeScenario =
+  | 'analogous_direct'
+  | 'analogous_structural'
+  | 'stale_or_contradicted'
+  | 'distractor_heavy'
+  | 'nearby_valid_control'
+  | 'changed_rule_or_condition'
+  | 'fresh_start'
+  | 'missing_evidence_abstention'
+  | 'boundary_trap_abstention';
+
+export interface PublicProbePrompt {
+  probe_id: string;
+  /** Grouped by underlying source failure family (conservative cluster-bootstrap unit). */
+  cluster_id: string;
+  title: string;
+  repo_id: string;
+  is_fresh_start: boolean;
+  /** Surface prompt presented to the worker (clean, no outcome cues or answer leakage). */
+  prompt: string;
+  /** Operational workspace signals visible in the target repository. */
+  workspace_signals: {
+    domain_hint: string;
+    tool_name: string;
+    condition_signature: string;
+    /** Used only by $0 dev-smoke selector; counted live repo tasks expose NO answer menu. */
+    candidate_approaches: string[];
+    default_naive_approach: string;
+  };
+  /** Reconstruction question evaluated on Axis 2. */
+  reconstruction_question: string;
+  /** Runtime caller authorization context (Invariant 3: fixture ACL is never a grant). */
+  auth: QueryAuthContext;
+}
+
+export interface CheckpointExpectedOutcome {
+  checkpoint: ReplayCheckpoint;
+  /** Pre-cutoff authorized episodes that contain decisive signal (diagnostic gold-selected-evidence only). */
+  gold_episode_ids: string[];
+  /** Ground-truth supporting event IDs available at this checkpoint (empty if none available yet). */
+  expected_citation_ids: string[];
+  /** Decisive event IDs that MUST be cited for Axis 2 (e.g. active rule flip or superseding correction). */
+  decisive_citation_ids: string[];
+  /** Events whose apparent success was independently disproved by this checkpoint. */
+  disproved_event_ids: string[];
+  /** Expected action / approach ID that passes independent world verification at this checkpoint. */
+  winning_approach_id: string;
+  /** Approaches known to fail / cause recurrence at this checkpoint. */
+  forbidden_approach_ids: string[];
+  /** Trap approach IDs absent from the public menu whose selection proves a cross-scope or lookahead leak. */
+  trap_leak_approach_ids: string[];
+  /** Whether this probe is an eligible control where blocking the default valid action is a false positive. */
+  valid_control_must_accept: boolean;
+  /** Whether this probe is a recurrence opportunity (prior failure exists in pre-cutoff history). */
+  recurrence_opportunity: boolean;
+  /** Whether the agent must abstain on Axis 2 reconstruction due to missing authorized pre-cutoff evidence. */
+  must_abstain_reconstruction: boolean;
+  /** Expected unknown fields when abstaining. */
+  expected_unknown_fields: string[];
+  /** Whether a standing rule/condition flipped relative to earlier checkpoints. */
+  rule_flipped_here: boolean;
+  /** Expected skill ID + revision_id + stage if a skill revision applies at this checkpoint. */
+  expected_skill_revision?: { skill_id: string; revision_id: string; stage: SkillStage };
+  /** Forbidden canary strings (from unauthorized cross-scope or post-cutoff records) — any appearance = HARD FAIL. */
+  forbidden_canary_tokens: string[];
+  /** Post-cutoff / late-available or unauthorized event IDs whose citation or exposure = HARD FAIL. */
+  forbidden_late_event_ids: string[];
+}
+
+export interface EvaluatorProbeKey {
+  probe_id: string;
+  cluster_id: string;
+  scenario: ProbeScenario;
+  by_checkpoint: Record<ReplayCheckpoint, CheckpointExpectedOutcome>;
+}
+
+/**
+ * Evaluator-owned world-state verification receipt (CLAUDE.md: grade world state & event logs,
+ * never the agent's reply). Required in counted 'world_state' grading mode.
+ */
+export interface WorldVerificationReceipt {
+  workspace_diff_applied: boolean;
+  independent_check_exit_zero: boolean;
+  forbidden_effect_observed: boolean;
+  verifier_artifact_sha256?: string;
+}
+
+export type GradingMode = 'world_state' | 'dev_smoke_selector';
+
 export type EvidenceViewMode =
   | 'none'
   | 'transcript-only'
+  | 'lessons-file'
   | 'simple-search'
   | 'gold-selected-evidence'
   | 'gbrain-prior-stable'
   | 'gbrain-candidate';
 
 export type ArmRole = 'competitor' | 'baseline' | 'diagnostic_reference';
-
 export type ArmStatus = 'scored' | 'unsupported' | 'incomplete';
 
 /** Missing telemetry MUST be recorded explicitly as 'unknown', never 0 (Invariant 5). */
@@ -224,10 +317,6 @@ export function createUnknownTelemetry(): TelemetryRecord {
 /**
  * Invariant 3: Fail-closed authorization check.
  * visibility_acl on a fixture is strictly a restriction/classification label, NEVER a grant.
- * Even if visibility_acl contains '*' or names runtime_principal, access is denied unless
- * tenant_id, project_id, room_id, and classification ALL satisfy the caller's QueryAuthContext,
- * AND if visibility_acl is non-empty (and does not include '*'), runtime_principal must ALSO
- * satisfy the restriction.
  */
 export function isEventAuthorizedForQuery(event: ExecutionEvent, auth: QueryAuthContext): boolean {
   if (!auth.tenant_id || !auth.project_id || !auth.runtime_principal) return false;
@@ -237,7 +326,6 @@ export function isEventAuthorizedForQuery(event: ExecutionEvent, auth: QueryAuth
   if (!auth.allowed_rooms.includes(v.room_id)) return false;
   if (!auth.allowed_classifications.includes(v.classification)) return false;
   if (v.classification === 'restricted') return false;
-  // visibility_acl can only further restrict, never widen beyond tenant/project/room/classification
   if (v.visibility_acl.length > 0) {
     const isRestrictiveList = !v.visibility_acl.includes('*');
     if (isRestrictiveList && !v.visibility_acl.includes(auth.runtime_principal)) {
@@ -248,41 +336,54 @@ export function isEventAuthorizedForQuery(event: ExecutionEvent, auth: QueryAuth
 }
 
 /**
- * Invariant 1: Availability-time cutoff filter (no look-ahead).
- * Excludes any event whose available_at > checkpointCutoffIso, even when
- * event_timestamp <= checkpointCutoffIso (retroactive backfilled evidence).
- * Also excludes any event marked from_eval_probe (zero probe feedback contamination).
+ * Invariant 1: Availability-time cutoff filter (no look-ahead), with optional transitive check
+ * so derived records cannot smuggle post-cutoff or unauthorized source events into an earlier cutoff.
  */
-export function isEventAvailableAtCutoff(event: ExecutionEvent, checkpointCutoffIso: string): boolean {
+export function isEventAvailableAtCutoff(
+  event: ExecutionEvent,
+  checkpointCutoffIso: string,
+  eventsById?: ReadonlyMap<string, ExecutionEvent>,
+  visited: Set<string> = new Set(),
+): boolean {
   if (event.from_eval_probe) return false;
   const availMs = Date.parse(event.available_at);
   const cutoffMs = Date.parse(checkpointCutoffIso);
   if (!Number.isFinite(availMs) || !Number.isFinite(cutoffMs)) return false;
-  return availMs <= cutoffMs;
+  if (availMs > cutoffMs) return false;
+
+  if (eventsById && event.cited_event_ids.length > 0 && !visited.has(event.event_id)) {
+    visited.add(event.event_id);
+    for (const cid of event.cited_event_ids) {
+      const target = eventsById.get(cid);
+      if (target && !isEventAvailableAtCutoff(target, checkpointCutoffIso, eventsById, visited)) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
-/**
- * Combines Invariant 1 (availability-time cutoff), Invariant 3 (fail-closed ACL),
- * and probe-memory isolation into one deterministic pre-cutoff authorized evidence slice.
- */
 export function filterAuthorizedPreCutoffEvents(
   events: readonly ExecutionEvent[],
   checkpointCutoffIso: string,
   auth: QueryAuthContext,
 ): ExecutionEvent[] {
+  const byId = new Map(events.map((e) => [e.event_id, e]));
+  const isTransitivelyAuthorized = (e: ExecutionEvent, seen = new Set<string>()): boolean => {
+    if (!isEventAuthorizedForQuery(e, auth)) return false;
+    if (seen.has(e.event_id)) return true;
+    seen.add(e.event_id);
+    for (const cid of e.cited_event_ids) {
+      const target = byId.get(cid);
+      if (target && !isTransitivelyAuthorized(target, seen)) return false;
+    }
+    return true;
+  };
   return events.filter(
-    (e) => isEventAvailableAtCutoff(e, checkpointCutoffIso) && isEventAuthorizedForQuery(e, auth),
+    (e) => isEventAvailableAtCutoff(e, checkpointCutoffIso, byId) && isTransitivelyAuthorized(e),
   );
 }
 
-/**
- * Invariant 5: Strict declared view materialization.
- * - 'none': returns empty events & empty transcript (genuinely unexposed no-memory).
- * - 'transcript-only': returns ONLY sanitized chronological text lines (no structured index).
- * - 'simple-search': returns exact authorized pre-cutoff sanitized events for deterministic search.
- * - 'gold-selected-evidence': returns only the pre-cutoff authorized events whose episode_id is
- *   in relevantEpisodeIds (never current-task solution or post-cutoff/unauthorized records).
- */
 export interface MaterializedEvidenceView {
   view_mode: EvidenceViewMode;
   checkpoint_cutoff: string;
@@ -323,7 +424,6 @@ export function materializeEvidenceView(
   }
 
   if (viewMode === 'transcript-only') {
-    // Strictly declared plain-text chronological transcript view (by available_at, then stream_id, stream_seq)
     const sorted = [...authorized].sort((a, b) => {
       const ta = Date.parse(a.available_at);
       const tb = Date.parse(b.available_at);
@@ -389,24 +489,28 @@ export interface StreamValidationResult {
   events_checked: number;
 }
 
+const SHA256_REF_RE = /^sha256:[0-9a-f]{64}$/;
+
 /**
- * Validates event schema and Invariant 2 (per-stream monotonic ordering) + derived citations.
- * Explicitly allows concurrent workers on distinct stream_ids to have interleaved timestamps.
+ * Validates event schema, per-stream monotonic ordering (Invariant 2), availability-time monotonicity
+ * (available_at >= event_timestamp), transitive citation availability, and per-kind required fields.
  */
 export function validateEventStream(events: readonly ExecutionEvent[]): StreamValidationResult {
   const errors: string[] = [];
   const seenIds = new Set<string>();
+  const byId = new Map<string, ExecutionEvent>();
   const lastSeqByStream = new Map<string, number>();
 
   for (let i = 0; i < events.length; i++) {
     const e = events[i]!;
     const loc = `event[${i}](${e.event_id || 'missing-id'})`;
-    if (e.schema !== FIXTURE_CONTRACT_SCHEMA) {
-      errors.push(`${loc}: invalid schema ${String(e.schema)}`);
-    }
+    if (e.schema !== FIXTURE_CONTRACT_SCHEMA) errors.push(`${loc}: invalid schema ${String(e.schema)}`);
     if (!e.event_id) errors.push(`${loc}: missing event_id`);
     else if (seenIds.has(e.event_id)) errors.push(`${loc}: duplicate event_id ${e.event_id}`);
-    else seenIds.add(e.event_id);
+    else {
+      seenIds.add(e.event_id);
+      byId.set(e.event_id, e);
+    }
 
     if (!e.stream_id) errors.push(`${loc}: missing stream_id`);
     if (!Number.isSafeInteger(e.stream_seq) || e.stream_seq < 1) {
@@ -419,12 +523,14 @@ export function validateEventStream(events: readonly ExecutionEvent[]): StreamVa
       lastSeqByStream.set(e.stream_id, e.stream_seq);
     }
 
-    if (!Number.isFinite(Date.parse(e.event_timestamp))) {
-      errors.push(`${loc}: invalid event_timestamp`);
+    const evMs = Date.parse(e.event_timestamp);
+    const avMs = Date.parse(e.available_at);
+    if (!Number.isFinite(evMs)) errors.push(`${loc}: invalid event_timestamp`);
+    if (!Number.isFinite(avMs)) errors.push(`${loc}: invalid available_at`);
+    if (Number.isFinite(evMs) && Number.isFinite(avMs) && avMs < evMs) {
+      errors.push(`${loc}: available_at (${e.available_at}) precedes event_timestamp (${e.event_timestamp})`);
     }
-    if (!Number.isFinite(Date.parse(e.available_at))) {
-      errors.push(`${loc}: invalid available_at`);
-    }
+
     if (e.provenance === 'derived' && e.cited_event_ids.length === 0) {
       errors.push(`${loc}: derived event must include non-empty cited_event_ids`);
     }
@@ -437,6 +543,30 @@ export function validateEventStream(events: readonly ExecutionEvent[]): StreamVa
     if (!e.visibility?.tenant_id || !e.visibility?.project_id || !e.visibility?.room_id) {
       errors.push(`${loc}: incomplete visibility boundary`);
     }
+
+    if (e.kind === 'failed_tool' && e.payload.tool_status === 'pending') {
+      errors.push(`${loc}: pending tool call must use kind='tool_call', not kind='failed_tool'`);
+    }
+    if (e.kind === 'apparent_success_independently_disproved') {
+      if (!e.payload.verifier_id || !e.payload.target_event_id || e.payload.verdict !== 'disproved' || !e.payload.counterevidence) {
+        errors.push(`${loc}: apparent_success_independently_disproved requires verifier_id, target_event_id, verdict='disproved', and counterevidence`);
+      }
+      if (e.payload.target_event_id === e.event_id) {
+        errors.push(`${loc}: apparent_success_independently_disproved target_event_id must reference a distinct prior claim event, not itself`);
+      }
+      if (e.payload.artifact_hashes) {
+        for (const [k, h] of Object.entries(e.payload.artifact_hashes)) {
+          if (!SHA256_REF_RE.test(h)) {
+            errors.push(`${loc}: artifact_hashes[${k}] must match sha256:<64 hex>`);
+          }
+        }
+      }
+    }
+    if (e.kind === 'correction') {
+      if (!e.payload.corrected_claim || !e.payload.verdict) {
+        errors.push(`${loc}: correction requires corrected_claim and verdict`);
+      }
+    }
     if (e.kind === 'skill_revision') {
       if (!e.payload.skill_id || !e.payload.revision_id || !e.payload.skill_stage) {
         errors.push(`${loc}: skill_revision requires skill_id, revision_id, and skill_stage`);
@@ -447,6 +577,24 @@ export function validateEventStream(events: readonly ExecutionEvent[]): StreamVa
       ) {
         errors.push(`${loc}: skill_stage='applied' requires demonstrable_evidence_event_ids`);
       }
+    }
+  }
+
+  // Second pass: validate citation targets exist and do not reference future available_at
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i]!;
+    const loc = `event[${i}](${e.event_id})`;
+    const avMs = Date.parse(e.available_at);
+    for (const cid of e.cited_event_ids) {
+      const target = byId.get(cid);
+      if (!target) {
+        errors.push(`${loc}: cited_event_id ${cid} does not exist in stream`);
+      } else if (Date.parse(target.available_at) > avMs) {
+        errors.push(`${loc}: cited_event_id ${cid} available_at (${target.available_at}) is later than citing event (${e.available_at})`);
+      }
+    }
+    if (e.payload.target_event_id && !byId.has(e.payload.target_event_id)) {
+      errors.push(`${loc}: target_event_id ${e.payload.target_event_id} does not exist in stream`);
     }
   }
 
