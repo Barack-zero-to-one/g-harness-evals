@@ -120,13 +120,14 @@ lock_flags=(--wait-sec "$wait_sec")
 [ -z "$poll_sec" ] || lock_flags+=(--poll-sec "$poll_sec")
 run_lock() {
   local target=$1 ttl=$2 rc=0
-  bun $c lock --dest "$target" --run-id "$run_id" --ttl-min "$ttl" "${lock_flags[@]}" &
+  shift 2
+  bun $c lock --dest "$target" --run-id "$run_id" --ttl-min "$ttl" "$@" &
   lock_child=$!
   wait "$lock_child" || rc=$?
   lock_child=
   return "$rc"
 }
-run_lock "$queue_dest" 300 || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
+run_lock "$queue_dest" 300 "${lock_flags[@]}" || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
 locked_queue=1
 if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
   claimed=$request.$run_id
@@ -145,8 +146,12 @@ if [ -f "$request" ] && mv "$request" "$request.$run_id" 2>/dev/null; then
   else requeue "$claimed"; claimed=; fi
 fi
 if [ "$dest" != "$queue_dest" ]; then
-  run_lock "$dest" 300 || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
+  # Never wait on a second lock while holding queue_dest/.lock (prevents blocking production and lock-order inversion).
+  run_lock "$dest" 300 --no-wait || { rc=$?; if [ "$rc" -eq 2 ] || [ "$rc" -ge 128 ]; then exit "$rc"; fi; exit 4; }
   locked_dest=1
+  # Hand off to dest/.lock so redirected test runs do not hold the queue folder's lock.
+  bun $c unlock --dest "$queue_dest" --run-id "$run_id" >/dev/null 2>&1 || true
+  locked_queue=
 fi
 post_status=1
 if [ -n "$harness" ]; then post_status=; echo "[canary] commit status: none posted (a --harness check is no verdict on the release)"
@@ -155,7 +160,7 @@ bun $c select --dest "$dest" --out "$work/plan.json" ${sel[@]+"${sel[@]}"} || ex
 [ -z "$harness" ] || python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); [j["args"].extend(["--harness", sys.argv[2]]) for j in p["jobs"]]; json.dump(p, open(sys.argv[1], "w"), indent=1)' "$work/plan.json" "$harness"
 njobs=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["jobs"]))' "$work/plan.json")
 ttl_min=$(( (njobs + 3) * 60 ))
-bun $c lock --dest "$queue_dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null
+[ -z "$locked_queue" ] || bun $c lock --dest "$queue_dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null
 [ -z "$locked_dest" ] || bun $c lock --dest "$dest" --run-id "$run_id" --ttl-min "$ttl_min" --no-wait >/dev/null
 vm_error=()
 if [ "$njobs" -gt 0 ]; then

@@ -179,7 +179,15 @@ export function publish(dest: string, plan: Plan, resultsDir: string, runId: str
   const before = readIndex(dest);
   const seen = new Set(before.map((l) => l.tag + ' ' + l.channel + ' ' + l.run_id));
   const fresh = runLines(plan, resultsDir, runId, vmError, now).filter((x) => !seen.has(x.line.tag + ' ' + x.line.channel + ' ' + x.line.run_id));
-  if (!fresh.length) return { added: [], notify: [], latest: latestOf(before, []) };
+  if (!fresh.length) {
+    const latest = latestOf(before, []);
+    if (latest) {
+      const want = JSON.stringify(latest, null, 1) + '\n';
+      const latestPath = join(dest, 'latest.json');
+      if (!existsSync(latestPath) || readFileSync(latestPath, 'utf8') !== want) atomicWrite(latestPath, want);
+    }
+    return { added: [], notify: [], latest };
+  }
   mkdirSync(join(dest, 'runs'), { recursive: true });
   for (const x of fresh) {
     if (x.line.status === 'skipped') continue;
@@ -220,6 +228,33 @@ function tryCreateExclusive(p: string, body: string): boolean {
   }
 }
 
+function parseLockFile(raw: string): { runId: string | null; expiresAt: number; rawExpiresAt: string | null } {
+  try {
+    const parsed = JSON.parse(raw) as { run_id?: unknown; expires_at?: unknown };
+    const runId = typeof parsed?.run_id === 'string' && parsed.run_id.length > 0 ? parsed.run_id : null;
+    const rawExpiresAt = typeof parsed?.expires_at === 'string' ? parsed.expires_at : null;
+    const expiresAt = rawExpiresAt ? Date.parse(rawExpiresAt) : NaN;
+    return { runId, expiresAt, rawExpiresAt };
+  } catch {
+    return { runId: null, expiresAt: NaN, rawExpiresAt: null };
+  }
+}
+
+function tryEnterReclaimGuard(dest: string, runId: string, now: number): string | null {
+  const guard = join(dest, '.lock.reclaim');
+  const guardBody = JSON.stringify({ run_id: runId, expires_at: new Date(now + 10_000).toISOString() }) + '\n';
+  if (tryCreateExclusive(guard, guardBody)) return guard;
+  try {
+    const g = parseLockFile(readFileSync(guard, 'utf8'));
+    if (g.runId && Number.isFinite(g.expiresAt) && g.expiresAt > now) return null;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return tryCreateExclusive(guard, guardBody) ? guard : null;
+  }
+  // Stale reclaim guard (>10s old or corrupt): clear and race once on exclusive create.
+  rmSync(guard, { force: true });
+  return tryCreateExclusive(guard, guardBody) ? guard : null;
+}
+
 export function takeLock(dest: string, runId: string, ttlMin: number, now = Date.now()): { ok: true } | { ok: false; holder: string; expiresAt?: number } {
   mkdirSync(dest, { recursive: true });
   const p = join(dest, '.lock');
@@ -233,24 +268,43 @@ export function takeLock(dest: string, runId: string, ttlMin: number, now = Date
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
       throw e;
     }
-    let existing: { run_id?: unknown; expires_at?: unknown } | null = null;
-    try { existing = JSON.parse(raw); } catch { existing = null; }
-    const existingRunId = typeof existing?.run_id === 'string' ? existing.run_id : null;
-    const existingExpiresAt = typeof existing?.expires_at === 'string' ? Date.parse(existing.expires_at) : NaN;
-    if (existingRunId && existingRunId !== runId && Number.isFinite(existingExpiresAt) && existingExpiresAt > now) {
-      return { ok: false, holder: existingRunId + ' until ' + existing!.expires_at, expiresAt: existingExpiresAt };
-    }
-    atomicWrite(p, body);
-    try {
-      const after = JSON.parse(readFileSync(p, 'utf8'));
-      if (after.run_id !== runId) {
-        const exp = typeof after.expires_at === 'string' ? Date.parse(after.expires_at) : NaN;
-        return { ok: false, holder: after.run_id + ' until ' + after.expires_at, ...(Number.isFinite(exp) ? { expiresAt: exp } : {}) };
+    const existing = parseLockFile(raw);
+    if (existing.runId === runId) {
+      atomicWrite(p, body);
+      try {
+        const after = parseLockFile(readFileSync(p, 'utf8'));
+        if (after.runId === runId) return { ok: true };
+        return { ok: false, holder: (after.runId ?? 'unknown') + ' until ' + (after.rawExpiresAt ?? 'unknown'), ...(Number.isFinite(after.expiresAt) ? { expiresAt: after.expiresAt } : {}) };
+      } catch {
+        return { ok: false, holder: 'unreadable lock' };
       }
-    } catch {
-      return { ok: false, holder: 'unreadable lock' };
     }
-    return { ok: true };
+    if (existing.runId && Number.isFinite(existing.expiresAt) && existing.expiresAt > now) {
+      return { ok: false, holder: existing.runId + ' until ' + existing.rawExpiresAt, expiresAt: existing.expiresAt };
+    }
+    const guard = tryEnterReclaimGuard(dest, runId, now);
+    if (!guard) {
+      return { ok: false, holder: existing.runId ? existing.runId + ' until ' + existing.rawExpiresAt : 'reclaiming lock' };
+    }
+    try {
+      // Re-read inside the exclusive reclaim guard so a freshly created live lock is never overwritten.
+      if (tryCreateExclusive(p, body)) return { ok: true };
+      const recheck = parseLockFile(readFileSync(p, 'utf8'));
+      if (recheck.runId && recheck.runId !== runId && Number.isFinite(recheck.expiresAt) && recheck.expiresAt > now) {
+        return { ok: false, holder: recheck.runId + ' until ' + recheck.rawExpiresAt, expiresAt: recheck.expiresAt };
+      }
+      atomicWrite(p, body);
+      const after = parseLockFile(readFileSync(p, 'utf8'));
+      if (after.runId !== runId) {
+        return { ok: false, holder: (after.runId ?? 'unknown') + ' until ' + (after.rawExpiresAt ?? 'unknown'), ...(Number.isFinite(after.expiresAt) ? { expiresAt: after.expiresAt } : {}) };
+      }
+      return { ok: true };
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw e;
+    } finally {
+      rmSync(guard, { force: true });
+    }
   }
   return { ok: false, holder: 'contended lock' };
 }
@@ -307,7 +361,8 @@ export async function waitForLock(
     }
     let sleepMs = pollMs + Math.max(0, jitterFn(pollMs));
     if (res.expiresAt !== undefined && Number.isFinite(res.expiresAt)) {
-      const untilExpiry = res.expiresAt - now + 25;
+      const expiryJitter = Math.min(250, Math.max(0, jitterFn(pollMs)));
+      const untilExpiry = res.expiresAt - now + 25 + expiryJitter;
       if (untilExpiry > 0 && untilExpiry < sleepMs) {
         sleepMs = Math.max(Math.min(pollMs, 50), untilExpiry);
       }
