@@ -555,7 +555,7 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     const pin = loadPin();
     const ocRel = (pin.harnesses.openclaw as any).releases['2026.12.10'];
     expect(ocRel).toMatchObject({
-      context_engine: true,
+      context_engine: false,
       npm_integrity: 'sha512-oERunOShJYs4NPndCVGsui/QwZAKuDCgTC8UprOh4tC6Ifk9ZutMIqHVVHlEb8zyBKUyI+MZiyZdmE0V4WEliQ==',
     });
     const qmRel = (pin.harnesses.qm as any).releases['main@cca4ad07'];
@@ -804,15 +804,15 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
       // 2. vm-shard.sh derives smoke-prereg.json with harness_versions for non-default OpenClaw and QM shards, and skips for default Codex
       const vmSrc = readFileSync(join(ROOT, 'scripts', 'ubicloud', 'vm-shard.sh'), 'utf8');
       expect(vmSrc).toContain('smoke: applying shard harness_versions override via $smoke_prereg');
-      const pyBlock = vmSrc.match(/if python3 - "\$prereg" "\$cells" "\$n_qm" "\$smoke_prereg" <<'PY'\n([\s\S]*?)\nPY/);
+      const pyBlock = vmSrc.match(/if python3 - "\$smoke_prereg" "\$prereg" "\$cells" "\$n_qm" <<'PY'\n([\s\S]*?)\nPY/);
       expect(pyBlock).not.toBeNull();
       const realPrereg = join(ROOT, 'docs', 'benchmarks', '2026-12-openclaw-2026-12-10-astra', 'prereg-harbor.json');
       const outOc = join(dir, 'smoke-oc.json');
       const outQm = join(dir, 'smoke-qm.json');
       const outCd = join(dir, 'smoke-cd.json');
-      const rOc = spawnSync('python3', ['-c', pyBlock![1]!, realPrereg, 'astra-openclaw', '0', outOc], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
-      const rQm = spawnSync('python3', ['-c', pyBlock![1]!, realPrereg, 'astra-qm', '1', outQm], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
-      const rCd = spawnSync('python3', ['-c', pyBlock![1]!, realPrereg, 'astra-codex', '0', outCd], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      const rOc = spawnSync('python3', ['-c', pyBlock![1]!, outOc, realPrereg, 'astra-openclaw', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      const rQm = spawnSync('python3', ['-c', pyBlock![1]!, outQm, realPrereg, 'astra-qm', '1'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+      const rCd = spawnSync('python3', ['-c', pyBlock![1]!, outCd, realPrereg, 'astra-codex', '0'], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
       expect(rOc.status).toBe(0);
       expect(rQm.status).toBe(0);
       expect(rCd.status).toBe(1);

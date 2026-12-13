@@ -579,7 +579,7 @@
      "why": "npm latest on 2026-11-30 (OpenClaw 2026.11.12, d8f98b6), the release the D1 context run (internal-task) tests: its context engine slot (ownsCompaction, the tool-loop assemble and overflow-recovery compact) is what gbrain's openclaw-context-engine.ts plugs into. A frontier-harbor/1 preregistration selects it with harness_versions"
     },
     "2026.12.10": {
-     "context_engine": true,
+     "context_engine": false,
      "npm_integrity": "sha512-oERunOShJYs4NPndCVGsui/QwZAKuDCgTC8UprOh4tC6Ifk9ZutMIqHVVHlEb8zyBKUyI+MZiyZdmE0V4WEliQ==",
      "install": "Harbor OpenClaw.install with Node 24 through nvm, as for the pinned version, then npm install -g openclaw@2026.12.10",
      "why": "OpenClaw v2026.12.10 (2026-12-12, release SHA 0f68edcaed4adacaf1ce2df4d887bf603949b664): adds GPT-6.3 Astra native catalog, 272k active context budget, parallel tool calls, verbosity defaults, and Persistent reasoning (#218671, #218616, #217704)"

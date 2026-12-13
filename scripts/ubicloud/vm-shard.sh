@@ -209,9 +209,9 @@ if [ "$workload" = frontier-harbor ]; then
     # cleared ends the retries, so the shard stops on that try's report.
     smoke_args=()
     smoke_prereg="$shard/smoke/smoke-prereg.json"
-    if python3 - "$prereg" "$cells" "$n_qm" "$smoke_prereg" <<'PY'
+    if python3 - "$smoke_prereg" "$prereg" "$cells" "$n_qm" <<'PY'
 import json, os, sys
-prereg_path, cells_csv, n_qm, out_path = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
+out_path, prereg_path, cells_csv, n_qm = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 p = json.load(open(prereg_path))
 hv = p.get("harness_versions") or {}
 if not hv:
