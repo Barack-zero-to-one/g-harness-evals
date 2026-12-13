@@ -4,7 +4,10 @@
   "report": "docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md",
   "role": "main",
   "results_pr": "#80",
-  "claim_check": "claim-check + cross-family review (Opus 5.5 + GPT-6.3 Astra) on #80",
+  "claim_check": {
+    "pr": "#80",
+    "reader": "claim-check + cross-family review (Opus 5.5 + GPT-6.3 Astra)"
+  },
   "task_set": {
     "id": "terminal-bench-2.1-dev-public",
     "label": "52 public Terminal-Bench 2.1 dev tasks",

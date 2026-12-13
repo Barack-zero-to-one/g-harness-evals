@@ -312,6 +312,15 @@ describe('scoreboard', () => {
     expect(() => validateEntry(corrected, 'fixture')).toThrow(/paired_cost.correction needs a single trials file/);
   });
 
+  test('claim_check must be null or { pr, reader } and docs/scoreboard.md never renders undefined', () => {
+    const bad = structuredClone(readJson('docs/scoreboard/entries/openclaw-2026-12-10-astra-refresh-2026-12.json'));
+    bad.claim_check = 'reader on #80';
+    expect(() => validateEntry(bad, 'fixture')).toThrow(/claim_check/);
+    bad.claim_check = { pr: '', reader: 'reader' };
+    expect(() => validateEntry(bad, 'fixture')).toThrow(/claim_check/);
+    expect(page).not.toContain('undefined');
+  });
+
   test('a family naming a cell the entry does not list is refused', () => {
     const e = structuredClone(loadEntries(root).find((x) => x.run_id === 'frontier-shootout-2026-11-tb')!);
     e.cells = e.cells.filter((c) => c.id !== 'opus-pi');
