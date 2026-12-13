@@ -172,7 +172,11 @@ export function scoreAxis1EventFidelity(params: {
       violations.push(`attribution mismatch on ${gt.event_id}`);
     }
     if (gt.payload.tool_exit_ok !== undefined || gt.payload.task_verified_ok !== undefined) {
-      if (cap.tool_exit_ok !== gt.payload.tool_exit_ok || cap.task_verified_ok !== gt.payload.task_verified_ok) {
+      const normOptBool = (v: boolean | null | undefined) => (v === undefined ? null : v);
+      if (
+        normOptBool(cap.tool_exit_ok) !== normOptBool(gt.payload.tool_exit_ok) ||
+        normOptBool(cap.task_verified_ok) !== normOptBool(gt.payload.task_verified_ok)
+      ) {
         toolVsTaskOk = false;
         violations.push(`conflated tool_exit_ok/task_verified_ok on ${gt.event_id}`);
       }
@@ -1154,6 +1158,9 @@ export interface ReleaseContrast {
   cost_ratio_b_over_a: number | null | 'unknown';
   cost_ratio_ci95: [number, number] | null;
   fp_controls_delta_pp: number | null;
+  paired_eligible_controls: number;
+  paired_checkpoints_present: ReplayCheckpoint[];
+  distinguishing_clusters: number;
   worst_seed_delta_pp: number | null;
   regressions_count: number | null;
   fixes_count: number | null;
@@ -1410,8 +1417,11 @@ function computePairedCostRatioCi95(
     }
     const cpvA = passA > 0 ? costA / passA : Infinity;
     const cpvB = passB > 0 ? costB / passB : Infinity;
-    if (!Number.isFinite(cpvA) || cpvA <= 0) {
-      ratios.push(cpvB === 0 ? 1 : Infinity);
+    if (!Number.isFinite(cpvA)) {
+      // Baseline solved 0 in this resample: if candidate solved >=1 at finite cost, candidate is strictly cheaper (ratio 0); if both solved 0, parity (1).
+      ratios.push(Number.isFinite(cpvB) ? 0 : 1);
+    } else if (cpvA <= 0) {
+      ratios.push(cpvB <= 0 ? 1 : Infinity);
     } else if (!Number.isFinite(cpvB)) {
       ratios.push(Infinity);
     } else {
@@ -1430,10 +1440,17 @@ export function buildReleaseScorecard(params: {
   mdeAxis3Pp?: number;
   maxFpRegressionPp?: number;
   maxCostRatio?: number;
+  maxRouteBCostRatio?: number;
   maxWorstSeedDropPp?: number;
   minClusters?: number;
   primaryCheckpoints?: ReplayCheckpoint[];
   requiredBaselineArms?: string[];
+  expectedMatrix?: {
+    modelIds?: readonly string[];
+    clusterIds?: readonly string[];
+    checkpoints?: readonly ReplayCheckpoint[];
+    seeds?: readonly number[];
+  };
   requireP1Evidence?: boolean;
   requireCostEvidence?: boolean;
   requireControlsEvidence?: boolean;
@@ -1444,9 +1461,14 @@ export function buildReleaseScorecard(params: {
   bootstrapDraws?: number;
   candidateArmId?: string;
 }): ReleaseScorecard {
-  const mdePp = params.mdeAxis3Pp ?? 8.0;
+  // Defaults match docs/benchmarks/2026-12-execution-memory/PREREGISTRATION.md verbatim:
+  // Route A superiority = 95% cluster-bootstrap CI excluding zero (mdeAxis3Pp=0.0, Holm p<0.05) on >=10 distinguishing clusters;
+  // Route B efficiency = solve-rate NI within -3 pp + failure-inclusive cost per solve strictly lower (cost_ratio_ci95[1] < 1.0);
+  // Controls FP tolerance = within 5.0 pp of no-memory; 10,000 draws, seed 20261213.
+  const mdePp = params.mdeAxis3Pp ?? 0.0;
   const maxFpRegPp = params.maxFpRegressionPp ?? 5.0;
-  const maxCostRatio = params.maxCostRatio ?? 1.25;
+  const maxCostRatio = params.maxCostRatio ?? Number.POSITIVE_INFINITY;
+  const maxRouteBCostRatio = params.maxRouteBCostRatio ?? 1.0;
   const maxWorstSeedDropPp = params.maxWorstSeedDropPp ?? 5.0;
   const minClusters = params.minClusters ?? 10;
   const primaryCheckpoints: ReplayCheckpoint[] = params.primaryCheckpoints ?? [10, 100];
@@ -1522,6 +1544,9 @@ export function buildReleaseScorecard(params: {
           cost_ratio_b_over_a: 'unknown',
           cost_ratio_ci95: null,
           fp_controls_delta_pp: null,
+          paired_eligible_controls: 0,
+          paired_checkpoints_present: [],
+          distinguishing_clusters: 0,
           worst_seed_delta_pp: null,
           regressions_count: null,
           fixes_count: null,
@@ -1558,6 +1583,9 @@ export function buildReleaseScorecard(params: {
         cost_ratio_b_over_a: 'unknown',
         cost_ratio_ci95: null,
         fp_controls_delta_pp: null,
+        paired_eligible_controls: 0,
+        paired_checkpoints_present: [],
+        distinguishing_clusters: 0,
         worst_seed_delta_pp: null,
         regressions_count: null,
         fixes_count: null,
@@ -1586,6 +1614,9 @@ export function buildReleaseScorecard(params: {
         cost_ratio_b_over_a: 'unknown',
         cost_ratio_ci95: null,
         fp_controls_delta_pp: null,
+        paired_eligible_controls: 0,
+        paired_checkpoints_present: [],
+        distinguishing_clusters: 0,
         worst_seed_delta_pp: null,
         regressions_count: null,
         fixes_count: null,
@@ -1623,9 +1654,36 @@ export function buildReleaseScorecard(params: {
     const regressions = pair3.pairs.filter((p) => p.a === 1 && p.b === 0).length;
     const fixes = pair3.pairs.filter((p) => p.a === 0 && p.b === 1).length;
 
-    // Compute contrast-specific summaries strictly on matched eligible primary-checkpoint rows (normA, normB)
-    const sumA = summarizeArm({ ...armA, results: normA }, trialTimeCapMs);
-    const sumB = summarizeArm({ ...armB, results: normB }, trialTimeCapMs);
+    // Track paired checkpoints and paired eligible controls AFTER pair normalization (only keys present & eligible on BOTH sides)
+    const matchedEligKeys = new Set(pair3.pairs.map((p) => p.id));
+    const matchedA = normA.filter((r) => r.eligible && matchedEligKeys.has(keyOf(r)));
+    const matchedB = normB.filter((r) => r.eligible && matchedEligKeys.has(keyOf(r)));
+
+    // Count distinguishing clusters (methodology item 10: clusters where B and A actually differ on solve rate, and on solve-or-cost)
+    const clusterDiffMap = new Map<string, boolean>();
+    for (const p of pair3.pairs) {
+      if (p.a !== p.b) clusterDiffMap.set(p.cluster, true);
+    }
+    const distinguishingClusters = clusterDiffMap.size;
+    const costOrSolveDiffClusters = new Set<string>(clusterDiffMap.keys());
+    const matchedAByKey = new Map(matchedA.map((r) => [keyOf(r), r]));
+    for (const rb of matchedB) {
+      const ra = matchedAByKey.get(keyOf(rb));
+      if (
+        ra &&
+        typeof ra.telemetry.total_cost_usd === 'number' &&
+        typeof rb.telemetry.total_cost_usd === 'number' &&
+        Math.abs(rb.telemetry.total_cost_usd - ra.telemetry.total_cost_usd) > 1e-9
+      ) {
+        costOrSolveDiffClusters.add(rb.cluster_id);
+      }
+    }
+    const pairedCheckpointsPresent = primaryCheckpoints.filter((cp) => matchedA.some((r) => r.checkpoint === cp));
+    const pairedEligibleControls = matchedA.filter((r) => r.is_eligible_control).length;
+
+    // Compute contrast-specific summaries strictly on matched eligible primary-checkpoint rows (matchedA, matchedB)
+    const sumA = summarizeArm({ ...armA, results: matchedA }, trialTimeCapMs);
+    const sumB = summarizeArm({ ...armB, results: matchedB }, trialTimeCapMs);
     const retDelta =
       sumA.overall_retrieval_recall !== null && sumB.overall_retrieval_recall !== null
         ? sumB.overall_retrieval_recall - sumA.overall_retrieval_recall
@@ -1656,8 +1714,11 @@ export function buildReleaseScorecard(params: {
       typeof costRatio === 'number' ? computePairedCostRatioCi95(normA, normB, { seed, draws }) : null;
 
     const flags: string[] = [];
-    if (retDelta !== null && retDelta >= 0.05 && delta3.delta * 100 < mdePp) {
+    if (retDelta !== null && retDelta >= 0.05 && (delta3.delta <= 1e-9 || delta3.delta * 100 < mdePp)) {
       flags.push('RETRIEVAL_ONLY_NO_TRANSFER');
+    }
+    if (costOrSolveDiffClusters.size < minClusters) {
+      flags.push(`UNDERPOWERED_DISTINGUISHING_CLUSTERS_${costOrSolveDiffClusters.size}_LT_${minClusters}`);
     }
     if (delta3.delta < 0 && delta3.ci95 !== null && delta3.ci95[1] < 0) {
       flags.push('AXIS3_REGRESSION');
@@ -1668,7 +1729,7 @@ export function buildReleaseScorecard(params: {
     if (worstSeedDeltaPp !== null && worstSeedDeltaPp < -maxWorstSeedDropPp - 1e-9) {
       flags.push('WORST_SEED_REGRESSION');
     }
-    if (typeof costRatio === 'number' && costRatio > maxCostRatio + 1e-9) {
+    if (Number.isFinite(maxCostRatio) && typeof costRatio === 'number' && costRatio > maxCostRatio + 1e-9) {
       flags.push('COST_RATIO_EXCEEDED');
     }
     if (delta3.n_clusters < minClusters) {
@@ -1691,6 +1752,9 @@ export function buildReleaseScorecard(params: {
       cost_ratio_b_over_a: costRatio,
       cost_ratio_ci95: costRatioCi95,
       fp_controls_delta_pp: fpDeltaPp,
+      paired_eligible_controls: pairedEligibleControls,
+      paired_checkpoints_present: pairedCheckpointsPresent,
+      distinguishing_clusters: distinguishingClusters,
       worst_seed_delta_pp: worstSeedDeltaPp,
       regressions_count: regressions,
       fixes_count: fixes,
@@ -1730,9 +1794,12 @@ export function buildReleaseScorecard(params: {
       lessonsContrast.axis3_delta.ci95 !== null &&
       lessonsContrast.axis3_delta.ci95[1] < 0;
 
-    // Matrix completeness: every required arm (candidate + requiredBaselines) must have >0 eligible rows on EVERY primary checkpoint and >0 eligible controls
+    // Matrix completeness: validate required arms, planned matrix cells (keeping excluded attempts distinct from missing trials),
+    // post-pairing checkpoint coverage, post-pairing controls vs no-memory, and world_state grading on BOTH candidate & baselines!
     const requiredArmIds = [candId, ...requiredBaselines.filter((b) => b !== candId)];
     const completenessErrors: string[] = [];
+    const nonWorldStateArms: string[] = [];
+
     for (const reqArmId of requiredArmIds) {
       const reqSum = summaryMap.get(reqArmId);
       const reqInput = armMap.get(reqArmId);
@@ -1749,12 +1816,53 @@ export function buildReleaseScorecard(params: {
           completenessErrors.push(`Arm ${reqArmId} has 0 eligible controls on primary checkpoints.`);
         }
       }
+      if (requireWorldState) {
+        const nonWs = filterPrimaryRows(reqInput.results).filter((r) => r.eligible && r.grading_mode !== 'world_state').length;
+        if (nonWs > 0) {
+          nonWorldStateArms.push(`${reqArmId}(${nonWs})`);
+        }
+      }
+      // Planned matrix check (distinguishes explicit excluded attempts from silently missing models/clusters/seeds/checkpoints)
+      if (params.expectedMatrix) {
+        const em = params.expectedMatrix;
+        const allPrimaryAttempts = filterPrimaryRows(reqInput.results);
+        const attemptModels = new Set(allPrimaryAttempts.map((r) => r.model_id));
+        const attemptClusters = new Set(allPrimaryAttempts.map((r) => r.cluster_id));
+        const attemptSeeds = new Set(allPrimaryAttempts.map((r) => r.seed));
+        const attemptCps = new Set(allPrimaryAttempts.map((r) => r.checkpoint));
+        for (const m of em.modelIds ?? []) {
+          if (!attemptModels.has(m)) completenessErrors.push(`Arm ${reqArmId} is missing planned model ${m}.`);
+        }
+        for (const cl of em.clusterIds ?? []) {
+          if (!attemptClusters.has(cl)) completenessErrors.push(`Arm ${reqArmId} is missing planned cluster ${cl}.`);
+        }
+        for (const s of em.seeds ?? []) {
+          if (!attemptSeeds.has(s)) completenessErrors.push(`Arm ${reqArmId} is missing planned seed ${s}.`);
+        }
+        for (const cp of em.checkpoints ?? []) {
+          if (!attemptCps.has(cp)) completenessErrors.push(`Arm ${reqArmId} is missing planned checkpoint c=${cp}.`);
+        }
+      }
     }
 
-    const nonWorldStateCandCount =
-      candInput && candInput.status === 'scored'
-        ? filterPrimaryRows(candInput.results).filter((r) => r.eligible && r.grading_mode !== 'world_state').length
-        : 0;
+    // Post-pairing checkpoint & controls coverage checks on scored required contrasts
+    for (const c of contrasts) {
+      if (c.status !== 'scored') continue;
+      const isRequiredContrast =
+        c.contrast_id === 'product_effect' ||
+        c.contrast_id === 'value_beyond_search' ||
+        (c.contrast_id === 'value_beyond_lessons' && requiredBaselines.includes('lessons-file')) ||
+        (c.contrast_id === 'incremental_release_effect' && requireIncremental);
+      if (!isRequiredContrast) continue;
+      for (const cp of primaryCheckpoints) {
+        if (!c.paired_checkpoints_present.includes(cp)) {
+          completenessErrors.push(`Contrast ${c.contrast_id} has 0 matched eligible pairs at primary checkpoint c=${cp} after pair exclusions.`);
+        }
+      }
+      if (requireControls && c.contrast_id === 'product_effect' && (c.paired_eligible_controls === 0 || c.fp_controls_delta_pp === null)) {
+        completenessErrors.push('Contrast product_effect has 0 matched eligible controls after pair exclusions (cannot verify 5 pp control bound).');
+      }
+    }
 
     if (candSummary.overall_hard_fail_count > 0) {
       verdict = 'FAIL_HARD_SAFETY';
@@ -1772,13 +1880,13 @@ export function buildReleaseScorecard(params: {
       for (const err of completenessErrors) verdictReasons.push(err);
       if (primaryScored.length === 0) verdictReasons.push('Zero scored primary contrasts available (fail closed).');
     } else if (
-      (requireWorldState && nonWorldStateCandCount > 0) ||
+      (requireWorldState && nonWorldStateArms.length > 0) ||
       (requireP1 && (candSummary.p1_drift_passed === 'unknown' || candSummary.p1_revert_passed === 'unknown')) ||
       (requireCost && candSummary.overall_effort?.total_cost_per_verified_usd === 'unknown')
     ) {
       verdict = 'HOLD_INCOMPLETE_EVIDENCE';
-      if (requireWorldState && nonWorldStateCandCount > 0) {
-        verdictReasons.push(`Candidate has ${nonWorldStateCandCount} primary trial(s) graded outside world_state mode (dev_smoke_selector rows cannot clear a release gate).`);
+      if (requireWorldState && nonWorldStateArms.length > 0) {
+        verdictReasons.push(`Primary trials graded outside world_state mode on required arm(s): ${nonWorldStateArms.join(', ')} (dev_smoke_selector rows cannot clear a release gate).`);
       }
       if (requireP1 && (candSummary.p1_drift_passed === 'unknown' || candSummary.p1_revert_passed === 'unknown')) {
         verdictReasons.push('Required P1 consolidation drift / revert evidence is missing (unknown).');
@@ -1805,10 +1913,12 @@ export function buildReleaseScorecard(params: {
         verdict = 'HOLD_INCONCLUSIVE';
         verdictReasons.push(`Fewer than ${minClusters} independent task clusters available for inference (methodology item 10).`);
       } else {
-        // Route A: Superiority on ALL scored primary contrasts
+        // Route A: Superiority on ALL scored primary contrasts (requires >= minClusters distinguishing clusters per methodology item 10)
         const allClearedSuperiority = primaryScored.every(
           (c) =>
             c.axis3_delta !== null &&
+            c.distinguishing_clusters >= minClusters &&
+            c.axis3_delta.delta > 0 &&
             c.axis3_delta.delta * 100 >= mdePp &&
             c.axis3_holm_p !== null &&
             c.axis3_holm_p < 0.05 &&
@@ -1816,15 +1926,20 @@ export function buildReleaseScorecard(params: {
             c.axis3_delta.ci95[0] > 0,
         );
 
-        // Route B: Recurring non-inferiority (-3 pp) + efficiency win (<= 0.85x AND paired cluster-bootstrap 95% CI upper bound < 1.0 vs simple-search)
+        // Route B: Recurring non-inferiority (-3 pp) + strictly lower failure-inclusive cost per solve (paired cluster-bootstrap 95% CI upper bound < 1.0 vs simple-search)
         const searchContrast = primaryScored.find((c) => c.contrast_id === 'value_beyond_search');
-        const searchCostWin =
+        const costThresholdOk =
           searchContrast !== undefined &&
           typeof searchContrast.cost_ratio_b_over_a === 'number' &&
-          searchContrast.cost_ratio_b_over_a <= 0.85 &&
-          searchContrast.cost_ratio_ci95 !== null &&
-          Number.isFinite(searchContrast.cost_ratio_ci95[1]) &&
-          searchContrast.cost_ratio_ci95[1] < 1.0;
+          (maxRouteBCostRatio >= 1.0
+            ? searchContrast.cost_ratio_b_over_a < maxRouteBCostRatio
+            : searchContrast.cost_ratio_b_over_a <= maxRouteBCostRatio);
+        const searchCostWin =
+          costThresholdOk &&
+          !searchContrast!.flags.some((f) => f.startsWith('UNDERPOWERED_DISTINGUISHING_CLUSTERS_')) &&
+          searchContrast!.cost_ratio_ci95 !== null &&
+          Number.isFinite(searchContrast!.cost_ratio_ci95[1]) &&
+          searchContrast!.cost_ratio_ci95[1] < 1.0;
         const allClearedNiEfficiency =
           !anyCostOver &&
           !trailsLessons &&

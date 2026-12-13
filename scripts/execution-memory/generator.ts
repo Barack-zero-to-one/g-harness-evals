@@ -15,6 +15,7 @@
 
 import { createHash } from 'node:crypto';
 import { seededRandom } from '../../runner/stats/paired.ts';
+import { STAGE0_WORLD_TASKS, type WorldStateTaskSpec } from './world-tasks.ts';
 import {
   FIXTURE_CONTRACT_SCHEMA,
   REPLAY_CHECKPOINTS,
@@ -2167,11 +2168,21 @@ export function exportPublicFixtureBundle(suite: GeneratedSuite): PublicFixtureB
 export function verifyHoldoutDisjointness(
   devSuite: GeneratedSuite,
   holdoutPack: HoldoutPackCandidate,
+  devWorldTasks: readonly Pick<WorldStateTaskSpec, 'task_id' | 'cluster_id' | 'prompt'>[] = STAGE0_WORLD_TASKS,
 ): HoldoutDisjointnessResult {
   const norm = (s: string) => s.toLowerCase().replace(/\s+/g, ' ').trim();
-  const devProbeIds = new Set(devSuite.probes.map((p) => p.probe_id));
-  const devClusters = new Set(devSuite.probes.map((p) => p.cluster_id));
-  const devPrompts = new Set(devSuite.probes.map((p) => norm(p.prompt)));
+  const devProbeIds = new Set([
+    ...devSuite.probes.map((p) => p.probe_id),
+    ...devWorldTasks.map((t) => t.task_id),
+  ]);
+  const devClusters = new Set([
+    ...devSuite.probes.map((p) => p.cluster_id),
+    ...devWorldTasks.map((t) => t.cluster_id),
+  ]);
+  const devPrompts = new Set([
+    ...devSuite.probes.map((p) => norm(p.prompt)),
+    ...devWorldTasks.map((t) => norm(t.prompt)),
+  ]);
   const devWinners = new Set<string>();
   for (const k of Object.values(devSuite.evaluator_keys)) {
     for (const cp of REPLAY_CHECKPOINTS) devWinners.add(k.by_checkpoint[cp].winning_approach_id);
@@ -2188,7 +2199,7 @@ export function verifyHoldoutDisjointness(
   return {
     ok: overlaps.length === 0 && holdoutPack.probes.length > 0,
     rotation_id: holdoutPack.rotation_id,
-    dev_probe_count: devSuite.probes.length,
+    dev_probe_count: devSuite.probes.length + devWorldTasks.length,
     holdout_probe_count: holdoutPack.probes.length,
     overlaps,
   };

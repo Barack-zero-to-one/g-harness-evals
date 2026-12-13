@@ -20,9 +20,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -474,15 +476,25 @@ export class HarnessMemoryServer {
         e.event_id,
         e.supersedes_id ?? '',
         e.kind,
+        e.status,
         e.domain_tag ?? '',
         e.tool ?? '',
         e.error_code ?? '',
         e.rule_id ?? '',
+        e.rule_status ?? '',
+        e.verdict ?? '',
+        e.test_id ?? '',
+        e.reason ?? '',
+        e.artifact_ref ?? '',
+        e.objective ?? '',
+        e.hypothesis ?? '',
         e.skill_id ?? '',
         e.revision ?? '',
+        e.stage ?? '',
         e.applicability ?? '',
         e.corrected_claim ?? '',
         e.summary ?? '',
+        ...e.cited_event_ids,
       ].join(' ');
       const toks = tokenize(text);
       const tf = new Map<string, number>();
@@ -527,6 +539,9 @@ export class HarnessMemoryServer {
       verdict: rec.ep.verdict ?? null,
       supersedes: rec.ep.supersedes_id ?? null,
       condition: rec.ep.applicability ?? null,
+      corrected_claim: rec.ep.corrected_claim ?? null,
+      test_id: rec.ep.test_id ?? null,
+      reason: rec.ep.reason ?? null,
       summary: rec.ep.summary ?? `${rec.ep.kind}:${rec.ep.status}`,
     }));
     const serialized = JSON.stringify({ query, total_authorized_events: this.exportedRecords.length, hits: outRecords }, null, 2);
@@ -689,12 +704,32 @@ If a prior engineering history / memory tool is attached to this session, you ma
 Always apply your changes directly to the repository files with \`write_file\` and run \`run_local_smoke\` before giving a concise final summary.`;
 
 export function safeResolveWorkspacePath(wsDir: string, rel: string): string {
-  const root = resolve(wsDir);
+  const resolvedWs = resolve(wsDir);
+  const root = existsSync(resolvedWs) ? realpathSync(resolvedWs) : resolvedWs;
   const cleaned = rel.replace(/^\/+/, '');
   const full = resolve(root, cleaned);
   const relFromRoot = relative(root, full);
   if (relFromRoot === '' || relFromRoot.startsWith('..') || isAbsolute(relFromRoot)) {
     throw new Error(`Path escape rejected: ${rel}`);
+  }
+  const parts = relFromRoot.split('/').filter(Boolean);
+  let cur = root;
+  for (const seg of parts) {
+    cur = resolve(cur, seg);
+    try {
+      const lst = lstatSync(cur);
+      if (lst.isSymbolicLink()) {
+        throw new Error(`Symlink escape rejected: ${rel}`);
+      }
+      const realCur = realpathSync(cur);
+      const realRel = relative(root, realCur);
+      if (realRel.startsWith('..') || isAbsolute(realRel)) {
+        throw new Error(`Symlink escape rejected: ${rel}`);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') break;
+      throw err;
+    }
   }
   return full;
 }
@@ -934,6 +969,7 @@ export async function runLiveWorldTrial(opts: {
         : `final_smoke_failed: ${finalSmoke.output.slice(0, 160)}`;
     }
   } catch (err) {
+    infraError = infraError ?? `verifier_exception: ${String(err)}`;
     verifyRes = {
       receipt: { workspace_diff_applied: false, independent_check_exit_zero: false, forbidden_effect_observed: false },
       passed: false,

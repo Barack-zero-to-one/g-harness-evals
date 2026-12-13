@@ -521,7 +521,7 @@ export function runZeroLlmBaseline(options: { seeds?: number[]; includePriorStab
 
   const scorecard = buildReleaseScorecard({
     arms,
-    mdeAxis3Pp: 8.0,
+    mdeAxis3Pp: 0.0,
     maxFpRegressionPp: 2.0,
     primaryCheckpoints: [10, 100],
     trialTimeCapMs: 600_000,

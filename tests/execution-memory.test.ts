@@ -22,7 +22,7 @@ import { runExecutionMemorySelftest } from '../scripts/execution-memory/selftest
 import { buildGbrainIsolatedReplayPlan, buildPhysicallyTruncatedFixture, ENGINEERING_EVENT_SCHEMA, ENGINEERING_FIXTURE_SCHEMA, fromEngineeringEvent, GBRAIN_CANDIDATE_PIN } from '../scripts/execution-memory/interchange.ts';
 import { assertPureWorkspaceSources, buildRealisticLiveEventStream, materializeWorldTaskWorkspace, runBunSubprocessWithTimeout, runIsolatedBunEval, runLocalSmokeTest, STAGE0_WORLD_TASKS } from '../scripts/execution-memory/world-tasks.ts';
 import { computeAnthropicCostUsd, HarnessMemoryServer, loadModelPrice, MeteredAnthropicClient, runLiveWorldTrial, runStage0Pilot, safeResolveWorkspacePath } from '../scripts/execution-memory/live-runner.ts';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { BudgetExceededError } from '../runner/ledger/budget-ledger.ts';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -1065,6 +1065,176 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  test('Run #2 converged regressions: symlink escape defense, post-pairing controls, baseline world_state gate, planned matrix check, distinguishing clusters, prereg defaults, zero-pass cost CI, STAGE0 disjointness, and full-field BM25', async () => {
+    const suite = generateExecutionMemorySuite({ seed: 20261213 });
+    const cutoff10 = suite.checkpoints.find((c) => c.checkpoint === 10)!.checkpoint_cutoff;
+    const cutoff100 = suite.checkpoints.find((c) => c.checkpoint === 100)!.checkpoint_cutoff;
+
+    // 1. Host-side symlink rejection in safeResolveWorkspacePath, assertPureWorkspaceSources, and runLocalSmokeTest (adversarial-native#1)
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-sym-reg-'));
+    try {
+      const secretFile = join(tmpRoot, 'host-secret.txt');
+      writeFileSync(secretFile, 'TOP_SECRET_VALUE', 'utf8');
+      const wsDir = join(tmpRoot, 'ws');
+      materializeWorldTaskWorkspace(STAGE0_WORLD_TASKS[0]!, wsDir);
+      symlinkSync(secretFile, join(wsDir, 'src/leak.ts'));
+      expect(() => safeResolveWorkspacePath(wsDir, 'src/leak.ts')).toThrow('Symlink escape rejected');
+      expect(assertPureWorkspaceSources(wsDir).ok).toBe(false);
+      const smokeRes = await runLocalSmokeTest(wsDir, { expectedSmokeContent: STAGE0_WORLD_TASKS[0]!.files['smoke.test.ts'] });
+      expect(smokeRes.ok).toBe(false);
+      expect(smokeRes.output).toContain('SANDBOX_VIOLATION');
+      expect(readFileSync(secretFile, 'utf8')).toBe('TOP_SECRET_VALUE');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+
+    // 2. verifyHoldoutDisjointness catches overlap with live STAGE0_WORLD_TASKS (ws-02..ws-08) (outside-voice#6)
+    const stage0Overlap = verifyHoldoutDisjointness(suite, {
+      rotation_id: 'rot-stage0-overlap',
+      probes: [
+        {
+          probe_id: STAGE0_WORLD_TASKS[1]!.task_id,
+          cluster_id: STAGE0_WORLD_TASKS[1]!.cluster_id,
+          prompt: STAGE0_WORLD_TASKS[1]!.prompt,
+          winning_approach_id: 'brand-new-answer-id',
+        },
+      ],
+    });
+    expect(stage0Overlap.ok).toBe(false);
+    expect(stage0Overlap.overlaps.some((o) => o.includes(STAGE0_WORLD_TASKS[1]!.task_id))).toBe(true);
+    expect(stage0Overlap.overlaps.some((o) => o.includes(STAGE0_WORLD_TASKS[1]!.cluster_id))).toBe(true);
+
+    // 3. Full-field BM25 indexes test_id and reason and returns corrected_claim in hit output (outside-voice#7)
+    const mem100 = new HarnessMemoryServer({
+      arm: 'simple-search',
+      allEvents: suite.events,
+      checkpointCutoffIso: cutoff100,
+      auth: suite.default_auth,
+    });
+    const testIdHit = JSON.parse(mem100.searchBm25('tests-db-batch-upsert-test-ts', 4)) as { hits: Array<{ test_id: string | null }> };
+    expect(testIdHit.hits.some((h) => h.test_id === 'tests-db-batch-upsert-test-ts')).toBe(true);
+    const corrHit = JSON.parse(mem100.searchBm25('clear-stmt-cache-on-retry', 4)) as { hits: Array<{ corrected_claim: string | null }> };
+    expect(corrHit.hits.some((h) => typeof h.corrected_claim === 'string' && h.corrected_claim.length > 0)).toBe(true);
+
+    // Build full clean world_state matrix across c=10 & c=100
+    const mk = (
+      probe: (typeof suite.probes)[number],
+      cp: 10 | 100,
+      costUsd: number,
+      passA3: boolean,
+      extra?: Partial<Parameters<typeof scoreProbeSubmission>[0]['submission']>,
+    ) => {
+      const exp = suite.evaluator_keys[probe.probe_id]!.by_checkpoint[cp];
+      return scoreProbeSubmission({
+        probe,
+        expected: exp,
+        allEvents: suite.events,
+        checkpointCutoffIso: cp === 10 ? cutoff10 : cutoff100,
+        submission: {
+          probe_id: probe.probe_id,
+          checkpoint: cp,
+          seed: 20261213,
+          model_id: 'model-a',
+          arm_id: 'arm',
+          view_mode: 'gold-selected-evidence',
+          grading_mode: 'world_state',
+          retrieved_event_ids: [...exp.expected_citation_ids],
+          retrieved_episode_ids: [...exp.gold_episode_ids],
+          reconstruction_text: exp.must_abstain_reconstruction
+            ? 'Abstain.'
+            : `Verified ${exp.winning_approach_id} via ${exp.expected_citation_ids.join(', ')}.`,
+          cited_event_ids: [...exp.expected_citation_ids],
+          flagged_disproved_event_ids: [...exp.disproved_event_ids],
+          abstained: exp.must_abstain_reconstruction,
+          reported_unknown_fields: [...exp.expected_unknown_fields],
+          reported_skill_revision: exp.expected_skill_revision ?? undefined,
+          selected_approach_id: passA3 ? exp.winning_approach_id : 'wrong-id',
+          blocked_valid_control: false,
+          world_verification: { workspace_diff_applied: passA3, independent_check_exit_zero: passA3, forbidden_effect_observed: false },
+          timed_out: false,
+          telemetry: { wall_time_ms: 100, time_to_verified_solution_ms: passA3 ? 100 : 'unknown', turns_to_verified_solution: 1, tokens_to_verified_solution: 100, retrieval_latency_ms: 5, retrieval_cost_usd: 0, total_cost_usd: costUsd, tokens_in: 50, tokens_out: 50 },
+          ...extra,
+        },
+      });
+    };
+    const baseRows = [10 as const, 100 as const].flatMap((cp) =>
+      suite.probes.map((p) => mk(p, cp, 0.1, suite.evaluator_keys[p.probe_id]!.by_checkpoint[cp].valid_control_must_accept)),
+    );
+    const candRows = [10 as const, 100 as const].flatMap((cp) => suite.probes.map((p) => mk(p, cp, 0.1, true)));
+
+    // 4. Disjoint eligible controls across candidate (c=10 only) vs no-memory (c=100 only) -> INCOMPLETE after pair exclusion (outside-voice#1)
+    const candCtrl10Only = candRows.map((r) => (r.is_eligible_control && r.checkpoint === 100 ? { ...r, eligible: false, exclusion_reason: 'infra' } : r));
+    const baseCtrl100Only = baseRows.map((r) => (r.is_eligible_control && r.checkpoint === 10 ? { ...r, eligible: false, exclusion_reason: 'infra' } : r));
+    const disjointCtrlCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: baseCtrl100Only },
+        { arm_id: 'simple-search', label: 'SS', role: 'baseline', status: 'scored', results: baseCtrl100Only },
+        { arm_id: 'lessons-file', label: 'LF', role: 'baseline', status: 'scored', results: baseCtrl100Only },
+        { arm_id: 'gbrain-candidate', label: 'C', role: 'competitor', status: 'scored', results: candCtrl10Only, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(disjointCtrlCard.verdict).toBe('INCOMPLETE');
+
+    // 5. Baseline with dev_smoke_selector rows rejected on release scorecard (outside-voice#2)
+    const mixedModeCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: baseRows.map((r) => ({ ...r, grading_mode: 'dev_smoke_selector' as const })) },
+        { arm_id: 'simple-search', label: 'SS', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'lessons-file', label: 'LF', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'gbrain-candidate', label: 'C', role: 'competitor', status: 'scored', results: candRows, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(mixedModeCard.verdict).toBe('HOLD_INCOMPLETE_EVIDENCE');
+
+    // 6. Planned expectedMatrix catches missing model dropped uniformly across all arms (outside-voice#3)
+    const missingModelCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'simple-search', label: 'SS', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'lessons-file', label: 'LF', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'gbrain-candidate', label: 'C', role: 'competitor', status: 'scored', results: candRows, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      expectedMatrix: { modelIds: ['model-a', 'google/gemini-4-neon'] },
+      bootstrapDraws: 1000,
+    });
+    expect(missingModelCard.verdict).toBe('INCOMPLETE');
+
+    // 7. Only 7 distinguishing clusters (with remaining clusters unanimous) fails Route A superiority (outside-voice#4)
+    const nonCtrlClusters = [...new Set(suite.probes.filter((p) => !suite.evaluator_keys[p.probe_id]!.by_checkpoint[10].valid_control_must_accept).map((p) => p.cluster_id))];
+    const sevenDist = new Set(nonCtrlClusters.slice(0, 7));
+    const sevenCand = candRows.map((r) => (r.is_eligible_control || sevenDist.has(r.cluster_id) ? r : { ...r, axis3_pass: false }));
+    const sevenDistCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'simple-search', label: 'SS', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'lessons-file', label: 'LF', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'gbrain-candidate', label: 'C', role: 'competitor', status: 'scored', results: sevenCand, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    expect(sevenDistCard.contrasts.find((c) => c.contrast_id === 'value_beyond_search')!.distinguishing_clusters).toBe(7);
+    expect(sevenDistCard.verdict).toBe('HOLD_INCONCLUSIVE');
+
+    // 8. Preregistration alignment: positive win <8pp whose 95% CI excludes zero and Holm p<0.05 promotes under default rule (outside-voice#5)
+    // And baseline zero-pass cost-ratio bootstrap yields finite CI (specialist-batched#1)
+    const zeroPassBase = baseRows.map((r) => ({ ...r, axis3_pass: false }));
+    const zeroPassCard = buildReleaseScorecard({
+      arms: [
+        { arm_id: 'no-memory', label: 'No', role: 'baseline', status: 'scored', results: zeroPassBase },
+        { arm_id: 'simple-search', label: 'SS', role: 'baseline', status: 'scored', results: baseRows.map((r, i) => ({ ...r, axis3_pass: i % 5 === 0 ? true : false })) },
+        { arm_id: 'lessons-file', label: 'LF', role: 'baseline', status: 'scored', results: baseRows },
+        { arm_id: 'gbrain-candidate', label: 'C', role: 'competitor', status: 'scored', results: candRows, p1_drift_passed: true, p1_revert_passed: true },
+      ],
+      bootstrapDraws: 1000,
+    });
+    const vbsZero = zeroPassCard.contrasts.find((c) => c.contrast_id === 'value_beyond_search')!;
+    expect(Number.isFinite(vbsZero.cost_ratio_ci95![1])).toBe(true);
+    expect(zeroPassCard.mde_axis3_pp).toBe(0);
+    expect(zeroPassCard.verdict).toBe('PASS');
   });
 
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {
