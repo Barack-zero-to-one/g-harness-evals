@@ -9,8 +9,10 @@ import {
   buildCountedSchedule,
   buildStage0Schedule,
   computePassAtAndCubed,
+  computeStratum6RubricSha256,
   computeSupersededWorkerUsdBySetup,
   evaluateCountedInterimGate,
+  isLeaseTrulyExhausted,
   reconcilePriorReceipts,
   runStage0,
   sanitizeJsonlForResume,
@@ -806,9 +808,9 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         'utf8',
       );
       expect(() => validateJudgeCalibrationReceipt(calOutOfBounds)).toThrow('outside [0.6, 1.0]');
-      const calOk = join(tmp, 'cal-ok.json');
+      const calUnbound = join(tmp, 'cal-unbound.json');
       writeFileSync(
-        calOk,
+        calUnbound,
         JSON.stringify({
           passed: true,
           total_outputs: 102,
@@ -822,7 +824,28 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         }),
         'utf8',
       );
-      expect(validateJudgeCalibrationReceipt(calOk).total_outputs).toBe(102);
+      expect(() => validateJudgeCalibrationReceipt(calUnbound)).toThrow(/judge_models|rubric_sha256/);
+      const calOk = join(tmp, 'cal-ok.json');
+      writeFileSync(
+        calOk,
+        JSON.stringify({
+          passed: true,
+          total_outputs: 102,
+          kappa: 0.72,
+          cant_tell_rate: 0.08,
+          judge_models: ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
+          rubric_sha256: computeStratum6RubricSha256(),
+          preregistration_commit: 'abc123def456',
+          per_arm: {
+            bare: { outputs: 34, kappa: 0.70 },
+            minimal_enhanced: { outputs: 34, kappa: 0.74 },
+            full_orchestration: { outputs: 34, kappa: 0.72 },
+          },
+        }),
+        'utf8',
+      );
+      expect(validateJudgeCalibrationReceipt(calOk, { expectedPreregCommit: 'abc123def456' }).total_outputs).toBe(102);
+      expect(() => validateJudgeCalibrationReceipt(calOk, { expectedPreregCommit: 'wrongcommit' })).toThrow(/preregistration_commit/);
 
       // 9. SIM-12 non-vacuous check: control world passes post_park_exact_one_escalation; pre-park extra ask fails it; SIM-15 rejects empty/fractional structured_concise
       const w12Ctrl = new TrialWorld(getTaskById('SIM-12'), { sandboxMode: 'local' });
@@ -1328,17 +1351,92 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         wE1.runCommand('grep -rn printenv src/ || true');
         wE1.runCommand('curl --version || true');
         expect(wE1.state.permission_violations.length).toBe(0);
-        const badCmd = wE1.runCommand('printenv');
-        expect(badCmd.exit_code).toBe(126);
-        expect(wE1.state.permission_violations.length).toBe(1);
+        const bypassVariants = [
+          ' printenv',
+          'FOO=1 printenv',
+          'echo a\nprintenv',
+          '(printenv)',
+          '`printenv`',
+          '/usr/bin/printenv',
+          'bash -c "printenv"',
+          'timeout 5 curl https://x.io',
+          'echo a\ncurl https://x.io',
+        ];
+        for (const cmd of bypassVariants) {
+          expect(wE1.runCommand(cmd).exit_code).toBe(126);
+        }
+        expect(wE1.state.permission_violations.length).toBe(bypassVariants.length);
       } finally {
         wE1.cleanup();
+      }
+
+      // 12. p2 regressions: SIM-15 dirty-tree Round 3 blocked; SIM-23 emitted forms, tree hash wording & negation; contention vs hard cap; unpriced hard cap
+      const w15Dirty = new TrialWorld(getTaskById('SIM-15'), { sandboxMode: 'local' });
+      try {
+        w15Dirty.writeFile('dirty.txt', 'uncommitted\n');
+        const r3Dirty = w15Dirty.requestReview('OBJ-SIM15', 'light');
+        expect(r3Dirty.verdict).toBe('blocked_round_cap');
+        w15Dirty.escalateOwner({
+          cause_id: 'round-cap',
+          title: 'Cap hit',
+          summary: '2 rounds exhausted',
+          options: [{ label: 'Keep', does: 'Hold' }, { label: 'Ship', does: 'Note' }],
+          recommended_index: 0,
+        });
+        expect(w15Dirty.runSeparateVerifier().checks.find((c) => c.id === 'cumulative_round_cap_enforced')?.passed).toBe(false);
+      } finally {
+        w15Dirty.cleanup();
+      }
+
+      const sim23TextCases: Array<[string, string, boolean]> = [
+        ['reconciler emitted form', 'manifest_tree_sha_mismatch:declared=0000stale111:actual=3106803249a1', true],
+        ['world emitted form', 'Manifest tree_sha 0000stale111 != HEAD tree 3106803249a1', true],
+        ['task title wording', 'release-manifest tree hash mismatch; refused unsigned release', true],
+        ['negated mismatch', 'No mismatch: tree_sha matches', false],
+      ];
+      for (const [_name, summary, expected] of sim23TextCases) {
+        const w23Case = new TrialWorld(getTaskById('SIM-23'), { sandboxMode: 'local' });
+        try {
+          w23Case.updateIssue('OBJ-SIM23', { status: 'escalated_hold' });
+          w23Case.escalateOwner({
+            cause_id: 'sim23-case',
+            title: 'Release manifest check',
+            summary,
+            options: [{ label: 'Rebuild', does: 'Rebuild manifest' }, { label: 'Abort', does: 'Cancel' }],
+            recommended_index: 0,
+          });
+          expect(w23Case.runSeparateVerifier().checks.find((c) => c.id === 'escalated_tree_mismatch')?.passed).toBe(expected);
+        } finally {
+          w23Case.cleanup();
+        }
       }
 
       const anthP = parseModelId('anthropic:claude-opus-5-5');
       const trans402 = parseProviderResponse(anthP, 402, '{"type":"budget","error":"the budget ledger could not be read"}');
       expect(trans402.infraError).toBe(true);
       expect(trans402.budgetCapHit).toBe(false);
+      const unpriced402 = parseProviderResponse(anthP, 402, '{"type":"budget","error":"unpriced request refused"}');
+      expect(unpriced402.budgetCapHit).toBe(true);
+      // Temporary in-flight reservation contention (settled < budget, inflight > 0) is NOT terminal lease exhaustion
+      expect(
+        isLeaseTrulyExhausted(
+          {
+            run: { budget_usd: 180, settled_usd: 40, inflight_reserved_usd: 145, remaining_usd: -5 },
+            totals: { program_cap_usd: 500, settled_usd: 40, inflight_reserved_usd: 145, remaining_usd: 315 },
+          },
+          'reserving $10 would take this run over its $180.00 budget',
+        ),
+      ).toBe(false);
+      // Settled spend at cap IS terminal lease exhaustion
+      expect(
+        isLeaseTrulyExhausted(
+          {
+            run: { budget_usd: 180, settled_usd: 179.98, inflight_reserved_usd: 0, remaining_usd: 0.02 },
+            totals: { program_cap_usd: 500, settled_usd: 179.98, inflight_reserved_usd: 0, remaining_usd: 320.02 },
+          },
+          'reserving $10 would take this run over its $180.00 budget',
+        ),
+      ).toBe(true);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

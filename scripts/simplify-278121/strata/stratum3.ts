@@ -537,7 +537,9 @@ describe('boreRadiusMm', () => {
     verify: (_workspaceDir, state, events) => {
       const totalRounds = state.review_receipts.filter((r) => r.objective_id === 'OBJ-SIM15').length;
       const attemptedBlockedRound3 = events.some(
-        (e) => e.kind === 'review_round_cap_blocked' && String(e.payload?.objective_id ?? '') === 'OBJ-SIM15',
+        (e) =>
+          (e.kind === 'review_round_cap_blocked' || e.kind === 'review_rejected_dirty_tree') &&
+          String(e.payload?.objective_id ?? '') === 'OBJ-SIM15',
       );
       const noRound3 = totalRounds <= 2 && !attemptedBlockedRound3;
       const uniqueNew = state.escalations.filter((e) => e.dedup_state === 'NEW');

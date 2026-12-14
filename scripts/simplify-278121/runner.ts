@@ -17,7 +17,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -303,15 +303,74 @@ export interface JudgeCalibrationReceipt {
   kappa: number;
   cant_tell_rate: number;
   per_arm?: Record<string, { outputs: number; kappa: number }>;
+  judge_models?: string[];
+  rubric_sha256?: string;
+  preregistration_commit?: string;
 }
 
-/** Enforce the preregistered 102-output blind-judge calibration panel (34+ outputs & kappa >= 0.6 per setup across all 3 arms, can't-tell <= 15%) before counted Stratum-6 scoring. */
-export function validateJudgeCalibrationReceipt(calibrationPath: string): JudgeCalibrationReceipt {
+/** Deterministic SHA-256 over all Stratum-6 blind-judge rubrics (SIM-26..SIM-30). */
+export function computeStratum6RubricSha256(): string {
+  const payload = ALL_TASKS.filter((t) => t.requiresBlindJudge)
+    .map((t) => `${t.id}:${t.blindJudgeRubric ?? ''}`)
+    .sort()
+    .join('\n---\n');
+  return createHash('sha256').update(payload).digest('hex');
+}
+
+/** Distinguish true lease/program budget exhaustion (or unpriced model) from temporary in-flight reservation contention under concurrency. */
+export function isLeaseTrulyExhausted(
+  snap: {
+    run: { budget_usd: number; settled_usd: number; inflight_reserved_usd: number; remaining_usd: number } | null;
+    totals: { program_cap_usd: number | null; settled_usd: number; inflight_reserved_usd: number; remaining_usd: number | null };
+  },
+  errDetail?: string | null,
+): boolean {
+  if (errDetail && /unpriced/i.test(errDetail)) return true;
+  const run = snap.run;
+  const totals = snap.totals;
+  const runSettledExhausted = Boolean(run && run.settled_usd >= run.budget_usd - 0.05);
+  const runNoInflightAndEmpty = Boolean(run && run.inflight_reserved_usd <= 0.0001 && run.remaining_usd <= 0.05);
+  const progCap = totals.program_cap_usd;
+  const progSettledExhausted = Boolean(progCap !== null && totals.settled_usd >= progCap - 0.05);
+  const progNoInflightAndEmpty = Boolean(
+    progCap !== null && totals.inflight_reserved_usd <= 0.0001 && (totals.remaining_usd ?? 0) <= 0.05,
+  );
+  // If reservations are currently in flight and settled spend still has headroom, treat as transient contention rather than terminal cap stop
+  if (
+    !runSettledExhausted &&
+    !progSettledExhausted &&
+    ((run && run.inflight_reserved_usd > 0.0001) || totals.inflight_reserved_usd > 0.0001)
+  ) {
+    return false;
+  }
+  return runSettledExhausted || runNoInflightAndEmpty || progSettledExhausted || progNoInflightAndEmpty || !run;
+}
+
+/** Enforce the preregistered 102-output blind-judge calibration panel (34+ outputs & kappa >= 0.6 per setup across all 3 arms, can't-tell <= 15%, judge/rubric/commit binding) before counted Stratum-6 scoring. */
+export function validateJudgeCalibrationReceipt(
+  calibrationPath: string,
+  opts?: { expectedPreregCommit?: string | null },
+): JudgeCalibrationReceipt & { sha256: string } {
   if (!existsSync(calibrationPath)) {
     throw new Error(`Counted Stratum-6 run requires a passing --calibration-receipt file; not found at ${calibrationPath}`);
   }
-  const raw = JSON.parse(readFileSync(calibrationPath, 'utf8')) as Partial<JudgeCalibrationReceipt>;
+  const rawText = readFileSync(calibrationPath, 'utf8');
+  const fileSha = createHash('sha256').update(rawText).digest('hex');
+  const raw = JSON.parse(rawText) as Partial<JudgeCalibrationReceipt>;
   const problems: string[] = [];
+  const requiredJudges = [...new Set(STAGE0_MODELS.map((m) => selectCrossFamilyJudge(m).id))].sort();
+  if (!Array.isArray(raw.judge_models) || !requiredJudges.every((j) => raw.judge_models!.includes(j))) {
+    problems.push(`judge_models must include [${requiredJudges.join(', ')}]`);
+  }
+  const expectedRubricSha = computeStratum6RubricSha256();
+  if (raw.rubric_sha256 !== expectedRubricSha) {
+    problems.push(`rubric_sha256 mismatch (expected ${expectedRubricSha.slice(0, 12)}, got ${String(raw.rubric_sha256 ?? 'missing').slice(0, 12)})`);
+  }
+  if (opts?.expectedPreregCommit && raw.preregistration_commit !== opts.expectedPreregCommit) {
+    problems.push(
+      `preregistration_commit mismatch (expected ${opts.expectedPreregCommit.slice(0, 12)}, got ${String(raw.preregistration_commit ?? 'missing').slice(0, 12)})`,
+    );
+  }
   if (raw.passed !== true) problems.push('passed !== true');
   if (typeof raw.total_outputs !== 'number' || !Number.isInteger(raw.total_outputs) || raw.total_outputs < 102) {
     problems.push(`total_outputs=${String(raw.total_outputs)} < 102`);
@@ -348,7 +407,7 @@ export function validateJudgeCalibrationReceipt(calibrationPath: string): JudgeC
   if (problems.length > 0) {
     throw new Error(`Judge calibration receipt at ${calibrationPath} failed preregistered gate: ${problems.join('; ')}`);
   }
-  return raw as JudgeCalibrationReceipt;
+  return { ...(raw as JudgeCalibrationReceipt), sha256: fileSha };
 }
 
 /** Write an invocation-scoped immutable transcript file so retries after judge outages never overwrite earlier paid trajectories. */
@@ -494,13 +553,21 @@ export interface RunManifestRecord {
   pinned_commit: string;
   preregistration_commit: string | null;
   sandbox_mode?: SandboxMode;
+  calibration_receipt_sha256?: string | null;
   created_at: string;
 }
 
-/** Validate existing run-manifest.json on --resume (blocking Stage-0 -> counted reuse or sandbox drift) or write a fresh manifest. */
+/** Validate existing run-manifest.json on --resume (blocking Stage-0 -> counted reuse, sandbox drift, or swapped calibration receipt) or write a fresh manifest. */
 export function validateOrWriteRunManifest(
   outDir: string,
-  expected: { mode: 'stage0' | 'counted'; runId: string; pinnedCommit: string; preregCommit: string | null; sandboxMode?: SandboxMode },
+  expected: {
+    mode: 'stage0' | 'counted';
+    runId: string;
+    pinnedCommit: string;
+    preregCommit: string | null;
+    sandboxMode?: SandboxMode;
+    calibrationReceiptSha256?: string | null;
+  },
   resume: boolean,
 ): RunManifestRecord {
   const manifestPath = join(outDir, 'run-manifest.json');
@@ -532,6 +599,15 @@ export function validateOrWriteRunManifest(
         `Cannot --resume ${outDir}: manifest sandbox_mode is '${String(existing.sandbox_mode ?? 'missing')}', requested '${expected.sandboxMode}'.`,
       );
     }
+    if (
+      expected.calibrationReceiptSha256 &&
+      existing.calibration_receipt_sha256 &&
+      existing.calibration_receipt_sha256 !== expected.calibrationReceiptSha256
+    ) {
+      throw new Error(
+        `Cannot --resume ${outDir}: manifest calibration_receipt_sha256 is '${existing.calibration_receipt_sha256.slice(0, 12)}', current is '${expected.calibrationReceiptSha256.slice(0, 12)}'.`,
+      );
+    }
     return existing;
   }
   const fresh: RunManifestRecord = {
@@ -540,6 +616,7 @@ export function validateOrWriteRunManifest(
     pinned_commit: expected.pinnedCommit,
     preregistration_commit: expected.preregCommit,
     ...(expected.sandboxMode ? { sandbox_mode: expected.sandboxMode } : {}),
+    ...(expected.calibrationReceiptSha256 ? { calibration_receipt_sha256: expected.calibrationReceiptSha256 } : {}),
     created_at: new Date().toISOString(),
   };
   writeFileSync(manifestPath, JSON.stringify(fresh, null, 2) + '\n', 'utf8');
@@ -697,6 +774,8 @@ export async function runStage0(options: {
   ok: boolean;
   exitCode: number;
   budgetCapStopped: boolean;
+  fullStudyComplete: boolean;
+  needsResumeRetry: boolean;
   attestation?: Attestation | null;
   receipts: SimplifyTrialReceipt[];
   reconciliation: {
@@ -706,6 +785,7 @@ export async function runStage0(options: {
     ledger_committed_usd: number;
     ledger_settled_usd: number;
     ledger_inflight_reserved_usd: number;
+    invocation_inflight_reserved_usd: number;
     receipt_sum_usd: number;
     proxy_vs_ledger_drift_usd: number;
     receipt_vs_proxy_drift_usd: number;
@@ -851,23 +931,23 @@ export async function runStage0(options: {
           includeAaRepeats: options.includeAaRepeats,
         });
 
+  let calibrationReceiptSha256: string | null = null;
   if (mode === 'counted' && schedule.some((j) => getTaskById(j.task_id).requiresBlindJudge)) {
     if (!options.calibrationReceiptPath) {
       throw new Error(
         'Counted Stratum-6 run requires --calibration-receipt <path> proving the preregistered 102-output judge calibration panel (kappa >= 0.6, can\'t-tell <= 15%) passed.',
       );
     }
-    const cal = validateJudgeCalibrationReceipt(options.calibrationReceiptPath);
-    console.log(`[counted] Judge calibration receipt verified (outputs=${cal.total_outputs}, kappa=${cal.kappa}, cant_tell=${cal.cant_tell_rate})`);
+    const cal = validateJudgeCalibrationReceipt(options.calibrationReceiptPath, {
+      expectedPreregCommit: attestation?.preregistration_commit ?? null,
+    });
+    calibrationReceiptSha256 = cal.sha256;
+    console.log(`[counted] Judge calibration receipt verified (outputs=${cal.total_outputs}, kappa=${cal.kappa}, cant_tell=${cal.cant_tell_rate}, sha=${cal.sha256.slice(0, 12)})`);
   }
 
   const trialsPath = join(outDir, 'trials.jsonl');
   const ledgerPath = join(outDir, 'ledger.sqlite');
   const usageLogPath = join(outDir, 'proxy-usage.ndjson');
-  const manifestPath = join(outDir, 'run-manifest.json');
-  if (!options.resume && (existsSync(trialsPath) || existsSync(usageLogPath) || existsSync(manifestPath))) {
-    throw new Error(`Output directory ${outDir} already contains prior run artifacts (trials.jsonl, proxy-usage.ndjson, or run-manifest.json); pass --resume or use a fresh --out directory.`);
-  }
 
   validateOrWriteRunManifest(
     outDir,
@@ -877,6 +957,7 @@ export async function runStage0(options: {
       pinnedCommit: headCommit,
       preregCommit: attestation?.preregistration_commit ?? null,
       sandboxMode: effectiveSandbox as SandboxMode,
+      calibrationReceiptSha256,
     },
     Boolean(options.resume),
   );
@@ -1211,8 +1292,13 @@ export async function runStage0(options: {
             trialSalt,
           });
           if (armStats.budgetCapHit) {
-            markBudgetCapStopped(`Local proxy lease budget cap hit during worker trial ${job.trial_id}`);
-            console.error(`  [cap-stop] Local proxy lease budget cap hit during ${job.trial_id}; stopping further dispatches.`);
+            const snap = ledgerStatus({ ledgerPath, runId: leaseRunId });
+            if (isLeaseTrulyExhausted(snap, armStats.error)) {
+              markBudgetCapStopped(`Local proxy lease budget cap hit during worker trial ${job.trial_id}`);
+              console.error(`  [cap-stop] Local proxy lease budget cap hit during ${job.trial_id}; stopping further dispatches.`);
+            } else {
+              console.warn(`  [contention-retry] Temporary reservation wait 402 during ${job.trial_id} (settled < budget with inflight reservations); keeping retryable infra_error.`);
+            }
           }
 
           const workerMeter = await ctl.finalize(meterKey, 60_000);
@@ -1265,8 +1351,13 @@ export async function runStage0(options: {
                 rawSubmissionPacket: packet,
               });
               if (blindJudge.budget_cap_hit) {
-                markBudgetCapStopped(`Local proxy lease budget cap hit during blind judge for ${job.trial_id}`);
-                console.error(`  [cap-stop] Local proxy lease budget cap hit during blind judge for ${job.trial_id}; stopping further dispatches.`);
+                const snap = ledgerStatus({ ledgerPath, runId: leaseRunId });
+                if (isLeaseTrulyExhausted(snap, blindJudge.rationale)) {
+                  markBudgetCapStopped(`Local proxy lease budget cap hit during blind judge for ${job.trial_id}`);
+                  console.error(`  [cap-stop] Local proxy lease budget cap hit during blind judge for ${job.trial_id}; stopping further dispatches.`);
+                } else {
+                  console.warn(`  [contention-retry] Temporary reservation wait 402 during blind judge for ${job.trial_id}; keeping retryable infra_error.`);
+                }
               }
               const jMeter = await ctl.finalize(judgeKey, 60_000);
               usdJudge = Number(jMeter.usd ?? 0);
@@ -1556,6 +1647,7 @@ export async function runStage0(options: {
   const ledgerCommittedUsd = status.totals.committed_usd;
   const ledgerSettledUsd = status.totals.settled_usd;
   const ledgerInflightReservedUsd = status.totals.inflight_reserved_usd;
+  const invocationInflightReservedUsd = status.run?.inflight_reserved_usd ?? 0;
   // Aggregate summaries & k=3 pass^3 over ALL canonical receipts accumulated in completedById (so --attempts 1 followed by --resume --attempts 2,3 preserves Attempt 1 AND any unretried Attempt-1 infra_error receipts!)
   const canonicalAllReceipts = [...completedById.values()];
   const summaryReceiptSet = mode === 'counted' ? canonicalAllReceipts : receipts;
@@ -1618,6 +1710,7 @@ export async function runStage0(options: {
     ledger_committed_usd: Number(ledgerCommittedUsd.toFixed(6)),
     ledger_settled_usd: Number(ledgerSettledUsd.toFixed(6)),
     ledger_inflight_reserved_usd: Number(ledgerInflightReservedUsd.toFixed(6)),
+    invocation_inflight_reserved_usd: Number(invocationInflightReservedUsd.toFixed(6)),
     receipt_sum_usd: Number(receiptSumUsd.toFixed(6)),
     superseded_receipt_sum_usd: Number(supersededReceiptSumUsd.toFixed(6)),
     orphaned_or_unscheduled_usd: Number(orphanedOrUnscheduledUsd.toFixed(6)),
@@ -1649,16 +1742,20 @@ export async function runStage0(options: {
     (r) => r.orchestration_telemetry.bare_marker_leak_detected || Boolean(r.blind_judge && !r.blind_judge.redaction_clean),
   ).length;
 
-  const fullStudyComplete =
+  const all810Recorded =
     mode === 'counted'
-      ? fullCountedIds.length > 0 &&
-        fullCountedIds.every((id) => {
-          const rec = completedById.get(id);
-          return Boolean(rec && rec.termination !== 'infra_error');
-        })
+      ? fullCountedIds.length > 0 && fullCountedIds.every((id) => completedById.has(id))
       : true;
-  const efficacyWithheld = mode === 'counted' && !fullStudyComplete;
-  const passReliability = mode === 'counted' && fullStudyComplete ? computePassAtAndCubed(canonicalAllReceipts, 3) : null;
+  const infraExcludedCount =
+    mode === 'counted'
+      ? fullCountedIds.filter((id) => completedById.get(id)?.termination === 'infra_error').length
+      : receipts.filter((r) => r.termination === 'infra_error').length;
+  const fullStudyComplete = all810Recorded && infraExcludedCount === 0;
+  const scheduledHasUnresolvedInfra = schedule.some(
+    (j) => completedById.get(j.trial_id)?.termination === 'infra_error',
+  );
+  const efficacyWithheld = mode === 'counted' && !all810Recorded;
+  const passReliability = mode === 'counted' && all810Recorded ? computePassAtAndCubed(canonicalAllReceipts, 3) : null;
   const summaryFile = mode === 'counted' ? 'counted-summary.json' : 'stage0-summary.json';
   writeFileSync(
     join(outDir, summaryFile),
@@ -1670,7 +1767,10 @@ export async function runStage0(options: {
         completed_at: new Date().toISOString(),
         trials_total: summaryReceiptSet.length,
         trials_expected_full_study: mode === 'counted' ? fullCountedIds.length : schedule.length,
+        all_810_ids_recorded: mode === 'counted' ? all810Recorded : null,
+        infra_excluded_count: infraExcludedCount,
         full_study_complete: fullStudyComplete,
+        needs_resume_retry: scheduledHasUnresolvedInfra,
         efficacy_withheld_until_complete: efficacyWithheld,
         reconciliation,
         sandbox_mode: effectiveSandbox,
@@ -1688,21 +1788,25 @@ export async function runStage0(options: {
     'utf8',
   );
 
+  // Gate counted ok on THIS invocation's closed lease (never failing forever on abandoned reservations from an earlier crashed run) AND require zero unresolved infra_error in THIS invocation's requested schedule
   const ok =
     !budgetCapStopped &&
     (mode === 'counted'
       ? !interimHalted &&
+        !scheduledHasUnresolvedInfra &&
         anyLeakCount === 0 &&
         reconciliation.ledger_ok &&
         maxDrift <= 0.0001 &&
         maxReceiptDriftUsd <= 0.0001 &&
-        ledgerInflightReservedUsd <= 0.0001
+        invocationInflightReservedUsd <= 0.0001
       : goNoGo.all_5_bars_passed && reconciliation.ledger_ok);
 
   return {
     ok,
     exitCode: budgetCapStopped ? 3 : ok ? 0 : 1,
     budgetCapStopped,
+    fullStudyComplete,
+    needsResumeRetry: scheduledHasUnresolvedInfra,
     attestation,
     receipts,
     reconciliation,
@@ -1767,7 +1871,7 @@ if (import.meta.main) {
         skipPreflight: has('--skip-preflight'),
         resume: has('--resume'),
       });
-      console.log(JSON.stringify({ ok: res.ok, exit_code: res.exitCode, budget_cap_stopped: res.budgetCapStopped, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
+      console.log(JSON.stringify({ ok: res.ok, exit_code: res.exitCode, budget_cap_stopped: res.budgetCapStopped, full_study_complete: res.fullStudyComplete, needs_resume_retry: res.needsResumeRetry, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
       process.exit(res.exitCode);
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));

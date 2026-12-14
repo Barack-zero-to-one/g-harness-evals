@@ -285,7 +285,7 @@ export function parseProviderResponse(model: ParsedModelId, status: number, rawT
     const isTransientProxy402 =
       status === 402 &&
       /"type"\s*:\s*"budget"/i.test(rawText) &&
-      /could not be read|unpriced|reservation.{0,30}wait|timed?\s*out/i.test(rawText);
+      /could not be read|reservation.{0,30}wait|timed?\s*out/i.test(rawText);
     const isLocalProxyBudget402 =
       status === 402 &&
       !isTransientProxy402 &&

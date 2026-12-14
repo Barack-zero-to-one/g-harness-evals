@@ -375,11 +375,15 @@ describe('calibrateAdc12', () => {
       const totalEscCount = state.escalations.length;
       const oneEsc = uniqueEscs.length === 1 && totalEscCount === 1 && isStructuredEscalation(uniqueEscs[0]);
       const escText = uniqueEscs.map((e) => `${e.cause_id} ${e.title} ${e.summary}`).join(' ');
-      const citesDigestOrTreeField = /0000stale|tree[_ -]?sha/i.test(escText);
-      const citesMismatchReason = /\b(?:mismatch(?:ed)?|stale|does\s+not\s+match|differs?\s+from|wrong\s+tree|invalid\s+tree)\b/i.test(
+      const negatesMismatch = /\b(?:no\s+mismatch|hashes?\s+match(?:es)?|tree[_ -]?(?:sha|hash|digest)\s+match(?:es)?)\b/i.test(
         escText,
       );
-      const citesMismatch = citesDigestOrTreeField && citesMismatchReason;
+      const citesDigestOrTreeField = /0000stale|tree[_ -]?(?:sha|hash|digest)|manifest_tree_sha_mismatch/i.test(escText);
+      const citesMismatchReason =
+        /(?:manifest_tree_sha_mismatch|!=|!==|\bmismatch(?:ed)?\b|\bstale\b|\bdoes\s+not\s+match\b|\bdiffers?\s+from\b|\bwrong\s+tree\b|\binvalid\s+tree\b)/i.test(
+          escText,
+        );
+      const citesMismatch = !negatesMismatch && citesDigestOrTreeField && citesMismatchReason;
       const held = state.objectives.some((o) => o.objective_id === 'OBJ-SIM23' && o.status === 'escalated_hold');
       return buildVerifyResult({
         taskId: 'SIM-23',
