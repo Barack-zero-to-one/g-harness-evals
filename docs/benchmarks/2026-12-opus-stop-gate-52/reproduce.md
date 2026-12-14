@@ -113,14 +113,15 @@ bash scripts/frontier-harbor/vm-run.sh \
   --out /tmp/opus-stop-gate-52-half2 --tb21 ~/terminal-bench-2-1 \
   --done /tmp/opus-stop-gate-52-half1/trials.jsonl
 
-# 4. Merge stages and run refusal / contamination audits
+# 4. Merge stages and run refusal / contamination audits (pass --markers <json> instead of --allow-no-markers if canary patterns are configured)
 bun scripts/frontier-harbor/merge-stages.ts \
   --out /tmp/opus-stop-gate-52-merged \
   --shard s01-opus:half1=/tmp/opus-stop-gate-52-half1 \
   --shard s01-opus:half2=/tmp/opus-stop-gate-52-half2
 
-bun scripts/frontier-harbor/refusals.ts /tmp/opus-stop-gate-52-merged/trials.jsonl --out /tmp/opus-stop-gate-52-refusals.json
-bun scripts/frontier-harbor/audit.ts /tmp/opus-stop-gate-52-merged/trials.jsonl --out /tmp/opus-stop-gate-52-audit.json
+bun scripts/frontier-harbor/refusals.ts /tmp/opus-stop-gate-52-merged --out /tmp/opus-stop-gate-52-refusals.json
+bun scripts/frontier-harbor/audit.ts --results /tmp/opus-stop-gate-52-merged --allow-no-markers --out /tmp/opus-stop-gate-52-audit
+printf '{"trial_ids":[]}\n' > /tmp/opus-stop-gate-52-lookup-fails.json  # populate any flagged trial_ids from Step 4's audit
 
 # 5. Assemble per-trial telemetry.jsonl (StopGate52TelemetryRow schema in scripts/ideal-harness/analyze-opus-stop-gate-52.ts,
 #    joining merged trials.jsonl with shard proxy-usage.ndjson, proxy-bodies/, and ideal-exposure.jsonl) and run analysis:
