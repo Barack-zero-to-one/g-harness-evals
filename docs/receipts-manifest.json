@@ -13311,6 +13311,11 @@
       "path": "docs/benchmarks/2026-11-19-rules-at-scale/results/trials.jsonl",
       "sha256": "88de04e27eaf6a4b6181fbe983a128882b3a521719c186287fbadd4c0e55414b",
       "reason": "no record carries a cell or a grade, so the file holds no trial records (runner/contracts.ts TrialRecord) and is not a run record"
+    },
+    {
+      "path": "docs/benchmarks/2026-12-simplify-278121/results/trials.jsonl",
+      "sha256": "57350d13d80c8a46ca718c12be8e27be27105d141c6e3f46d6cce27ec72a4195",
+      "reason": "no record carries a cell or a grade, so the file holds no trial records (runner/contracts.ts TrialRecord) and is not a run record"
     }
   ]
 }

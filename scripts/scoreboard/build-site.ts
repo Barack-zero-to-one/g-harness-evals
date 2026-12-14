@@ -940,7 +940,7 @@ function inferCategory(folder: string, text: string, grade: SiteStudy['grade']):
   if (grade === 'method') return 'method';
   const f = folder.toLowerCase();
   const hay = `${folder} ${text}`.toLowerCase();
-  if (/always-on-engineer|frontier-harness|frontier-shootout|ideal-harness|qm-shootout|fable-|gstack-cheap|gstack-delivery|particle-swap|mcp-at-scale|rules-at-scale|skills-at-scale|skill-resolver/.test(f)) {
+  if (/always-on-engineer|frontier-harness|frontier-shootout|ideal-harness|qm-shootout|fable-|gstack-cheap|gstack-delivery|particle-swap|mcp-at-scale|rules-at-scale|skills-at-scale|skill-resolver|simplify-278121/.test(f)) {
     return 'coding';
   }
   if (/execution-memory|learning-transfer/.test(f) && CATEGORIES.some((c) => c.id === 'execution-memory')) {

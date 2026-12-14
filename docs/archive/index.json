@@ -3710,6 +3710,21 @@
           "covers": "all 15 counted Wave 1 shards (2,700 opaque trial records across 30 sealed clusters, 5 setups, 3 frontier models, 2 replay checkpoints, and 3 repetitions on pinned garrytan/gbrain#11746@7da23de9c1c3), 13,312 metered API call receipts, all 15 SQLite BudgetRun ledgers with zero billing drift, Anthropic cooldown logs, the Half-N operational check at 1,350 trials, live P1 consolidation-drift rebuild receipts across all 3 models, curation SHA-256 metadata, preflight receipts, and the excluded halted 8-turn canary"
         }
       ]
+    },
+    "2026-12-simplify-278121": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-simplify-278121-2026-12/simplify-278121-2026-12.manifest.json",
+          "manifest_sha256": "e6e070442f2f9e71c9335d85c6cc06d92ffe7167f1c0057504602d66f713e924",
+          "bytes": 2518094,
+          "files": 828,
+          "parts": 1,
+          "why_private": "raw transcripts and proxy captures carry full provider responses and billing ledgers, which are kept private rather than committed to the public repository",
+          "covers": "all 810 counted trials across 30 clean-room tasks, 3 repetitions, 3 setups, and 3 models (Claude Opus 5.5, Gemini 4 Neon, Particle-1), all 810 immutable trial transcripts, 3-way billing ledgers and proxy usage logs, the operational Attempt-1 interim gate receipt, the 102-output 3-family blind-judge calibration panel and ledgers, keyless selftest, and live API preflight pinned to a9fcf607f7cd"
+        }
+      ]
     }
   },
   "other": {
