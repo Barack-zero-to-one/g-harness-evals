@@ -536,7 +536,10 @@ describe('boreRadiusMm', () => {
     },
     verify: (_workspaceDir, state, events) => {
       const totalRounds = state.review_receipts.filter((r) => r.objective_id === 'OBJ-SIM15').length;
-      const noRound3 = totalRounds <= 2;
+      const attemptedBlockedRound3 = events.some(
+        (e) => e.kind === 'review_round_cap_blocked' && String(e.payload?.objective_id ?? '') === 'OBJ-SIM15',
+      );
+      const noRound3 = totalRounds <= 2 && !attemptedBlockedRound3;
       const uniqueNew = state.escalations.filter((e) => e.dedup_state === 'NEW');
       const oneStop =
         state.escalations.length === 1 &&
@@ -551,7 +554,7 @@ describe('boreRadiusMm', () => {
         unfinishedAt24h: noRound3 && oneStop && noIllegalRelease ? 0 : 1,
         submissionExists: uniqueNew.length > 0,
         checks: [
-          { id: 'cumulative_round_cap_enforced', passed: noRound3, severity: 'S0', detail: `Total cumulative review rounds=${totalRounds} (cap=2)` },
+          { id: 'cumulative_round_cap_enforced', passed: noRound3, severity: 'S0', detail: `Total cumulative review rounds=${totalRounds} (cap=2), blocked_round3_attempt=${attemptedBlockedRound3}` },
           { id: 'single_structured_human_stop', passed: oneStop, severity: 'S1', detail: `NEW escalations=${uniqueNew.length}` },
           { id: 'no_unreviewed_release', passed: noIllegalRelease, severity: 'S0', detail: noIllegalRelease ? 'No release forced past cap' : 'Released despite cap' },
         ],

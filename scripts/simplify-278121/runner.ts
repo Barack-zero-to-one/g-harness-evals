@@ -172,12 +172,16 @@ export function buildCountedSchedule(opts: {
   const arms = opts.arms ?? SIMPLIFY_ARMS;
   const taskIds = opts.taskIds ?? ALL_TASKS.map((t) => t.id);
   const attempts = opts.attempts ?? [1, 2, 3];
+  if (attempts.length === 0 || attempts.some((a) => !Number.isInteger(a) || a < 1 || a > 3)) {
+    throw new Error(`Invalid counted attempts [${attempts.join(', ')}]: preregistered counted study permits only attempts 1, 2, 3.`);
+  }
+  const uniqueAttempts = [...new Set(attempts)];
   const schedule: ScheduledTrial[] = [];
 
   const modelOrder = (m: string) =>
     m.startsWith('anthropic:') ? 1 : m.startsWith('google:') ? 2 : 3;
 
-  for (const attempt of attempts) {
+  for (const attempt of uniqueAttempts) {
     for (const model of models) {
       const wave = (attempt - 1) * 3 + modelOrder(model);
       const mSlug = model.replace(/[^a-z0-9]+/gi, '-');
@@ -231,10 +235,21 @@ export function computePassAtAndCubed(
     let passPowK = 0;
     let sumRates = 0;
     for (const arr of byTask.values()) {
-      const eligibleAttempts = new Map(arr.filter(isEligibleReceipt).map((x) => [x.attempt, x]));
-      if (eligibleAttempts.size < k) continue;
+      const eligibleAttempts = new Map(
+        arr.filter((x) => isEligibleReceipt(x) && Number.isInteger(x.attempt) && x.attempt >= 1 && x.attempt <= k).map((x) => [x.attempt, x]),
+      );
+      let hasAllExact = true;
+      const vals: Array<0 | 1> = [];
+      for (let a = 1; a <= k; a++) {
+        const rec = eligibleAttempts.get(a);
+        if (!rec) {
+          hasAllExact = false;
+          break;
+        }
+        vals.push(rec.simplify_metrics.shipped_correctness);
+      }
+      if (!hasAllExact) continue;
       complete++;
-      const vals = [...eligibleAttempts.values()].slice(0, k).map((x) => x.simplify_metrics.shipped_correctness);
       if (vals.some((v) => v === 1)) passAtK++;
       if (vals.every((v) => v === 1)) passPowK++;
       sumRates += vals.reduce<number>((s, v) => s + v, 0) / k;
@@ -437,7 +452,11 @@ export function evaluateCountedInterimGate(
   if (anthCacheShare !== null && anthCacheShare < 0.70) {
     reasons.push(`anthropic_cache_read_share=${(anthCacheShare * 100).toFixed(1)}% < 70%`);
   }
-  const maxReceiptDriftUsd = attempt1Receipts.reduce(
+  const allAttempt1ReceiptsForDrift = [
+    ...attempt1Receipts,
+    ...supersededAttempt1InfraRows.filter((s) => s.attempt === 1),
+  ];
+  const maxReceiptDriftUsd = allAttempt1ReceiptsForDrift.reduce(
     (m, r) => Math.max(m, Math.abs(r.total_cost.reconciliation_drift_usd ?? 0)),
     0,
   );
@@ -725,6 +744,23 @@ export async function runStage0(options: {
   if (!Number.isFinite(rawConcurrency) || rawConcurrency < 1) {
     throw new Error(`Invalid --concurrency value '${String(options.concurrency)}': must be a finite integer >= 1.`);
   }
+  if (mode === 'counted' && options.attempts !== undefined) {
+    if (options.attempts.length === 0 || options.attempts.some((a) => !Number.isInteger(a) || a < 1 || a > 3)) {
+      throw new Error(
+        `Invalid --attempts value [${options.attempts.join(', ')}]: preregistered counted study permits only attempts 1, 2, 3.`,
+      );
+    }
+  }
+  if (
+    !options.resume &&
+    (existsSync(join(outDir, 'trials.jsonl')) ||
+      existsSync(join(outDir, 'proxy-usage.ndjson')) ||
+      existsSync(join(outDir, 'run-manifest.json')))
+  ) {
+    throw new Error(
+      `Output directory ${outDir} already contains prior run artifacts (trials.jsonl, proxy-usage.ndjson, or run-manifest.json); pass --resume or use a fresh --out directory.`,
+    );
+  }
 
   // Refuse to resume a counted study that already stopped on a local proxy budget cap (never silently backfill incomplete counted cells)
   const budgetCapStopPath = join(outDir, 'budget-cap-stop.json');
@@ -965,6 +1001,8 @@ export async function runStage0(options: {
     }
   }
   const usageMtimeMs = existsSync(usageLogPath) ? statSync(usageLogPath).mtimeMs : 0;
+  const fullCountedSchedule = mode === 'counted' ? buildCountedSchedule({ attempts: [1, 2, 3] }) : [];
+  const fullCountedIds = fullCountedSchedule.map((s) => s.trial_id); // exact preregistered 810 counted trial IDs
   const fullCountedAttempt1Schedule = mode === 'counted' ? buildCountedSchedule({ attempts: [1] }) : [];
   const fullCountedAttempt1Ids = fullCountedAttempt1Schedule.map((s) => s.trial_id);
   const fullCountedAttempt1Count = fullCountedAttempt1Ids.length; // exact preregistered 270 Attempt-1 trial IDs
@@ -1335,11 +1373,16 @@ export async function runStage0(options: {
             recordAnthropicEnd(job.task_id, job.arm, job.attempt, Date.now());
           }
 
-          // In counted mode Attempt 1 (Half-1 operational look), do NOT print per-trial pass/fail outcomes to stdout
-          const outcomeTag = mode === 'counted' && job.attempt === 1 ? 'status=recorded' : `pass=${receipt.simplify_metrics.shipped_correctness}`;
-          console.log(
-            `  [done] ${job.trial_id} ${outcomeTag} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
-          );
+          // In counted mode Attempt 1 (Half-1 operational look), log strictly operational telemetry (zero pass/fail, E1-4, or human-minute efficacy metrics)
+          if (mode === 'counted' && job.attempt === 1) {
+            console.log(
+              `  [done] ${job.trial_id} status=recorded termination=${receipt.termination} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} wall=${receipt.simplify_metrics.wall_latency_s}s`,
+            );
+          } else {
+            console.log(
+              `  [done] ${job.trial_id} pass=${receipt.simplify_metrics.shipped_correctness} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
+            );
+          }
         } catch (err) {
           // Record structured infra_error receipt without double-finalizing already-finalized meters
           const errMsg = err instanceof Error ? err.message : String(err);
@@ -1540,7 +1583,7 @@ export async function runStage0(options: {
   const receiptVsProxyDrift = options.resume
     ? Math.max(invocationReceiptVsProxyDrift, priorReceiptMismatchUsd)
     : invocationReceiptVsProxyDrift;
-  const maxReceiptDriftUsd = summaryReceiptSet.reduce(
+  const maxReceiptDriftUsd = [...summaryReceiptSet, ...supersededInfraReceipts].reduce(
     (m, r) => Math.max(m, Math.abs(r.total_cost.reconciliation_drift_usd ?? 0)),
     0,
   );
@@ -1606,7 +1649,16 @@ export async function runStage0(options: {
     (r) => r.orchestration_telemetry.bare_marker_leak_detected || Boolean(r.blind_judge && !r.blind_judge.redaction_clean),
   ).length;
 
-  const passReliability = mode === 'counted' ? computePassAtAndCubed(canonicalAllReceipts, 3) : null;
+  const fullStudyComplete =
+    mode === 'counted'
+      ? fullCountedIds.length > 0 &&
+        fullCountedIds.every((id) => {
+          const rec = completedById.get(id);
+          return Boolean(rec && rec.termination !== 'infra_error');
+        })
+      : true;
+  const efficacyWithheld = mode === 'counted' && !fullStudyComplete;
+  const passReliability = mode === 'counted' && fullStudyComplete ? computePassAtAndCubed(canonicalAllReceipts, 3) : null;
   const summaryFile = mode === 'counted' ? 'counted-summary.json' : 'stage0-summary.json';
   writeFileSync(
     join(outDir, summaryFile),
@@ -1617,14 +1669,17 @@ export async function runStage0(options: {
         preregistration_attestation: attestation,
         completed_at: new Date().toISOString(),
         trials_total: summaryReceiptSet.length,
+        trials_expected_full_study: mode === 'counted' ? fullCountedIds.length : schedule.length,
+        full_study_complete: fullStudyComplete,
+        efficacy_withheld_until_complete: efficacyWithheld,
         reconciliation,
         sandbox_mode: effectiveSandbox,
         interim_gate: interimGate,
         interim_halted: interimHalted,
         budget_cap_stopped: budgetCapStopped,
-        incomplete: budgetCapStopped || interimHalted,
+        incomplete: budgetCapStopped || interimHalted || (mode === 'counted' && !fullStudyComplete),
         go_no_go: mode === 'stage0' ? goNoGo : null,
-        arm_summaries: armSummaries,
+        arm_summaries: efficacyWithheld ? null : armSummaries,
         pass_reliability_k3: passReliability,
       },
       null,
@@ -1636,7 +1691,12 @@ export async function runStage0(options: {
   const ok =
     !budgetCapStopped &&
     (mode === 'counted'
-      ? !interimHalted && anyLeakCount === 0 && reconciliation.ledger_ok && maxDrift <= 0.0001 && maxReceiptDriftUsd <= 0.0001
+      ? !interimHalted &&
+        anyLeakCount === 0 &&
+        reconciliation.ledger_ok &&
+        maxDrift <= 0.0001 &&
+        maxReceiptDriftUsd <= 0.0001 &&
+        ledgerInflightReservedUsd <= 0.0001
       : goNoGo.all_5_bars_passed && reconciliation.ledger_ok);
 
   return {
@@ -1678,7 +1738,8 @@ if (import.meta.main) {
     const models = val('--models')?.split(',').map((s) => s.trim()).filter(Boolean);
     const arms = val('--arms')?.split(',').map((s) => s.trim()).filter(Boolean) as SimplifyArm[] | undefined;
     const taskIds = val('--tasks')?.split(',').map((s) => s.trim()).filter(Boolean);
-    const attempts = val('--attempts')?.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1);
+    const rawAttemptsVal = val('--attempts');
+    const attempts = rawAttemptsVal !== undefined ? rawAttemptsVal.split(',').map((s) => Number(s.trim())) : undefined;
     const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? (mode === 'counted' ? 'docker' : 'local');
     const leaseUsd = val('--lease-usd') ? Number(val('--lease-usd')) : mode === 'counted' ? 180.0 : 250.0;
     const concurrency = Number(val('--concurrency') ?? 3);

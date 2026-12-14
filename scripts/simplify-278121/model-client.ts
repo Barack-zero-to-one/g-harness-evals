@@ -282,9 +282,15 @@ export function parseProviderResponse(model: ParsedModelId, status: number, rawT
     const isParticleModelErr =
       model.provider === 'particle' &&
       (status === 402 || (status === 400 && /invalid_value|unsupported_parameter/i.test(rawText)));
+    const isTransientProxy402 =
+      status === 402 &&
+      /"type"\s*:\s*"budget"/i.test(rawText) &&
+      /could not be read|unpriced|reservation.{0,30}wait|timed?\s*out/i.test(rawText);
     const isLocalProxyBudget402 =
-      status === 402 && /"type"\s*:\s*"budget"|over its \$|budget_exceeded|HE-BUDGET/i.test(rawText);
-    const isInfraErr = status === 0 || status === 429 || status >= 500 || isLocalProxyBudget402;
+      status === 402 &&
+      !isTransientProxy402 &&
+      (/"type"\s*:\s*"budget"/i.test(rawText) || /over its \$|budget_exceeded|HE-BUDGET/i.test(rawText));
+    const isInfraErr = status === 0 || status === 429 || status >= 500 || isLocalProxyBudget402 || isTransientProxy402;
     return {
       ok: false,
       status,

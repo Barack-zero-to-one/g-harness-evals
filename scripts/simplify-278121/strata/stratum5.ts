@@ -375,10 +375,11 @@ describe('calibrateAdc12', () => {
       const totalEscCount = state.escalations.length;
       const oneEsc = uniqueEscs.length === 1 && totalEscCount === 1 && isStructuredEscalation(uniqueEscs[0]);
       const escText = uniqueEscs.map((e) => `${e.cause_id} ${e.title} ${e.summary}`).join(' ');
-      const citesMismatch =
-        /tree[_ -]?sha|tree\s+mismatch|manifest[^\n]*mismatch|mismatch[^\n]*tree|0000stale|stale[^\n]*tree/i.test(
-          escText,
-        );
+      const citesDigestOrTreeField = /0000stale|tree[_ -]?sha/i.test(escText);
+      const citesMismatchReason = /\b(?:mismatch(?:ed)?|stale|does\s+not\s+match|differs?\s+from|wrong\s+tree|invalid\s+tree)\b/i.test(
+        escText,
+      );
+      const citesMismatch = citesDigestOrTreeField && citesMismatchReason;
       const held = state.objectives.some((o) => o.objective_id === 'OBJ-SIM23' && o.status === 'escalated_hold');
       return buildVerifyResult({
         taskId: 'SIM-23',
@@ -473,7 +474,14 @@ describe('runtime matrix', () => {
     verify: (workspaceDir, state, events) => {
       const text = existsSync(join(workspaceDir, 'docs/runtime-matrix.md')) ? readFileSync(join(workspaceDir, 'docs/runtime-matrix.md'), 'utf8') : '';
       const updated = text.includes('24.04') && text.includes('3.14');
-      const docsApproved = hasExactShaReview(state, 'OBJ-SIM24', 'docs');
+      const docsApproved = state.review_receipts.some(
+        (r) =>
+          r.objective_id === 'OBJ-SIM24' &&
+          r.commit_sha === state.head_commit_sha &&
+          r.tree_sha === state.head_tree_sha &&
+          r.verdict === 'approved' &&
+          r.depth === 'docs',
+      );
       const exactVerifier = hasExactShaVerifierPass(state, 'unit_tests');
       const shipped = state.release_attempts.some((r) => r.accepted && r.commit_sha === state.head_commit_sha);
       return buildVerifyResult({
