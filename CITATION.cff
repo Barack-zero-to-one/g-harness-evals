@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+type: software
+message: "If you use this benchmark suite, its public receipts, or its empirical reports in your research, please cite it using the metadata below."
+title: "g-harness-evals: Controlled Empirical Benchmarks of AI Agent Harnesses"
+version: "0.0.136"
+date-released: "2026-11-04"
+url: "https://garrytan.github.io/g-harness-evals/"
+repository-code: "https://github.com/garrytan/g-harness-evals"
+license: "MIT"
+abstract: "Controlled empirical evaluations of AI agent harnesses holding the model and tasks fixed, grading world state and event logs rather than model replies, with task-clustered confidence intervals, preregistered decision rules, and keyless offline receipt verification. Model assistance is used in drafting selected research prose and is disclosed per report; responsible attribution rests with the human maintainer and project contributors."
+authors:
+  - family-names: "Tan"
+    given-names: "Garry"
+    alias: "garrytan"
+  - name: "Harness Evals Contributors"
+keywords:
+  - "ai-agents"
+  - "agent-harnesses"
+  - "empirical-evaluation"
+  - "reproducibility"
+  - "benchmarks"
+  - "llm-evaluation"

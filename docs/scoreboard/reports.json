@@ -12,7 +12,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Adapter smoke on Sonnet; no report or results on main.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-10-22",
+      "permalink_commit": "15f6560bde3d6d7990af0b1b257f04422f7511ed",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-10-23-m2-pilot",
@@ -26,7 +30,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Pilot on Sonnet; the report says nothing in it is a verdict about any harness.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-24-gbrain-arm",
@@ -39,7 +47,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-24-m3-heldout",
@@ -53,7 +65,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Sonnet only; relabelled since (README Corrections). The headline uses the primary task subset while summary.json cells cover all tasks.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-24-m3-sensitivity-haiku",
@@ -67,7 +83,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Haiku only; the model-over-harness claim was narrowed by a README Corrections entry the report does not carry.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-company-brain",
@@ -80,7 +100,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-gbrain-installer-hook",
@@ -94,7 +118,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Same cell ids as gbrain-installer, but here they mean installer v2 plus hook.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-gbrain-installer",
@@ -107,7 +135,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-gbrain-ladder",
@@ -121,7 +153,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "README Corrections says receipts the report names were never committed; the report is not amended.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-gbrain-scoped",
@@ -134,7 +170,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-gbrain-verbs",
@@ -147,7 +187,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-qm-inner-harness",
@@ -160,7 +204,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-qm-probes-qp07",
@@ -174,7 +222,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Product check rerun that rewrites finding F5 from qm-probes.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-qm-probes",
@@ -188,7 +240,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Its channel-sandbox result was later rewritten by 2026-10-25-qm-probes-qp07 (finding F5).",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-v02-heldout",
@@ -201,7 +257,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-25-v02-pilot",
@@ -214,7 +274,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-26-gbrain-memory",
@@ -227,7 +291,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-27-gbrain-memory-fix",
@@ -239,7 +307,11 @@
       "superseded_by": "2026-10-28-gbrain-memory-fix-b",
       "verdict": null,
       "verdict_quote": null,
-      "note": "Never run; the counted rerun took a new run id under 2026-10-28-gbrain-memory-fix-b."
+      "note": "Never run; the counted rerun took a new run id under 2026-10-28-gbrain-memory-fix-b.",
+      "date": "2026-10-28",
+      "permalink_commit": "9806c44784b9866633cf18451e90427a1ce26057",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-10-28-gbrain-memory-fix-b",
@@ -253,7 +325,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Cell ids end in -mu-memory-fix while the run id ends in -2026-10b.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-29-v03-installer-dev",
@@ -267,7 +343,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Haiku; the per-trial cost it quotes is a mean, not a median.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "214bcc7a3bc1fed2094954cdb4373261a8a2aaf3",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-29-v03-pilot",
@@ -281,7 +361,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Haiku; gate notes for later v0.3 runs also live in this folder.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "214bcc7a3bc1fed2094954cdb4373261a8a2aaf3",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-30-gstack-native-pilot",
@@ -294,7 +378,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Prereg and prechecks only; no report on main. Makes no claim about gstack.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-10-31",
+      "permalink_commit": "901bd81ceb877ccc7043b983a3993aaa2fd56c19",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-10-30-host-harness-pilot",
@@ -308,7 +396,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Haiku and gpt-6-luna only; the report carries no appendix label.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-30-laneb-tb2-replication",
@@ -321,7 +413,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Haiku replication; no report on main.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-02",
+      "permalink_commit": "f33a79fd2f0a14d4f0dee3c0b97c8ac33eb41d14",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-10-30-v03-ar-reread",
@@ -335,7 +431,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Haiku; the headline pools two cells and that pooled interval is not a summary.json cell.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "214bcc7a3bc1fed2094954cdb4373261a8a2aaf3",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-31-anatomy-instruction-route",
@@ -348,7 +448,11 @@
       "verdict": null,
       "verdict_quote": null,
       "next_time": "next-time.md",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-31-harness-zero-select",
@@ -362,7 +466,11 @@
       "verdict_quote": "CUT-CANDIDATE for `effort-high` and `tool-search`",
       "next_time": "next-time.md",
       "note": "Mixed verdicts: FIX-METHOD for the layers, output-cap, mcp-instructions and Sol caching (dev).",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "ea6cb6fce9fcf36f0c21f7c2d59da4a1444c2f4a",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-10-31-v03-opus-dev",
@@ -376,7 +484,11 @@
       "verdict_quote": "Verdict: `FIX-METHOD`",
       "next_time": "next-time.md",
       "note": "Opus-only task-set check (Outcome B: v0.3 too easy for frontier models).",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-03",
+      "permalink_commit": "8cdf70a92a82437be0b5b868a8b2c1a649032f1b",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-01-installer-cc-codex",
@@ -393,7 +505,11 @@
       "verdict_quote": "both are **FIX-METHOD**",
       "next_time": "next-time.md",
       "note": "report-acl.md (#248, also claim-checked) adds access rules: KEEP gbrain with member access rules, FIX-METHOD for installer against told.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-04",
+      "permalink_commit": "0afed1629c06e18045c80655174b9c105f61814c",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-01-opus-gstack-follow",
@@ -407,7 +523,11 @@
       "verdict_quote": "CUT-CANDIDATE: gstack's skill step procedures",
       "next_time": "report.md#next-time",
       "note": "Report says CUT-CANDIDATE; the finding (findings/2026-11-02-opus-gstack-steps-not-followed.md) and README say FIX-METHOD. No preregistration; uncounted checks.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-02",
+      "permalink_commit": "f33a79fd2f0a14d4f0dee3c0b97c8ac33eb41d14",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-01-prompt-archaeology",
@@ -421,7 +541,11 @@
       "verdict_quote": "CUT-CANDIDATE for the three cut layers",
       "next_time": "next-time.md",
       "note": "Mixed verdicts: KEEP for Hermes's safety keeps, FIX-METHOD for other arms. Joint follow-up reported in 2026-11-06-prompt-archaeology-joint.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "ee8e47472612761c76a7660d823b590eb5bea1eb",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-01-replicate-validation",
@@ -435,7 +559,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Tooling KEEP for scripts/replicate.ts. It ran one Sonnet cell, so it is not a verdict on a harness, gstack or gbrain part.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "8f6ce6876d4d34dd103ca67b4e8e9c064339f8de",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-01-tool-discipline-start",
@@ -452,7 +580,11 @@
       "verdict_quote": "Verdict: FIX-METHOD. On Hermes the candidate",
       "next_time": "next-time.md",
       "note": "report-hermes-r2.md (#226) reruns Hermes on a later gstack; also FIX-METHOD.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-02",
+      "permalink_commit": "dde502a8f093b1ef396ddb74119a8dd2890354f8",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-01-waterfall-frontier",
@@ -466,7 +598,11 @@
       "verdict_quote": null,
       "next_time": "next-time.md",
       "note": "Its KEEP is about contrast 2's method, not a part.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-07",
+      "permalink_commit": "c154fe0b5cc612a035b15a654d261dc1b2f7a69d",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-02-qm-brain-native",
@@ -478,7 +614,11 @@
       "superseded_by": null,
       "verdict": null,
       "verdict_quote": null,
-      "note": "Design preregistration; no runnable prereg.json yet."
+      "note": "Design preregistration; no runnable prereg.json yet.",
+      "date": "2026-11-03",
+      "permalink_commit": "94cf42419815211a54ce003ce56f0378a0f8616f",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-11-02-v04-cal-r1",
@@ -492,7 +632,11 @@
       "verdict_quote": "the verdict is FIX-METHOD (grader fix + harder levels)",
       "next_time": "next-time.md",
       "note": "One report for calibration rounds 1 to 4 and the transfer check (#317); the frozen-dev read was cancelled.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-07",
+      "permalink_commit": "9813b33e69359c703efa45d14df6ed4fcf4e0d55",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-02-v04-cal-r2",
@@ -505,7 +649,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Reported in 2026-11-02-v04-cal-r1/report.md (#317), which covers calibration rounds 1 to 4 and the transfer check.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "37fc58d1da815fa4fb169e811ec924be19b66345",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-11-02-v04-cal-r3",
@@ -518,7 +666,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Reported in 2026-11-02-v04-cal-r1/report.md (#317), which covers calibration rounds 1 to 4 and the transfer check.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "745b20f3e6eb00d3ac6986cdcce3498b613ff778",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-11-02-v04-cal-r4",
@@ -531,7 +683,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Reported in 2026-11-02-v04-cal-r1/report.md (#317), which covers calibration rounds 1 to 4 and the transfer check.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "745b20f3e6eb00d3ac6986cdcce3498b613ff778",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-11-02-v04-frozen-dev",
@@ -544,7 +700,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Cancelled after an uncounted canary (results/UNCOUNTED.md); see 2026-11-02-v04-cal-r1/report.md (#317).",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "745b20f3e6eb00d3ac6986cdcce3498b613ff778",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-11-02-v04-transfer",
@@ -557,7 +717,11 @@
       "verdict": null,
       "verdict_quote": null,
       "note": "Reported in 2026-11-02-v04-cal-r1/report.md (#317), which covers calibration rounds 1 to 4 and the transfer check.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "37fc58d1da815fa4fb169e811ec924be19b66345",
+      "report_standard": "prereg-only",
+      "replication_tier": "prereg-only"
     },
     {
       "folder": "2026-11-03-investigate-gate",
@@ -571,7 +735,11 @@
       "verdict_quote": "Verdict: FIX-METHOD (gate Bash-mediated source writes as edits",
       "next_time": "report.md#next-time",
       "note": "Preregistered outcome is NOT ADDED. No PREREGISTRATION.md in the folder; receipts on an unmerged branch.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-02",
+      "permalink_commit": "f33a79fd2f0a14d4f0dee3c0b97c8ac33eb41d14",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-03-qm-c4-told-live",
@@ -585,7 +753,11 @@
       "verdict_quote": "`memory-provider` FIX-METHOD and `route-tool` FIX-METHOD",
       "next_time": "next-time.md",
       "note": "Pinned at QM b6786d67; QM has moved since. #269's claim-check reader covered only the later status note (#305).",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "19d02fcdb3351c6bebdede75c7cdde0820f2d795",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-03-qm-s1-gstack-probe",
@@ -599,7 +771,11 @@
       "verdict_quote": "(Why null?): FIX-METHOD on both models",
       "next_time": "next-time.md",
       "note": "Pinned at QM b6786d67; QM has moved since. Follow-up preregistered in 2026-11-06-qm-s1-edition.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-06",
+      "permalink_commit": "19d02fcdb3351c6bebdede75c7cdde0820f2d795",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-04-matrix-mu",
@@ -613,7 +789,11 @@
       "verdict_quote": "Why null? verdict: FIX-METHOD.",
       "next_time": "next-time.md",
       "note": "report.md follows results/matrix-analysis.json (task mean); results/summary.json pools differently.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-05",
+      "permalink_commit": "22e2076409c2fca3f9272679f5ef655852d3783a",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-06-harness-zero-h2h",
@@ -627,7 +807,11 @@
       "verdict_quote": "`zero-lean` FIX-METHOD on Opus and on Sol",
       "next_time": "next-time.md",
       "note": "Mixed verdicts: FIX-METHOD for zero-lean on both models, zero-conservative and gbrain scoped and told; CUT-CANDIDATE for the mcp-instructions switch (dev). Not on the scoreboard: its results files give no per-cell range for cost per solved task, no minimum detectable difference and no ceiling or floor task lists, which an entry for its own task set needs.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-07",
+      "permalink_commit": "3adb6f57764152a70070f6412209f92a40db1da6",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-06-prompt-archaeology-joint",
@@ -641,7 +825,11 @@
       "verdict_quote": "So the two Claude Code cuts are not safe on memory tasks: KEEP.",
       "next_time": "next-time.md",
       "note": "Mixed verdicts: KEEP for the Claude Code memory-skills and tool-descriptions cuts (joint) and its whole removable prompt; CUT-CANDIDATE stands for OpenClaw minimal and Codex identity, untested on hard tasks. On v0.4 multi-user dev tasks. Not on the scoreboard: it compares prompt cuts within each harness, not harnesses.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-08",
+      "permalink_commit": "df058039b2d7467132ed8451ab24ff207d44e5e1",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-06-qm-s1-edition",
@@ -655,7 +843,11 @@
       "verdict_quote": "FIX-METHOD for the eval and FIX-SKILL for gstack-review",
       "next_time": "next-time.md",
       "note": "Corrected 2026-11-29: the original report.md read CUT-CANDIDATE, but its review grader counted decoys cited as context as false flags. Preregistered rule: still CUT. Review tasks only; the plan tasks left before the main stage. Pinned at QM 90e4ced7 and gstack edition 6cf00aee.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-30",
+      "permalink_commit": "8e45a866c5d943a6d0d28b14d52fc7635b1b3a13",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-07-frontier-harness",
@@ -669,7 +861,11 @@
       "verdict_quote": "Why null? verdict: CUT-CANDIDATE (OpenClaw on Opus)",
       "next_time": "next-time.md",
       "note": "Public Terminal-Bench 2.1 dev tasks through Harbor, preregistered in #329. CUT-CANDIDATE names OpenClaw on Opus. On the scoreboard as the main entry for its task set.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-25",
+      "permalink_commit": "d943fa801651fa285eb24d3cc4758f15af1aa7c3",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-07-h10-instruction-placement",
@@ -683,7 +879,11 @@
       "verdict_quote": "the untold skill on Hermes and Claude Code is **CUT-CANDIDATE**",
       "next_time": "next-time.md",
       "note": "Mixed verdicts: FIX-METHOD for the one-time copy and for Claude Code's preset system prompt. One model per harness, so a harness difference is a harness-and-model difference. Not on the scoreboard: it compares where a rule is placed, scored on whether the agent follows it, not harnesses on pass rate.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-08",
+      "permalink_commit": "c6d738cafbe9d8330eb670b8dab1fc9e2b5d5e33",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-26-gstack-cheap-model",
@@ -697,7 +897,11 @@
       "verdict_quote": "FIX-METHOD for gstack's build-check workflow on these tasks",
       "next_time": "report.md#next-time",
       "note": "Public Terminal-Bench 2.1 dev tasks through Harbor, preregistered in #632. Headline view has the 119 amendment 1 reruns in place, chosen after both views were computed. Not on the scoreboard: it compares gstack arms within a model and harness, not harnesses.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-11-29",
+      "permalink_commit": "55e805d0dfc5d33715e32bf84fc4bb8c7e2bbc09",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-21-owner-identity",
@@ -711,7 +915,11 @@
       "verdict_quote": "Verdict on gbrain against plain notes for owner attribution: CUT-CANDIDATE",
       "next_time": "report.md#next-time",
       "note": "Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-02",
+      "permalink_commit": "66ec474b86fc3f3c3564658a7f8788a88b025d0f",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live"
     },
     {
       "folder": "2026-12-return-to-project",
@@ -725,7 +933,12 @@
       "verdict_quote": "Verdict on gbrain for coding-project memory: FIX-METHOD",
       "next_time": "report.md#next-time",
       "note": "Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory arm also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per trial (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-03",
+      "permalink_commit": "ab4aed90e333c7d3893d941ed6bb55ace9ec096b",
+      "public_pr": "#13",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live"
     },
     {
       "folder": "2026-12-always-on-engineer",
@@ -739,7 +952,12 @@
       "verdict_quote": "Verdict: FIX-METHOD (stopped at the 15-window half-way look).",
       "next_time": "report.md#next-time",
       "note": "Stopped at the preregistered 15-window half-way look (150 week-runs, 1,800 planned tickets across 10 setups on Claude Opus 5.5 in Claude Code and QM and GPT-6.2 Sol in Codex). Two runner bugs cut off 104 of 150 week-runs before ticket 12 (79 lease stops from uncached worst-case proxy reservations and 25 prompt-size crashes from untruncated failing-test lists). Neither model cleared plain with gstack plus gbrain (Sol tripped non-binding futility at 3.87x plain cost per solved ticket); Opus 5.5 with gbrain v0.60.798.0 alone was the strongest exploratory lead at 0.85x plain cost. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at the half-way look as FIX-METHOD.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-04",
+      "permalink_commit": "8723d781fd44411ece57ffc4781623c8319ce446",
+      "public_pr": "#21",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-11-30-context-folding",
@@ -753,7 +971,12 @@
       "verdict_quote": "Verdict on folding at a 64K budget: KEEP",
       "next_time": "report.md#next-time",
       "note": "Public SWE-rebench issues at a 64,000-token request budget in OpenClaw 2026.11.12. As preregistered the run gives no decision (16 trials stopped by shard spending limits); the headline reading reruns those 16 after the data was in (Amendment 2), with worst-case bounds beside it. Not on the scoreboard: it compares ways of handling a full context within one harness, not harnesses.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-07",
+      "permalink_commit": "9d426e833c46933048bade7deec278f76990fad0",
+      "public_pr": "#46",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-05-always-on-week-qm",
@@ -767,7 +990,12 @@
       "verdict_quote": null,
       "next_time": "report.md#next-time",
       "note": "Apples-to-apples single-cell QM re-evaluation paired against frozen always-on-week-2026-11 baselines on Claude Opus 5.5 across ten public dev simulated-week tasks. QM main@bb78521e lifted DM recall clearly above both QM main@77024e79 and no memory with zero scope leaks and unchanged same-DM resume, while remaining behind Claude Code files and gbrain because most missed facts were never extracted into QM memory rather than dropped at recall time. Not on the scoreboard: compares memory behavior across simulated multi-user week tasks rather than single-task codegen or company-brain entries.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-07",
+      "permalink_commit": "9d426e833c46933048bade7deec278f76990fad0",
+      "public_pr": "#46",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-06-owner-identity-b2",
@@ -781,7 +1009,12 @@
       "verdict_quote": "Verdict on gbrain against plain notes for owner attribution: CUT-CANDIDATE",
       "next_time": "report.md#next-time",
       "note": "Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (preregistered trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-06",
+      "permalink_commit": "b8295c1725ad1814f370a637aab82e6b6ed82ab8",
+      "public_pr": "#38",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live"
     },
     {
       "folder": "2026-12-gemini-neon-scoreboard",
@@ -795,7 +1028,12 @@
       "verdict_quote": null,
       "next_time": "report.md#next-time",
       "note": "416 counted trials (52 public Terminal-Bench 2.1 dev tasks, 2 attempts each, effort-pinned high: 10,150/10,150 thinking_level=high calls and 9,681/9,681 thoughtSignature replay calls). Pi (74.0%, $1.16, 0.79x [0.71x, 0.89x] cost per solve vs Gemini CLI $1.46, 589.9 s median) and Hermes Agent (73.1%, $1.31, 0.90x) cleared preregistered 15-point non-inferiority against Gemini CLI (76.9%, flagged incomplete accounting with 2 lease-cap stops; worst-case unchanged at 76.9%) under both primary scoring and worst-case bounds; OpenClaw (70.2%, $1.62, 1.11x) cleared on scored trials but is flagged incomplete accounting (7 lease-cap stops; worst-case 66.3%, inconclusive). Separating all 39 trials with any provider safety_stop marker (7.7%/13.5%/8.7%/7.7%, all four above 5%, covering all 9 Hermes and all 7 OpenClaw harness errors and reconciling all 58/58 prompt-block calls) gives 81.2% Gemini CLI, 83.7% Pi, 80.2% Hermes Agent, and 75.0% OpenClaw on each harness's remaining unblocked tasks (48/46/48/50).",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-08",
+      "permalink_commit": "54ca69bcf2ea2864f92029f2ed73d66387c59798",
+      "public_pr": "#47",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-always-on-engineer-w2",
@@ -809,7 +1047,12 @@
       "verdict_quote": "Verdict: FIX-METHOD (stopped at the 6-window half-way look; descriptive only).",
       "next_time": "report.md#next-time",
       "note": "Stopped at the 6-window half-way look (48 week-runs, 576 planned tickets, 383 scored-eligible, 177 incomplete, 16 memorisation-probe excluded across 8 setups on Claude Opus 5.5 in Claude Code and Gemini 4 Neon in Gemini CLI; descriptive only, below the 10-cluster inference floor). Wave 2 logged 0 prompt-size crashes (0 of 48 vs Wave 1's 25 of 150, including 0 of 6 pandera-2026-10-23 runs reaching ticket 6 or beyond) and 0 observed gbrain setup/sync failures across the 6 Half 1 look windows (0 of 48 vs Wave 1's 5 of 150 on svelte-2026-11-20 and Codex sh-2026-11-14, neither in Half 1), with 0 safety stops, 0 later-release fetches observed across all 388 captured terminal graded trajectories, and 426 of 426 sandbox hygiene passes. Claude Opus 5.5 still stopped on lease limits in 23 of 24 week-runs (only 1 of 24 finished all 12 tickets), and strict outage-inclusive accounting after a mid-run Google AI Studio credit outage tripped the $2,200 budget stop set in the plan. Descriptively at 6 windows, Opus 5.5 with gbrain v0.60.809.0 alone again led (+4.3 points paired, 95% range -7.0 to +15.9, at 0.86x plain cost per solved ticket, $2.45 vs $2.84), while plain Gemini 4 Neon solved 50.0% ($4.46 per solved ticket) and none of gbrain (50.0%, +0.0 points paired, 1.24x cost), gstack (48.0%, -6.0 points paired, 1.87x cost), or both (49.1%, +1.9 points paired on 53 matched tickets, 1.73x cost) showed a clear solve gain over plain at higher cost. Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at Half 1 as FIX-METHOD.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-08",
+      "permalink_commit": "fbadda20baa1876448b8e67a4bd6740defbed2e9",
+      "public_pr": "#52",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-always-on-engineer-w3",
@@ -823,7 +1066,12 @@
       "verdict_quote": "Verdict: FIX-METHOD (stopped at the 6-window half-way look; descriptive only).",
       "next_time": "report.md#next-time",
       "note": "Stopped at the 6-window half-way look (48 week-runs, 576 planned tickets, 532 scored-eligible outcomes across 529 graded tickets and 3 provider safety stops, 28 incomplete, 16 memorisation-probe excluded across 8 setups on Claude Opus 5.5 in Claude Code and Gemini 4 Neon in Gemini CLI; descriptive only, below the 10-cluster inference floor). Wave 3 cut Opus 5.5 lease stops from 23 of 24 week-runs to 3 of 24 (raising full 12-ticket completion to 36 of 48 vs Wave 2's 12 of 48), cut gstack cost overhead to 1.19x plain on both models, logged 0 Review Army spawns, 0 Stop-hook blocks, 0 later-release fetches or blocked attempts observed across all 547 captured non-incomplete terminal trajectories, 562 of 562 sandbox hygiene passes, and live cross-ticket conversation recall on both models. Three planned Half 1 stops tripped: lease or spend stops hit 11 of 48 week-runs (22.9%, above the 15% cap), post-ticket gbrain archiving hit 18 pglite_busy lock-race errors (> 0), and re-projected 12-window spend passed the $1,950 cap; in addition, unpinned Docker Hub tag golang:1.27-bookworm resolved to Go 1.27.5 and broke quic-go-2026-10-26 baseline TLS tests identically across all 8 setups (0 of 96 solved despite 44.8% hidden-test pass), and gm-neon-both/nitro-2026-11-01 hit a gbrain checkout-identity sync error (recovery_required, exit 16). Descriptively at 6 windows, neither gstack v1.109.3.0 nor gbrain v0.60.832.0 nor both lifted solved tickets over plain on Opus 5.5 (plain 37.1% at $3.21 vs gstack 34.3% at 1.19x, gbrain 33.8% at 1.24x, both 34.3% at 1.50x) or Gemini 4 Neon (plain 42.4% at $5.49 vs gbrain 43.3% / +0.0 points paired at 1.02x, gstack 40.0% at 1.19x, both 37.3% at 1.41x). Not on the scoreboard: compares memory and workflow add-ons within each harness and stopped at Half 1 as FIX-METHOD.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-11",
+      "permalink_commit": "b65f963fcdaec246c76745cf42bbb43e3307b81c",
+      "public_pr": "#62",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-gpt-6.3-astra-scoreboard",
@@ -837,7 +1085,12 @@
       "verdict_quote": null,
       "next_time": "report.md#next-time",
       "note": "780 counted trials (52 public Terminal-Bench 2.1 dev tasks, 3 attempts each, effort-pinned high: 14,042/14,042 agent-loop reasoning_effort=high calls; 0 spending-cap stops, 0 unstarted trials, 0 amendments). Codex leads on pass rate (87.8%), ties Pi on metered cost per solve ($0.76 vs $0.76, 1.00x; billed $0.80), and holds sole rank 1. Pi (76.9%, $0.76 metered / $1.61 billed with 19 unfinished-stream reservations, -10.9 pts, Holm p = 0.0057), Hermes Agent (76.3%, $1.16 metered and billed, -11.5 pts, Holm p = 0.0126), and OpenClaw (73.2%, $1.14 metered / $1.19 billed, 51 paired tasks after 3 container OOM kills on build-cython-ext, -14.7 pts, Holm p = 0.0044) all fell behind Codex; QM (80.1%, $0.91 metered / $1.01 billed, fastest at 145.5 s, -7.1 pts paired, Holm p = 0.1231) ended inconclusive. Explicit API cyber_policy stops hit 12/780 trials (1.5%, all five harnesses below 5%, plus 1 QM mid-stream usage-policy invalid_request_error inside an HTTP 200 stream on gcode-to-text/a3), while auditing all 780 trajectories uncovered 40 silent HTTP 200 in-text refusals exclusively in the four third-party harnesses on four bioinformatics and cryptanalysis tasks (Pi 8, OpenClaw 10, Hermes Agent 11, QM 11; 0 in Codex, which passed 11/12). Excluding those four tasks plus model-extraction-relu-logits leaves 47 ordinary coding tasks (descriptive only, not preregistered), where Codex still leads (89.4%, $0.79/solve) while QM (85.8% overall, paired 86.5%, -2.8 pts) and Hermes Agent (83.7%, -5.7 pts) narrow the gap. Worst-case bounds counting all 6 container OOM kills (or all 8 infra errors) as failures change zero verdicts.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-12",
+      "permalink_commit": "6fd9e26bd65a7bee5b383eb4aa89b25844655ca6",
+      "public_pr": "#73",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-ideal-harness-v2",
@@ -851,7 +1104,12 @@
       "verdict_quote": null,
       "next_time": "report.md#next-time",
       "note": "288 counted trials (18 public Terminal-Bench 2.1 tasks, 2 attempts each, 4 Pi 1.5.0 setups across Claude Opus 5.5 and Gemini 4 Neon at pinned high effort; 0 spending-cap stops, 0 exclusions, 0 plan amendments). Only 7 of 18 tasks separated the four setups on Opus (plus 1 uniform 1/2 task) and 8 of 18 on Neon (8 distinct tasks across both models). Decision: keep plain Pi 1.5.0 as default on both models after no single layer or full stack cleared Holm p < 0.05 over plain on solve rate or cost per solved task. On Claude Opus 5.5, stop-gate alone was the strongest single layer (72.2% vs 61.1% plain, $0.77 vs $0.97 per solve, timeouts cut from 8 to 3, Holm p = 1.0000 on 18 tasks), while stacking memory notes, diff review, and folding on top raised cost per solve by 51% ($1.16 vs $0.77, 1.51x [1.21x, 1.91x], Holm p = 0.0020) without adding solves (69.4%). On Gemini 4 Neon, ideal-full's raw +11.1 point lead over plain (72.2% vs 61.1%, Holm p = 1.0000, $2.06 vs $1.74 per solve) was driven largely by terminal Google blockReason:OTHER safety blocks hitting plain, stop-gate, and mem-review 0/2 on model-extraction-relu-logits while ideal-full passed 2/2; dropping model-extraction-relu-logits alone leaves +5.9 points (24/34 vs 22/34), and excluding all terminal safety-blocked pairs (on model-extraction-relu-logits and feal-differential-cryptanalysis) shrinks the paired gap to +3.1 points (95% range [-12.5, +21.9], 16 tasks, Holm p = 1.0000) at 1.24x higher cost. Single-session Neon wrote memory notes on 0/72 trials (vs 50/72 on Opus), and context folding preserved 1,999 prefix turns within -1.04 points of plain cache hit while firing on only 8/72 trials. Not on the scoreboard: compares modular layers inside Pi 1.5.0 on an 18-task subset rather than plain harnesses across the full 52-task set.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-13",
+      "permalink_commit": "7f1175e3b3c185799acdf590e65aab79a7fcb1f8",
+      "public_pr": "#74",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-openclaw-2026-12-10-astra",
@@ -865,7 +1123,12 @@
       "verdict_quote": null,
       "next_time": "report.md#next-time",
       "note": "468 counted trials (52 public Terminal-Bench 2.1 dev tasks, 3 attempts each, effort-pinned high: 8,442/8,442 agent-loop reasoning_effort=high calls; 0 spending-cap stops, 0 unstarted trials, 0 amendments). Decision: keep Codex 0.165.0 as the recommended GPT-6.3 Astra harness and publish refreshed OpenClaw 2026.12.10 and QM main@cca4ad07 rows. Codex posted the lowest metered cost point estimate ($0.84, billed $0.88; cost intervals overlap with both challengers) at 79.5% pass rate; QM main@cca4ad07 posted 80.1% at $0.95 metered / $1.00 billed (+0.6 pts [-3.8, +6.4] paired, Holm p = 1.0000, 1.13x metered cost, fastest at 165.7 s); OpenClaw 2026.12.10 posted 76.3% at $0.88 metered and billed with 0 container OOM kills (-3.2 pts paired, Holm p = 0.5499, 1.04x metered cost), solving build-cython-ext, install-windows-3.11, and nginx-request-logging 3/3 each where 2026.10.6 had failed on December 12 (non-contemporaneous). Both primary pairs carry no-room because 42 of 52 tasks behaved identically across all three setups (10.3 pts headroom below Codex against the 15-pt margin). Auditing all 468 trajectories caught an observed refusal shift across live endpoints: Codex absorbed 8 silent HTTP 200 refusals plus 1 explicit cyber_policy error on the four biology and cryptanalysis tasks (vs 0 silent refusals on December 12), alongside QM (8 silent, 4 explicit including 1 recovered pass, plus 1 mid-stream usage-policy error) and OpenClaw (10 silent, 2 explicit). On the frozen 47-task ordinary coding slice (0 silent refusals), Codex scored 85.8% ($0.84), QM 85.8% ($0.96), and OpenClaw 82.3% ($0.87). Worst-case bounds counting QM's 2 container_oom kills (78.8%, -0.6 pts) or all 3 QM infra errors (78.2%, -1.3 pts) as failures change zero verdicts.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-13",
+      "permalink_commit": "1c50a4858fef2e446e881fc0cfc19627d6050fb0",
+      "public_pr": "#80",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-execution-memory",
@@ -879,7 +1142,12 @@
       "verdict_quote": "Verdict on gbrain-candidate for execution memory: FIX-METHOD",
       "next_time": "report.md#next-time",
       "note": "2,700 counted trials across 30 sealed clusters (22 memory-dependent, 4 nearby valid controls, 4 fresh-start tasks) under procedural custody on Claude Opus 5.5, Gemini 4 Neon, and Particle-1 at c=10 (150 events) and c=100 (310 events), 3 repetitions, pinned at e22d513d0109 with isolated garrytan/gbrain#11746@7da23de9c1c3 replay (0 missing, 0 duplicates, $0.000000 billing drift across 13,312 API calls, 0 charged reservations, 0 cutoff/scope leaks, 0 probe contaminations, 0 safety refusals, 0/720 false-positive control blocks). Decision: hold release of gbrain-candidate (FIX-METHOD) and keep curated LESSONS.md (lessons-file) as default. Curated lessons-file solved 91.85% [86.67%, 96.30%] (496/540; 89.90% memory-dependent, 0 recurrences) at $0.0559/solve [$0.0502, $0.0620] ($0.0571 incl. offline curation), beating simple-search (87.41%, $0.0902/solve; +4.44 pp [+1.67, +7.41], -$0.0343/solve) and solving +11.11 pp [+6.67, +15.93] more than the cheaper gold-selected-evidence oracle (80.74%, $0.0456/solve; +$0.0103/solve). Structured gbrain-candidate transferred real memory safely (+56.82 pp over no-memory 25.93%, 3/3 live P1 consolidation-drift rebuild passes) and scored 97.78% (88/90, $0.1202/solve) on Opus 5.5 at c=100, but pooled 82.75% [76.95%, 88.15%] (446/539 eligible; sensitivity 82.59% as fail / 82.78% as world-state match on 1 trial where our runner allowlist omitted gbrain's structured invalid_params exit-2 code) at $0.1324/solve, trailing simple-search (-4.66 pp [-8.48, -1.32]; +$0.0421/solve) and lessons-file (-9.11 pp [-13.48, -5.19]; +$0.0765/solve). Root causes traced in pinned gbrain#11746@7da23de9c1c3: exact-string-only --term filtering omitting args/result (src/core/episodes/projection.ts:33-81) and verbose 25-row timeline pagination (DEFAULT_EPISODE_LIMIT = 25 at src/core/ops/episodes.ts:35, matched by gbrain-adapter.ts:430-432) drove 166,573 mean input tokens (295,610 on Particle-1, where solve rate fell to 53.63% at 8.99x lessons-file cost), plus 4,948 ms/trial retrieval latency (~620 ms/call cold CLI invocation vs 25 ms). Not on the plain-harness coding scoreboard: evaluates memory setups inside a shared coding worker.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-14",
+      "permalink_commit": "9bf3370ce48eb3cb5c492816220c6ea366b4284d",
+      "public_pr": "#83",
+      "report_standard": "legacy",
+      "replication_tier": "offline / live / private"
     },
     {
       "folder": "2026-12-simplify-278121",
@@ -893,7 +1161,134 @@
       "verdict_quote": "Verdict: KEEP (keep current orchestration or revise; zero automatic production rollout).",
       "next_time": "report.md#next-time",
       "note": "810 counted trials (30 clean-room workflow tasks, 3 repetitions, 3 setups, 3 models pinned to a9fcf607f7cd inside immutable oven/bun:1.3 digest; 0 infrastructure errors, 0 safety-filter stops, 0 plan amendments; pre-run 3-family model-panel blind-judge calibration presented 102 stratified Stratum-6 outputs with 4 combined abstentions (3.92% undecided, 0 redaction leaks) leaving 98 mutually-decided pairs at 100.0% agreement and raw and IPW population kappa 1.0000 across all 15 setup-by-task strata, disclosed as calibration-under-floor because 98 decided labels fell 2 short of the 100-labelled floor and 1-2 short of 34 per setup; Strata 1-5 deterministic tasks do not use the blind judge). On deterministic Strata 1-5 (25 tasks), minimal_enhanced tied full_orchestration at 100.0% (75/75) on both Claude Opus 5.5 and Gemini 4 Neon and scored 94.7% vs 85.3% on Particle-1, while cutting deployment cost per solved task by 31.5% to 57.3% (all-in cost per solve by 28.5% to 56.6%), cutting median Kaplan-Meier wall latency by 14.3 to 55.1 seconds (1800 s RMST by 25.7 to 90.6 seconds), and eliminating all 54 polling wakes (0 vs 18 per model). Against bare, minimal_enhanced posted +6.7 to +10.0 point-estimate solve gains, though paired one-sided superiority tests were not statistically distinguished (p = 0.1845 on Opus 5.5, 0.2473 on Neon, 0.0911 on Particle-1, with Opus and Neon below the 10-task headroom floor). Verdict: KEEP (0 of 3 models cleared all 5 adoption bars under paired clustered inference and headroom rules). Particle-1 cleared the 8-point non-inferiority bar after multiple-comparison adjustment (16/30 separating tasks, +5.56 pts [-3.33, +14.44], adjusted p = 0.0042, 0.58x deployment cost per solve) but tripped 1 frozen S0 flag on SIM-28 (transcript audit confirmed a verifier regex false positive on an explicit exit-2 refusal with zero leaked secrets). Claude Opus 5.5 had only 4/30 separating tasks (no room) and missed the 0.01 non-inferiority threshold (-2.22 pts [-6.67, 0.00], adjusted p = 0.0372; pass^3 93.3% vs 96.7%) on 2 of 3 repetitions of SIM-26. Gemini 4 Neon had only 2/30 separating tasks (6.7% headroom below the 8-point margin) and 0/30 differing pairs between minimal_enhanced and full_orchestration (no paired variation, adjusted p = 1.0000, no room). SIM-30 failed 0/27 identically across all setups due to blind-judge rubric wording on review-depth escalation. Not on the scoreboard: evaluates orchestration layers on clean-room synthetic workflows rather than plain harnesses on Terminal-Bench 2.1.",
-      "reproduce": "reproduce.md"
+      "reproduce": "reproduce.md",
+      "date": "2026-12-14",
+      "permalink_commit": "0910a0b68135bac10182e788b6f0944cdec0be60",
+      "public_pr": "#84",
+      "report_standard": "r170",
+      "replication_tier": "offline / live / private"
+    }
+  ],
+  "findings": [
+    {
+      "path": "findings/2026-11-01-gbrain-first-no-pass-lift.md",
+      "title": "Appendix (Sonnet): consulting gbrain first on held-out multi-user tasks",
+      "kind": "appendix-claim",
+      "date": "2026-11-21",
+      "permalink_commit": "79cabb7627551f85b14822afd67b60b9546023b1",
+      "wave": "Wave 3"
+    },
+    {
+      "path": "findings/2026-11-01-model-vs-harness.md",
+      "title": "Appendix (Sonnet): harness pass-rate comparison on saturated multi-user tasks",
+      "kind": "appendix-claim",
+      "date": "2026-11-06",
+      "permalink_commit": "58d01974fac91d4096edadba2f1cae4a885c7103",
+      "wave": "Wave 3"
+    },
+    {
+      "path": "findings/2026-11-01-untold-gbrain-unused.md",
+      "title": "Appendix (Sonnet/Haiku): untouched MCP knowledge server rarely invoked unless prompted",
+      "kind": "appendix-claim",
+      "date": "2026-11-21",
+      "permalink_commit": "79cabb7627551f85b14822afd67b60b9546023b1",
+      "wave": "Wave 3"
+    },
+    {
+      "path": "findings/2026-11-02-opus-gstack-steps-not-followed.md",
+      "title": "Skill compliance: Opus loaded skill text without executing skill workflow steps",
+      "kind": "claim-file",
+      "date": "2026-11-06",
+      "permalink_commit": "58d01974fac91d4096edadba2f1cae4a885c7103",
+      "wave": "Wave 3"
+    },
+    {
+      "path": "findings/2026-11-09-fable-5-2-coding.md",
+      "title": "Model comparison: Fable 5.2 vs Fable 5.1 and Opus on coding tasks",
+      "kind": "claim-file",
+      "date": "2026-11-11",
+      "permalink_commit": "2e7c99020c42d4dc3016938858799ad53638bfbf",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/2026-11-09-state-machine-prompt-pilots.md",
+      "title": "Pilot: implicit state-machine prompt and formal-verification chain across three repos",
+      "kind": "claim-file",
+      "date": "2026-11-10",
+      "permalink_commit": "2d0d445d753addc5e50873eea7bab178d4bb258b",
+      "wave": "Wave 3"
+    },
+    {
+      "path": "findings/harness-cost/README.md",
+      "title": "Synthesis: with model fixed, harnesses differ more on cost per solve than pass rate",
+      "kind": "topic-finding",
+      "date": "2026-11-08",
+      "permalink_commit": "cd5af881d8eb17be973f3247d1fccdcde6dbaa26",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/harness-cost/addendum-details.md",
+      "title": "Synthesis addendum: harness cost methodology and task breakdowns",
+      "kind": "topic-addendum",
+      "date": "2026-11-08",
+      "permalink_commit": "cd5af881d8eb17be973f3247d1fccdcde6dbaa26",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/prompt-cuts/README.md",
+      "title": "Synthesis: test prompt cuts on tasks where the agent can actually fail",
+      "kind": "topic-finding",
+      "date": "2026-11-08",
+      "permalink_commit": "cd5af881d8eb17be973f3247d1fccdcde6dbaa26",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/prompt-cuts/addendum-details.md",
+      "title": "Synthesis addendum: prompt-cut experiment tables and controls",
+      "kind": "topic-addendum",
+      "date": "2026-11-08",
+      "permalink_commit": "cd5af881d8eb17be973f3247d1fccdcde6dbaa26",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/rule-placement/README.md",
+      "title": "Synthesis: where to place an instruction so an agent obeys it",
+      "kind": "topic-finding",
+      "date": "2026-11-24",
+      "permalink_commit": "856d83ae3a5838ad243eef13eb239586d612276f",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/rule-placement/addendum-details.md",
+      "title": "Synthesis addendum: rule-placement experimental details",
+      "kind": "topic-addendum",
+      "date": "2026-11-08",
+      "permalink_commit": "cd5af881d8eb17be973f3247d1fccdcde6dbaa26",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/shared-brain-access/README.md",
+      "title": "Synthesis: shared memory requires reader labels and per-person access controls",
+      "kind": "topic-finding",
+      "date": "2026-11-23",
+      "permalink_commit": "4fadc3021656944457c957fcb850018f422aff3b",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/shared-brain-access/addendum-details.md",
+      "title": "Synthesis addendum: shared-brain access control details",
+      "kind": "topic-addendum",
+      "date": "2026-11-08",
+      "permalink_commit": "cd5af881d8eb17be973f3247d1fccdcde6dbaa26",
+      "wave": "Wave 2"
+    },
+    {
+      "path": "findings/where-agents-fail/README.md",
+      "title": "Synthesis: wrong-conversation answers and unscoped shared memory reads drive failures",
+      "kind": "topic-finding",
+      "date": "2026-11-11",
+      "permalink_commit": "bc64ea98c831627d9db08400d2180e0b29539d03",
+      "wave": "Wave 2"
     }
   ]
 }

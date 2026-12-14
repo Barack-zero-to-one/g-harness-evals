@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
+  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, loadFindings, loadReports, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, validateR170Report, withoutUnindexed,
   RANKING_END, type Comparison, type PairPassDelta, type PairRatio, type Row,
 } from '../scripts/scoreboard/build.ts';
 import { NO_RESULTS } from '../scripts/scoreboard/build.ts';
-import { USE_CASES, validateEntry, validateReports, type ReportRow } from '../scripts/scoreboard/schema.ts';
+import { USE_CASES, validateEntry, validateFindings, validateReports, type FindingRow, type ReportRow } from '../scripts/scoreboard/schema.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
 
 const root = join(import.meta.dir, '..');
@@ -703,6 +704,120 @@ describe('reports index', () => {
     expect(page).toContain('## Not yet indexed\n\nRun folders');
     expect(page).toContain('- [2026-11-04-matrix-mu](benchmarks/2026-11-04-matrix-mu/)');
     expect(withoutUnindexed(page)).toBe(withoutUnindexed(renderReportsIndex(rows, folders.filter((f) => f !== '2026-11-04-matrix-mu'))));
+  });
+
+  test('versioned metadata fields and standalone findings validate cleanly and render permalinks', () => {
+    const simplify = doc.reports.find((r) => r.folder === '2026-12-simplify-278121')!;
+    expect(simplify.report_standard).toBe('r170');
+    expect(simplify.permalink_commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(simplify.public_pr).toBe('#84');
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, permalink_commit: 'not-a-sha' }] }, 'fixture')).toThrow(/40-char hex SHA/);
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, date: '2026-12' }] }, 'fixture')).toThrow(/YYYY-MM-DD/);
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, public_pr: '84' }] }, 'fixture')).toThrow(/public_pr must be/);
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, report_standard: 'bogus' as ReportRow['report_standard'] }] }, 'fixture')).toThrow(/report_standard must be/);
+    const validFinding: FindingRow = { path: 'findings/example.md', title: 'Example finding', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' };
+    expect(() => validateFindings({ findings: [{ ...validFinding, path: '../escape.md' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, path: 'findings/a//b.md' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, path: 'findings/bad path.md' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, wave: '' }] }, 'fixture')).toThrow(/single-line wave/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, wave: 'Wave 2\nInjected' }] }, 'fixture')).toThrow(/single-line wave/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, title: 'Line1\nLine2' }] }, 'fixture')).toThrow(/single-line title/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, kind: 'bogus' as FindingRow['kind'] }] }, 'fixture')).toThrow(/invalid kind/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, extra: 42 }] }, 'fixture')).toThrow(/holds no numbers/);
+    const idx = readFileSync(join(root, 'docs/reports-index.md'), 'utf8');
+    expect(idx).toContain('https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121');
+    expect(idx).toContain('[8-part standard](report-standard.md)');
+    expect(idx).toContain('## Standalone findings articles');
+    const escaped = renderReportsIndex(
+      [{ ...simplify, report_standard: 'r170-pending', question: 'Q | A\nB' }],
+      [simplify.folder],
+      [{ ...validFinding, public_pr: '#84', wave: 'Wave | 2', title: 'Topic | Title' }],
+    );
+    expect(escaped).toContain('[8-part standard (pending check)](report-standard.md)');
+    expect(escaped).toContain('Q \\| A B');
+    expect(escaped).toContain('[#84](https://github.com/garrytan/g-harness-evals/pull/84)');
+    expect(escaped).toContain('| Wave \\| 2 | Topic \\| Title |');
+  });
+
+  test('loadFindings rejects missing or non-file entries and loadReports refuses r170 while Section 8 is pending', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'he-reports-'));
+    try {
+      mkdirSync(join(tmp, 'docs/scoreboard'), { recursive: true });
+      mkdirSync(join(tmp, 'docs/benchmarks/2026-12-sample'), { recursive: true });
+      mkdirSync(join(tmp, 'findings/dir.md'), { recursive: true });
+      const baseRow: ReportRow = {
+        folder: '2026-12-sample',
+        report: 'report.md',
+        question: 'Sample question',
+        grade: 'frontier',
+        status: 'results',
+        claim_check: null,
+        superseded_by: null,
+        verdict: null,
+        verdict_quote: null,
+        report_standard: 'r170',
+      };
+      const pendingReport = '---\nstatus: "pending-non-author-verification"\nnon_author_verifier: "pending"\n---\n# Sample\n## 8. Independent Reproduction\n**Status:** PENDING\n';
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/report.md'), pendingReport);
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [baseRow],
+        findings: [{ path: 'findings/missing.md', title: 'Missing', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' }],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).toThrow(/still pending/);
+      expect(() => loadFindings(tmp)).toThrow(/missing or not a file/);
+
+      // Directory masquerading as a .md file is rejected too.
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [{ ...baseRow, report_standard: 'r170-pending' }],
+        findings: [{ path: 'findings/dir.md', title: 'Dir', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' }],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).not.toThrow();
+      expect(() => loadFindings(tmp)).toThrow(/missing or not a file/);
+
+      // Each pending trigger is rejected independently (frontmatter fields + Section 8 markup).
+      const validHeader = '---\nstatus: "published"\nnon_author_verifier: "google/gemini-4-neon"\nreproduction_check: "offline-verified"\n---\n# Sample\n';
+      const validS8 = '## 8. Non-author reproduction check\n\nVerified verbatim; replaced prior pending placeholder.\n\n## Disclosures\n\nNone.\n';
+      expect(validateR170Report(validHeader + validS8)).toBeNull();
+      expect(validateR170Report('# No frontmatter\n' + validS8)).toMatch(/frontmatter/);
+      expect(validateR170Report(validHeader.replace('"published"', '"draft"') + validS8)).toMatch(/status/);
+      expect(validateR170Report(validHeader.replace('"published"', '"pending-non-author-verification"') + validS8)).toMatch(/status/);
+      expect(validateR170Report(validHeader.replace('"google/gemini-4-neon"', '"pending"') + validS8)).toMatch(/non_author_verifier/);
+      expect(validateR170Report(validHeader.replace('"google/gemini-4-neon"', '"pending (assigned)"') + validS8)).toMatch(/non_author_verifier/);
+      expect(validateR170Report(validHeader.replace('"offline-verified"', '"offline-verified (pending independent non-author check)"') + validS8)).toMatch(/reproduction_check/);
+      expect(validateR170Report(validHeader + '## 1. Abstract\nNo Section 8.\n')).toMatch(/Section 8/);
+      expect(validateR170Report(validHeader + '## 8. Non-author reproduction check\n\n**PENDING.**\n')).toMatch(/Section 8/);
+      expect(validateR170Report(validHeader + '## 8. Non-author reproduction check\n\n- [ ] Check commands\n')).toMatch(/Section 8/);
+
+      // Assert directly against the real committed template (still pending, both verbatim
+      // and with frontmatter spoofed as published) and the verified simplify-278121 report
+      // (which now passes validateR170Report() cleanly and exercises the live r170 gate).
+      const realTemplate = readFileSync(join(root, 'docs/report-template.md'), 'utf8');
+      const realSimplify = readFileSync(join(root, 'docs/benchmarks/2026-12-simplify-278121/report.md'), 'utf8');
+      expect(validateR170Report(realTemplate)).not.toBeNull();
+      expect(validateR170Report(realSimplify)).toBeNull();
+      const spoofedTemplate = realTemplate.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, validHeader);
+      expect(validateR170Report(spoofedTemplate)).toMatch(/Section 8/);
+
+      // Prereg-only row (report: null) cannot claim r170.
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/PREREGISTRATION.md'), '# Prereg\n');
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [{ ...baseRow, report: null }],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).toThrow(/without a report file/);
+
+      // Completed frontmatter + Section 8 allows r170.
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/report.md'), validHeader + validS8);
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [baseRow],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).not.toThrow();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 
