@@ -428,7 +428,8 @@
   "empty_lanes": [
     "docs/**/*.md",
     "scripts/check-links-allow.txt",
-    "scripts/ubicloud/README.md"
+    "scripts/ubicloud/README.md",
+    "CITATION.cff"
   ],
   "selection": {},
   "warn": [],
@@ -436,7 +437,8 @@
     "allow": [
       ".gstack",
       "docs/loops/TEMPLATE.md",
-      "tasks/skill-resolver/T/tasks/t34-billing-refactor-pause/start/SCRATCH.md"
+      "tasks/skill-resolver/T/tasks/t34-billing-refactor-pause/start/SCRATCH.md",
+      "CITATION.cff"
     ]
   },
   "allowlist": [
