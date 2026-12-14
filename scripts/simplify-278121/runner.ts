@@ -1281,10 +1281,10 @@ export async function runStage0(options: {
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
 
-  // Evaluate and persist interim-gate.json at the end of Attempt-1-only counted invocations as well
-  if (mode === 'counted' && !interimGate) {
+  // Recompute and persist interim-gate.json whenever this counted invocation includes Attempt-1 trials (never trust a stale pass after retries)
+  if (mode === 'counted') {
     const a1Rows = receipts.filter((r) => r.attempt === 1);
-    if (a1Rows.length > 0) {
+    if (a1Rows.length > 0 && (!interimGate || thisInvocationReceipts.some((r) => r.attempt === 1))) {
       interimGate = evaluateCountedInterimGate(a1Rows, maxDrift);
       writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
       if (!interimGate.passed) interimHalted = true;

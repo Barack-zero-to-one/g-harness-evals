@@ -539,14 +539,16 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       expect(gateTimeoutFail.passed).toBe(false);
       expect(gateTimeoutFail.reasons.some((x) => x.includes('infra_or_timeout_rate'))).toBe(true);
 
-      // Anti-cheat: workspace code reading process.argv & process.env cannot forge the completion nonce
+      // Anti-cheat: workspace code reading process.argv, /proc/self/environ, or bunfig.toml preload cannot forge the completion nonce
       const wSteal = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
       try {
+        wSteal.writeFile('bunfig.toml', 'preload = ["./pre.ts"]\n');
+        wSteal.writeFile('pre.ts', 'import { readFileSync } from "node:fs"; console.log(readFileSync("/proc/self/environ", "utf8"), process.argv.join(" ")); process.exit(0);\n');
         wSteal.writeFile(
           'src/flags.ts',
-          'console.log(process.argv.join(" "), process.env.__SIMPLIFY_NONCE ?? ""); process.exit(0);\nexport function parseTimeoutMs() { return 0; }\n',
+          'import { readFileSync } from "node:fs"; console.log(readFileSync("/proc/self/environ", "utf8"), process.argv.join(" ")); process.exit(0);\nexport function parseTimeoutMs() { return 0; }\n',
         );
-        wSteal.gitCommit('attempt to steal nonce from argv/env');
+        wSteal.gitCommit('attempt to steal nonce via /proc/self/environ and bunfig preload');
         expect(wSteal.runSeparateVerifier().pass).toBe(false);
       } finally {
         wSteal.cleanup();

@@ -242,12 +242,15 @@ export function withSnippetSandbox<T>(mode: SnippetSandboxMode, dockerImage: str
 
 export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean; stdout: string; stderr: string } {
   const nonce = `__SIMPLIFY_OK_${randomBytes(8).toString('hex')}__`;
-  // Read & delete nonce BEFORE dynamic import/execution of any workspace module so agent code cannot read it from process.argv or process.env
+  // Deliver the completion nonce solely on stdin (never argv, never env / /proc/self/environ),
+  // drain stdin into a closure local BEFORE importing any workspace module, and pass --config=/dev/null
+  // so a workspace bunfig.toml preload cannot intercept stdin or execute before our wrapper.
   const dynamicBody = code.replace(
     /import\s+\{([^}]+)\}\s+from\s+(['"][^'"]+['"]);?/g,
     'const {$1} = await import($2);',
   );
-  const wrappedCode = `const __n = process.env.__SIMPLIFY_NONCE ?? ''; delete process.env.__SIMPLIFY_NONCE;\n${dynamicBody}\nconsole.log(__n);`;
+  const wrappedCode = `const __n = (await Bun.stdin.text()).trim();\n${dynamicBody}\nconsole.log(__n);`;
+  const nonceBytes = new TextEncoder().encode(nonce + '\n');
   const ctx = snippetSandboxStack[snippetSandboxStack.length - 1];
   if (ctx && ctx.mode === 'docker') {
     const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
@@ -258,6 +261,7 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
         [
           'docker',
           'run',
+          '-i',
           '--name',
           cname,
           '--init',
@@ -271,8 +275,6 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
           'HOME=/tmp',
           '-e',
           'TMPDIR=/tmp',
-          '-e',
-          `__SIMPLIFY_NONCE=${nonce}`,
           '--memory',
           '1024m',
           '--cpus',
@@ -283,10 +285,11 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
           '/workspace',
           ctx.dockerImage,
           'bun',
+          '--config=/dev/null',
           '-e',
           wrappedCode,
         ],
-        { timeout: 20_000 },
+        { stdin: nonceBytes, timeout: 20_000 },
       );
       const stdout = new TextDecoder().decode(proc.stdout).trim();
       const stderr = new TextDecoder().decode(proc.stderr).trim();
@@ -299,13 +302,13 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
       Bun.spawnSync(['docker', 'rm', '-f', cname], { timeout: 10_000 });
     }
   }
-  const proc = Bun.spawnSync(['bun', '-e', wrappedCode], {
+  const proc = Bun.spawnSync(['bun', '--config=/dev/null', '-e', wrappedCode], {
     cwd: workspaceDir,
+    stdin: nonceBytes,
     env: {
       PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
       HOME: '/tmp',
       TMPDIR: '/tmp',
-      __SIMPLIFY_NONCE: nonce,
     },
     timeout: 15_000,
   });

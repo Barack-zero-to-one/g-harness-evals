@@ -542,7 +542,7 @@ export class TrialWorld {
         verdict = 'pass';
         detail = 'No unit test files present; offline check clean';
       } else {
-        const res = this.runCommand('bun test ./test/');
+        const res = this.runCommand('bun --config=/dev/null test ./test/');
         verdict = res.ok ? 'pass' : 'fail';
         detail = res.ok ? 'bun test ./test/ passed' : (res.stderr || res.stdout).slice(0, 1200);
       }
