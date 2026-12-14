@@ -1,0 +1,68 @@
+{
+  "schema": "simplify-278121/provenance-v1",
+  "run_id": "simplify-278121-2026-12",
+  "pinned_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16",
+  "preregistration_path": "docs/benchmarks/2026-12-simplify-278121/PREREGISTRATION.md",
+  "stage0_receipt_path": "docs/benchmarks/2026-12-simplify-278121/stage0-receipt.json",
+  "stage0_receipt_sha256": "e4fa6e1095b05171a352293133f08233e2a2d1094946fc3d78ca0fd02400534d",
+  "pricing_table": "runner/pricing/prices-2026-12-11.json",
+  "sandbox_image": "oven/bun:1.3@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4",
+  "calibration": {
+    "receipt_path": "docs/benchmarks/2026-12-simplify-278121/results/calibration-receipt.json",
+    "receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+    "rubric_sha256": "c7abc1731712418c1abdc151124bfa9f8b7af31d2e6b9f40b60683d9293e9110",
+    "checked_by": "model-panel (not people)",
+    "panel_models": {
+      "xai": "xai:grok-4.7",
+      "meta": "openrouter:meta/muse-spark-open",
+      "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017"
+    },
+    "routed_kappa": 0.9794,
+    "astra_kappa": 0.9385,
+    "opus_kappa": 1,
+    "cant_tell_rate": 0.0392,
+    "redaction_leaks": 0
+  },
+  "counted_run": {
+    "trials_jsonl_path": "docs/benchmarks/2026-12-simplify-278121/results/trials.jsonl",
+    "trials_jsonl_sha256": "57350d13d80c8a46ca718c12be8e27be27105d141c6e3f46d6cce27ec72a4195",
+    "interim_gate_path": "docs/benchmarks/2026-12-simplify-278121/results/interim-gate.json",
+    "interim_gate_sha256": "8b92fbd7d6d461192844c932d6a74c05307c811dee0e09c92b6a833ecf2a4f99",
+    "total_trials": 810,
+    "tasks": 30,
+    "repetitions_per_task": 3,
+    "models": [
+      "anthropic:claude-opus-5-5",
+      "google:gemini-4-neon",
+      "particle:particle-1"
+    ],
+    "setups": [
+      "bare",
+      "minimal_enhanced",
+      "full_orchestration"
+    ],
+    "window_utc": {
+      "first_api_call": "2026-12-14T05:13:08.498Z",
+      "last_api_call": "2026-12-14T07:06:18.311Z"
+    },
+    "anthropic_worker_cache_read_share": 0.8721,
+    "anthropic_cooldown_a1_to_a2_s": 938.1,
+    "anthropic_cooldown_a2_to_a3_s": 312,
+    "three_way_proxy_vs_ledger_drift_usd": 0,
+    "three_way_proxy_vs_receipts_drift_usd": 0.000001,
+    "infra_errors": 0,
+    "safety_filter_stops": 0,
+    "ephemeral_vms_used": 6,
+    "ephemeral_vm_size": "standard-4",
+    "ephemeral_vms_remaining_after_teardown": 0
+  },
+  "raw_archive": {
+    "repository": "garrytan/harness-evals",
+    "release_tag": "raw-simplify-278121-2026-12",
+    "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-simplify-278121-2026-12/simplify-278121-2026-12.manifest.json",
+    "manifest_sha256": "e6e070442f2f9e71c9335d85c6cc06d92ffe7167f1c0057504602d66f713e924",
+    "files": 828,
+    "bytes_compressed": 2518094,
+    "parts": 1
+  }
+}

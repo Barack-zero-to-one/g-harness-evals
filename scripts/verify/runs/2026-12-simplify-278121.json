@@ -1,0 +1,35 @@
+{
+  "run": "2026-12-simplify-278121",
+  "about": "Minimal portable core vs multi-layer orchestration (810 counted trials across 30 clean-room tasks, 3 repetitions, 3 setups, and 3 models): keyless rebuild of results/analysis.json from committed results/trials.jsonl and results/calibration-receipt.json, plus self-check of scripts/simplify-278121-analyze.ts.",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/simplify-278121-analyze.ts",
+        "--check"
+      ],
+      "self_check": true
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/simplify-278121-analyze.ts",
+        "--trials",
+        "{run}/results/trials.jsonl",
+        "--calibration",
+        "{run}/results/calibration-receipt.json",
+        "--out",
+        "{run}/results/analysis.json"
+      ],
+      "outputs": [
+        "results/analysis.json"
+      ]
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "results/trials.jsonl, results/calibration-receipt.json, and results/interim-gate.json",
+      "reason": "Produced by live paid API trials (810 counted trials and 102-output blind-judge calibration panel) on ephemeral Ubicloud VMs pinned to commit a9fcf607f7cd4628b2c30ceb06a214f928684d16; all 810 transcripts, proxy captures, and ledgers are archived in private release raw-simplify-278121-2026-12 named in reproduce.md."
+    }
+  ]
+}

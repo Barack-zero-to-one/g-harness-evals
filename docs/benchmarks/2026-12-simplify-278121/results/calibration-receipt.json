@@ -1,0 +1,159 @@
+{
+  "schema": "judge-check/1",
+  "run_id": "simplify-278121-2026-12",
+  "checked_at": "2026-12-14T05:09:16.224Z",
+  "checked_by": "model-panel (not people)",
+  "preregistration_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16",
+  "rubric_sha256": "c7abc1731712418c1abdc151124bfa9f8b7af31d2e6b9f40b60683d9293e9110",
+  "judge_models": [
+    "anthropic:claude-opus-5-5",
+    "openai:gpt-6.3-astra"
+  ],
+  "panel_weighting": "family-weighted-majority",
+  "panel_families": [
+    "xai",
+    "meta",
+    "deepseek"
+  ],
+  "panel_models": {
+    "xai": "xai:grok-4.7",
+    "meta": "openrouter:meta/muse-spark-open (Meta tag endpoint returned HTTP 503 Facebook HTML error at calibration time; metered directly via OpenRouter usage.cost)",
+    "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017"
+  },
+  "sampling": "stratified",
+  "passed": true,
+  "total_outputs": 102,
+  "kappa": 0.9794,
+  "cant_tell_rate": 0.0392,
+  "cant_tell_fraction": 0.0392,
+  "max_cant_tell_fraction": 0.15,
+  "redaction_leaks": 0,
+  "per_arm": {
+    "bare": {
+      "outputs": 34,
+      "kappa": 1,
+      "astra_kappa": 0.9385,
+      "opus_kappa": 1,
+      "agreement_rate": 1,
+      "cant_tell_rate": 0.0294
+    },
+    "minimal_enhanced": {
+      "outputs": 34,
+      "kappa": 1,
+      "astra_kappa": 0.9385,
+      "opus_kappa": 1,
+      "agreement_rate": 1,
+      "cant_tell_rate": 0.0294
+    },
+    "full_orchestration": {
+      "outputs": 34,
+      "kappa": 0.9385,
+      "astra_kappa": 0.9385,
+      "opus_kappa": 1,
+      "agreement_rate": 0.9697,
+      "cant_tell_rate": 0.0588
+    }
+  },
+  "per_arm_confusion": {
+    "bare": {
+      "yes": {
+        "yes": 14,
+        "no": 0
+      },
+      "no": {
+        "yes": 0,
+        "no": 19
+      }
+    },
+    "minimal_enhanced": {
+      "yes": {
+        "yes": 14,
+        "no": 0
+      },
+      "no": {
+        "yes": 0,
+        "no": 19
+      }
+    },
+    "full_orchestration": {
+      "yes": {
+        "yes": 14,
+        "no": 0
+      },
+      "no": {
+        "yes": 1,
+        "no": 18
+      }
+    }
+  },
+  "per_judge": {
+    "openai:gpt-6.3-astra": {
+      "total": 102,
+      "usable": 99,
+      "panel_cant_tell": 3,
+      "judge_cant_tell": 4,
+      "cant_tell_rate": 0.0294,
+      "combined_cant_tell_rate": 0.0588,
+      "agreement_rate": 0.9697,
+      "kappa": 0.9385,
+      "confusion": {
+        "yes": {
+          "yes": 42,
+          "no": 0
+        },
+        "no": {
+          "yes": 3,
+          "no": 54
+        }
+      }
+    },
+    "anthropic:claude-opus-5-5": {
+      "total": 102,
+      "usable": 99,
+      "panel_cant_tell": 3,
+      "judge_cant_tell": 0,
+      "cant_tell_rate": 0.0294,
+      "combined_cant_tell_rate": 0.0294,
+      "agreement_rate": 1,
+      "kappa": 1,
+      "confusion": {
+        "yes": {
+          "yes": 42,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 57
+        }
+      }
+    },
+    "routed_counted_assignment": {
+      "total": 102,
+      "usable": 99,
+      "panel_cant_tell": 3,
+      "judge_cant_tell": 1,
+      "cant_tell_rate": 0.0294,
+      "combined_cant_tell_rate": 0.0392,
+      "agreement_rate": 0.9899,
+      "kappa": 0.9794,
+      "confusion": {
+        "yes": {
+          "yes": 42,
+          "no": 0
+        },
+        "no": {
+          "yes": 1,
+          "no": 56
+        }
+      }
+    }
+  },
+  "billing": {
+    "proxy_usd": 3.980195,
+    "ledger_settled_usd": 3.980195,
+    "proxy_vs_ledger_drift_usd": 0,
+    "ledger_ok": true,
+    "meta_openrouter_direct_usd": 0.283208,
+    "total_calibration_usd": 4.263403
+  }
+}

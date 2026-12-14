@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "reasons": [],
+  "attempt1_total": 270,
+  "superseded_infra_count": 0,
+  "max_setup_infra_rate": 0,
+  "max_setup_safety_rate": 0,
+  "anthropic_cache_read_share": 0.8719,
+  "billing_drift_usd": 0,
+  "max_receipt_drift_usd": 0,
+  "arm_or_bare_leaks": 0,
+  "attempt1_expected": 270,
+  "run_id": "simplify-278121-2026-12",
+  "pinned_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16",
+  "preregistration_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16"
+}
