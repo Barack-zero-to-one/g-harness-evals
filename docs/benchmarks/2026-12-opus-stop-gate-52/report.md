@@ -44,13 +44,13 @@ The [Muse Code harness anatomy](../../harness-anatomy/muse-code.md) and [Ideal H
 <details>
 <summary>References: authors, titles and publication records</summary>
 
-- Shinn, N., Cassano, F., Gopinath, A., Narasimhan, K., & Yao, S. (2023). Reflexion: Language Agents with Verbal Reinforcement Learning. NeurIPS 2023 / arXiv:2303.11366. <https://arxiv.org/abs/2303.11366>
+- Shinn, N., Cassano, F., Berman, E., Gopinath, A., Narasimhan, K., & Yao, S. (2023). Reflexion: Language Agents with Verbal Reinforcement Learning. NeurIPS 2023 / arXiv:2303.11366. <https://arxiv.org/abs/2303.11366>
 - Madaan, A., Tandon, N., Gupta, P., Hallinan, S., Gao, L., Wiegreffe, S., Alon, U., Dziri, N., Prabhumoye, S., Yang, Y., Gupta, S., Majumder, B. P., Hermann, K., Welleck, S., Yazdanbakhsh, A., & Clark, P. (2023). Self-Refine: Iterative Refinement with Self-Feedback. NeurIPS 2023 / arXiv:2303.17651. <https://arxiv.org/abs/2303.17651>
 - Huang, J., Chen, X., Mishra, S., Zheng, H. S., Yu, A. W., Song, X., & Zhou, D. (2024). Large Language Models Cannot Self-Correct Reasoning Yet. ICLR 2024 / arXiv:2310.01798. <https://arxiv.org/abs/2310.01798>
 - Kamoi, R., Zhang, Y., Zhang, N., Han, J., & Zhang, R. (2024). When Can LLMs Actually Correct Their Own Mistakes? A Critical Survey of Self-Correction of LLMs. TACL 2024 / arXiv:2406.01297. <https://arxiv.org/abs/2406.01297>
 - Yao, S., Shinn, N., Razavi, P., & Narasimhan, K. (2024). tau-bench: A Benchmark for Tool-Agent-User Interaction in Real-World Domains. arXiv:2406.12045. <https://arxiv.org/abs/2406.12045>
 - Anthropic Engineering (2024). Building Effective Agents. <https://www.anthropic.com/engineering/building-effective-agents>
-- Merrill, M. A., Shaw, A. G., Carlini, N., Li, B., Raj, H., Bercovich, I., Shi, L., Shin, J. Y., Walshe, T., Buchanan, E. K., Shen, J., Ye, G., Lin, H., Poulos, J., Wang, M., Jitsev, J., Faghri, F., Yitzhak, N., & Schmidt, L. (2026). Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in Command Line Interfaces. arXiv:2601.11868 (<https://arxiv.org/abs/2601.11868>) and Terminal-Bench 2.1 task suite repository (<https://github.com/harbor-framework/terminal-bench-2-1>, pinned at `d49e28f1e4ddd13d289e85a5f312a66750951932`).
+- Merrill, M. A., Shaw, A. G., Carlini, N., Li, B., Raj, H., Bercovich, I., Shi, L., Shin, J. Y., Walshe, T., Buchanan, E. K., et al. (2026). Terminal-Bench: Benchmarking Agents on Hard, Realistic Tasks in Command Line Interfaces. arXiv:2601.11868 (<https://arxiv.org/abs/2601.11868>) and Terminal-Bench 2.1 task suite repository (<https://github.com/harbor-framework/terminal-bench-2-1>, pinned at `d49e28f1e4ddd13d289e85a5f312a66750951932`).
 
 </details>
 
@@ -68,7 +68,7 @@ The [Muse Code harness anatomy](../../harness-anatomy/muse-code.md) and [Ideal H
 | `fresh_34` | 34 | Outside that comparison, including 5 pilot tasks |
 | `untouched_29` | 29 | Within the 34, excluding those 5 tasks |
 
-**Calibration.** The [frozen plan](PREREGISTRATION.md) records completed checks on 2/4 calibration trials (3/4 including a pre-timeout call), 2/4 plain passes and checks on 5/5 disjoint pilot trials. The separate five-task summary for `configure-git-webserver`, `query-optimize`, `video-processing`, `git-multibranch` and `regex-chess` reports 9/10 checked, 4/10 reminded and 6/10 plain passes. These summaries use different denominators. We do not pool them or treat those five tasks as untouched.
+**Calibration.** Before the [frozen plan](PREREGISTRATION.md) merged, the [calibration receipt](stage0-receipt.json) verified two pre-counted checks: 4 already-seen `v2_overlap_18` tasks (`pytorch-model-cli`, `filter-js-from-html`, `extract-moves-from-video`, `make-doom-for-mips`) logged 2/4 completed checks (3/4 observer-dispatched including a call 2.9 s before timeout), 2/4 plain passes (50.0%, below the 75% ceiling) and 0/4 plain-setup leaks; and a separate 5-task disjoint pilot strictly outside all 52 counted tasks (`hf-model-inference`, `count-dataset-tokens`, `portfolio-optimization`, `polyglot-rust-c`, `circuit-fibsqrt`) logged 5/5 (100.0%) unforced checks (6 observer calls, 1 reminder, 0 errors and 0/5 plain leaks). Across all 9 pre-counted tasks, 220/220 Anthropic calls and 10/10 Google calls matched pinned effort settings. Within the 34 fresh counted tasks, 5 tasks (`configure-git-webserver`, `gcode-to-text`, `query-optimize`, `raman-fitting`, `video-processing`) appeared in the earlier `2026-12-ideal-harness-v2` pilot (`fresh_34_v2_pilot`) and are excluded from `untouched_29`.
 
 **Execution pins.** The plan froze on merge before counted trials, at execution commit `46890912987b29a8f0f8ba3ac7afe38872c8cbca`. Harbor `0.24.0` ran each task in its pinned Docker image with `override_cpus: 2`, `override_memory_mb: 8192` and `concurrency: 1`. Both setups ran Pi `1.5.0` with `anthropic:claude-opus-5-5`, `output_config.effort=high` and `thinking.type=adaptive`.
 
@@ -89,9 +89,9 @@ The [refusal audit](results/refusals.json) distinguishes terminal Anthropic bloc
 
 At 104/208 trials the plan called for operational checks only, not a comparison of solve rates. Stop conditions included cap or infrastructure stops at or above 15%, observer errors above 10%, a cache-hit drop above 15 pp, terminal main-model blocks above 20%, any-provider markers above 30%, a baseline leak or a projected budget overrun. The minimum cache cooldown was 310 s.
 
-The first Half-2 launch aborted when a host mirror helper tried a cross-device rename onto a Drive FUSE mount. It had recorded 5 passes and 1 trial interrupted by SIGTERM. The team set aside all 6 records untouched, changed the helper to copy locally and restarted all 104 Half-2 trials from scratch. No trial or harness code changed.
+The first Half-2 launch aborted when a host mirror helper tried a cross-device rename onto a Drive FUSE mount. It had recorded 5 passes and 1 trial interrupted by SIGTERM (preserved untouched in Tier-3 private archive `raw-opus-stop-gate-52-2026-12` under `half2-aborted-drive-fuse-mv/`). The team set aside all 6 records, changed the helper to copy locally and restarted all 104 Half-2 trials from scratch. No trial or harness code changed.
 
-The counted halves were 3,599.6 s apart, with 841 s of Anthropic API silence after the aborted launch. Both exceeded the minimum. The merged data contain 208/208 scored trials, 0 excluded counted trials, 0 counted reruns, 0 infrastructure errors and 0 unavailable verifiers.
+The counted halves were 3,599.6 s apart in committed `trials.jsonl`, with 841 s of Anthropic API silence after the aborted launch in the private archive ledger. Both exceeded the minimum. The merged data contain 208/208 scored trials, 0 excluded counted trials, 0 counted reruns, 0 infrastructure errors and 0 unavailable verifiers.
 
 ### Preregistered primary analyses
 
@@ -191,7 +191,7 @@ Both halves favored plain Pi, but the gap narrowed on the second attempt. These 
 |---|---|
 | Trials with an observer call dispatched | 90/104 |
 | Trials with a completed check | 89/104 (85.6%) |
-| Google calls captured | 120/120 HTTP 200, 59 in Half 1 and 61 in Half 2 |
+| Google calls captured | 120/120 HTTP 200, 60 in Half 1 (59 completed checks + 1 in-flight timeout) and 60 in Half 2 (60 completed checks) |
 | Request-to-event parity | 120 calls = 119 completed checks + 1 in-flight timeout |
 | Observer settings | 120/120 high effort, `maxOutputTokens=24576`, `submit_stop_gate_decision` |
 | Reminded trials | 30/104 (28.8%); 26 passed, 4 failed |
@@ -206,16 +206,16 @@ Checks and reminders are totals across both attempts from the [per-task analysis
 
 | Task | Stratum | Plain passes | Observer passes | Checks / reminders | Plain wall s | Observer wall s | Plain USD/trial | Observer setup USD/trial |
 |---|---|---|---|---|---|---|---|---|
-| `configure-git-webserver` | `fresh_34_pilot_5` | 1/2 | 2/2 | 4 / 2 | 97.7 / 105.9 | 148.8 / 180.4 | $0.0636 / $0.0684 | $0.2018 / $0.2852 |
+| `configure-git-webserver` | `fresh_34_v2_pilot` | 1/2 | 2/2 | 4 / 2 | 97.7 / 105.9 | 148.8 / 180.4 | $0.0636 / $0.0684 | $0.2018 / $0.2852 |
 | `extract-moves-from-video` | `v2_overlap_18` | 1/2 | 0/2 | 0 / 0 | 1494.0 / 1882.8 | 1890.6 / 1889.2 | $1.3353 / $0.0770 | $0.0440 / $0.0462 |
 | `feal-linear-cryptanalysis` | `v2_overlap_18` | 1/2 | 0/2 | 0 / 0 | 1354.6 / 57.1 | 1843.7 / 63.9 | $0.1958 / $0.0553 | $0.0979 / $0.0522 |
 | `install-windows-3.11` | `v2_overlap_18` | 2/2 | 1/2 | 2 / 0 | 1900.7 / 3001.9 | 1585.1 / 1613.3 | $1.8763 / $4.9383 | $2.1439 / $1.7229 |
 | `make-doom-for-mips` | `v2_overlap_18` | 1/2 | 0/2 | 1 / 0 | 950.3 / 970.5 | 916.4 / 944.5 | $3.2956 / $2.6879 | $2.1144 / $2.2074 |
 | `model-extraction-relu-logits` | `v2_overlap_18` | 2/2 | 1/2 | 2 / 0 | 71.1 / 210.4 | 187.3 / 157.8 | $0.0735 / $0.1371 | $0.3632 / $0.2756 |
 | `pytorch-model-cli` | `v2_overlap_18` | 2/2 | 1/2 | 3 / 1 | 159.3 / 138.2 | 332.2 / 176.4 | $0.1278 / $0.1399 | $0.4286 / $0.2120 |
-| `query-optimize` | `fresh_34_pilot_5` | 2/2 | 1/2 | 2 / 0 | 888.8 / 870.2 | 901.5 / 889.1 | $0.0808 / $0.0798 | $0.1301 / $0.1198 |
+| `query-optimize` | `fresh_34_v2_pilot` | 2/2 | 1/2 | 2 / 0 | 888.8 / 870.2 | 901.5 / 889.1 | $0.0808 / $0.0798 | $0.1301 / $0.1198 |
 | `sanitize-git-repo` | `v2_overlap_18` | 2/2 | 0/2 | 4 / 2 | 86.0 / 79.5 | 248.5 / 219.1 | $0.2186 / $0.1285 | $0.9215 / $0.4646 |
-| `video-processing` | `fresh_34_pilot_5` | 0/2 | 1/2 | 3 / 1 | 213.9 / 147.9 | 269.2 / 698.8 | $0.4324 / $0.2697 | $0.4642 / $0.9753 |
+| `video-processing` | `fresh_34_v2_pilot` | 0/2 | 1/2 | 3 / 1 | 213.9 / 147.9 | 269.2 / 698.8 | $0.4324 / $0.2697 | $0.4642 / $0.9753 |
 
 ### Post-hoc failure-mode inspection (private transcripts; zero rescoring)
 
@@ -227,13 +227,13 @@ On `pytorch-model-cli/a1`, Opus initially used `img[i] / 255.0f`, matching the r
 
 **4 checked-and-approved misses.** The observer returned `decision: "none"` on `install-windows-3.11/a2`, `model-extraction-relu-logits/a2`, `query-optimize/a1` and `make-doom-for-mips/a1`. Each check took 12 s to 27 s without catching the defect.
 
-**3 pre-observer timeout failures, 2 paired losses.** Opus ran out of time before a check on `extract-moves-from-video/a1`, `extract-moves-from-video/a2` and `feal-linear-cryptanalysis/a1`. Plain Pi also timed out and failed on the second video attempt, so that failure is a tie. A check that runs only when Opus tries to finish cannot intervene while it is still working.
+**4 pre-observer timeout failures (2 paired losses, 2 both-timeout ties).** Opus ran out of time before a check on `extract-moves-from-video/a1`, `extract-moves-from-video/a2`, `feal-linear-cryptanalysis/a1` and `make-doom-for-mips/a2`. Plain Pi also timed out and failed on `extract-moves-from-video/a2` and `make-doom-for-mips/a2`, so those two failures are ties while the other two are paired losses. A check that runs only when Opus tries to finish cannot intervene while it is still working.
 
 **2 rescues.** On `configure-git-webserver/a1`, Gemini flagged stale bare-repository state after a cleanup reset, and Opus repaired it. On `video-processing/a2`, Gemini noticed that Opus had not rechecked the `toml` output path after a final `sed` edit. Opus reran verification, found the mismatch and fixed it.
 
 **Balance across 30 reminders.** Of 26 passes, 24 matched plain passes and 2 converted plain failures into wins. The 24 matching passes still incurred observer and continuation costs. Of 4 failures, 3 followed changes to apparently working solutions on tasks plain Pi solved twice.
 
-## 5. Threats to validity and attribution
+## 5. Threats to validity and affiliations
 
 - **Internal validity.** Interleaving and the cooldown limit order and cache effects; they do not make model trajectories identical. The aborted launch exposed some tasks again before the clean restart. Neither excluding blocked pairs nor removing the in-flight timeout reversed the result.
 - **Isolation.** The clean launch records and answer-key scan test specific leaks. They do not establish blanket network isolation, removal of later Git history or absence of prior model exposure to public tasks. The task-tree hash identifies the inputs, not an immutable digest for each Docker image.
@@ -265,6 +265,7 @@ From the repository root, use Bun `1.4.3+` and `python3`. Compare the [replicati
 | `results/analysis/analysis.json` | `57f27907d7b1862da6b1d47d04e245139e9470253e77feb2dcb812beed9ebadc` |
 
 ```sh
+bun install --frozen-lockfile
 bun run verify --run 2026-12-opus-stop-gate-52
 bun test ./tests/opus-stop-gate-52-analyze.test.ts ./tests/frontier-ideal-arms.test.ts
 bun scripts/eval-rigor/selftest.ts

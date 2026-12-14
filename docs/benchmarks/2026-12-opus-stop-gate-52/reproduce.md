@@ -14,7 +14,7 @@ All 1,039 numbers in [results/analysis/analysis.json](results/analysis/analysis.
 | Frozen Harbor run plan | `docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json` | `46df104d029c3a2501a86e60695140136058223b7b72afbedcbbaaf961947c9e` |
 | Frozen task split (52 counted / 34 fresh / 29 untouched) | `docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json` | `805937cc0edb153833647f294b3c3dcb1691c1d318ca5cdae8f2e5294539e918` |
 | Frozen analysis specification | `docs/benchmarks/2026-12-opus-stop-gate-52/analysis-spec.json` | `2ec3db6760745dd0b9bf7962cd9c3c636f56474ccf58fbd8a7102ca05493de5e` |
-| Stage-0 calibration receipt | `docs/benchmarks/2026-12-opus-stop-gate-52/stage0-receipt.json` | `3566dd0123fda2bb8e6943356b9dee9279746712c18df13bd0d8e0dadf5d8e18` |
+| Pre-study calibration receipt | `docs/benchmarks/2026-12-opus-stop-gate-52/stage0-receipt.json` | `3566dd0123fda2bb8e6943356b9dee9279746712c18df13bd0d8e0dadf5d8e18` |
 | Merged trial receipts (208 trials) | `docs/benchmarks/2026-12-opus-stop-gate-52/results/merged/trials.jsonl` | `be71657f5c991dc4dff1feb8abd8b522c3bf2e9906d8907dd489cdbfc8d78745` |
 | Per-trial telemetry receipts (208 rows) | `docs/benchmarks/2026-12-opus-stop-gate-52/results/merged/telemetry.jsonl` | `9df344ad39da74f00c922817fcec83f6af26397c672cbc48554ba293140c057d` |
 | Merged manifest | `docs/benchmarks/2026-12-opus-stop-gate-52/results/merged/manifest.json` | `14f35a24c92523e9b1b88ce2deb8137d6377364b80ea9b3edfb75fa54572d192` |
@@ -46,7 +46,11 @@ sha256sum \
 # 2. Canonical repository verifier (expected: MATCH, 2 published files rebuilt, 1,039 numbers compared, exit 0)
 bun run verify --run 2026-12-opus-stop-gate-52
 
-# 3. Analyzer unit tests, planted-bug selftest, and repository checks
+# 3. Install frozen lockfile dependencies (required before bun test on a fresh checkout)
+bun install --frozen-lockfile
+
+# 4. Analyzer unit tests, planted-bug selftest, and repository checks
+#    (prereg.ts --public requires full git history rather than a shallow clone)
 bun test ./tests/opus-stop-gate-52-analyze.test.ts ./tests/frontier-ideal-arms.test.ts
 bun scripts/eval-rigor/selftest.ts
 bun scripts/scoreboard/build.ts --check
