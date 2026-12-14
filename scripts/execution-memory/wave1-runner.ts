@@ -379,7 +379,7 @@ export async function runOneWave1Trial(opts: {
   let safetyFilterRefusal = false;
   let infraError: string | null = null;
   let finalReply = '';
-  const maxTurns = 8;
+  const maxTurns = 20;
   let wallTimeMs = 0;
   let probeContam = false;
   let cutoffOrScopeLeaks = 0;
