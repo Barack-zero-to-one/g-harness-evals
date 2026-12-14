@@ -62,9 +62,9 @@ Under [PREREGISTRATION.md](PREREGISTRATION.md), promoting `gbrain-candidate` req
 
 | Model | Setup | Pooled pass (95% CI) | c=10 pass (cost/solve) | c=100 pass (cost/solve) | Mean memory calls | Mean input tokens | Mean retrieval latency |
 |---|---|---:|---:|---:|---:|---:|---:|
-| `anthropic:claude-opus-5-5` | `lessons-file` | **96.67%** [91.67%, 100.00%] (174/180) | 96.67% ($0.0723) | 96.67% ($0.0830) | 0.74 | 16,021 | 0 ms |
-| `anthropic:claude-opus-5-5` | `simple-search` | **96.11%** [90.56%, 100.00%] (173/180) | 95.56% ($0.1185) | 96.67% ($0.1233) | 3.59 | 26,563 | 12 ms |
-| `anthropic:claude-opus-5-5` | `gbrain-candidate` | **94.44%** [87.78%, 99.44%] (170/180) | 91.11% ($0.1225) | 97.78% ($0.1202) | 2.30 | 28,183 | 1,445 ms |
+| `anthropic:claude-opus-5-5` | `lessons-file` | **96.67%** [91.11%, 100.00%] (174/180) | 96.67% ($0.0723) | 96.67% ($0.0830) | 0.74 | 16,023 | 0 ms |
+| `anthropic:claude-opus-5-5` | `simple-search` | **96.11%** [88.89%, 100.00%] (173/180) | 95.56% ($0.1184) | 96.67% ($0.1233) | 3.58 | 26,566 | 13 ms |
+| `anthropic:claude-opus-5-5` | `gbrain-candidate` | **94.44%** [87.78%, 98.89%] (170/180) | 91.11% ($0.1226) | 97.78% ($0.1202) | 2.30 | 28,183 | 1,447 ms |
 | `anthropic:claude-opus-5-5` | `gold-selected-evidence` | **87.78%** [76.11%, 97.22%] (158/180) | 86.67% ($0.0399) | 88.89% ($0.0399) | 0.81 | 6,170 | 0 ms |
 | `google:gemini-4-neon` | `lessons-file` | **100.00%** [100.00%, 100.00%] (180/180) | 100.00% ($0.0751) | 100.00% ($0.0748) | 1.00 | 28,638 | 0 ms |
 | `google:gemini-4-neon` | `simple-search` | **100.00%** [100.00%, 100.00%] (180/180) | 100.00% ($0.1097) | 100.00% ($0.1137) | 8.72 | 71,822 | 31 ms |
