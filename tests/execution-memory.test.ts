@@ -1996,6 +1996,28 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
 
       expect(() => writeSealedPlaintextSafely(outsideGood, payload)).toThrow('SEALED_EXPORT_DEST_EXISTS');
 
+      const insideDotGit = resolvePath('.git', 'should-never-be-written-opened.json');
+      expect(() => writeSealedPlaintextSafely(insideDotGit, payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      const bareRepo = join(tmpRoot, 'bare.git');
+      mkdirSync(join(bareRepo, 'objects'), { recursive: true });
+      mkdirSync(join(bareRepo, 'refs'), { recursive: true });
+      writeFileSync(join(bareRepo, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+      expect(() => writeSealedPlaintextSafely(join(bareRepo, 'opened.json'), payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      const prevGitDir = process.env.GIT_DIR;
+      const prevCeiling = process.env.GIT_CEILING_DIRECTORIES;
+      try {
+        process.env.GIT_DIR = join(tmpRoot, 'not-a-git-dir');
+        process.env.GIT_CEILING_DIRECTORIES = resolvePath('.');
+        expect(() => writeSealedPlaintextSafely(insideGit, payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+      } finally {
+        if (prevGitDir === undefined) delete process.env.GIT_DIR;
+        else process.env.GIT_DIR = prevGitDir;
+        if (prevCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+        else process.env.GIT_CEILING_DIRECTORIES = prevCeiling;
+      }
+
       const freshOut = join(tmpRoot, 'nested', 'fresh-opened.json');
       expect(writeSealedPlaintextSafely(freshOut, payload)).toBe(freshOut);
       expect(readFileSync(freshOut, 'utf8')).toBe(payload);

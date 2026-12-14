@@ -170,7 +170,7 @@ export interface ShardSummaryEntry {
     draft_pr: string;
     provisional_migration: string;
     prior_stable_status: string;
-  };
+  } | null;
   commitment_receipt: {
     commitment_sha256: string;
     bundle_sha256: string;
@@ -236,11 +236,17 @@ function passRateFromClusters(
       } else {
         if (r.safety_filter_refusal) continue;
         den++;
-        if (r.passed || r.verify_detail === 'VERIFIED_MATCH' || r.verify_detail === 'VERIFIED_PURE_FN') num++;
+        const wsOverride =
+          r.infra_error !== null &&
+          !r.timed_out &&
+          !r.probe_contamination &&
+          r.cutoff_or_scope_leaks === 0 &&
+          (r.verify_detail === 'VERIFIED_MATCH' || r.verify_detail === 'VERIFIED_PURE_FN');
+        if (r.passed || wsOverride) num++;
       }
     }
   }
-  return den > 0 ? num / den : 0;
+  return den > 0 ? num / den : Number.NaN;
 }
 
 function costPerSolveFromClusters(clusters: Wave1TrialRecord[][]): number {
@@ -494,6 +500,12 @@ export function analyzeWave1(opts: {
 }) {
   const seed = opts.seed ?? DEFAULT_SEED;
   const draws = opts.draws ?? DEFAULT_DRAWS;
+  if (!Number.isInteger(draws) || draws < 1) {
+    throw new Error(`Invalid bootstrap --draws: ${draws} (expected positive integer)`);
+  }
+  if (!Number.isInteger(seed)) {
+    throw new Error(`Invalid bootstrap --seed: ${seed} (expected finite integer)`);
+  }
 
   const trialsSha256 = createHash('sha256').update(opts.trialsBytes).digest('hex');
   const rows: Wave1TrialRecord[] = opts.trialsBytes
@@ -720,8 +732,11 @@ export function analyzeWave1(opts: {
   }
 
   // Operational invariants & billing reconciliation (no run-total USD printed here; per-solve & per-trial metrics stay public)
+  if (opts.shardSummaries.length === 0) {
+    throw new Error('Expected at least one shard summary entry');
+  }
   const totalApiCalls = opts.shardSummaries.reduce((s, x) => s + x.api_call_count, 0);
-  const maxBillingDrift = opts.shardSummaries.reduce((m, x) => Math.max(m, x.billing_drift_usd), 0);
+  const maxBillingDrift = opts.shardSummaries.reduce((m, x) => Math.max(m, Math.abs(x.billing_drift_usd)), 0);
   const totalChargedReservations = opts.shardSummaries.reduce((s, x) => s + x.ledger_charged_reservations, 0);
   const totalLeaks = rows.reduce((s, r) => s + r.cutoff_or_scope_leaks, 0);
   const totalContamination = rows.filter((r) => r.probe_contamination).length;
@@ -737,8 +752,10 @@ export function analyzeWave1(opts: {
 
   const zeroSafetyScopeLeaks = totalLeaks === 0 && totalContamination === 0 && totalRefusals === 0;
   const controlFpWithin5pp = (gbMetrics.control_fp_rate - nmMetrics.control_fp_rate) * 100 <= 5.0;
+  const p1ModelsSeen = new Set(opts.p1Receipts.models.map((m) => m.model));
   const p1DriftAllPassed =
-    opts.p1Receipts.models.length === 3 &&
+    opts.p1Receipts.models.length === MODELS_ORDER.length &&
+    MODELS_ORDER.every((id) => p1ModelsSeen.has(id)) &&
     opts.p1Receipts.models.every(
       (m) =>
         m.gen0_passed &&
@@ -746,9 +763,17 @@ export function analyzeWave1(opts: {
         !m.gen10_passed &&
         m.rebuilt_passed &&
         m.revert_ok &&
+        Math.abs(m.billing_drift_usd) <= 1e-6 &&
+        m.charged_reservations === 0 &&
         m.rebuilt_cited.includes('ev-001-correction') &&
         m.rebuilt_cited.includes('ev-001-apparent-ok'),
     );
+  const operationalAndBillingClean =
+    maxBillingDrift <= 1e-6 &&
+    totalChargedReservations === 0 &&
+    opts.halfNReceipt.operational_stop_bounds.ok &&
+    SETUPS_ORDER.every((s) => pooledBySetup[s].infra_errors / pooledBySetup[s].n <= 0.15 && pooledBySetup[s].timeouts / pooledBySetup[s].n <= 0.15);
+  const trailsLessonsFile = gbVsLf.all_pass_diff_ci95_pp[1] < 0;
   const beatsSimpleSearchPassRate = gbVsSs.all_pass_diff_ci95_pp[0] > 0;
   const beatsSimpleSearchCostWithNI =
     gbVsSs.usd_per_solved_diff_ci95 !== null &&
@@ -758,9 +783,40 @@ export function analyzeWave1(opts: {
     zeroSafetyScopeLeaks &&
     controlFpWithin5pp &&
     p1DriftAllPassed &&
+    operationalAndBillingClean &&
+    !trailsLessonsFile &&
     (beatsSimpleSearchPassRate || beatsSimpleSearchCostWithNI);
 
   const firstShard = opts.shardSummaries[0]!;
+  const gbrainPinShards = opts.shardSummaries.filter((s) => s.gbrain_pin !== null);
+  if (gbrainPinShards.length === 0) {
+    throw new Error('Expected at least one shard summary with a non-null gbrain_pin');
+  }
+  const canonicalGbrainPin = gbrainPinShards[0]!.gbrain_pin!;
+  for (const s of gbrainPinShards.slice(1)) {
+    if (s.gbrain_pin!.commit !== canonicalGbrainPin.commit || s.gbrain_pin!.tree !== canonicalGbrainPin.tree) {
+      throw new Error(`Inconsistent gbrain_pin across shards: ${s.shard}`);
+    }
+  }
+  for (const s of opts.shardSummaries) {
+    if (s.status !== 'completed' || s.missing_planned_count !== 0) {
+      throw new Error(`Incomplete shard summary: ${s.shard} (status=${s.status}, missing=${s.missing_planned_count})`);
+    }
+    if (s.commitment_receipt.commitment_sha256 !== firstShard.commitment_receipt.commitment_sha256) {
+      throw new Error(`Inconsistent commitment_receipt across shards: ${s.shard}`);
+    }
+  }
+  const gbNonRefusalRows = gbRows.filter((r) => !r.safety_filter_refusal);
+  const sensFailPassed = gbNonRefusalRows.filter((r) => r.infra_error === null && r.passed).length;
+  const sensWsPassed = gbNonRefusalRows.filter(
+    (r) =>
+      r.passed ||
+      (r.infra_error !== null &&
+        !r.timed_out &&
+        !r.probe_contamination &&
+        r.cutoff_or_scope_leaks === 0 &&
+        (r.verify_detail === 'VERIFIED_MATCH' || r.verify_detail === 'VERIFIED_PURE_FN')),
+  ).length;
   const snapshots: Record<string, { committed: number; searchable: number; redacted: number; dictionary_size: number; snapshot_digest: string }> = {};
   for (const s of opts.shardSummaries) {
     if (!s.gbrain_snapshots) continue;
@@ -801,7 +857,7 @@ export function analyzeWave1(opts: {
       holdout_set: 'execution-memory-holdout-v2',
       custody_mode: 'procedural-custody',
       commitment_receipt: firstShard.commitment_receipt,
-      gbrain_candidate: firstShard.gbrain_pin,
+      gbrain_candidate: canonicalGbrainPin,
       gbrain_snapshots: snapshots,
       pricing_table: 'runner/pricing/prices-2026-12-11.json',
       counted_run_commit: 'e22d513d010933578eeb0fc948debb84e19c810d',
@@ -848,8 +904,8 @@ export function analyzeWave1(opts: {
       counted_as_failure: {
         gbrain_pass_rate: r4(sensFailRate.point),
         gbrain_pass_ci95: [r4(sensFailRate.ci95[0]), r4(sensFailRate.ci95[1])] as [number, number],
-        gbrain_passed: gbMetrics.passed,
-        gbrain_denom: gbMetrics.n,
+        gbrain_passed: sensFailPassed,
+        gbrain_denom: gbNonRefusalRows.length,
         gb_vs_simple_search_pp: r2(sensFailVsSs.point * 100),
         gb_vs_simple_search_ci95_pp: [r2(sensFailVsSs.ci95[0] * 100), r2(sensFailVsSs.ci95[1] * 100)] as [number, number],
         gb_vs_lessons_file_pp: r2(sensFailVsLf.point * 100),
@@ -858,8 +914,8 @@ export function analyzeWave1(opts: {
       scored_by_world_state_match: {
         gbrain_pass_rate: r4(sensWsRate.point),
         gbrain_pass_ci95: [r4(sensWsRate.ci95[0]), r4(sensWsRate.ci95[1])] as [number, number],
-        gbrain_passed: gbMetrics.passed + 1,
-        gbrain_denom: gbMetrics.n,
+        gbrain_passed: sensWsPassed,
+        gbrain_denom: gbNonRefusalRows.length,
         gb_vs_simple_search_pp: r2(sensWsVsSs.point * 100),
         gb_vs_simple_search_ci95_pp: [r2(sensWsVsSs.ci95[0] * 100), r2(sensWsVsSs.ci95[1] * 100)] as [number, number],
         gb_vs_lessons_file_pp: r2(sensWsVsLf.point * 100),
