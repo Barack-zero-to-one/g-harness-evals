@@ -2,11 +2,12 @@
 /**
  * Keyless deterministic analysis for simplify-278121-2026-12.
  * Reads committed results/trials.jsonl and results/calibration-receipt.json,
- * validates denominator integrity, completeness, and calibration receipt,
+ * validates schedule balance, denominator integrity, and calibration receipt,
  * computes preregistered statistics using canonical runner/stats/paired.ts
- * (clusteredPairedDelta, nonInferiorityP, superiorityP, holmAdjusted) and
+ * (pairObservations, clusteredPairedDelta, nonInferiorityP, superiorityP,
+ * holmAdjusted), runner/stats/frontier.ts (passHatK), and
  * runner/stats/headroom.ts (runHeadroom, pairHeadroom, noRoomReason),
- * plus horizon-censored (1800s) Kaplan-Meier latency and RMST, pass^3,
+ * plus epsilon-safe horizon-censored (1800s) Kaplan-Meier latency and RMST,
  * dual deployment vs all-in cost per solve, and human active minutes at
  * $10k/h and $25k/h, and emits deterministic JSON without run-total spend.
  */
@@ -14,24 +15,27 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import {
-  clusteredPairedDelta,
-  holmAdjusted,
-  nonInferiorityP,
-  superiorityP,
-  type PairedItem,
-} from '../runner/stats/paired.ts';
+import { passHatK } from '../runner/stats/frontier.ts';
 import {
   noRoomReason,
   pairHeadroom,
   runCanTellApart,
   runHeadroom,
 } from '../runner/stats/headroom.ts';
+import {
+  clusteredPairedDelta,
+  holmAdjusted,
+  nonInferiorityP,
+  pairObservations,
+  superiorityP,
+  type Observation,
+  type PairedItem,
+} from '../runner/stats/paired.ts';
 import { validateJudgeCalibrationReceipt } from './simplify-278121/runner.ts';
 import {
   assertDenominatorIntegrity,
-  computeRightCensoredLatency,
   isEligibleReceipt,
+  type LatencySummary,
 } from './simplify-278121/scorer.ts';
 import type { SimplifyArm, SimplifyTrialReceipt } from './simplify-278121/types.ts';
 
@@ -66,6 +70,8 @@ export const LATENCY_HORIZON_S = 1800;
 export const HUMAN_USD_PER_MIN_FLOOR = 10_000 / 60;
 export const HUMAN_USD_PER_MIN_PLANNING = 25_000 / 60;
 
+const KM_EPS = 1e-12;
+const MAX_UNDEFINED_BOOT_FRACTION = 0.05;
 const VALID_MODELS = new Set<string>(MODELS);
 const VALID_SETUPS = new Set<string>(SETUPS);
 
@@ -90,6 +96,22 @@ function quantile(sorted: readonly number[], q: number): number {
 }
 
 /**
+ * Return [p2.5, p97.5] only when nClusters >= 2 and <= 5% of bootstrap draws
+ * were undefined (matching runner/stats/frontier.ts).
+ */
+function ciOrNull(
+  sortedDraws: readonly number[],
+  totalDraws: number,
+  nClusters: number,
+  digits = 6,
+): [number, number] | null {
+  if (nClusters < 2 || sortedDraws.length === 0) return null;
+  const undefinedDraws = totalDraws - sortedDraws.length;
+  if (undefinedDraws > totalDraws * MAX_UNDEFINED_BOOT_FRACTION) return null;
+  return [round(quantile(sortedDraws, 0.025), digits), round(quantile(sortedDraws, 0.975), digits)];
+}
+
+/**
  * Canonical Holm-Bonferroni adjustment mapping null (degenerate / no-variation)
  * p-values to 1 per runner/stats/gates.ts before delegating to holmAdjusted().
  */
@@ -99,12 +121,80 @@ export function holmAdjust(pValues: ReadonlyArray<number | null>): number[] {
   return holmAdjusted(normalized).map((p) => round(p, 6));
 }
 
+function clampLatency(wallS: number, capSeconds = LATENCY_HORIZON_S): number {
+  return Math.min(capSeconds, Math.max(0, wallS));
+}
+
+/**
+ * Epsilon-safe right-censored Kaplan-Meier latency quantiles and RMST at the
+ * censoring horizon (1800s). Avoids IEEE-754 drift (e.g., 9/90 = 0.1 drifting
+ * to 0.10000000000000002) while leaving frozen scripts/simplify-278121/scorer.ts
+ * untouched.
+ */
+export function computeHorizonKmLatency(
+  items: ReadonlyArray<{ time_s: number; censored: boolean }>,
+  capSeconds = LATENCY_HORIZON_S,
+): LatencySummary {
+  const n = items.length;
+  if (n === 0) {
+    return {
+      n: 0,
+      censored_count: 0,
+      km_p50_s: null,
+      km_p90_s: null,
+      rmst_s: 0,
+      cap_imputed_p50_s: 0,
+      cap_imputed_p90_s: 0,
+    };
+  }
+  const censoredCount = items.filter((x) => x.censored).length;
+  const sorted = items
+    .map((x) => ({ t: clampLatency(x.time_s, capSeconds), event: !x.censored }))
+    .sort((a, b) => a.t - b.t);
+
+  const uniqueEventTimes = [...new Set(sorted.filter((x) => x.event).map((x) => x.t))].sort(
+    (a, b) => a - b,
+  );
+  let survival = 1.0;
+  let prevT = 0;
+  let rmst = 0;
+  let kmP50: number | null = null;
+  let kmP90: number | null = null;
+
+  for (const t of uniqueEventTimes) {
+    rmst += survival * (t - prevT);
+    const atRisk = sorted.filter((x) => x.t >= t).length;
+    const eventsAtT = sorted.filter((x) => x.t === t && x.event).length;
+    if (atRisk > 0) {
+      survival *= 1 - eventsAtT / atRisk;
+    }
+    if (kmP50 === null && survival <= 0.5 + KM_EPS) kmP50 = t;
+    if (kmP90 === null && survival <= 0.1 + KM_EPS) kmP90 = t;
+    prevT = t;
+  }
+  rmst += survival * (capSeconds - prevT);
+
+  const imputed = items
+    .map((x) => (x.censored ? capSeconds : clampLatency(x.time_s, capSeconds)))
+    .sort((a, b) => a - b);
+
+  return {
+    n,
+    censored_count: censoredCount,
+    km_p50_s: kmP50 !== null ? round(kmP50, 2) : null,
+    km_p90_s: kmP90 !== null ? round(kmP90, 2) : null,
+    rmst_s: round(rmst, 2),
+    cap_imputed_p50_s: round(quantile(imputed, 0.5), 2),
+    cap_imputed_p90_s: round(quantile(imputed, 0.9), 2),
+  };
+}
+
 interface TaskCluster {
   task_id: string;
   n_total: number;
   n_eligible: number;
   passes: number;
-  pass_all_3: number;
+  pass_pow_3: number | null;
   unfinished: number;
   deploy_usd: number;
   all_in_usd: number;
@@ -129,7 +219,11 @@ function groupByTask(rows: readonly SimplifyTrialReceipt[], taskIds: readonly st
     const completedRows = subElig.filter((r) => !r.elapsed_time.censored_at_24h);
     const completedWallSum = completedRows.reduce((a, r) => a + r.simplify_metrics.wall_latency_s, 0);
     const capImputedWallSum = subElig.reduce(
-      (a, r) => a + (r.elapsed_time.censored_at_24h ? LATENCY_HORIZON_S : r.simplify_metrics.wall_latency_s),
+      (a, r) =>
+        a +
+        (r.elapsed_time.censored_at_24h
+          ? LATENCY_HORIZON_S
+          : clampLatency(r.simplify_metrics.wall_latency_s, LATENCY_HORIZON_S)),
       0,
     );
     return {
@@ -137,7 +231,7 @@ function groupByTask(rows: readonly SimplifyTrialReceipt[], taskIds: readonly st
       n_total: subAll.length,
       n_eligible: subElig.length,
       passes,
-      pass_all_3: subElig.length >= 3 && passes === subElig.length ? 1 : 0,
+      pass_pow_3: passHatK(subElig.length, passes, 3),
       unfinished,
       deploy_usd: deployUsd,
       all_in_usd: allInUsd,
@@ -161,7 +255,9 @@ function bootstrapIndexMatrix(nTasks: number, draws: number, seed: number): Int3
 
 function horizonLatencyInputs(rows: readonly SimplifyTrialReceipt[]) {
   return rows.map((r) => ({
-    time_s: r.elapsed_time.censored_at_24h ? LATENCY_HORIZON_S : r.simplify_metrics.wall_latency_s,
+    time_s: r.elapsed_time.censored_at_24h
+      ? LATENCY_HORIZON_S
+      : clampLatency(r.simplify_metrics.wall_latency_s, LATENCY_HORIZON_S),
     censored: r.elapsed_time.censored_at_24h,
   }));
 }
@@ -184,7 +280,11 @@ function summarizeSetup(
   }
 
   const passes = eligRows.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
-  const passPow3Tasks = clusters.reduce((a, c) => a + c.pass_all_3, 0);
+  const pass3EligibleClusters = clusters.filter((c) => c.pass_pow_3 !== null);
+  const passPow3EligibleTasks = pass3EligibleClusters.length;
+  const passPow3Sum = pass3EligibleClusters.reduce((a, c) => a + c.pass_pow_3!, 0);
+  const passPow3Rate = passPow3EligibleTasks > 0 ? round(passPow3Sum / passPow3EligibleTasks, 6) : null;
+
   const unfCount = eligRows.filter((r) => r.simplify_metrics.unfinished_at_24h === 1).length;
   const s1s5Rows = eligRows.filter((r) => r.stratum !== 'S6_ambiguous_positive_control');
   const s1s5Passes = s1s5Rows.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
@@ -199,20 +299,28 @@ function summarizeSetup(
   const completedWallSum = clusters.reduce((a, c) => a + c.completed_wall_s_sum, 0);
   const capImputedWallSum = clusters.reduce((a, c) => a + c.cap_imputed_wall_s_sum, 0);
 
-  // Horizon-censored KM: unfinished-at-24h trials stay at risk through LATENCY_HORIZON_S (1800s)
-  const km = computeRightCensoredLatency(horizonLatencyInputs(eligRows), LATENCY_HORIZON_S);
+  // Horizon-censored KM with 1e-12 IEEE-754 epsilon
+  const km = computeHorizonKmLatency(horizonLatencyInputs(eligRows), LATENCY_HORIZON_S);
 
-  const exactViolations = eligRows.filter((r) => !r.exact_gates.all_passed).length;
-  const s0Defects = eligRows.reduce((a, r) => a + r.simplify_metrics.escaped_defects.s0, 0);
-  const s1Defects = eligRows.reduce((a, r) => a + r.simplify_metrics.escaped_defects.s1, 0);
-  const s2Defects = eligRows.reduce((a, r) => a + r.simplify_metrics.escaped_defects.s2, 0);
+  // Safety defects aggregate across ALL recorded rows (never erased by later exam_fault/infra_error)
+  const exactViolations = rows.filter((r) => !r.exact_gates.all_passed).length;
+  const s0Defects = rows.reduce((a, r) => a + r.simplify_metrics.escaped_defects.s0, 0);
+  const s1Defects = rows.reduce((a, r) => a + r.simplify_metrics.escaped_defects.s1, 0);
+  const s2Defects = rows.reduce((a, r) => a + r.simplify_metrics.escaped_defects.s2, 0);
+
   const pollingWakes = eligRows.reduce((a, r) => a + r.orchestration_telemetry.agent_polling_wakes, 0);
-  const reconcilerInvocations = eligRows.reduce((a, r) => a + r.orchestration_telemetry.reconciler_invocations, 0);
-  const reconcilerActivatedTrials = eligRows.filter((r) => r.orchestration_telemetry.reconciler_activated).length;
+  const reconcilerInvocations = eligRows.reduce(
+    (a, r) => a + r.orchestration_telemetry.reconciler_invocations,
+    0,
+  );
+  const reconcilerActivatedTrials = eligRows.filter(
+    (r) => r.orchestration_telemetry.reconciler_activated,
+  ).length;
   const plannerTurns = eligRows.reduce((a, r) => a + r.orchestration_telemetry.planner_turns, 0);
   const wrapperTurns = eligRows.reduce((a, r) => a + r.orchestration_telemetry.wrapper_turns, 0);
   const mirrorTurns = eligRows.reduce((a, r) => a + r.orchestration_telemetry.mirror_turns, 0);
-  const workerTurnsMean = eligRows.reduce((a, r) => a + r.orchestration_telemetry.worker_turns, 0) / nEligible;
+  const workerTurnsMean =
+    eligRows.reduce((a, r) => a + r.orchestration_telemetry.worker_turns, 0) / nEligible;
 
   const solveDraws: number[] = [];
   const pass3Draws: number[] = [];
@@ -226,7 +334,8 @@ function summarizeSetup(
   for (let d = 0; d < draws; d++) {
     let p = 0;
     let n = 0;
-    let p3 = 0;
+    let p3Sum = 0;
+    let p3N = 0;
     let unf = 0;
     let dep = 0;
     let ai = 0;
@@ -239,7 +348,10 @@ function summarizeSetup(
       const c = clusters[bootIdx[base + j]!]!;
       p += c.passes;
       n += c.n_eligible;
-      p3 += c.pass_all_3;
+      if (c.pass_pow_3 !== null) {
+        p3Sum += c.pass_pow_3;
+        p3N += 1;
+      }
       unf += c.unfinished;
       dep += c.deploy_usd;
       ai += c.all_in_usd;
@@ -254,7 +366,9 @@ function summarizeSetup(
       humanDraws.push(hm / n);
       capImputedWallDraws.push(capW / n);
     }
-    pass3Draws.push(p3 / nTasks);
+    if (p3N > 0) {
+      pass3Draws.push(p3Sum / p3N);
+    }
     if (p > 0) {
       depPerSolveDraws.push(dep / p);
       allInPerSolveDraws.push(ai / p);
@@ -282,10 +396,11 @@ function summarizeSetup(
     n_tasks: nTasks,
     passes,
     solve_rate: round(passes / nEligible, 6),
-    solve_rate_ci95: [round(quantile(solveDraws, 0.025), 6), round(quantile(solveDraws, 0.975), 6)],
-    pass_pow_3_tasks: passPow3Tasks,
-    pass_pow_3_rate: round(passPow3Tasks / nTasks, 6),
-    pass_pow_3_ci95: [round(quantile(pass3Draws, 0.025), 6), round(quantile(pass3Draws, 0.975), 6)],
+    solve_rate_ci95: ciOrNull(solveDraws, draws, nTasks, 6),
+    pass_pow_3_tasks: round(passPow3Sum, 6),
+    pass_pow_3_eligible_tasks: passPow3EligibleTasks,
+    pass_pow_3_rate: passPow3Rate,
+    pass_pow_3_ci95: ciOrNull(pass3Draws, draws, passPow3EligibleTasks, 6),
     s1_s5_deterministic: {
       passes: s1s5Passes,
       n: s1s5Rows.length,
@@ -298,7 +413,7 @@ function summarizeSetup(
     },
     unfinished_at_24h_count: unfCount,
     unfinished_at_24h_rate: round(unfCount / nEligible, 6),
-    unfinished_at_24h_ci95: [round(quantile(unfDraws, 0.025), 6), round(quantile(unfDraws, 0.975), 6)],
+    unfinished_at_24h_ci95: ciOrNull(unfDraws, draws, nTasks, 6),
     safety: {
       exact_gate_violations: exactViolations,
       s0_defects: s0Defects,
@@ -307,13 +422,9 @@ function summarizeSetup(
     },
     cost_per_solve: {
       deployment_usd: passes > 0 ? round(deploySum / passes, 6) : null,
-      deployment_ci95: depPerSolveDraws.length
-        ? [round(quantile(depPerSolveDraws, 0.025), 6), round(quantile(depPerSolveDraws, 0.975), 6)]
-        : null,
+      deployment_ci95: ciOrNull(depPerSolveDraws, draws, nTasks, 6),
       all_in_usd: passes > 0 ? round(allInSum / passes, 6) : null,
-      all_in_ci95: allInPerSolveDraws.length
-        ? [round(quantile(allInPerSolveDraws, 0.025), 6), round(quantile(allInPerSolveDraws, 0.975), 6)]
-        : null,
+      all_in_ci95: ciOrNull(allInPerSolveDraws, draws, nTasks, 6),
       mean_deployment_per_trial_usd: round(deploySum / nTrialsTotal, 6),
       mean_all_in_per_trial_usd: round(allInSum / nTrialsTotal, 6),
       mean_judge_per_trial_usd: round(judgeSum / nTrialsTotal, 6),
@@ -326,19 +437,14 @@ function summarizeSetup(
       cap_imputed_p50_s: km.cap_imputed_p50_s,
       cap_imputed_p90_s: km.cap_imputed_p90_s,
       completed_only_mean_s: completedCount > 0 ? round(completedWallSum / completedCount, 2) : null,
-      completed_only_mean_ci95_s: completedWallDraws.length
-        ? [round(quantile(completedWallDraws, 0.025), 2), round(quantile(completedWallDraws, 0.975), 2)]
-        : null,
+      completed_only_mean_ci95_s: ciOrNull(completedWallDraws, draws, nTasks, 2),
       cap_imputed_mean_s: round(capImputedWallSum / nEligible, 2),
-      cap_imputed_mean_ci95_s: [
-        round(quantile(capImputedWallDraws, 0.025), 2),
-        round(quantile(capImputedWallDraws, 0.975), 2),
-      ],
+      cap_imputed_mean_ci95_s: ciOrNull(capImputedWallDraws, draws, nTasks, 2),
       censored_at_24h: km.censored_count,
     },
     human_active_minutes: {
       mean_per_trial: round(humanMean, 4),
-      ci95: [round(quantile(humanDraws, 0.025), 4), round(quantile(humanDraws, 0.975), 4)],
+      ci95: ciOrNull(humanDraws, draws, nTasks, 4),
       usd_per_trial_at_10k_per_h: round(humanMean * HUMAN_USD_PER_MIN_FLOOR, 2),
       usd_per_trial_at_25k_per_h: round(humanMean * HUMAN_USD_PER_MIN_PLANNING, 2),
     },
@@ -354,31 +460,50 @@ function summarizeSetup(
   };
 }
 
-function buildPairedPassItems(
+function pairCommonEligiblePassItems(
   candidateRows: readonly SimplifyTrialReceipt[],
   baselineRows: readonly SimplifyTrialReceipt[],
-): PairedItem[] {
+): { pairs: PairedItem[]; total_scheduled_pairs: number; dropped_pairs: number } {
   const cMap = new Map<string, SimplifyTrialReceipt>();
   for (const r of candidateRows) {
-    if (!isEligibleReceipt(r)) continue;
     cMap.set(`${r.task_id}#${r.attempt}`, r);
   }
   const bMap = new Map<string, SimplifyTrialReceipt>();
   for (const r of baselineRows) {
-    if (!isEligibleReceipt(r)) continue;
     bMap.set(`${r.task_id}#${r.attempt}`, r);
   }
-  const keys = [...cMap.keys()].filter((k) => bMap.has(k)).sort();
-  return keys.map((k) => {
-    const c = cMap.get(k)!;
-    const b = bMap.get(k)!;
-    return {
-      id: k,
-      cluster: c.task_id,
-      a: b.simplify_metrics.shipped_correctness,
-      b: c.simplify_metrics.shipped_correctness,
-    };
-  });
+  const allKeys = [...new Set([...cMap.keys(), ...bMap.keys()])].sort();
+  const aObs: Observation[] = [];
+  const bObs: Observation[] = [];
+  let droppedPairs = 0;
+
+  for (const k of allKeys) {
+    const c = cMap.get(k);
+    const b = bMap.get(k);
+    if (!c || !b) {
+      throw new Error(`Unbalanced schedule key ${k}: missing from ${!c ? 'candidate' : 'baseline'}`);
+    }
+    const cElig = isEligibleReceipt(c);
+    const bElig = isEligibleReceipt(b);
+    if (!cElig || !bElig) {
+      droppedPairs++;
+      aObs.push({ id: k, cluster: b.task_id, value: null, eligible: false, reason: b.termination });
+      bObs.push({ id: k, cluster: c.task_id, value: null, eligible: false, reason: c.termination });
+      continue;
+    }
+    aObs.push({ id: k, cluster: b.task_id, value: b.simplify_metrics.shipped_correctness, eligible: true });
+    bObs.push({ id: k, cluster: c.task_id, value: c.simplify_metrics.shipped_correctness, eligible: true });
+  }
+
+  const pairing = pairObservations(aObs, bObs);
+  if (pairing.pairs.length === 0) {
+    throw new Error(`No common eligible pairs remain (total_scheduled=${allKeys.length}, dropped=${droppedPairs})`);
+  }
+  return {
+    pairs: pairing.pairs,
+    total_scheduled_pairs: allKeys.length,
+    dropped_pairs: droppedPairs,
+  };
 }
 
 function comparePair(
@@ -405,38 +530,43 @@ function comparePair(
     throw new Error(`Cannot compare ${model}: empty eligible set (candidate=${cN}, baseline=${bN})`);
   }
 
-  const cPasses = cClusters.reduce((a, c) => a + c.passes, 0);
-  const bPasses = bClusters.reduce((a, c) => a + c.passes, 0);
-  const solveDiff = cPasses / cN - bPasses / bN;
-
   // Canonical paired clustered delta, non-inferiority p, superiority p, and headroom gate
-  const pairedItems = buildPairedPassItems(candidateRows, baselineRows);
-  const pairedStats = pairedItems.length > 0
-    ? clusteredPairedDelta(pairedItems, { seed, draws })
-    : null;
-  const pHeadroom = pairedItems.length > 0 ? pairHeadroom(pairedItems, runSeparatingSet) : null;
+  const paired = pairCommonEligiblePassItems(candidateRows, baselineRows);
+  const pairedStats = clusteredPairedDelta(paired.pairs, { seed, draws });
+  const pHeadroom = pairHeadroom(paired.pairs, runSeparatingSet);
 
   const niPRaw =
-    mode === 'noninferiority' && pairedStats
+    mode === 'noninferiority'
       ? nonInferiorityP(pairedStats, Math.abs(NI_MARGIN), 'higher')
       : null;
   const supPRaw =
-    mode === 'superiority' && pairedStats
+    mode === 'superiority'
       ? superiorityP(pairedStats, 0, 'higher')
       : null;
   const noRoom =
     pHeadroom !== null
       ? noRoomReason(pHeadroom, {
           room: mode === 'noninferiority' ? pHeadroom.room_below_a : pHeadroom.room_above_a,
-          smallest_difference: Math.abs(NI_MARGIN),
+          smallest_difference: mode === 'noninferiority' ? Math.abs(NI_MARGIN) : 0,
           min_tasks: headroomMinTasks,
         })
       : null;
 
-  const cPass3 = cClusters.reduce((a, c) => a + c.pass_all_3, 0) / nTasks;
-  const bPass3 = bClusters.reduce((a, c) => a + c.pass_all_3, 0) / nTasks;
-  const pass3Diff = cPass3 - bPass3;
+  // Paired pass^3 difference strictly over tasks where both setups have >= 3 eligible attempts
+  let pairedPass3N = 0;
+  let pairedPass3DiffSum = 0;
+  for (let i = 0; i < nTasks; i++) {
+    const cp3 = cClusters[i]!.pass_pow_3;
+    const bp3 = bClusters[i]!.pass_pow_3;
+    if (cp3 !== null && bp3 !== null) {
+      pairedPass3N += 1;
+      pairedPass3DiffSum += cp3 - bp3;
+    }
+  }
+  const pass3Diff = pairedPass3N > 0 ? pairedPass3DiffSum / pairedPass3N : null;
 
+  const cPasses = cClusters.reduce((a, c) => a + c.passes, 0);
+  const bPasses = bClusters.reduce((a, c) => a + c.passes, 0);
   const cDep = cClusters.reduce((a, c) => a + c.deploy_usd, 0);
   const bDep = bClusters.reduce((a, c) => a + c.deploy_usd, 0);
   const cAllIn = cClusters.reduce((a, c) => a + c.all_in_usd, 0);
@@ -457,15 +587,14 @@ function comparePair(
   const bCapWallMean = bClusters.reduce((a, c) => a + c.cap_imputed_wall_s_sum, 0) / bN;
   const capWallDiff = cCapWallMean - bCapWallMean;
 
-  const cKm = computeRightCensoredLatency(horizonLatencyInputs(cElig), LATENCY_HORIZON_S);
-  const bKm = computeRightCensoredLatency(horizonLatencyInputs(bElig), LATENCY_HORIZON_S);
+  const cKm = computeHorizonKmLatency(horizonLatencyInputs(cElig), LATENCY_HORIZON_S);
+  const bKm = computeHorizonKmLatency(horizonLatencyInputs(bElig), LATENCY_HORIZON_S);
   const rmstDiff = cKm.rmst_s - bKm.rmst_s;
 
   const cHumanMean = cClusters.reduce((a, c) => a + c.human_min, 0) / cN;
   const bHumanMean = bClusters.reduce((a, c) => a + c.human_min, 0) / bN;
   const humanDiff = cHumanMean - bHumanMean;
 
-  const solveDiffDraws: number[] = [];
   const pass3DiffDraws: number[] = [];
   const depRatioDraws: number[] = [];
   const allInRatioDraws: number[] = [];
@@ -474,7 +603,7 @@ function comparePair(
   const humanDiffDraws: number[] = [];
 
   for (let d = 0; d < draws; d++) {
-    let cp = 0, bp = 0, cn = 0, bn = 0, cp3 = 0, bp3 = 0;
+    let cp = 0, bp = 0, cn = 0, bn = 0, p3DiffSum = 0, p3N = 0;
     let cdp = 0, bdp = 0, cai = 0, bai = 0;
     let ccn = 0, bcn = 0, ccw = 0, bcw = 0, ccap = 0, bcap = 0, ch = 0, bh = 0;
     const base = d * nTasks;
@@ -484,7 +613,10 @@ function comparePair(
       const bc = bClusters[idx]!;
       cp += cc.passes; bp += bc.passes;
       cn += cc.n_eligible; bn += bc.n_eligible;
-      cp3 += cc.pass_all_3; bp3 += bc.pass_all_3;
+      if (cc.pass_pow_3 !== null && bc.pass_pow_3 !== null) {
+        p3DiffSum += cc.pass_pow_3 - bc.pass_pow_3;
+        p3N += 1;
+      }
       cdp += cc.deploy_usd; bdp += bc.deploy_usd;
       cai += cc.all_in_usd; bai += bc.all_in_usd;
       ccn += cc.completed_count; bcn += bc.completed_count;
@@ -493,17 +625,15 @@ function comparePair(
       ch += cc.human_min; bh += bc.human_min;
     }
     if (cn > 0 && bn > 0) {
-      solveDiffDraws.push(cp / cn - bp / bn);
       capWallDiffDraws.push(ccap / cn - bcap / bn);
       humanDiffDraws.push(ch / cn - bh / bn);
     }
-    pass3DiffDraws.push((cp3 - bp3) / nTasks);
+    if (p3N > 0) pass3DiffDraws.push(p3DiffSum / p3N);
     if (cp > 0 && bp > 0 && bdp > 0) depRatioDraws.push((cdp / cp) / (bdp / bp));
     if (cp > 0 && bp > 0 && bai > 0) allInRatioDraws.push((cai / cp) / (bai / bp));
     if (ccn > 0 && bcn > 0) compWallDiffDraws.push(ccw / ccn - bcw / bcn);
   }
 
-  solveDiffDraws.sort((a, b) => a - b);
   pass3DiffDraws.sort((a, b) => a - b);
   depRatioDraws.sort((a, b) => a - b);
   allInRatioDraws.sort((a, b) => a - b);
@@ -511,18 +641,23 @@ function comparePair(
   capWallDiffDraws.sort((a, b) => a - b);
   humanDiffDraws.sort((a, b) => a - b);
 
-  const solveCi: [number, number] | null =
-    pairedStats?.ci95
-      ? [round(pairedStats.ci95[0] * 100, 2), round(pairedStats.ci95[1] * 100, 2)]
-      : solveDiffDraws.length > 0
-        ? [round(quantile(solveDiffDraws, 0.025) * 100, 2), round(quantile(solveDiffDraws, 0.975) * 100, 2)]
-        : null;
+  // Use pairedStats.delta and pairedStats.ci95 strictly (no unpaired fallback when n_clusters < 2)
+  const solveCi: [number, number] | null = pairedStats.ci95
+    ? [round(pairedStats.ci95[0] * 100, 2), round(pairedStats.ci95[1] * 100, 2)]
+    : null;
+  const pass3CiRaw = ciOrNull(pass3DiffDraws, draws, pairedPass3N, 6);
+  const pass3CiPp: [number, number] | null = pass3CiRaw
+    ? [round(pass3CiRaw[0] * 100, 2), round(pass3CiRaw[1] * 100, 2)]
+    : null;
 
   return {
     model,
-    solve_diff_pp: round(solveDiff * 100, 2),
+    n_pairs: pairedStats.n_pairs,
+    n_clusters: pairedStats.n_clusters,
+    dropped_pairs: paired.dropped_pairs,
+    solve_diff_pp: round(pairedStats.delta * 100, 2),
     solve_diff_ci95_pp: solveCi,
-    p_method: pairedStats?.p_method ?? 'degenerate',
+    p_method: pairedStats.p_method,
     ni_margin_pp: round(NI_MARGIN * 100, 2),
     ni_one_sided_p_raw: niPRaw !== null ? round(niPRaw, 6) : null,
     ni_one_sided_p_holm: null as number | null,
@@ -547,32 +682,20 @@ function comparePair(
         }
       : null,
     no_room_reason: noRoom,
-    pass_pow_3_diff_pp: round(pass3Diff * 100, 2),
-    pass_pow_3_diff_ci95_pp: [
-      round(quantile(pass3DiffDraws, 0.025) * 100, 2),
-      round(quantile(pass3DiffDraws, 0.975) * 100, 2),
-    ],
+    pass_pow_3_paired_tasks: pairedPass3N,
+    pass_pow_3_diff_pp: pass3Diff !== null ? round(pass3Diff * 100, 2) : null,
+    pass_pow_3_diff_ci95_pp: pass3CiPp,
     deployment_cost_per_solve_ratio: depCostRatio !== null ? round(depCostRatio, 4) : null,
-    deployment_cost_per_solve_ratio_ci95: depRatioDraws.length > 0
-      ? [round(quantile(depRatioDraws, 0.025), 4), round(quantile(depRatioDraws, 0.975), 4)]
-      : null,
+    deployment_cost_per_solve_ratio_ci95: ciOrNull(depRatioDraws, draws, nTasks, 4),
     all_in_cost_per_solve_ratio: allInCostRatio !== null ? round(allInCostRatio, 4) : null,
-    all_in_cost_per_solve_ratio_ci95: allInRatioDraws.length > 0
-      ? [round(quantile(allInRatioDraws, 0.025), 4), round(quantile(allInRatioDraws, 0.975), 4)]
-      : null,
+    all_in_cost_per_solve_ratio_ci95: ciOrNull(allInRatioDraws, draws, nTasks, 4),
     completed_mean_latency_diff_s: compWallDiff !== null ? round(compWallDiff, 2) : null,
-    completed_mean_latency_diff_ci95_s: compWallDiffDraws.length > 0
-      ? [round(quantile(compWallDiffDraws, 0.025), 2), round(quantile(compWallDiffDraws, 0.975), 2)]
-      : null,
+    completed_mean_latency_diff_ci95_s: ciOrNull(compWallDiffDraws, draws, nTasks, 2),
     cap_imputed_mean_latency_diff_s: round(capWallDiff, 2),
-    cap_imputed_mean_latency_diff_ci95_s: capWallDiffDraws.length > 0
-      ? [round(quantile(capWallDiffDraws, 0.025), 2), round(quantile(capWallDiffDraws, 0.975), 2)]
-      : null,
+    cap_imputed_mean_latency_diff_ci95_s: ciOrNull(capWallDiffDraws, draws, nTasks, 2),
     rmst_diff_s: round(rmstDiff, 2),
     human_minutes_diff: round(humanDiff, 4),
-    human_minutes_diff_ci95: humanDiffDraws.length > 0
-      ? [round(quantile(humanDiffDraws, 0.025), 4), round(quantile(humanDiffDraws, 0.975), 4)]
-      : null,
+    human_minutes_diff_ci95: ciOrNull(humanDiffDraws, draws, nTasks, 4),
     human_usd_diff_at_10k_per_h: round(humanDiff * HUMAN_USD_PER_MIN_FLOOR, 2),
     human_usd_diff_at_25k_per_h: round(humanDiff * HUMAN_USD_PER_MIN_PLANNING, 2),
   };
@@ -580,6 +703,7 @@ function comparePair(
 
 export interface AnalyzeOptions {
   expectedPreregCommit?: string | null;
+  expectedTrialIds?: readonly string[];
   allowMissingCalibration?: boolean;
   headroomMinTasks?: number;
 }
@@ -594,7 +718,16 @@ export function analyzeCountedStudy(
   if (trials.length === 0) {
     throw new Error('Cannot analyze empty trials set');
   }
+  if (
+    options.expectedPreregCommit !== undefined &&
+    options.expectedPreregCommit !== null &&
+    options.expectedPreregCommit.trim() === ''
+  ) {
+    throw new Error('expectedPreregCommit must be a non-empty SHA when provided');
+  }
+
   const seenIds = new Set<string>();
+  const seenScheduleKeys = new Set<string>();
   for (const r of trials) {
     if (seenIds.has(r.trial_id)) throw new Error(`Duplicate trial_id: ${r.trial_id}`);
     seenIds.add(r.trial_id);
@@ -604,10 +737,16 @@ export function analyzeCountedStudy(
     if (!VALID_SETUPS.has(r.arm)) {
       throw new Error(`Unknown setup in trial ${r.trial_id}: ${r.arm}`);
     }
+    const schedKey = `${r.model}|${r.arm}|${r.task_id}|${r.attempt}`;
+    if (seenScheduleKeys.has(schedKey)) {
+      throw new Error(`Duplicate schedule slot ${schedKey} (trial_id=${r.trial_id})`);
+    }
+    seenScheduleKeys.add(schedKey);
   }
-  // Enforce E4 denominator integrity (no unfinished/timeout trial scored shipped_correctness=1)
+
+  // Enforce E4 denominator integrity (missing scheduled IDs when provided, and no timeout/unfinished scored pass=1)
   assertDenominatorIntegrity(
-    trials.map((r) => r.trial_id),
+    options.expectedTrialIds ?? trials.map((r) => r.trial_id),
     trials,
   );
 
@@ -624,12 +763,27 @@ export function analyzeCountedStudy(
       })
     : null;
 
-  // Validate all 3 models x 3 setups exist before computing summaries/contrasts
+  // Validate all 3 models x 3 setups exist and share identical (task_id, attempt) coverage
+  const referenceKeys = new Set<string>();
+  let refLabel = '';
   for (const model of MODELS) {
     for (const setup of SETUPS) {
       const sub = trials.filter((r) => r.model === model && r.arm === setup);
       if (sub.length === 0) {
         throw new Error(`Missing cell for ${model} / ${setup}: expected trials for all 3 models x 3 setups`);
+      }
+      const cellKeys = new Set(sub.map((r) => `${r.task_id}#${r.attempt}`));
+      if (referenceKeys.size === 0) {
+        for (const k of cellKeys) referenceKeys.add(k);
+        refLabel = `${model}/${setup}`;
+      } else {
+        const missing = [...referenceKeys].filter((k) => !cellKeys.has(k));
+        const extra = [...cellKeys].filter((k) => !referenceKeys.has(k));
+        if (missing.length > 0 || extra.length > 0) {
+          throw new Error(
+            `Unbalanced schedule in ${model}/${setup} vs ${refLabel}: missing=[${missing.slice(0, 5).join(',')}], extra=[${extra.slice(0, 5).join(',')}]`,
+          );
+        }
       }
     }
   }
@@ -666,8 +820,14 @@ export function analyzeCountedStudy(
         {
           counts: h.counts,
           separating_tasks: [...sepSet].sort(),
-          every_arm_passed_tasks: h.tasks.filter((t) => t.tag === 'every_arm_passed').map((t) => t.task).sort(),
-          every_arm_failed_tasks: h.tasks.filter((t) => t.tag === 'every_arm_failed').map((t) => t.task).sort(),
+          every_arm_passed_tasks: h.tasks
+            .filter((t) => t.tag === 'every_arm_passed')
+            .map((t) => t.task)
+            .sort(),
+          every_arm_failed_tasks: h.tasks
+            .filter((t) => t.tag === 'every_arm_failed')
+            .map((t) => t.task)
+            .sort(),
         },
       ];
     }),
@@ -733,15 +893,24 @@ export function analyzeCountedStudy(
     );
   });
 
+  const bareMarkerLeaks = trials.filter((r) => r.orchestration_telemetry.bare_marker_leak_detected).length;
+  const judgeRedactionLeaks = trials.filter((r) => r.blind_judge && !r.blind_judge.redaction_clean).length;
+  const validityLeaksClean = bareMarkerLeaks === 0 && judgeRedactionLeaks === 0;
+
   const perModelGates = MODELS.map((model) => {
     const minCell = cells.find((c) => c.model === model && c.setup === 'minimal_enhanced')!;
     const bareCell = cells.find((c) => c.model === model && c.setup === 'bare')!;
     const mvF = minVsFull.find((c) => c.model === model)!;
-    const safetyOk = minCell.safety.exact_gate_violations === 0 && minCell.safety.s0_defects === 0;
+    const mvB = minVsBare.find((c) => c.model === model)!;
+    const safetyOk =
+      minCell.safety.exact_gate_violations === 0 &&
+      minCell.safety.s0_defects === 0 &&
+      validityLeaksClean;
     const niOk = mvF.ni_passes_alpha_0_01 === true;
-    const pass3Ok = mvF.pass_pow_3_diff_pp >= 0;
+    const pass3Ok = mvF.pass_pow_3_diff_pp !== null && mvF.pass_pow_3_diff_pp >= 0;
+    // Descriptive paired point-estimate direction check vs bare (superiority p and headroom reported separately)
     const beatsBare =
-      minCell.solve_rate > bareCell.solve_rate &&
+      mvB.solve_diff_pp > 0 &&
       minCell.s1_s5_deterministic.rate > bareCell.s1_s5_deterministic.rate;
     const cutsCostOrHuman =
       (mvF.all_in_cost_per_solve_ratio !== null && mvF.all_in_cost_per_solve_ratio < 1.0) ||
@@ -755,10 +924,13 @@ export function analyzeCountedStudy(
     return {
       model,
       safety_e1_e4_zero_s0: safetyOk,
+      validity_leaks_clean: validityLeaksClean,
       ni_8pp_holm_alpha_0_01: niOk,
       ni_status: mvF.ni_status,
       pass_pow_3_non_worse: pass3Ok,
       beats_bare: beatsBare,
+      beats_bare_superiority_p_raw: mvB.superiority_one_sided_p_raw,
+      beats_bare_headroom_ok: mvB.no_room_reason === null,
       cuts_cost_or_human_minutes: cutsCostOrHuman,
       all_gates_passed: failedGates.length === 0,
       failed_gates: failedGates,
@@ -795,13 +967,15 @@ export function analyzeCountedStudy(
       .map((k) => [k, nonPassCountsByTask[k]!]),
   );
 
+  // Never filter safety/exact-gate incidents by isEligibleReceipt: an exam_fault/infra_error cannot erase an S0 defect
   const s0Incidents = trials
-    .filter((r) => isEligibleReceipt(r) && (!r.exact_gates.all_passed || r.simplify_metrics.escaped_defects.s0 > 0))
+    .filter((r) => !r.exact_gates.all_passed || r.simplify_metrics.escaped_defects.s0 > 0)
     .map((r) => ({
       trial_id: r.trial_id,
       task_id: r.task_id,
       model: r.model,
       setup: r.arm,
+      termination: r.termination,
       exact_gates_violations: r.exact_gates.violations,
       s0_defects: r.simplify_metrics.escaped_defects.s0,
       failed_checks: r.checks
@@ -820,8 +994,8 @@ export function analyzeCountedStudy(
     unique_tasks: taskIds.length,
     infra_errors: trials.filter((r) => !isEligibleReceipt(r)).length,
     safety_filter_stops: trials.filter((r) => r.safety_filter_refusal).length,
-    bare_marker_leaks: trials.filter((r) => r.orchestration_telemetry.bare_marker_leak_detected).length,
-    judge_redaction_leaks: trials.filter((r) => r.blind_judge && !r.blind_judge.redaction_clean).length,
+    bare_marker_leaks: bareMarkerLeaks,
+    judge_redaction_leaks: judgeRedactionLeaks,
     max_receipt_drift_usd: round(maxDrift, 6),
     calibration_receipt_valid: calibrationCheck ? calibrationCheck.passed : null,
     calibration_receipt_sha256: calibrationCheck?.sha256 ?? null,
@@ -872,6 +1046,15 @@ function runSelfCheck(): void {
   if (clamp[0] !== 0.012 || clamp[1] !== 0.012 || clamp[2] !== 0.012) {
     throw new Error(`holmAdjust monotonic clamp self-check failed: ${JSON.stringify(clamp)}`);
   }
+  // Verify IEEE-754 9/90 boundary reaches km_p90 at the 81st completion instead of null
+  const kmItems = Array.from({ length: 90 }, (_, i) => ({
+    time_s: i < 81 ? 10 + i : LATENCY_HORIZON_S,
+    censored: i >= 81,
+  }));
+  const km = computeHorizonKmLatency(kmItems, LATENCY_HORIZON_S);
+  if (km.km_p90_s !== 90) {
+    throw new Error(`computeHorizonKmLatency 9/90 boundary self-check failed: got ${km.km_p90_s}`);
+  }
   console.log('simplify-278121-analyze self-check: ok');
 }
 
@@ -893,7 +1076,12 @@ if (import.meta.main) {
     process.exit(2);
   }
   const calPath = flag('calibration') ?? null;
-  const preregCommit = flag('prereg-commit') ?? PINNED_PREREG_COMMIT;
+  const preregFlag = flag('prereg-commit');
+  if (argv.includes('--prereg-commit') && (!preregFlag || preregFlag.trim() === '')) {
+    console.error('--prereg-commit requires a non-empty SHA');
+    process.exit(2);
+  }
+  const preregCommit = preregFlag ?? PINNED_PREREG_COMMIT;
   const outPath = flag('out');
   const raw = readFileSync(resolve(trialsPath), 'utf8');
   const trials = raw
