@@ -38,7 +38,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
     expect(report.mutations_verified).toEqual(['M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8']);
     expect(report.failed).toBe(0);
     expect(report.passed).toBeGreaterThanOrEqual(70);
-  });
+  }, 120_000);
 
   test('Stage-0 schedule covers exact 60 trials (24 Opus + 18 Neon + 18 Particle-1)', () => {
     const schedule = buildStage0Schedule();

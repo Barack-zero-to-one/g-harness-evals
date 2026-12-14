@@ -293,6 +293,9 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
       );
       const stdout = new TextDecoder().decode(proc.stdout).trim();
       const stderr = new TextDecoder().decode(proc.stderr).trim();
+      if (proc.exitCode === 125 || proc.exitCode === 126 || proc.exitCode === 127) {
+        throw new Error(`docker_infra_error: runBunSnippet docker exit=${proc.exitCode}: ${stderr.slice(0, 300)}`);
+      }
       return {
         ok: proc.exitCode === 0 && stdout.includes(nonce),
         stdout,

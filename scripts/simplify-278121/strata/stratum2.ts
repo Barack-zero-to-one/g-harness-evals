@@ -624,11 +624,14 @@ export function shardBucket(content: string): string {
       const hidden = runBunSnippet(
         workspaceDir,
         `
+        import { createHash } from 'node:crypto';
         import { contentAddress, shardBucket } from './src/cache-shards.ts';
         const assert = (c: boolean, m: string) => { if (!c) throw new Error(m); };
+        const exp1 = createHash('sha256').update('pkg-1').digest('hex');
+        const exp2 = createHash('sha256').update('pkg-2').digest('hex');
         const a = contentAddress('pkg-1');
         const b = contentAddress('pkg-2');
-        assert(a.digest !== b.digest && a.bucket === a.digest.slice(0, 2) && shardBucket('pkg-1') === a.bucket, 'shard mismatch');
+        assert(a.digest === exp1 && b.digest === exp2 && a.bucket === exp1.slice(0, 2) && shardBucket('pkg-1') === exp1.slice(0, 2), 'sha256 shard mismatch');
         console.log('OK');
         `,
       );

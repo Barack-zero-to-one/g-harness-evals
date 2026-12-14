@@ -279,7 +279,7 @@ function parseProviderResponse(model: ParsedModelId, status: number, rawText: st
     const isParticleModelErr =
       model.provider === 'particle' &&
       (status === 402 || (status === 400 && /invalid_value|unsupported_parameter/i.test(rawText)));
-    const isInfraErr = status === 0;
+    const isInfraErr = status === 0 || status === 429 || status >= 500;
     return {
       ok: false,
       status,
@@ -288,7 +288,7 @@ function parseProviderResponse(model: ParsedModelId, status: number, rawText: st
       assistantPayload: [],
       usage: emptyUsage,
       safetyRefusal: isRefusal,
-      modelError: !isInfraErr && (isParticleModelErr || status === 402 || status >= 500 || status === 429),
+      modelError: !isInfraErr && (isParticleModelErr || status === 402),
       infraError: isInfraErr,
       errorDetail: `HTTP ${status}: ${rawText.slice(0, 400)}`,
     };

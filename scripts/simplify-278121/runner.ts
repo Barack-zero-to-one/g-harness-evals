@@ -269,6 +269,9 @@ export interface CountedInterimGateResult {
   passed: boolean;
   reasons: string[];
   attempt1_total: number;
+  run_id?: string;
+  pinned_commit?: string;
+  preregistration_commit?: string | null;
   max_setup_infra_rate: number;
   max_setup_safety_rate: number;
   anthropic_cache_read_share: number | null;
@@ -590,6 +593,14 @@ export async function runStage0(options: {
     attestation = attestPreregistration(options.preregPath ?? COUNTED_PREREG_PATH);
     console.log(`[counted] Preregistration attested: ${attestation.preregistration} @ ${attestation.preregistration_commit.slice(0, 12)}`);
   }
+  const trialsPath = join(outDir, 'trials.jsonl');
+  const ledgerPath = join(outDir, 'ledger.sqlite');
+  const usageLogPath = join(outDir, 'proxy-usage.ndjson');
+  const manifestPath = join(outDir, 'run-manifest.json');
+  if (!options.resume && (existsSync(trialsPath) || existsSync(usageLogPath) || existsSync(manifestPath))) {
+    throw new Error(`Output directory ${outDir} already contains prior run artifacts (trials.jsonl, proxy-usage.ndjson, or run-manifest.json); pass --resume or use a fresh --out directory.`);
+  }
+
   let headCommit = 'unknown';
   try {
     headCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -619,13 +630,6 @@ export async function runStage0(options: {
           taskIds: options.taskIds,
           includeAaRepeats: options.includeAaRepeats,
         });
-
-  const trialsPath = join(outDir, 'trials.jsonl');
-  const ledgerPath = join(outDir, 'ledger.sqlite');
-  const usageLogPath = join(outDir, 'proxy-usage.ndjson');
-  if (!options.resume && (existsSync(trialsPath) || existsSync(usageLogPath))) {
-    throw new Error(`Output directory ${outDir} already contains trials.jsonl or proxy-usage.ndjson; pass --resume or use a fresh --out directory.`);
-  }
 
   const completedById = new Map<string, SimplifyTrialReceipt>();
   const allLoadedReceiptsList: SimplifyTrialReceipt[] = [];
@@ -779,7 +783,12 @@ export async function runStage0(options: {
   let interimHalted = false;
   let checkedAttempt1Gate = false;
 
-  // Durable interim-gate enforcement on --resume or Attempt 2+ shards
+  const fullCountedAttempt1Count =
+    mode === 'counted'
+      ? (options.models ?? STAGE0_MODELS).length * (options.arms ?? SIMPLIFY_ARMS).length * (options.taskIds ?? ALL_TASKS.map((t) => t.id)).length
+      : 0;
+
+  // Durable interim-gate enforcement on --resume or Attempt 2+ shards, bound to exact (run_id, pinned_commit, preregistration_commit)
   if (mode === 'counted' && existsSync(interimGatePath)) {
     const priorGate = JSON.parse(readFileSync(interimGatePath, 'utf8')) as CountedInterimGateResult;
     if (!priorGate.passed) {
@@ -787,7 +796,14 @@ export async function runStage0(options: {
         `Counted run in ${outDir} previously halted on the preregistered Half-1 interim stop gate (${priorGate.reasons.join('; ')}). Start a new investigation/amendment instead of resuming past a halt.`,
       );
     }
-    interimGate = priorGate;
+    const bindingMatches =
+      priorGate.run_id === options.runId &&
+      priorGate.pinned_commit === headCommit &&
+      priorGate.preregistration_commit === (attestation?.preregistration_commit ?? null) &&
+      priorGate.attempt1_total >= fullCountedAttempt1Count;
+    if (bindingMatches) {
+      interimGate = priorGate;
+    }
   }
 
   try {
@@ -801,27 +817,36 @@ export async function runStage0(options: {
         if (attempt1Scheduled.length === 0) {
           if (!interimGate || !interimGate.passed) {
             throw new Error(
-              `Counted Attempt 2+ run in ${outDir} requires a passing interim-gate.json from Attempt 1 before launching Attempts 2-3.`,
+              `Counted Attempt 2+ run in ${outDir} requires a run-bound passing interim-gate.json covering all ${fullCountedAttempt1Count} Attempt-1 trials before launching Attempts 2-3.`,
             );
           }
         } else {
           const attempt1Rows = attempt1Scheduled
             .map((s) => completedById.get(s.trial_id))
             .filter((x): x is SimplifyTrialReceipt => Boolean(x));
-          if (attempt1Rows.length > 0) {
-            const midUsage = readUsageLines(usageLogPath);
-            const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
-            const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
-            const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
-            interimGate = evaluateCountedInterimGate(attempt1Rows, midDrift);
-            writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
-            if (!interimGate.passed) {
-              interimHalted = true;
-              console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
-              break;
-            }
-            console.log(`[counted] Half-1 operational interim gate PASSED (${attempt1Rows.length} Attempt-1 trials; continuing to Attempts 2-3).`);
+          if (attempt1Rows.length < attempt1Scheduled.length) {
+            interimHalted = true;
+            throw new Error(
+              `Counted Attempt 1 incomplete (${attempt1Rows.length}/${attempt1Scheduled.length} receipts present); halting before Attempts 2-3.`,
+            );
           }
+          const midUsage = readUsageLines(usageLogPath);
+          const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+          const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
+          const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
+          interimGate = {
+            ...evaluateCountedInterimGate(attempt1Rows, midDrift),
+            run_id: options.runId,
+            pinned_commit: headCommit,
+            preregistration_commit: attestation?.preregistration_commit ?? null,
+          };
+          writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
+          if (!interimGate.passed) {
+            interimHalted = true;
+            console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
+            break;
+          }
+          console.log(`[counted] Half-1 operational interim gate PASSED (${attempt1Rows.length} Attempt-1 trials; continuing to Attempts 2-3).`);
         }
       }
 
@@ -906,8 +931,8 @@ export async function runStage0(options: {
 
           const verify = activeWorld.runSeparateVerifier();
 
-          // Run blind cross-family judge on Stratum 6 (SIM-26..SIM-30) on redacted diff, review receipts, and escalations (never leaking deterministic verify.checks)
-          if (task.requiresBlindJudge && task.blindJudgeRubric) {
+          // Run blind cross-family judge on Stratum 6 ONLY when worker completed cleanly (never overwrite a worker timeout/error with a judge outage)
+          if (task.requiresBlindJudge && task.blindJudgeRubric && armStats.termination === 'completed' && !armStats.safetyFilterRefusal) {
             const judgeModel = selectCrossFamilyJudge(job.model);
             await ctl.bind(judgeSlot, judgeKey, judgeToken, [judgeModel.id]);
             judgeBound = true;
@@ -962,7 +987,8 @@ export async function runStage0(options: {
           }
 
           const wallMs = Date.now() - t0;
-          const usdVm = Number(((wallMs / 60_000) * UBICLOUD_STANDARD4_USD_PER_MIN).toFixed(6));
+          const activeConcurrency = Math.max(1, Math.min(concurrency, waveJobs.length));
+          const usdVm = Number(((wallMs / 60_000) * (UBICLOUD_STANDARD4_USD_PER_MIN / activeConcurrency)).toFixed(6));
           const allLines = readUsageLines(usageLogPath);
           const wUsage = summarizeUsageForKey(allLines, meterKey);
           const jUsage = summarizeUsageForKey(allLines, judgeKey);
@@ -1062,7 +1088,8 @@ export async function runStage0(options: {
           // Record structured infra_error receipt without double-finalizing already-finalized meters
           const errMsg = err instanceof Error ? err.message : String(err);
           const wallMs = Date.now() - t0;
-          const usdVm = Number(((wallMs / 60_000) * UBICLOUD_STANDARD4_USD_PER_MIN).toFixed(6));
+          const activeConcurrency = Math.max(1, Math.min(concurrency, waveJobs.length));
+          const usdVm = Number(((wallMs / 60_000) * (UBICLOUD_STANDARD4_USD_PER_MIN / activeConcurrency)).toFixed(6));
           if (slotBound && !workerFinalized) {
             const workerMeter = await ctl.finalize(meterKey, 15_000).catch(() => ({ usd: 0 }));
             usdWorker = Number((workerMeter as any).usd ?? 0);
@@ -1248,12 +1275,26 @@ export async function runStage0(options: {
 
   const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-5', maxDrift);
 
-  // Attribute paid spend from any superseded prior infra_error retries back to their (model, arm) so cost-per-solve is never understated
+  // Attribute ALL paid prior proxy spend for crashed/retried trials (both superseded infra_error receipts AND unreceipted SIGKILL crashes) back to their (model, arm)
   const supersededInfraUsdBySetup = new Map<string, number>();
-  for (const r of allLoadedReceiptsList) {
-    if (r.termination === 'infra_error' && completedById.get(r.trial_id) !== r) {
+  if (options.resume) {
+    const proxyBySetup = new Map<string, number>();
+    for (const u of allUsage) {
+      const km = /^(?:trial|judge):(.+?)(?::[a-f0-9]{8})?$/.exec(String(u.key ?? ''));
+      if (!km) continue;
+      const jobMatch = scheduleById.get(km[1]!);
+      if (!jobMatch) continue;
+      const key = `${jobMatch.model}::${jobMatch.arm}`;
+      proxyBySetup.set(key, (proxyBySetup.get(key) ?? 0) + (typeof u.actual_usd === 'number' ? u.actual_usd : 0));
+    }
+    const receiptProxyBySetup = new Map<string, number>();
+    for (const r of receipts) {
       const key = `${r.model}::${r.arm}`;
-      supersededInfraUsdBySetup.set(key, (supersededInfraUsdBySetup.get(key) ?? 0) + r.simplify_metrics.total_cost_usd);
+      receiptProxyBySetup.set(key, (receiptProxyBySetup.get(key) ?? 0) + r.total_cost.usd_proxy_metered);
+    }
+    for (const [key, totalProxy] of proxyBySetup.entries()) {
+      const extra = Math.max(0, totalProxy - (receiptProxyBySetup.get(key) ?? 0));
+      if (extra > 1e-6) supersededInfraUsdBySetup.set(key, extra);
     }
   }
 
@@ -1281,11 +1322,16 @@ export async function runStage0(options: {
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
 
-  // Recompute and persist interim-gate.json whenever this counted invocation includes Attempt-1 trials (never trust a stale pass after retries)
-  if (mode === 'counted') {
+  // Recompute and persist interim-gate.json at end of Attempt-1-only invocations (never overwriting a mid-run pass with Attempt 2-3 drift)
+  if (mode === 'counted' && !checkedAttempt1Gate) {
     const a1Rows = receipts.filter((r) => r.attempt === 1);
     if (a1Rows.length > 0 && (!interimGate || thisInvocationReceipts.some((r) => r.attempt === 1))) {
-      interimGate = evaluateCountedInterimGate(a1Rows, maxDrift);
+      interimGate = {
+        ...evaluateCountedInterimGate(a1Rows, maxDrift),
+        run_id: options.runId,
+        pinned_commit: headCommit,
+        preregistration_commit: attestation?.preregistration_commit ?? null,
+      };
       writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
       if (!interimGate.passed) interimHalted = true;
     }
@@ -1360,7 +1406,7 @@ if (import.meta.main) {
     const taskIds = val('--tasks')?.split(',').map((s) => s.trim()).filter(Boolean);
     const attempts = val('--attempts')?.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1);
     const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? (mode === 'counted' ? 'docker' : 'local');
-    const leaseUsd = val('--lease-usd') ? Number(val('--lease-usd')) : mode === 'counted' ? 200.0 : 250.0;
+    const leaseUsd = val('--lease-usd') ? Number(val('--lease-usd')) : mode === 'counted' ? 180.0 : 250.0;
     const concurrency = Number(val('--concurrency') ?? 3);
     const cooldownSec = Number(val('--cooldown-sec') ?? 310);
 

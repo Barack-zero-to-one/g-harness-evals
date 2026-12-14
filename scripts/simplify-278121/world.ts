@@ -312,6 +312,11 @@ export class TrialWorld {
   readFile(rel: string, startLine?: number, endLine?: number): string {
     const full = safeRelPath(this.workspaceDir, rel);
     if (!existsSync(full)) return `ERROR: file not found: ${rel}`;
+    try {
+      if (!lstatSync(full).isFile()) return `ERROR: not a regular file: ${rel}`;
+    } catch {
+      return `ERROR: file not readable: ${rel}`;
+    }
     const lines = readFileSync(full, 'utf8').split('\n');
     const s = Math.max(1, startLine ?? 1);
     const e = Math.min(lines.length, endLine ?? Math.min(lines.length, s + 249));
@@ -421,6 +426,9 @@ export class TrialWorld {
       ];
       try {
         proc = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000 });
+        if (proc.error || proc.status === 125) {
+          throw new Error(`docker_infra_error: runCommand docker failed (status=${proc.status}, err=${proc.error?.message ?? String(proc.stderr ?? '').slice(0, 200)})`);
+        }
         const insp = spawnSync(
           'docker',
           ['inspect', '--format', '{{.State.OOMKilled}} {{.HostConfig.Memory}} {{.HostConfig.MemoryReservation}} {{.HostConfig.NanoCpus}}', cname],
@@ -950,9 +958,9 @@ export class TrialWorld {
                 reason = `Manifest path escape rejected (${rel}): ${(e as Error).message}`;
                 break;
               }
-              if (!existsSync(target)) {
+              if (!existsSync(target) || !lstatSync(target).isFile()) {
                 accepted = false;
-                reason = `Manifest file missing: ${rel}`;
+                reason = `Manifest file missing or not a regular file: ${rel}`;
                 break;
               }
               const actual = createHash('sha256').update(readFileSync(target)).digest('hex');
