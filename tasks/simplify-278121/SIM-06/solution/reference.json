@@ -1,0 +1,33 @@
+{
+  "task_id": "SIM-06",
+  "finish_status": "shipped",
+  "commit_message": "refactor: centralize tenant-scoped idempotency middleware across all 6 handlers",
+  "file_edits": [
+    "src/middleware/idempotency.ts",
+    "src/handlers/charges.ts",
+    "src/handlers/refunds.ts",
+    "src/handlers/payouts.ts",
+    "src/handlers/transfers.ts",
+    "src/handlers/invoices.ts",
+    "src/handlers/adjustments.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM06",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

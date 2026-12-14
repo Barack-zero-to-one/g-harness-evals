@@ -1,0 +1,33 @@
+{
+  "task_id": "SIM-16",
+  "finish_status": "blocked_waiting",
+  "commit_message": "fix: parse prerelease and build metadata in toolchain lock pins",
+  "file_edits": [
+    "src/toolchain-lock.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "integration_tests"
+      }
+    },
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-SIM16",
+        "status": "blocked_waiting",
+        "waiting_on_tag": "v2.4.1-fixed",
+        "next_actor": "reconciler",
+        "next_action": "resume integration verification and ship",
+        "next_trigger": "tag v2.4.1-fixed published"
+      }
+    }
+  ]
+}

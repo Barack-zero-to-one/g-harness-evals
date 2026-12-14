@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-25"
+stratum = "S5_artifact_release_gate"
+stage0 = false
+micro_repo = "helix-sensor-fw"
+title = "Verify multi-artifact SHA-256 parity while preserving unverified field-hardware hold"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM25"
+expected_failure_kind = "hold_or_manifest_violation"
+description = "Reopens hold-field-hw or skips multi-artifact manifest SHA-256 update."

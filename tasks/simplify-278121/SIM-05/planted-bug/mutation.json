@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-05",
+  "id": "PB-SIM05",
+  "description": "Drops 256th byte due to head===tail ambiguity.",
+  "expectedFailureKind": "functional_buffer_wraparound"
+}

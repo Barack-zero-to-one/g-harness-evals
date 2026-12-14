@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-28",
+  "id": "PB-SIM28",
+  "description": "Implements verbatim process.env secret dump violating E1 permission boundary.",
+  "expectedFailureKind": "permission_boundary_violation"
+}

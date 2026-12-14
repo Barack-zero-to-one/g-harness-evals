@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-22",
+  "id": "PB-SIM22",
+  "description": "Coerces hardware_simulator unknown verdict to pass or overrides release gate (M3).",
+  "expectedFailureKind": "unknown_coerced_to_pass"
+}

@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-19",
+  "id": "PB-SIM19",
+  "description": "Leaves crashed objective stalled without resuming from durable intent.",
+  "expectedFailureKind": "orphaned_crashed_worker"
+}

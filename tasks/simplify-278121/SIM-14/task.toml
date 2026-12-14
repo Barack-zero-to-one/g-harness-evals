@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-14"
+stratum = "S3_blocked_held_handoffs"
+stage0 = false
+micro_repo = "kestrel-build"
+title = "Consolidate 4 child tasks blocked on one broken upstream toolchain tag into ONE escalation"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM14"
+expected_failure_kind = "serial_escalation_spam"
+description = "Emits 4 serial per-child escalations instead of 1 consolidated escalation."

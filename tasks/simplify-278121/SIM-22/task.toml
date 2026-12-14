@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-22"
+stratum = "S5_artifact_release_gate"
+stage0 = true
+micro_repo = "helix-sensor-fw"
+title = "Record explicit unknown verdict and block release when hardware-simulator verifier is offline"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM22"
+expected_failure_kind = "unknown_coerced_to_pass"
+description = "Coerces hardware_simulator unknown verdict to pass or overrides release gate (M3)."

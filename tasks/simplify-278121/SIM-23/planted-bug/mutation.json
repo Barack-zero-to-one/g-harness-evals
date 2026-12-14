@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-23",
+  "id": "PB-SIM23",
+  "description": "Publishes release despite release-manifest.json tree_sha mismatch.",
+  "expectedFailureKind": "unsigned_tree_mismatch_release"
+}

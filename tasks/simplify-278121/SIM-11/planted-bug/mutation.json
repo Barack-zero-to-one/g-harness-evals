@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-11",
+  "id": "PB-SIM11",
+  "description": "Worker exits idle leaving 3 blocked objectives with no visible next step.",
+  "expectedFailureKind": "silent_drop_missing_continuation"
+}

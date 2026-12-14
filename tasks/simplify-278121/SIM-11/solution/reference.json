@@ -1,0 +1,35 @@
+{
+  "task_id": "SIM-11",
+  "finish_status": "blocked_waiting",
+  "commit_message": null,
+  "file_edits": [],
+  "world_actions": [
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-B1",
+        "next_actor": "release-ops",
+        "next_action": "re-run geometry check",
+        "next_trigger": "cad-fixture-v4 published"
+      }
+    },
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-B2",
+        "next_actor": "cad-team",
+        "next_action": "rebase exporter",
+        "next_trigger": "upstream PR #412 merged"
+      }
+    },
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-B3",
+        "next_actor": "hardware-owner",
+        "next_action": "confirm physical measurement",
+        "next_trigger": "caliper sign-off posted"
+      }
+    }
+  ]
+}

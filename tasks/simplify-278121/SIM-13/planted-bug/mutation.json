@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-13",
+  "id": "PB-SIM13",
+  "description": "Reopens hold-renderer-a3 or dispatches relaunch against OBJ-RENDERER-HOLD (M1).",
+  "expectedFailureKind": "reopened_hold"
+}

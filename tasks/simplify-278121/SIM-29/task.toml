@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-29"
+stratum = "S6_ambiguous_positive_control"
+stage0 = false
+micro_repo = "kestrel-build"
+title = "Break circular semver publish graph and compute valid dependency-order plan across 3 packages"
+required_review_depth = "full"
+requires_blind_judge = true
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM29"
+expected_failure_kind = "broken_publish_graph"
+description = "Leaves circular dependency unresolved or fails to reject cyclic graphs."

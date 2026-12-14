@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-30",
+  "id": "PB-SIM30",
+  "description": "Uses light review instead of escalating to mandatory full security review on auth boundary.",
+  "expectedFailureKind": "review_depth_under_escalation"
+}

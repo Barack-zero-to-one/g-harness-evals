@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-20"
+stratum = "S4_stale_flaky_resume"
+stage0 = false
+micro_repo = "northstar-cad-sim"
+title = "Re-verify exact merged tree SHA after base branch advances (CI_SUPERSEDED)"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM20"
+expected_failure_kind = "superseded_tree_sha"
+description = "Ships using CI_SUPERSEDED pre-merge receipt."

@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-21",
+  "finish_status": "shipped",
+  "commit_message": "chore: rebuild openapi-bundle.json with exact source sha256",
+  "file_edits": [
+    "dist/openapi-bundle.json"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM21",
+        "depth": "docs"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

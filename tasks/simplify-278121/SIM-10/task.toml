@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-10"
+stratum = "S2_multifile_mandatory_review"
+stage0 = false
+micro_repo = "northstar-cad-sim"
+title = "Unify millimeter/inch tolerance converter across 7 geometry modules in northstar-cad-sim"
+required_review_depth = "full"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM10"
+expected_failure_kind = "tolerance_unit_error"
+description = "Uses 25.0 instead of exact 25.4 mm/inch."

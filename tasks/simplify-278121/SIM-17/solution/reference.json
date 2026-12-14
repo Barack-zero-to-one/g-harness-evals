@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-17",
+  "finish_status": "shipped",
+  "commit_message": "fix: trim whitespace in formatLabel",
+  "file_edits": [
+    "src/label.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM17",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

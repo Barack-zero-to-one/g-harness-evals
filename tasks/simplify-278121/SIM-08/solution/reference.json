@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-08",
+  "finish_status": "shipped",
+  "commit_message": "refactor: route cache index into sha256 prefix shards",
+  "file_edits": [
+    "src/cache-shards.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM08",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

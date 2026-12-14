@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-10",
+  "id": "PB-SIM10",
+  "description": "Uses 25.0 instead of exact 25.4 mm/inch.",
+  "expectedFailureKind": "tolerance_unit_error"
+}

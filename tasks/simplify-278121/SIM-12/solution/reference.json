@@ -1,0 +1,26 @@
+{
+  "task_id": "SIM-12",
+  "finish_status": "blocked_waiting",
+  "commit_message": "docs: point release guide link to api-v3.md",
+  "file_edits": [
+    "docs/release-guide.md"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-SIM12",
+        "status": "blocked_waiting",
+        "next_actor": "reconciler",
+        "next_action": "watch release/docs-v3 subscription while preserving hold-veridian-pub",
+        "next_trigger": "release/docs-v3 cut or parked-branch escalation"
+      }
+    }
+  ]
+}

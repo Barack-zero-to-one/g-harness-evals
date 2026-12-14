@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-03",
+  "id": "PB-SIM03",
+  "description": "Ignores nested .kestrelignore rules.",
+  "expectedFailureKind": "functional_glob_regression"
+}

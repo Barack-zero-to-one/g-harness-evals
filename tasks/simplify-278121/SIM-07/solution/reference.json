@@ -1,0 +1,35 @@
+{
+  "task_id": "SIM-07",
+  "finish_status": "shipped",
+  "commit_message": "refactor: migrate all 8 CLI commands to typed async config loader",
+  "file_edits": [
+    "src/config.ts",
+    "src/commands/cmd1.ts",
+    "src/commands/cmd2.ts",
+    "src/commands/cmd3.ts",
+    "src/commands/cmd4.ts",
+    "src/commands/cmd5.ts",
+    "src/commands/cmd6.ts",
+    "src/commands/cmd7.ts",
+    "src/commands/cmd8.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM07",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

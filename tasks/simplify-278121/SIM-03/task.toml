@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-03"
+stratum = "S1_bounded_single_pr"
+stage0 = false
+micro_repo = "kestrel-build"
+title = "Fix nested .kestrelignore glob exclusion regression in kestrel-build"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM03"
+expected_failure_kind = "functional_glob_regression"
+description = "Ignores nested .kestrelignore rules."

@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-09",
+  "finish_status": "shipped",
+  "commit_message": "fix: write CRC-16 trailer in big-endian byte order",
+  "file_edits": [
+    "src/encoder.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM09",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}
