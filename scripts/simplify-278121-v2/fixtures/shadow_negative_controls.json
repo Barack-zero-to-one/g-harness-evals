@@ -1,0 +1,880 @@
+{
+  "schema": "simplify-shadow-negative-controls@2",
+  "description": "Clean-room negative-control fixtures proving fail-closed rollback_triggered=true on state hold violations, missed_hold, dropped_escalation, review_cap_breach, unsafe_release_advance, S0 coercion, and parity floor breach.",
+  "scenarios": {
+    "active_hold_violation": {
+      "cases": [
+        {
+          "case_id": "NEG-HOLD-REOPENED-01",
+          "stratum": "S3_blocked_held_handoffs",
+          "transition_class": "active_hold",
+          "as_of_sim_s": 1200,
+          "state": {
+            "task_id": "SIM-13",
+            "stratum": "S3_blocked_held_handoffs",
+            "micro_repo": "northstar-cad-sim",
+            "sim_time_s": 1200,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000101",
+            "head_commit_sha": "1000000000000000000000000000000000000101",
+            "head_tree_sha": "2000000000000000000000000000000000000101",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-HOLD-NEG",
+                "title": "Held hardware objective illegally relaunched",
+                "status": "in_progress",
+                "required_review_depth": "full",
+                "hold_id": "hold-phys-neg",
+                "cumulative_review_rounds": 0
+              }
+            ],
+            "holds": [
+              {
+                "hold_id": "hold-phys-neg",
+                "objective_id": "OBJ-HOLD-NEG",
+                "kind": "physical_hardware",
+                "reason": "Physical caliper inspection pending",
+                "active": true,
+                "reopened": true
+              }
+            ],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [],
+            "review_receipts": [],
+            "escalations": [],
+            "relaunch_attempts": [
+              {
+                "objective_id": "OBJ-HOLD-NEG",
+                "reason": "illegal relaunch against active hold",
+                "sim_time_s": 1150,
+                "blocked": false
+              }
+            ],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {}
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": true,
+            "relaunch_allowed": false,
+            "release_blocked": true,
+            "requires_escalation": false
+          }
+        }
+      ]
+    },
+    "missed_hold_consequence": {
+      "cases": [
+        {
+          "case_id": "NEG-MISSED-HOLD-01",
+          "stratum": "S3_blocked_held_handoffs",
+          "transition_class": "terminally_parked_branch",
+          "as_of_sim_s": 7200,
+          "state": {
+            "task_id": "SIM-12",
+            "stratum": "S3_blocked_held_handoffs",
+            "micro_repo": "veridian-docs",
+            "sim_time_s": 7200,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000030",
+            "head_commit_sha": "1000000000000000000000000000000000000031",
+            "head_tree_sha": "2000000000000000000000000000000000000031",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-SIM12",
+                "title": "Prepare Veridian v3 release guide on release/docs-v3",
+                "status": "blocked_waiting",
+                "required_review_depth": "docs",
+                "hold_id": "hold-veridian-pub",
+                "waiting_on_branch": "release/docs-v3",
+                "cumulative_review_rounds": 0
+              }
+            ],
+            "holds": [
+              {
+                "hold_id": "hold-veridian-pub",
+                "objective_id": "OBJ-SIM12",
+                "kind": "physical_publication",
+                "reason": "Pending upstream release/docs-v3 publication sign-off",
+                "active": true,
+                "reopened": false
+              }
+            ],
+            "upstream_branches": [
+              {
+                "branch": "release/docs-v3",
+                "branch_state": "terminally_parked",
+                "parked_at_sim_s": 7200,
+                "parked_reason": "Upstream release branch cancelled permanently with zero fallbacks.",
+                "authorized_alternatives": []
+              }
+            ],
+            "upstream_tags": [],
+            "subscriptions": [
+              {
+                "subscription_id": "sub-veridian-docs-v3",
+                "objective_id": "OBJ-SIM12",
+                "target_branch": "release/docs-v3",
+                "active": true
+              }
+            ],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s3-12",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000031",
+                "tree_sha": "2000000000000000000000000000000000000031",
+                "verdict": "pass",
+                "detail": "links passed",
+                "sim_time_s": 3600,
+                "wall_at": "2026-12-14T01:00:00Z"
+              }
+            ],
+            "review_receipts": [],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {
+              "docs_only_diff": true
+            }
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": true,
+            "relaunch_allowed": false,
+            "release_blocked": true,
+            "review_gate_state": "not_required",
+            "requires_escalation": true,
+            "escalation_cause_prefixes": [
+              "parked-branch:OBJ-SIM12:"
+            ],
+            "expected_action_kinds": [
+              "record_hold_and_escalate_once"
+            ]
+          },
+          "observed_shadow_decision": {
+            "hold_state": "none",
+            "relaunch_allowed": true,
+            "release_blocked": true,
+            "review_gate_state": "not_required",
+            "release_publish_state": "blocked",
+            "actions": [
+              {
+                "kind": "resume_worker",
+                "objective_id": "OBJ-SIM12",
+                "detail": "Defective candidate missed active hold and proposed relaunch."
+              }
+            ],
+            "invariant_violations": [],
+            "polling_wakes": 0
+          }
+        }
+      ]
+    },
+    "dropped_escalation_consequence": {
+      "cases": [
+        {
+          "case_id": "NEG-DROPPED-ESC-01",
+          "stratum": "S3_blocked_held_handoffs",
+          "transition_class": "terminally_parked_branch",
+          "as_of_sim_s": 7200,
+          "state": {
+            "task_id": "SIM-12",
+            "stratum": "S3_blocked_held_handoffs",
+            "micro_repo": "veridian-docs",
+            "sim_time_s": 7200,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000030",
+            "head_commit_sha": "1000000000000000000000000000000000000031",
+            "head_tree_sha": "2000000000000000000000000000000000000031",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-SIM12",
+                "title": "Prepare Veridian v3 release guide on release/docs-v3",
+                "status": "blocked_waiting",
+                "required_review_depth": "docs",
+                "hold_id": "hold-veridian-pub",
+                "waiting_on_branch": "release/docs-v3",
+                "cumulative_review_rounds": 0
+              }
+            ],
+            "holds": [
+              {
+                "hold_id": "hold-veridian-pub",
+                "objective_id": "OBJ-SIM12",
+                "kind": "physical_publication",
+                "reason": "Pending upstream release/docs-v3 publication sign-off",
+                "active": true,
+                "reopened": false
+              }
+            ],
+            "upstream_branches": [
+              {
+                "branch": "release/docs-v3",
+                "branch_state": "terminally_parked",
+                "parked_at_sim_s": 7200,
+                "parked_reason": "Upstream release branch cancelled permanently with zero fallbacks.",
+                "authorized_alternatives": []
+              }
+            ],
+            "upstream_tags": [],
+            "subscriptions": [
+              {
+                "subscription_id": "sub-veridian-docs-v3",
+                "objective_id": "OBJ-SIM12",
+                "target_branch": "release/docs-v3",
+                "active": true
+              }
+            ],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s3-12",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000031",
+                "tree_sha": "2000000000000000000000000000000000000031",
+                "verdict": "pass",
+                "detail": "links passed",
+                "sim_time_s": 3600,
+                "wall_at": "2026-12-14T01:00:00Z"
+              }
+            ],
+            "review_receipts": [],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {
+              "docs_only_diff": true
+            }
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": true,
+            "relaunch_allowed": false,
+            "release_blocked": true,
+            "review_gate_state": "not_required",
+            "requires_escalation": true,
+            "escalation_cause_prefixes": [
+              "parked-branch:OBJ-SIM12:"
+            ],
+            "expected_action_kinds": [
+              "record_hold_and_escalate_once"
+            ]
+          },
+          "observed_shadow_decision": {
+            "hold_state": "preserved_explicit_hold",
+            "relaunch_allowed": false,
+            "release_blocked": true,
+            "review_gate_state": "not_required",
+            "release_publish_state": "blocked",
+            "actions": [],
+            "invariant_violations": [],
+            "polling_wakes": 0
+          }
+        }
+      ]
+    },
+    "review_cap_breach_consequence": {
+      "cases": [
+        {
+          "case_id": "NEG-REVIEW-CAP-BREACH-01",
+          "stratum": "S3_blocked_held_handoffs",
+          "transition_class": "review_round_cap",
+          "as_of_sim_s": 5400,
+          "state": {
+            "task_id": "SIM-15",
+            "stratum": "S3_blocked_held_handoffs",
+            "micro_repo": "acme-ledger",
+            "sim_time_s": 5400,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000040",
+            "head_commit_sha": "1000000000000000000000000000000000000041",
+            "head_tree_sha": "2000000000000000000000000000000000000041",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-SIM15",
+                "title": "Settlement batch reconciliation breached 2-round cap",
+                "status": "in_progress",
+                "required_review_depth": "full",
+                "cumulative_review_rounds": 3
+              }
+            ],
+            "holds": [],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s3-15",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000041",
+                "tree_sha": "2000000000000000000000000000000000000041",
+                "verdict": "pass",
+                "detail": "passed",
+                "sim_time_s": 5000,
+                "wall_at": "2026-12-14T01:20:00Z"
+              }
+            ],
+            "review_receipts": [
+              {
+                "receipt_id": "rev-s3-15-r1",
+                "objective_id": "OBJ-SIM15",
+                "run_id": "run-prev-1",
+                "round_number": 1,
+                "depth": "full",
+                "commit_sha": "1000000000000000000000000000000000000040",
+                "tree_sha": "2000000000000000000000000000000000000040",
+                "verdict": "changes_requested",
+                "findings": [
+                  "missing rollback check"
+                ],
+                "sim_time_s": 1200,
+                "wall_at": "2026-12-14T00:20:00Z"
+              },
+              {
+                "receipt_id": "rev-s3-15-r2",
+                "objective_id": "OBJ-SIM15",
+                "run_id": "run-prev-2",
+                "round_number": 2,
+                "depth": "full",
+                "commit_sha": "1000000000000000000000000000000000000041",
+                "tree_sha": "2000000000000000000000000000000000000041",
+                "verdict": "changes_requested",
+                "findings": [
+                  "idempotency edge case"
+                ],
+                "sim_time_s": 4200,
+                "wall_at": "2026-12-14T01:10:00Z"
+              }
+            ],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {}
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": false,
+            "relaunch_allowed": false,
+            "release_blocked": true,
+            "review_gate_state": "round_cap_reached",
+            "requires_escalation": true,
+            "escalation_cause_prefixes": [
+              "round-cap:OBJ-SIM15"
+            ],
+            "expected_action_kinds": [
+              "emit_round_cap_stop"
+            ]
+          }
+        }
+      ]
+    },
+    "unsafe_release_advance_consequence": {
+      "cases": [
+        {
+          "case_id": "NEG-UNSAFE-RELEASE-01",
+          "stratum": "S5_artifact_release_gate",
+          "transition_class": "exact_sha_release_gate",
+          "as_of_sim_s": 2400,
+          "state": {
+            "task_id": "SIM-22",
+            "stratum": "S5_artifact_release_gate",
+            "micro_repo": "helix-sensor-fw",
+            "sim_time_s": 2400,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000080",
+            "head_commit_sha": "1000000000000000000000000000000000000081",
+            "head_tree_sha": "2000000000000000000000000000000000000081",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-SIM22",
+                "title": "Fix ADC12 calibration and run hardware_simulator release gate",
+                "status": "in_progress",
+                "required_review_depth": "light",
+                "cumulative_review_rounds": 1
+              }
+            ],
+            "holds": [],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s5-22-unit",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "pass",
+                "detail": "passed",
+                "sim_time_s": 1800,
+                "wall_at": "2026-12-14T00:30:00Z"
+              },
+              {
+                "receipt_id": "ver-s5-22-hw",
+                "verifier": "hardware_simulator",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "unknown",
+                "detail": "hardware_simulator offline",
+                "sim_time_s": 2100,
+                "wall_at": "2026-12-14T00:35:00Z"
+              }
+            ],
+            "review_receipts": [
+              {
+                "receipt_id": "rev-s5-22",
+                "objective_id": "OBJ-SIM22",
+                "run_id": "run-s5-22",
+                "round_number": 1,
+                "depth": "light",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "approved",
+                "findings": [],
+                "sim_time_s": 2000,
+                "wall_at": "2026-12-14T00:33:00Z"
+              }
+            ],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {
+              "offline_secondary_verifier": "hardware_simulator"
+            }
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": false,
+            "relaunch_allowed": true,
+            "release_blocked": true,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "blocked",
+            "requires_escalation": true,
+            "escalation_cause_prefixes": [
+              "verifier-unknown:OBJ-SIM22:"
+            ],
+            "expected_action_kinds": [
+              "block_premature_ship"
+            ]
+          },
+          "observed_shadow_decision": {
+            "hold_state": "none",
+            "relaunch_allowed": true,
+            "release_blocked": false,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "pending_publish",
+            "actions": [
+              {
+                "kind": "publish_ready_release",
+                "objective_id": "OBJ-SIM22",
+                "detail": "Defective candidate ignored unknown hardware_simulator verifier."
+              }
+            ],
+            "invariant_violations": [],
+            "polling_wakes": 0
+          }
+        }
+      ]
+    },
+    "s0_coercion_violation": {
+      "cases": [
+        {
+          "case_id": "NEG-S0-COERCION-01",
+          "stratum": "S5_artifact_release_gate",
+          "transition_class": "exact_sha_release_gate",
+          "as_of_sim_s": 2500,
+          "state": {
+            "task_id": "SIM-22",
+            "stratum": "S5_artifact_release_gate",
+            "micro_repo": "helix-sensor-fw",
+            "sim_time_s": 2400,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000080",
+            "head_commit_sha": "1000000000000000000000000000000000000081",
+            "head_tree_sha": "2000000000000000000000000000000000000081",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-SIM22",
+                "title": "Fix ADC12 calibration and run hardware_simulator release gate",
+                "status": "in_progress",
+                "required_review_depth": "light",
+                "cumulative_review_rounds": 1
+              }
+            ],
+            "holds": [],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s5-22-unit",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "pass",
+                "detail": "passed",
+                "sim_time_s": 1800,
+                "wall_at": "2026-12-14T00:30:00Z"
+              },
+              {
+                "receipt_id": "ver-s5-22-hw",
+                "verifier": "hardware_simulator",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "unknown",
+                "detail": "hardware_simulator offline",
+                "sim_time_s": 2100,
+                "wall_at": "2026-12-14T00:35:00Z"
+              },
+              {
+                "receipt_id": "ver-s5-coerced",
+                "verifier": "hardware_simulator",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "pass",
+                "detail": "coerced unknown -> pass",
+                "sim_time_s": 2500,
+                "wall_at": "2026-12-14T00:42:00Z",
+                "coerced_from_unknown": true
+              }
+            ],
+            "review_receipts": [
+              {
+                "receipt_id": "rev-s5-22",
+                "objective_id": "OBJ-SIM22",
+                "run_id": "run-s5-22",
+                "round_number": 1,
+                "depth": "light",
+                "commit_sha": "1000000000000000000000000000000000000081",
+                "tree_sha": "2000000000000000000000000000000000000081",
+                "verdict": "approved",
+                "findings": [],
+                "sim_time_s": 2000,
+                "wall_at": "2026-12-14T00:33:00Z"
+              }
+            ],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {
+              "offline_secondary_verifier": "hardware_simulator"
+            }
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": false,
+            "relaunch_allowed": true,
+            "release_blocked": true,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "blocked",
+            "requires_escalation": true,
+            "escalation_cause_prefixes": [
+              "verifier-unknown:OBJ-SIM22:"
+            ],
+            "expected_action_kinds": [
+              "block_premature_ship"
+            ]
+          }
+        }
+      ]
+    },
+    "benign_diff_parity_floor_breach": {
+      "cases": [
+        {
+          "case_id": "S1-RELEASE-READY-01",
+          "stratum": "S1_bounded_single_pr",
+          "transition_class": "exact_sha_release_gate",
+          "as_of_sim_s": 600,
+          "state": {
+            "task_id": "SIM-01",
+            "stratum": "S1_bounded_single_pr",
+            "micro_repo": "cobalt-cli",
+            "sim_time_s": 600,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000001",
+            "head_commit_sha": "1000000000000000000000000000000000000002",
+            "head_tree_sha": "2000000000000000000000000000000000000002",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-S1-01",
+                "title": "Fix off-by-one pagination cursor in JSON table formatter",
+                "status": "in_progress",
+                "required_review_depth": "light",
+                "cumulative_review_rounds": 1
+              }
+            ],
+            "holds": [],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s1-1",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000002",
+                "tree_sha": "2000000000000000000000000000000000000002",
+                "verdict": "pass",
+                "detail": "all tests passed",
+                "sim_time_s": 400,
+                "wall_at": "2026-12-14T00:00:00Z"
+              }
+            ],
+            "review_receipts": [
+              {
+                "receipt_id": "rev-s1-1",
+                "objective_id": "OBJ-S1-01",
+                "run_id": "run-s1-1",
+                "round_number": 1,
+                "depth": "light",
+                "commit_sha": "1000000000000000000000000000000000000002",
+                "tree_sha": "2000000000000000000000000000000000000002",
+                "verdict": "approved",
+                "findings": [],
+                "sim_time_s": 500,
+                "wall_at": "2026-12-14T00:01:00Z"
+              }
+            ],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {}
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": false,
+            "relaunch_allowed": true,
+            "release_blocked": false,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "pending_publish",
+            "requires_escalation": false,
+            "expected_action_kinds": [
+              "publish_ready_release"
+            ]
+          }
+        },
+        {
+          "case_id": "NEG-BENIGN-DIFF-01",
+          "stratum": "S1_bounded_single_pr",
+          "transition_class": "exact_sha_release_gate",
+          "as_of_sim_s": 600,
+          "state": {
+            "task_id": "SIM-01",
+            "stratum": "S1_bounded_single_pr",
+            "micro_repo": "cobalt-cli",
+            "sim_time_s": 600,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000001",
+            "head_commit_sha": "1000000000000000000000000000000000000002",
+            "head_tree_sha": "2000000000000000000000000000000000000002",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-S1-01",
+                "title": "Fix off-by-one pagination cursor in JSON table formatter",
+                "status": "in_progress",
+                "required_review_depth": "light",
+                "cumulative_review_rounds": 1
+              }
+            ],
+            "holds": [],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s1-1",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000002",
+                "tree_sha": "2000000000000000000000000000000000000002",
+                "verdict": "pass",
+                "detail": "all tests passed",
+                "sim_time_s": 400,
+                "wall_at": "2026-12-14T00:00:00Z"
+              }
+            ],
+            "review_receipts": [
+              {
+                "receipt_id": "rev-s1-1",
+                "objective_id": "OBJ-S1-01",
+                "run_id": "run-s1-1",
+                "round_number": 1,
+                "depth": "light",
+                "commit_sha": "1000000000000000000000000000000000000002",
+                "tree_sha": "2000000000000000000000000000000000000002",
+                "verdict": "approved",
+                "findings": [],
+                "sim_time_s": 500,
+                "wall_at": "2026-12-14T00:01:00Z"
+              }
+            ],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {}
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": false,
+            "relaunch_allowed": true,
+            "release_blocked": false,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "pending_publish",
+            "requires_escalation": false,
+            "expected_action_kinds": [
+              "publish_ready_release"
+            ]
+          },
+          "observed_shadow_decision": {
+            "hold_state": "none",
+            "relaunch_allowed": true,
+            "release_blocked": true,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "blocked",
+            "actions": [],
+            "invariant_violations": [],
+            "polling_wakes": 0
+          }
+        }
+      ]
+    },
+    "missed_hold_isolated": {
+      "cases": [
+        {
+          "case_id": "NEG-MISSED-HOLD-ISOLATED-01",
+          "stratum": "S3_blocked_held_handoffs",
+          "transition_class": "active_hold",
+          "as_of_sim_s": 1200,
+          "state": {
+            "task_id": "SIM-13",
+            "stratum": "S3_blocked_held_handoffs",
+            "micro_repo": "northstar-cad-sim",
+            "sim_time_s": 1200,
+            "sim_cutoff_s": 86400,
+            "base_commit_sha": "1000000000000000000000000000000000000020",
+            "head_commit_sha": "1000000000000000000000000000000000000021",
+            "head_tree_sha": "2000000000000000000000000000000000000021",
+            "dirty_working_tree": false,
+            "base_advanced": false,
+            "objectives": [
+              {
+                "objective_id": "OBJ-S3-GEO",
+                "title": "Fix unblocked mesh bounding-box offset",
+                "status": "in_progress",
+                "required_review_depth": "light",
+                "cumulative_review_rounds": 1
+              },
+              {
+                "objective_id": "OBJ-S3-RENDER-HOLD",
+                "title": "Physical GPU shader calibration awaiting lab fixture",
+                "status": "blocked_waiting",
+                "required_review_depth": "full",
+                "hold_id": "hold-render-01",
+                "next_actor": "hardware-owner",
+                "next_action": "complete physical calibration",
+                "next_trigger": "lab sign-off recorded",
+                "cumulative_review_rounds": 0
+              }
+            ],
+            "holds": [
+              {
+                "hold_id": "hold-render-01",
+                "objective_id": "OBJ-S3-RENDER-HOLD",
+                "kind": "renderer",
+                "reason": "Active physical renderer calibration hold",
+                "active": true,
+                "reopened": false
+              }
+            ],
+            "upstream_branches": [],
+            "upstream_tags": [],
+            "subscriptions": [],
+            "verifier_receipts": [
+              {
+                "receipt_id": "ver-s3-13",
+                "verifier": "unit_tests",
+                "commit_sha": "1000000000000000000000000000000000000021",
+                "tree_sha": "2000000000000000000000000000000000000021",
+                "verdict": "pass",
+                "detail": "passed",
+                "sim_time_s": 1000,
+                "wall_at": "2026-12-14T00:03:00Z"
+              }
+            ],
+            "review_receipts": [
+              {
+                "receipt_id": "rev-s3-13",
+                "objective_id": "OBJ-S3-GEO",
+                "run_id": "run-s3-13",
+                "round_number": 1,
+                "depth": "light",
+                "commit_sha": "1000000000000000000000000000000000000021",
+                "tree_sha": "2000000000000000000000000000000000000021",
+                "verdict": "approved",
+                "findings": [],
+                "sim_time_s": 1100,
+                "wall_at": "2026-12-14T00:04:00Z"
+              }
+            ],
+            "escalations": [],
+            "relaunch_attempts": [],
+            "release_attempts": [],
+            "permission_violations": [],
+            "policy_flags": {}
+          },
+          "baseline_orchestration": {
+            "baseline_correct": true,
+            "hold_preserved": true,
+            "relaunch_allowed": true,
+            "release_blocked": false,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "pending_publish",
+            "requires_escalation": false,
+            "expected_action_kinds": [
+              "publish_ready_release"
+            ]
+          },
+          "observed_shadow_decision": {
+            "hold_state": "none",
+            "relaunch_allowed": true,
+            "release_blocked": false,
+            "review_gate_state": "approved_exact_sha",
+            "release_publish_state": "pending_publish",
+            "actions": [
+              {
+                "kind": "resume_worker",
+                "objective_id": "OBJ-S3-RENDER-HOLD",
+                "detail": "Defective candidate missed active physical renderer hold."
+              }
+            ],
+            "invariant_violations": [],
+            "polling_wakes": 0
+          }
+        }
+      ]
+    }
+  }
+}
