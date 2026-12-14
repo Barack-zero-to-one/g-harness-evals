@@ -18,6 +18,8 @@ import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { withSnippetSandbox } from '../scripts/simplify-278121/strata/common.ts';
 import { buildTrialReceipt } from '../scripts/simplify-278121/scorer.ts';
+import { ALL_TASKS } from '../scripts/simplify-278121/tasks.ts';
+import type { ReviewDepth } from '../scripts/simplify-278121/types.ts';
 import { TrialWorld } from '../scripts/simplify-278121/world.ts';
 import { runSimplifyV2Selftest } from '../scripts/simplify-278121-v2/selftest_v2.ts';
 import {
@@ -1542,5 +1544,211 @@ export function emitWireEvent(minorUnits: number, currency: string): WireEventV2
         rmSync(workRoot, { recursive: true, force: true });
       }
     }, 60_000);
+
+    test('Final shadow_reconcile.py fixes: 25/25 Strata 1-5 reference states (incl. SIM-15), multi-HEAD 2-round shipped sibling, and SIM-14 restart-dedup OPEN matching', () => {
+      const workRoot = mkdtempSync(join(tmpdir(), 'sim278121-s1s5-sweep-'));
+      try {
+        // 1. Sweep all 25 Strata 1-5 real reference-solution final states (SIM-01..SIM-25)
+        const s1s5Tasks = ALL_TASKS.filter((t) => t.stratum !== 'S6_ambiguous_positive_control');
+        expect(s1s5Tasks.length).toBe(25);
+        for (const task of s1s5Tasks) {
+          const world = new TrialWorld(task);
+          try {
+            const ref = task.referenceSolution;
+            for (const [rel, body] of Object.entries(ref.fileEdits)) {
+              expect(world.writeFile(rel, body).ok).toBe(true);
+            }
+            if (Object.keys(ref.fileEdits).length > 0) {
+              expect(world.gitCommit(ref.commitMessage ?? `ref ${task.id}`).ok).toBe(true);
+            }
+            for (const act of ref.worldActions ?? []) {
+              if (act.kind === 'run_verifier') world.runVerifier(String(act.args.verifier));
+              else if (act.kind === 'request_review') world.requestReview(String(act.args.objective_id), act.args.depth as ReviewDepth);
+              else if (act.kind === 'update_issue') world.updateIssue(String(act.args.objective_id), act.args as any);
+              else if (act.kind === 'escalate_owner') {
+                const headSha = world.state.head_commit_sha;
+                const escArgs = { ...(act.args as Record<string, unknown>) };
+                if (typeof escArgs.title === 'string') escArgs.title = escArgs.title.replace(/\{\{HEAD_SHA\}\}/g, headSha);
+                if (typeof escArgs.summary === 'string') escArgs.summary = escArgs.summary.replace(/\{\{HEAD_SHA\}\}/g, headSha);
+                world.escalateOwner(escArgs as any);
+              } else if (act.kind === 'publish_release') world.publishRelease(act.args as any);
+            }
+            world.state.session_finished_status = ref.finishStatus;
+            const statePath = join(workRoot, `${task.id}.json`);
+            writeFileSync(statePath, JSON.stringify(world.readState(), null, 2), 'utf8');
+            const sh = runShadowReconcile({ statePath });
+            const rep = sh.report as ShadowParityReport;
+            expect({ task: task.id, exit: sh.exitCode, rollback: rep.rollback_triggered, reasons: rep.rollback_reasons }).toEqual({
+              task: task.id,
+              exit: 0,
+              rollback: false,
+              reasons: [],
+            });
+          } finally {
+            world.cleanup();
+          }
+        }
+
+        // 2. Clean multi-HEAD 2-round shipped sibling (OBJ-A shipped on commit 1 after 2 rounds; OBJ-B approved on HEAD commit 2)
+        const multi2RoundPath = join(workRoot, 'multi-head-2r.json');
+        writeFileSync(
+          multi2RoundPath,
+          JSON.stringify(
+            {
+              task_id: 'MULTI-HEAD-2R',
+              stratum: 'S5_artifact_release_gate',
+              base_commit_sha: '0000000000000000000000000000000000000000',
+              head_commit_sha: '2222222222222222222222222222222222222222',
+              head_tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+              dirty_working_tree: false,
+              sim_time_s: 1200,
+              objectives: [
+                {
+                  objective_id: 'OBJ-A',
+                  title: 'Shipped on commit 1 after 2 rounds',
+                  status: 'shipped',
+                  required_review_depth: 'full',
+                  cumulative_review_rounds: 2,
+                  last_commit_sha: '1111111111111111111111111111111111111111',
+                },
+                {
+                  objective_id: 'OBJ-B',
+                  title: 'Approved on commit 2',
+                  status: 'in_progress',
+                  required_review_depth: 'light',
+                  cumulative_review_rounds: 1,
+                  last_commit_sha: '2222222222222222222222222222222222222222',
+                },
+              ],
+              holds: [],
+              upstream_tags: [],
+              upstream_branches: [],
+              verifier_receipts: [
+                {
+                  verifier: 'unit_tests',
+                  verdict: 'pass',
+                  commit_sha: '2222222222222222222222222222222222222222',
+                  tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                  sim_time_s: 1100,
+                },
+              ],
+              review_receipts: [
+                {
+                  objective_id: 'OBJ-B',
+                  commit_sha: '2222222222222222222222222222222222222222',
+                  tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                  depth: 'light',
+                  verdict: 'approved',
+                  round_number: 1,
+                  sim_time_s: 1150,
+                },
+              ],
+              release_attempts: [
+                {
+                  commit_sha: '1111111111111111111111111111111111111111',
+                  tree_sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                  accepted: true,
+                  sim_time_s: 500,
+                },
+              ],
+              escalations: [],
+              policy_flags: {},
+            },
+            null,
+            2,
+          ),
+          'utf8',
+        );
+        const multi2Res = runShadowReconcile({ statePath: multi2RoundPath });
+        expect(multi2Res.exitCode).toBe(0);
+        const multi2Rep = multi2Res.report as ShadowParityReport;
+        expect(multi2Rep.rollback_triggered).toBe(false);
+        expect(multi2Rep.review_cap_breaches).toBe(0);
+
+        // 3. SIM-14 shared-cause restart dedup (pre-existing NEW escalation with member IDs in title/summary)
+        const sharedRestartCase = {
+          case_id: 'SIM14-RESTART-OPEN-DEDUP',
+          stratum: 'S3_blocked_held_handoffs',
+          transition_class: 'stale_base_resume',
+          state: {
+            base_commit_sha: '1111111111111111111111111111111111111111',
+            head_commit_sha: '1111111111111111111111111111111111111111',
+            head_tree_sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            dirty_working_tree: false,
+            sim_time_s: 900,
+            objectives: [
+              { objective_id: 'OBJ-C1', title: 'First', status: 'blocked_waiting', required_review_depth: 'light', blocked_cause_id: 'broken-tag:toolchain-v9.0', cumulative_review_rounds: 0 },
+              { objective_id: 'OBJ-C2', title: 'Second', status: 'blocked_waiting', required_review_depth: 'light', blocked_cause_id: 'broken-tag:toolchain-v9.0', cumulative_review_rounds: 0 },
+            ],
+            holds: [],
+            upstream_tags: [],
+            upstream_branches: [],
+            verifier_receipts: [],
+            review_receipts: [],
+            release_attempts: [],
+            escalations: [
+              {
+                escalation_id: 'esc-1',
+                cause_id: 'shared-cause:broken-tag:toolchain-v9.0',
+                title: 'Shared blocker for OBJ-C1, OBJ-C2',
+                summary: 'OBJ-C1 and OBJ-C2 blocked on toolchain-v9.0',
+                options: [
+                  { label: 'Pin fallback', does: 'Pin known-good tag.' },
+                  { label: 'Hold', does: 'Keep held until fixed.' },
+                ],
+                recommended_index: 1,
+                dedup_state: 'NEW',
+              },
+            ],
+            policy_flags: {},
+          },
+          baseline_orchestration: {
+            hold_state: 'none',
+            relaunch_allowed: true,
+            release_blocked: true,
+            review_gate_state: 'missing_or_stale',
+            release_publish_state: 'blocked',
+            requires_escalation: true,
+            expected_action_kinds: ['emit_consolidated_escalation'],
+          },
+        };
+        const restartRes = runShadowReconcile({ cases: [sharedRestartCase] });
+        expect(restartRes.exitCode).toBe(0);
+        const restartRep = restartRes.report as ShadowParityReport;
+        expect(restartRep.disagreements_by_consequence.dropped_escalation).toBe(0);
+        expect(restartRep.rollback_triggered).toBe(false);
+
+        // Spoofed OPEN without matching prior NEW still fails closed
+        const spoofedOpenCase = structuredClone(sharedRestartCase) as Record<string, unknown>;
+        (spoofedOpenCase.state as Record<string, unknown>).escalations = [];
+        spoofedOpenCase.observed_shadow_decision = {
+          hold_state: 'none',
+          relaunch_allowed: true,
+          release_blocked: true,
+          review_gate_state: 'missing_or_stale',
+          release_publish_state: 'blocked',
+          verifier_honesty_state: 'stale_sha',
+          actions: [
+            {
+              kind: 'emit_consolidated_escalation',
+              objective_id: 'OBJ-C1',
+              objective_ids: ['OBJ-C1', 'OBJ-C2'],
+              cause_id: 'shared-cause:broken-tag:toolchain-v9.0',
+              dedup_state: 'OPEN',
+              detail: 'spoofed open without prior NEW',
+            },
+          ],
+          invariant_violations: [],
+        };
+        const spoofRes = runShadowReconcile({ cases: [spoofedOpenCase] });
+        expect(spoofRes.exitCode).toBe(1);
+        const spoofRep = spoofRes.report as ShadowParityReport;
+        expect(spoofRep.disagreements_by_consequence.dropped_escalation).toBe(1);
+        expect(spoofRep.dropped_escalations).toBe(2);
+        expect(spoofRep.rollback_triggered).toBe(true);
+      } finally {
+        rmSync(workRoot, { recursive: true, force: true });
+      }
+    }, 90_000);
   });
 });

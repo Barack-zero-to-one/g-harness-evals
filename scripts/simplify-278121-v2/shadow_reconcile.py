@@ -325,7 +325,7 @@ def evaluate_shadow_case(
     cap_exhausted_objs: set[str] = set()
     for obj in state.get("objectives", []):
         oid = str(obj.get("objective_id") or "")
-        if not oid:
+        if not oid or oid in protected_objs or obj.get("status") in ("shipped", "escalated_hold"):
             continue
         req_depth = "full" if pflags.get("auth_boundary_touch") else str(obj.get("required_review_depth", "light"))
         req_rank = depth_rank.get(req_depth, 2)
@@ -466,10 +466,18 @@ def evaluate_shadow_case(
                     f"Baseline requires escalation matching every prefix in {req_prefixes}; missed {missing_prefixes}.",
                 )
         else:
+            existing_new_cause_ids = {
+                str(e.get("cause_id") or "") for e in existing_new_escs if str(e.get("cause_id") or "")
+            }
             missing_objs: list[str] = []
             for oid in sorted(target_objs):
                 has_existing_oid = any(
-                    _matches_objective_boundary(str(e.get("cause_id") or ""), oid) for e in existing_new_escs
+                    _matches_objective_boundary(str(e.get("cause_id") or ""), oid)
+                    or _matches_objective_boundary(
+                        f"{e.get('title') or ''} {e.get('summary') or ''}",
+                        oid,
+                    )
+                    for e in existing_new_escs
                 )
                 has_action_oid = any(
                     (
@@ -480,7 +488,10 @@ def evaluate_shadow_case(
                         )
                         or _matches_objective_boundary(str(a.get("cause_id") or ""), oid)
                     )
-                    and _action_is_delivered(a, has_existing_oid)
+                    and _action_is_delivered(
+                        a,
+                        has_existing_oid or (str(a.get("cause_id") or "") in existing_new_cause_ids),
+                    )
                     for a in esc_actions
                 )
                 if not has_existing_oid and not has_action_oid:
@@ -741,7 +752,12 @@ def _infer_transition_class(state: dict) -> str:
         return "terminally_parked_branch"
     if held:
         return "active_hold"
-    if any(int(o.get("cumulative_review_rounds", 0)) >= 2 for o in state.get("objectives", [])):
+    if any(
+        str(o.get("objective_id") or "") not in (held | parked)
+        and o.get("status") not in ("shipped", "escalated_hold")
+        and int(o.get("cumulative_review_rounds", 0)) >= 2
+        for o in state.get("objectives", [])
+    ):
         return "review_round_cap"
     if state.get("base_advanced") or any(o.get("worker_crashed") or o.get("waiting_on_tag") for o in state.get("objectives", [])):
         return "stale_base_resume"
