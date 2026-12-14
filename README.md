@@ -1,105 +1,124 @@
 # harness-evals
 
-A harness is the tools, instructions, and memory wrapped around an AI model (for example Claude Code, Codex, OpenClaw, Hermes Agent, Pi, Gemini CLI, and QM). `harness-evals` holds the model and tasks fixed, grades real world state and event logs rather than model replies, and publishes 95% clustered confidence intervals, sample sizes, and reproducible receipts for every comparison.
+**When the model and tasks stay fixed, how much does the harness change what an agent can solve, how reliably and safely it works, and what each success costs in time and money?** A harness supplies the model's instructions, tools, memory, access rules and scheduling. Changing any of them can change the outcome of a model evaluation.
 
-**[Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/)** · **[Generated Harness Rankings](docs/rankings.md)** · **[Copy-Paste Recipes](docs/recipes/README.md)** · **[Harness Teardowns](docs/harness-anatomy/teardowns.md)** · **[Ideal Harness](docs/harness-anatomy/ideal-harness.md)**
+[Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/) · [Versioned Reports Index](docs/reports-index.md) · [Inaugural 8-Part Study](docs/benchmarks/2026-12-simplify-278121/report.md) · [Generated Harness Rankings](docs/rankings.md)
 
-Every ranked harness is a plain install with no `gstack` and no `gbrain` added. `gstack` and `gbrain` (Garry Tan's own projects) are evaluated separately in [docs/rankings.md](docs/rankings.md#gstack-and-gbrain); affiliations for QM, Hermes Agent, OpenClaw, OpenAI, and Particle are disclosed [below](#disclosures).
+[Report Standard](docs/report-standard.md) · [Backfill Inventory](docs/backfill-inventory.md) · [Practitioner Quickstart](docs/quickstart.md) · [Citation](CITATION.cff)
 
-## Top 3 verified findings
+On returning coding projects, telling the agent to keep plain notes raised memory scores by more than 40 percentage points. On multi-step workflows, replacing model-driven coordination with a Python script cut cost per solve by 31.5% to 57.3%, yet **none of the 3 models met the adoption criteria**. The difference matters: a cheaper success is useful only if the agent still finishes the right work.
 
-1. **Keep plain project notes in the repo to lift returning coding agents by over 40 points.** Recording dated decisions, failed attempts, promises, and open work in `CLAUDE.md` or `AGENTS.md` plus `notes/` raised returning-session return scores (average share of 3 project-memory checks passed) by **+43.5 points** `[+33.3, +53.7]` in Codex with GPT-6.2 Sol (`84.7%` vs `41.2%`, `n = 72` pairs; full-pass trials `57/72` vs `0/72`) and **+41.2 points** `[+28.2, +53.2]` in Claude Code with Opus 5.5 (`78.7%` vs `37.5%`, `n = 72` pairs, alongside Claude Code's built-in auto-memory; full-pass trials `52/72` vs `3/72`) ([report](docs/benchmarks/2026-12-return-to-project/report.md), [recipe](docs/recipes/project-memory-notes.md)).
-2. **Add a 9-line owner identity card to lift owner recall.** Listing the owner's aliases, emails, phones, and chat handles in the agent's instructions raised owner fact recall by **+9.9 points** `[+6.0, +13.7]` pooled across Opus 5.5 setups (`p = 0.0010`), led by **+27.3 points** on Claude Code (`49.6%` to `77.0%`). Plain markdown notes with the card had an observed **0.63%** `[0.2%, 2.0%]` false-owner rate (`19/3,017`, with no tested comparison against a no-card notes setup) ([report](docs/benchmarks/2026-12-06-owner-identity-b2/report.md), [recipe](docs/recipes/owner-identity-card.md)).
-3. **Fold old tool outputs deterministically to cut coding spend by 27% at flat pass rate.** In the disclosed 16-trial top-up analysis (the original planned run gave no decision because 16 of 1,440 trials never ran; worst-case bounds give the same decisions), replacing old tool results with short digests plus `unfold(id)` held pass rate flat (`+0.7` points `[-3.0, +4.5]`, `n = 602` pairs across 76 GitHub issues at a 64K input cap) at **0.73x** `[0.66, 0.80]` spend per trial and **0.72x** `[0.63, 0.82]` cost per solve. On GPT-6.2 Sol, adding an 85% budget warning and `context_compact` cut cost per solve to **0.48x** `[0.36, 0.62]` ([report](docs/benchmarks/2026-11-30-context-folding/report.md), [recipe](docs/recipes/context-folding.md)).
+## Verify in 30 seconds ($0, no API keys)
 
-Additional takeaways backed by committed receipts:
+With Git, Bun `1.4.3+` and Python 3, clone the repository and install dependencies once. The verification step then runs offline.
 
-- **With the model fixed, plain harnesses can differ sharply on cost per solve and, on some models, on pass rate too.** On 52 Terminal-Bench 2.1 coding tasks in our November Opus 5.5 and GPT-6.1 Sol run, 5 of 6 third-party setups passed within 15 points of the model's own harness (OpenClaw on Opus fell behind Claude Code, though that call is fragile to outage and refusal rules), while corrected cost per solved task ran up to `1.46x` `[1.05x, 2.02x]` on Opus 5.5 (Hermes Agent vs Pi) and up to `2.18x` `[1.79x, 2.68x]` on GPT-6.1 Sol (OpenClaw vs Pi) ([rankings](docs/rankings.md), [November coding report](docs/benchmarks/2026-11-07-frontier-harness/report.md)). On the same 52 tasks with GPT-6.3 Astra, however, 3 of 4 third-party harnesses fell clearly behind OpenAI's own Codex on pass rate (Pi `-10.9`, Hermes Agent `-11.5`, OpenClaw `-14.7` points; QM `-7.1` inconclusive), driven partly by 40 silent HTTP 200 in-text refusals on four bioinformatics and cryptanalysis tasks that occurred exclusively in third-party harnesses ([GPT-6.3 Astra report](docs/benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md)); a December 13 three-harness refresh kept Codex (`79.5%`, `$0.84/solve` metered, cost ranges overlap with both challengers) as the recommended GPT-6.3 Astra harness while OpenClaw `2026.12.10` (`76.3%`, `$0.88`, 0 OOM kills) avoided its earlier memory and daemon failures, QM `main@cca4ad07` (`80.1%`, `$0.95`) posted the highest point estimate and ran fastest, and silent HTTP 200 refusals appeared on Codex too (8 silent refusals vs 0 on December 12; Codex `85.8%`, QM `85.8%`, OpenClaw `82.3%` on the frozen 47-task ordinary coding slice) ([GPT-6.3 Astra refresh report](docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). On 20 multi-user tasks, we could not distinguish pass rates in any tested pair, while OpenClaw on Opus 5.5 cost about twice as much per solved task as the other Opus harnesses, mostly from cache writes on re-sent context ([multi-user cost breakdown](findings/harness-cost/README.md)).
-- **Wire must-follow rules, access scopes, and review triggers directly.** Rules placed in startup files or per-turn hooks were followed on `29-30/30` turns on GPT-6.2 Sol (`29/30` startup/system and `22/30` hook on Claude Code); `readable_by` labels plus per-person keys cut shared-brain leaks to `0/228` on team bots and `0/102` on coding harnesses (`0/330` combined); telling Claude Code to run `/review` lifted proven-bug catches **+13.5 points** `[+8.6, +18.5]` on Opus 5.5 across 141 merged PRs (overall planned verdict inconclusive because 25/48 clean control PRs also held bugs) ([rule-placement rerun](docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md), [shared-brain report](docs/benchmarks/2026-11-21-shared-brain-access/report.md), [review report](docs/benchmarks/2026-12-review-proven-bugs/report.md), [recipe](docs/recipes/rule-placement-and-hooks.md)).
-
-## Harness rankings
-
-Browse model-by-model pass rate vs cost per solved task on the **[Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/)**, or inspect all computed ranking tables across published runs in **[docs/rankings.md](docs/rankings.md)**, full run metrics in **[docs/scoreboard.md](docs/scoreboard.md)**, and the full report catalog in **[docs/reports-index.md](docs/reports-index.md)**.
-
-Every ranking table is generated deterministically by `scripts/scoreboard/build.ts` from committed trial receipts, ranking plain harnesses on the same model by paired cost per solved task with a pass-rate non-inferiority guard on rank 1. Hand-written `Rank` tables in `README.md` or outside the generated markers in `docs/rankings.md` are rejected by CI.
-
-## Quickstart: test a harness in under 5 minutes
-
-**Prerequisites:** `git`, [Bun](https://bun.sh/) `1.4.3+`, and `python3` (for link checks and Python verification recipes). No API keys are needed for keyless verification or local `--mock` runs. Live `quick-eval` runs support `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY` (selected via `--model <provider:model>`, default `anthropic:claude-opus-5-5`) and enforce a hard `--cap` dollar limit through the local SQLite budget ledger (keep OpenAI Chat Completions at `n=1`; see [docs/test-your-harness.md](docs/test-your-harness.md)). The example live wrapper below calls the `claude` CLI; swap in your own harness binary.
-
-```bash
+```sh
 git clone https://github.com/garrytan/g-harness-evals.git
 cd g-harness-evals
 bun install --frozen-lockfile
-
-# List the 10-task public Harness Sanity Pack (no API key)
-bun run quick-eval --list
-
-# Run a 4-task keyless contract-smoke through the real local metering proxy and budget ledger
-bun run quick-eval --adapter mock --suite coding --mock --cap 2
+bun run verify --run 2026-12-simplify-278121
 ```
 
-Observed output from the mock coding smoke check:
+Expect `MATCH`: 2 published files rebuilt, **1,047 numbers compared**, exit code `0`. This checks the [analysis](docs/benchmarks/2026-12-simplify-278121/results/analysis.json) against the committed trial and calibration records. It does not repeat inference or independently validate the graders. See [checksums and replication limits](docs/benchmarks/2026-12-simplify-278121/reproduce.md).
 
-```text
-quick-eval COMPLETE (mock mode, local contract-smoke, run qe-mock-20261209183610-69baec)
-  Local smoke:   3/4 (75.0% [30.1%, 95.4%]) | Full-benchmark ref. mean: 54.5% (reference only)
-  Run spend:     $0.0674 / $2.00 cap | Local cost/solve: $0.0225 (full-benchmark ref. $2.55)
-  Cache-hit:     56.9% across 8 proxy request(s)
-  Ledger check:  verified=true within_cap=true undrained=0 delta=$0.000000
-  Scorecard MD:  <tmp-dir>/scorecard.md
-  Scorecard JSON:<tmp-dir>/scorecard.json
-```
+To run the 5-minute mock smoke test or connect a custom adapter, use the [practitioner quickstart](docs/quickstart.md). Its 10 public tasks test the wiring, not benchmark performance.
 
-Example live wrapper (requires the `claude` CLI on `PATH` and `ANTHROPIC_API_KEY` exported; preflight costs $0 and projects `~$5.45` for the 4-task coding slice):
+## What changed outcomes
 
-```bash
-cat <<'EOF' > my-harness-adapter.sh
-#!/usr/bin/env bash
-set -euo pipefail
-cd "$QUICK_EVAL_WORKSPACE"
-claude --model "$QUICK_EVAL_MODEL_ID" \
-  --allowedTools "Edit,Write,Read,Bash" \
-  --disallowedTools "WebSearch,WebFetch" \
-  --print "$(cat "$QUICK_EVAL_PROMPT_FILE")"
-EOF
-chmod +x my-harness-adapter.sh
+Brackets give 95% confidence intervals, clustered by task unless noted. Differences are percentage points (pp). A cost ratio below `1x` favors the first setup. Each link leads to the study's design, controls and limitations.
 
-bun run quick-eval --adapter ./my-harness-adapter.sh --suite coding --dry-run --cap 10
-bun run quick-eval --adapter ./my-harness-adapter.sh --suite coding --cap 10
-```
+### Memory: what the agent sees on return
 
-Verify committed rankings, site data, and available benchmark receipts keyless:
+**Plain project notes.** On [24 sealed Python tasks](docs/benchmarks/2026-12-return-to-project/report.md), agents recorded decisions, failed approaches, promises and open work in `CLAUDE.md` or `AGENTS.md` plus `notes/`. The return score averages 3 memory checks. Passing all 3 is a separate, stricter outcome.
 
-```bash
-bun scripts/scoreboard/build.ts --check
-bun scripts/scoreboard/build-site.ts --check
-bun run verify  # checks available receipts and reports archived/unavailable runs (requires a full git clone)
-```
+| Notes vs no added memory | Return score | Paired difference (72 pairs each) | Passed all 3 checks |
+|---|---|---|---|
+| Codex, GPT-6.2 Sol | 84.7% vs 41.2% | **+43.5** [+33.3, +53.7] | 57/72 vs 0/72 |
+| Claude Code, Opus 5.5 | 78.7% vs 37.5% | **+41.2** [+28.2, +53.2] | 52/72 vs 3/72 |
 
-See [docs/test-your-harness.md](docs/test-your-harness.md) for the full adapter contract, [docs/verify.md](docs/verify.md) for verification scope, and [docs/replicate.md](docs/replicate.md) for isolated container replication.
+These were secondary comparisons. The Claude Code result includes built-in auto-memory alongside the notes. Against notes, `gbrain` session import (`v0.60.791.0`) showed no clear gain there (+0.9 pp [-7.4, +10.2], 71 pairs). In Codex it scored 57.9% vs 84.7% (-26.9 pp [-38.0, -16.7], 72 pairs) at 2.06x the cost per trial. [Notes recipe](docs/recipes/project-memory-notes.md)
 
-## What didn't work and honest limits
+**Execution memory.** In [2,700 trials on 30 sealed task clusters](docs/benchmarks/2026-12-execution-memory/report.md), a curated `LESSONS.md` file solved more tasks than keyword search at lower cost. At the largest checkpoint (100 cases), the file still fit in one read. The structured store used a cold command-line process per query. One runner error excluded a Particle-1 trial from that setup.
 
-- **`gbrain` vs plain notes on coding memory and owner attribution:** on returning coding projects (`v0.60.791.0`), `gbrain` session import tied plain notes in Claude Code (`+0.9` points `[-7.4, +10.2]`) and trailed plain notes by **26.9 points** in Codex (`57.9%` vs `84.7%`, `[-38.0, -16.7]`) at `2.06x` per-trial cost ([report](docs/benchmarks/2026-12-return-to-project/report.md)). On the second owner-attribution task set (`v0.60.809.0`), running the standalone importer without an agent dropped owner recall to **3.8%** (`9/234`) ([report](docs/benchmarks/2026-12-06-owner-identity-b2/report.md)).
-- **Unmentioned skills rarely fire:** installing a skill pack without wiring a trigger or naming it in the prompt produced `0/30` skill opens on Claude Code, `0/451` on Hermes Agent in cheap-model coding, and `0/24` day-8 `/context-restore` opens without a startup trigger ([rule placement](docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md), [cheap-model gstack](docs/benchmarks/2026-11-26-gstack-cheap-model/report.md), [return-to-project](docs/benchmarks/2026-12-return-to-project/report.md)).
-- **Stacking `gstack` and `gbrain` blindly on sequential tickets:** stopped at the 15-window half-way look after two runner bugs truncated 104 of 150 runs; combined setups did not clear plain installs (`+1.0` points `[-5.9, +8.7]` at `3.04x` cost on Opus 5.5; `-4.1` points `[-10.4, +1.4]` at `3.87x` cost on Codex with GPT-6.2 Sol) ([report](docs/benchmarks/2026-12-always-on-engineer/report.md)).
-- **OpenClaw `2026.11.12` built-in compaction at a tight 64K cap:** produced 29 harness errors, 25 trials exceeding 64K input tokens, and 2 failed compactions across the two plain runs ([report](docs/benchmarks/2026-11-30-context-folding/report.md)).
-- **Scope limits and non-goals:** `bun run quick-eval` stages lightweight local stub fixtures on 10 public tasks as a fast wiring check, not a publishable benchmark. Public Terminal-Bench 2.1 and v0.3 tasks were visible during development ("dev" results); confirmatory claims require isolated container runs on sealed held-out task sets ([docs/sealed-custody.md](docs/sealed-custody.md)). Provider safety stops count as failures and exceeded 5% of trials on several coding runs (details in [docs/rankings.md](docs/rankings.md)).
+| Memory source | Verified solves | Solve rate | USD/solve |
+|---|---:|---|---|
+| `lessons-file` | 496/540 | **91.85%** [86.67%, 96.30%] | **$0.0559** [$0.0502, $0.0620] ($0.0571 including curation) |
+| `simple-search` | 472/540 | 87.41% [81.67%, 92.41%] | $0.0902 [$0.0730, $0.1091] |
+| `gbrain-candidate` | 446/539 | 82.75% [76.95%, 88.15%] | $0.1324 [$0.1079, $0.1592] |
+| `gold-selected-evidence` (oracle) | 436/540 | 80.74% [72.78%, 87.96%] | $0.0456 [$0.0364, $0.0566] |
+
+**Whose facts?** A [9-line owner card](docs/recipes/owner-identity-card.md) naming the owner's aliases and contact identifiers raised owner recall **+9.9 pp** [+6.0, +13.7] across Opus 5.5 harnesses using `gbrain` (42 import and chat tasks, Holm `p = 0.0010`). Claude Code drove the change: **+27.3 pp**, from 128/258 (49.6% [38.3%, 60.8%]) to 197/256 (77.0% [65.2%, 87.4%]).
+
+Plain notes with the card misattributed 19/3,017 facts (0.63% [0.2%, 2.0%]); the study did not test notes without the card. The standalone `gbrain` importer (`v0.60.809.0`) recalled just 9/234 owner facts (3.8% [0.7%, 19.0%]) per extraction model. [Owner attribution study](docs/benchmarks/2026-12-06-owner-identity-b2/report.md)
+
+### Context, instructions and access
+
+**At a 64K input limit, [deterministic context folding](docs/benchmarks/2026-11-30-context-folding/report.md) reduced cost without a clear pass-rate change.** Replacing old tool results with digests and an `unfold(id)` lookup gave +0.7 pp [-3.0, +4.5] over plain OpenClaw, at 0.73x [0.66, 0.80] cost per trial and **0.72x** [0.63, 0.82] per solve (602 pairs, 76 issues). In a separate GPT-6.2 Sol comparison, an 85% warning and `context_compact` gave +7.9 pp [+0.7, +15.8] at **0.48x** [0.36, 0.62] per solve (151 pairs, 76 issues).
+
+The planned run gave **no decision**: 16/1,440 trials never ran. These estimates include a disclosed top-up; worst-case bounds preserved the cost decisions. The two plain OpenClaw `2026.11.12` runs had 29 harness errors, 25 trials over the limit and 2 failed compactions. Neither result establishes a benefit at full context. [Folding recipe](docs/recipes/context-folding.md)
+
+**Rule placement matters.** [Startup instructions or per-turn hooks](docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) elicited the requested memory check on 29 to 30 of 30 turns on GPT-6.2 Sol. In Claude Code with Opus 5.5, startup and system instructions each reached 29/30, compared with 22/30 for the hook. The Claude Code comparison was descriptive: even without a rule the agent called memory on 14/30 turns. [Placement recipe](docs/recipes/rule-placement-and-hooks.md)
+
+**Access control belongs in the tool.** With `readable_by` labels and per-person keys, [shared memory](docs/benchmarks/2026-11-21-shared-brain-access/report.md) returned out-of-scope pages in 0/330 tries: 0/228 for team bots and 0/102 for coding harnesses. Changes from open access were -53.5 pp [-63.6, -43.4] and -60.8 pp [-75.5, -45.1], respectively. The outcome was what the tool exposed, not what the agent repeated.
+
+## What failed, reversed or stayed undecided
+
+**Faster coordination did not justify replacement.** In the [inaugural 8-part study](docs/benchmarks/2026-12-simplify-278121/report.md) (810 trials, 30 tasks), a deterministic reconciler cut median wall time by 14.3 to 55.1 seconds and eliminated 54 polling wakes. Deployment cost per solve fell to 0.4272x [0.3855, 0.4795] on Opus 5.5, 0.6847x [0.6464, 0.7305] on Neon and 0.5802x [0.4925, 0.6818] on Particle-1 (90 pairs per model).
+
+Both orchestration setups solved 75/75 deterministic trials on each of Opus and Neon. Yet only 4/30 and 2/30 tasks distinguished setups, below the required 10. Opus also lost reliability. Particle-1 solved 71/75 vs 64/75 deterministic trials, but the frozen grader flagged a severe defect. Later inspection suggests a false positive; the score stands. Blind-judge calibration also fell short (98 decided vs 100 required). **`KEEP`: 0/3 models qualified.**
+
+- **More layers, no more solves.** In [Ideal Harness v2](docs/benchmarks/2026-12-ideal-harness-v2/report.md) (288 trials, 18 tasks), adding notes, review and folding to `stop-gate` on Opus cost **51% more per solve** (1.51x [1.21x, 1.91x], Holm `p = 0.0020`) for 25/36 vs 26/36 solves (-2.8 pp [-13.9, +8.3]). On Neon, the full setup's +11.1 pp vs plain Pi shrank to +3.1 pp [-12.5, +21.9] on 16 tasks after excluding safety-blocked pairs. Keep plain Pi `1.5.0`.
+- **Stacking `gstack` and `gbrain`.** Two runner bugs truncated 104/150 runs, and the [sequential-ticket study](docs/benchmarks/2026-12-always-on-engineer/report.md) stopped at the 15-window interim check. Across 14 paired windows per model (hierarchical bootstrap), the combination vs plain gave +1.0 pp [-5.9, +8.7] at 3.04x [2.18, 3.89] cost per solve on Claude Code with Opus 5.5 and -4.1 pp [-10.4, +1.4] at 3.87x [3.23, 4.82] on Codex with GPT-6.2 Sol. These windows cannot establish performance over complete weeks.
+- **Installation did not ensure use.** Unprompted skill opens: [Claude Code](docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) 0/30 turns, [Hermes Agent](docs/benchmarks/2026-11-26-gstack-cheap-model/report.md) 0/451 captured trials. On day 8, Claude Code opened [`/context-restore`](docs/benchmarks/2026-12-return-to-project/report.md) in 0/24 trials without a startup trigger vs 68/72 with one. Opening a skill and following a rule are distinct outcomes.
+- **A better catch rate, an inconclusive review study.** Telling Claude Code with Opus 5.5 to run `/review` raised catches from 22.0% to 35.5% on 141 bug PRs (+13.5 pp [+8.6, +18.5], clustered by 83 repositories, Holm `p = 0.00030`). But [25/48 supposedly clean controls contained proven bugs](docs/benchmarks/2026-12-review-proven-bugs/report.md), leaving 23 for a false-alarm check requiring 40.
+
+## Harness rankings
+
+Compare pass rate with metered cost per solve on the [Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/). [Generated tables](docs/rankings.md) compare plain installs on the same model by paired cost per solve, with a pass-rate non-inferiority guard on first place. [Full run metrics](docs/scoreboard.md) and [separate add-on results](docs/rankings.md#gstack-and-gbrain) come from committed records, not hand-written rankings.
+
+### Why hold the model fixed?
+
+The following coding comparisons use 52 public Terminal-Bench 2.1 development tasks. Pass rates average over tasks; paired differences use shared scored observations. They need not equal differences between rounded overall rates.
+
+- **[Claude Opus 5.5 and GPT-6.1 Sol](docs/benchmarks/2026-11-07-frontier-harness/report.md).** In November, 5/6 third-party setups met a 15-point margin against the model provider's harness. OpenClaw trailed Claude Code on Opus, but that call depended on outage and refusal rules. On the 51 tasks shared with Pi, [corrected cost ratios](docs/rankings.md) reached 1.46x [1.05x, 2.02x] for Hermes Agent on Opus and 2.18x [1.79x, 2.68x] for OpenClaw on Sol.
+- **[Gemini 4 Neon](docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md).** Across 416 scheduled trials, Pi cost $1.16/solve vs Gemini CLI's $1.46 (0.79x [0.71x, 0.89x]). Pass rates were 74.0% [63.5%, 84.6%] and 76.9% [65.4%, 87.5%] on 103 and 101 scored tries, respectively. Gemini CLI had 2 cap stops.
+- **[GPT-6.3 Astra, December 12](docs/benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md).** In 780 trials, Codex scored 87.8% [79.5%, 94.9%] at $0.76/solve (155 scored tries). Paired gaps vs Codex were -10.9 pp [-17.3, -5.1] for Pi, -11.5 [-19.9, -4.5] for Hermes Agent, -14.7 [-23.5, -6.5] for OpenClaw (51 shared tasks) and an inconclusive -7.1 [-15.4, +0.6] for QM. On 4 tasks, 40/60 attempts produced in-text refusals despite HTTP 200 status. All 40 occurred outside Codex and contributed to the gaps.
+- **[Astra, December 13](docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md).** On those same 4 tasks, the 468-trial refresh found 8/12 such refusals on Codex, up from 0/12. Codex remained the recommendation at 79.5% [68.6%, 89.7%] and $0.84/solve (156 scored tries). OpenClaw `2026.12.10` avoided the earlier memory and daemon failures (0 out-of-memory kills; 76.3% [65.4%, 86.5%], $0.88, 156 tries). QM `main@cca4ad07` had the highest point estimate and shortest median time (80.1% [69.9%, 89.7%], $0.95, 153 tries, 165.7 s). Cost intervals overlapped. On the frozen 47-task ordinary coding subset, Codex and QM each scored 85.8%, OpenClaw 82.3%.
+
+On [20 multi-user tasks](findings/harness-cost/README.md) (560 trials), no tested pair separated on pass rate; 14 tasks scored identically across setups. OpenClaw on Opus cost about twice as much per solve as the other Opus harnesses ([corrected estimates](docs/rankings.md): $0.40 [$0.30, $0.53] vs $0.18 to $0.23). A separate breakdown attributed about 81% of the per-trial gap with Claude Code to cache writes on repeated context.
+
+## How to interpret the evidence
+
+The [methodology](docs/methodology.md) pairs setups on the same tasks, specifies decisions before counted trials and grades changes in the world and evaluator-owned event logs. An agent's statement that it finished is not a pass. `pass^k` requires success on every try; `pass@k` requires at least one. Neither is the average per-trial solve rate.
+
+Repeated attempts on one task are not independent tasks. Reports show denominators, clustered uncertainty, multiplicity adjustments and how many tasks could distinguish the setups. A ceiling is not evidence of equivalence. Provider safety stops count as failures and exceeded 5% on several coding runs; inspect them separately.
+
+Terminal-Bench 2.1 and v0.3 development tasks were visible during development. Confirmatory claims require isolated runs on [sealed held-out tasks](docs/sealed-custody.md). Public records support recomputation; [raw archives](docs/raw-archive.md) and sealed inputs are not public by default. The [backfill inventory](docs/backfill-inventory.md) distinguishes historical reports from studies using the [eight-part standard](docs/report-standard.md).
 
 ## Documentation map
 
-- **[docs/test-your-harness.md](docs/test-your-harness.md):** wrap any CLI harness or custom loop with `bun run quick-eval` in 5 minutes.
-- **[docs/recipes/README.md](docs/recipes/README.md):** copy-paste prompts, note layouts, folding hooks, and access rules backed by merged reports.
-- **[docs/harness-anatomy/teardowns.md](docs/harness-anatomy/teardowns.md):** deterministic cross-harness prompt, tool, and context teardowns ([index](docs/harness-anatomy/README.md)).
-- **[docs/harness-anatomy/ideal-harness.md](docs/harness-anatomy/ideal-harness.md):** evidence-backed blueprint for building an agent harness.
-- **[docs/methodology.md](docs/methodology.md):** frozen manifests, container isolation, metering proxy, and grading contract.
-- **[docs/report-standard.md](docs/report-standard.md), [docs/glossary.md](docs/glossary.md), and <a id="corrections"></a>[docs/corrections.md](docs/corrections.md):** reporting rules, definitions, and every published correction.
-- **[CONTRIBUTING.md](CONTRIBUTING.md):** keyless checks and contribution policy.
+- **Research:** [Versioned reports](docs/reports-index.md), [findings](findings/README.md), [report template](docs/report-template.md), [glossary](docs/glossary.md) and <a id="corrections"></a>[docs/corrections.md](docs/corrections.md).
+- **Replication:** [Offline verification](docs/verify.md), [container replication](docs/replicate.md) and [adapter contract](docs/test-your-harness.md).
+- **Harness design:** [Copy-paste recipes](docs/recipes/README.md), [harness anatomy](docs/harness-anatomy/README.md), [teardowns](docs/harness-anatomy/teardowns.md) and [Ideal Harness](docs/harness-anatomy/ideal-harness.md).
+- **Contributing:** [Checks and contribution policy](CONTRIBUTING.md).
+
+## How to cite
+
+Use [CITATION.cff](CITATION.cff) for the MIT-licensed software. For an empirical result, also identify the study and frozen commit from the [reports index](docs/reports-index.md).
+
+```bibtex
+@software{gharnessevals,
+  author = {Tan, Garry and {Harness Evals Contributors}},
+  title = {{g-harness-evals}: Controlled Empirical Benchmarks of {AI} Agent Harnesses},
+  year = {2026},
+  url = {https://github.com/garrytan/g-harness-evals},
+  license = {MIT}
+}
+```
+
+Garry Tan and Harness Evals Contributors are responsible for this work. `openai/gpt-6.3-astra` assisted with drafting this overview from frozen public evidence, not as an author.
 
 ## Disclosures
-
-The repository and the evaluation are run by Garry Tan. gbrain-evals, which supplies the simulated company the multi-user tasks take place in, is his project too. Every harness ran the same tasks, grading scripts, opening instructions and model through the same metering proxy. Public receipts let you verify published numbers; raw trial archives and sealed task inputs are not public by default ([docs/raw-archive.md](docs/raw-archive.md)). Still weigh the gstack, gbrain and QM rows with the lines below in mind.
 
 gstack is Garry Tan's own project.
 

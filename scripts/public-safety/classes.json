@@ -41,7 +41,7 @@
     {"name":"run-reports","globs":["docs/benchmarks/*/*.md","docs/benchmarks/*/*/*.md"],"content_class":"docs"},
     {"name":"run-receipts","globs":["docs/benchmarks/**","docs/harness-anatomy/receipts/**","docs/harness-anatomy/records/**","docs/harness-anatomy/cap-probe/**","docs/harness-anatomy/cost/**","docs/harness-anatomy/count-tokens/**","docs/tool-discipline/receipts/**","docs/tool-discipline/replies/**","docs/tool-discipline/*.jsonl","docs/ledger/**","docs/receipts-manifest.json"],"content_class":"receipts"},
     {"name":"hub-fragments","globs":["changelog.d/**","todos.d/**"],"content_class":"docs"},
-    {"name":"docs","globs":["docs/**","findings/**","*.md","LICENSE","LICENSE-*","VERSION",".github/ISSUE_TEMPLATE/**",".github/PULL_REQUEST_TEMPLATE*",".github/*.md"],"content_class":"docs"},
+    {"name":"docs","globs":["docs/**","findings/**","*.md","CITATION.cff","LICENSE","LICENSE-*","VERSION",".github/ISSUE_TEMPLATE/**",".github/PULL_REQUEST_TEMPLATE*",".github/*.md"],"content_class":"docs"},
     {"name":"fixtures","globs":["tests/fixtures/**","tests/__snapshots__/**"],"content_class":"fixtures"},
     {"name":"code","globs":["runner/**","scripts/**","harnesses/**","gbrain/**","world/**","tests/**"],"content_class":"code"},
     {"name":"git-hooks","globs":[".githooks/**"],"content_class":"code"},

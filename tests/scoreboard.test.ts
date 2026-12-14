@@ -704,6 +704,20 @@ describe('reports index', () => {
     expect(page).toContain('- [2026-11-04-matrix-mu](benchmarks/2026-11-04-matrix-mu/)');
     expect(withoutUnindexed(page)).toBe(withoutUnindexed(renderReportsIndex(rows, folders.filter((f) => f !== '2026-11-04-matrix-mu'))));
   });
+
+  test('versioned metadata fields and standalone findings validate cleanly and render permalinks', () => {
+    const simplify = doc.reports.find((r) => r.folder === '2026-12-simplify-278121')!;
+    expect(simplify.report_standard).toBe('r170');
+    expect(simplify.permalink_commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(simplify.public_pr).toBe('#84');
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, permalink_commit: 'not-a-sha' }] }, 'fixture')).toThrow(/40-char hex SHA/);
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, date: '2026-12' }] }, 'fixture')).toThrow(/YYYY-MM-DD/);
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, public_pr: '84' }] }, 'fixture')).toThrow(/public_pr must be/);
+    expect(() => validateReports({ ...doc, findings: [{ path: '../escape.md', title: 'bad', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' }] }, 'fixture')).toThrow(/under findings/);
+    const idx = readFileSync(join(root, 'docs/reports-index.md'), 'utf8');
+    expect(idx).toContain('https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121');
+    expect(idx).toContain('## Standalone findings articles');
+  });
 });
 
 describe('callFor', () => {

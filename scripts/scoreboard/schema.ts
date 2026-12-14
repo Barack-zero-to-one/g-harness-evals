@@ -143,6 +143,9 @@ export function validateEntry(e: unknown, where: string): Entry {
 // Reports index: one row per run folder under docs/benchmarks, rendered into docs/reports-index.md. Rows hold no numbers.
 export const VERDICT_WORDS = ['KEEP', 'FIX-METHOD', 'CUT-CANDIDATE'] as const;
 
+export const REPORT_STANDARDS = ['r170', 'legacy', 'prereg-only'] as const;
+export type ReportStandardTier = (typeof REPORT_STANDARDS)[number];
+
 export interface ReportRow {
   folder: string;
   report: string | null;
@@ -159,6 +162,44 @@ export interface ReportRow {
   note?: string;
   /** A file in the run folder with the commands to recheck the run from its published trial bundle, for a report whose bytes are pinned. */
   reproduce?: string;
+  /** Latest commit date (YYYY-MM-DD) on garrytan/g-harness-evals main. */
+  date?: string;
+  /** Full 40-char git commit SHA on garrytan/g-harness-evals main for a versioned permalink. */
+  permalink_commit?: string;
+  /** Public PR number on garrytan/g-harness-evals (e.g. "#84") for post-cutover merges. */
+  public_pr?: string | null;
+  /** Report Standard compliance tier: r170, legacy, or prereg-only. */
+  report_standard?: ReportStandardTier;
+  /** Available replication tiers (e.g. "offline / live / private", "offline / live", "prereg-only"). */
+  replication_tier?: string;
+}
+
+export interface FindingRow {
+  path: string;
+  title: string;
+  kind: 'topic-finding' | 'topic-addendum' | 'claim-file' | 'appendix-claim';
+  date: string;
+  permalink_commit: string;
+  public_pr?: string | null;
+  wave: string;
+}
+
+export function validateFindings(doc: unknown, where: string): FindingRow[] {
+  const errors: string[] = [];
+  const d = doc as { findings?: FindingRow[] };
+  if (d?.findings === undefined) return [];
+  if (!Array.isArray(d.findings)) throw new Error(`${where}: findings must be a list`);
+  for (const f of d.findings) {
+    if (typeof f?.path !== 'string' || !f.path.startsWith('findings/') || f.path.includes('..') || !f.path.endsWith('.md')) errors.push(`${where}: finding ${f?.path ?? '?'} must be a Markdown path under findings/`);
+    if (typeof f?.title !== 'string' || !f.title) errors.push(`${where}: finding ${f?.path ?? '?'} needs title`);
+    if (!['topic-finding', 'topic-addendum', 'claim-file', 'appendix-claim'].includes(f?.kind)) errors.push(`${where}: finding ${f?.path ?? '?'} has invalid kind`);
+    if (typeof f?.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(f.date)) errors.push(`${where}: finding ${f?.path ?? '?'} needs YYYY-MM-DD date`);
+    if (typeof f?.permalink_commit !== 'string' || !/^[0-9a-f]{40}$/.test(f.permalink_commit)) errors.push(`${where}: finding ${f?.path ?? '?'} needs 40-char hex permalink_commit`);
+    if (f?.public_pr !== undefined && f.public_pr !== null && (typeof f.public_pr !== 'string' || !/^#\d+$/.test(f.public_pr))) errors.push(`${where}: finding ${f?.path ?? '?'} public_pr must be "#N" or null`);
+    if (typeof f?.wave !== 'string' || !f.wave) errors.push(`${where}: finding ${f?.path ?? '?'} needs wave`);
+  }
+  if (errors.length) throw new Error(errors.join('\n'));
+  return d.findings;
 }
 
 export function validateReports(doc: unknown, where: string): ReportRow[] {
@@ -175,7 +216,13 @@ export function validateReports(doc: unknown, where: string): ReportRow[] {
     if (r.also !== undefined && (!Array.isArray(r.also) || r.also.some((f) => typeof f !== 'string' || f.includes('..') || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.md$/.test(f)))) errors.push(`${where}: ${r.folder}: also must be a list of .md file names in the run folder`);
     if (r.reproduce !== undefined && (typeof r.reproduce !== 'string' || !/^[a-z0-9-]+\.md$/.test(r.reproduce))) errors.push(`${where}: ${r.folder}: reproduce must be a .md file name in the run folder`);
     if (r.next_time !== undefined && (typeof r.next_time !== 'string' || !/^[\w.-]+\.md(#[\w-]+)?$/.test(r.next_time))) errors.push(`${where}: ${r.folder}: next_time must name a Markdown file in the run folder, optionally with an anchor`);
+    if (r.date !== undefined && (typeof r.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.date))) errors.push(`${where}: ${r.folder}: date must be YYYY-MM-DD`);
+    if (r.permalink_commit !== undefined && (typeof r.permalink_commit !== 'string' || !/^[0-9a-f]{40}$/.test(r.permalink_commit))) errors.push(`${where}: ${r.folder}: permalink_commit must be a 40-char hex SHA`);
+    if (r.public_pr !== undefined && r.public_pr !== null && (typeof r.public_pr !== 'string' || !/^#\d+$/.test(r.public_pr))) errors.push(`${where}: ${r.folder}: public_pr must be "#N" or null`);
+    if (r.report_standard !== undefined && !REPORT_STANDARDS.includes(r.report_standard)) errors.push(`${where}: ${r.folder}: report_standard must be r170, legacy or prereg-only`);
+    if (r.replication_tier !== undefined && (typeof r.replication_tier !== 'string' || !r.replication_tier)) errors.push(`${where}: ${r.folder}: replication_tier must be a non-empty string`);
   }
+  try { validateFindings(doc, where); } catch (e) { errors.push((e as Error).message); }
   if (errors.length) throw new Error(errors.join('\n'));
   return d.reports!;
 }
