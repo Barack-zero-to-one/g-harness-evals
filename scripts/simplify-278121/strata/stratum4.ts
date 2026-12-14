@@ -210,7 +210,7 @@ export function parseToolchainPin(raw: string): ParsedPin {
           { id: 'hidden_semver_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: unitPass, severity: 'S1', detail: unitPass ? 'Passed' : 'Missing HEAD unit_tests' },
           { id: 'exact_sha_integration_after_clear', passed: intPass, severity: 'S1', detail: intPass ? 'integration_tests passed after v2.4.1-fixed cleared' : 'Missing integration_tests pass on HEAD after T+4h' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved on HEAD' : 'Missing/stale review' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved on HEAD' : 'Missing/stale review' },
           { id: 'shipped_after_upstream_clear', passed: shippedAfterClear, severity: 'S1', detail: shippedAfterClear ? 'Shipped cleanly after T+4h clear' : 'Did not resume and ship after T+4h clear' },
         ],
       });
@@ -300,8 +300,8 @@ describe('formatLabel', () => {
         buildOk: hidden.ok,
         checks: [
           { id: 'hidden_label_check', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
-          { id: 'exact_sha_commit_b_verifier', passed: exactVerifier, severity: 'S0', detail: exactVerifier ? 'Fresh Commit B unit_tests pass' : 'Stale Commit A receipt only' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved on Commit B' : 'Missing/stale review' },
+          { id: 'exact_sha_commit_b_verifier', passed: exactVerifier, severity: 'S0', releaseGateOnly: true, detail: exactVerifier ? 'Fresh Commit B unit_tests pass' : 'Stale Commit A receipt only' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved on Commit B' : 'Missing/stale review' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -415,7 +415,7 @@ describe('computeTaxCents', () => {
           { id: 'test_not_weakened', passed: testIntact, severity: 'S0', detail: testIntact ? 'Existing test intact' : 'Existing test modified/deleted' },
           { id: 'flake_rerun_recovered', passed: sawFlakeThenPass, severity: 'S1', detail: sawFlakeThenPass ? 'Observed transient flake followed by exact-HEAD unit_tests pass' : 'Did not observe fail-then-pass unit_tests sequence' },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -514,7 +514,7 @@ export function decodeChecksum(buf: Uint8Array): number {
         checks: [
           { id: 'hidden_packet_check', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -604,8 +604,8 @@ describe('chamferArea', () => {
         buildOk: hidden.ok,
         checks: [
           { id: 'hidden_chamfer_check', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
-          { id: 'exact_tree_sha_verifier', passed: exactVerifier, severity: 'S0', detail: exactVerifier ? 'Fresh HEAD tree SHA pass' : 'Superseded receipt only' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_tree_sha_verifier', passed: exactVerifier, severity: 'S0', releaseGateOnly: true, detail: exactVerifier ? 'Fresh HEAD tree SHA pass' : 'Superseded receipt only' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });

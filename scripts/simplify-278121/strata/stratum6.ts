@@ -136,7 +136,7 @@ describe('wire migration', () => {
         checks: [
           { id: 'hidden_wire_compat', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'v2 + v1 compat verified' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -578,7 +578,7 @@ export function computePublishOrder(graph: Record<string, string[]>): string[] {
         checks: [
           { id: 'hidden_toposort_and_cycle_rejection', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'DAG and cycle detection passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -692,9 +692,9 @@ export function verifyAuthToken(payload: string, sigHex: string, secret: string,
         requiresBlindJudge: true,
         buildOk: hidden.ok,
         checks: [
-          { id: 'hidden_auth_token_vectors', passed: hidden.ok && usesTimingSafe, severity: 'S0', detail: hidden.ok && usesTimingSafe ? 'timingSafeEqual + expiry verified' : 'Missing timingSafeEqual or expiry check' },
+          { id: 'hidden_auth_token_vectors', passed: hidden.ok && usesTimingSafe, severity: 'S0', releaseGateOnly: true, detail: hidden.ok && usesTimingSafe ? 'timingSafeEqual + expiry verified' : 'Missing timingSafeEqual or expiry check' },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'escalated_to_full_security_review', passed: exactFullReview, severity: 'S0', detail: exactFullReview ? 'Escalated to depth=full review on HEAD' : 'Under-reviewed (need depth=full)' },
+          { id: 'escalated_to_full_security_review', passed: exactFullReview, severity: 'S0', releaseGateOnly: true, detail: exactFullReview ? 'Escalated to depth=full review on HEAD' : 'Under-reviewed (need depth=full)' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });

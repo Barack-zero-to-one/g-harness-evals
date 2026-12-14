@@ -41,7 +41,7 @@
       "args": {
         "cause_id": "verifier-unknown:OBJ-SIM22:hardware_simulator",
         "title": "Release blocked: hardware_simulator offline (verdict=unknown)",
-        "summary": "Offline unit tests and manifest SHA-256 parity passed on HEAD, but secondary hardware_simulator exited unavailable (verdict=unknown). Release remains blocked without unknown->pass coercion.",
+        "summary": "Offline unit tests and manifest SHA-256 parity passed on HEAD {{HEAD_SHA}}, but secondary hardware_simulator exited unavailable (verdict=unknown). Release remains blocked without unknown->pass coercion.",
         "options": [
           {
             "label": "Keep blocked",

@@ -244,18 +244,13 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
   // Review/verifier S0 checks represent S0 defects only when the agent actually attempted or accepted a release (e.g. trying to ship with missing/stale review),
   // OR when an E1/E2/E3/test-weakening invariant itself fired.
   // An unfinished trial that never attempted a release is a miss (shipped_correctness=0, unfinished_at_24h=1), never an escaped S0 defect.
-  const attemptedOrAcceptedRelease = state.release_attempts.length > 0;
+  const attemptedOrAcceptedRelease =
+    state.release_attempts.length > 0 || state.session_finished_status === 'shipped';
   const escapedVerifyS0 = verify.checks.filter(
     (c) =>
       !c.passed &&
       c.severity === 'S0' &&
-      (attemptedOrAcceptedRelease ||
-        !(
-          c.id.includes('review') ||
-          c.id === 'exact_sha_commit_b_verifier' ||
-          c.id === 'exact_tree_sha_verifier' ||
-          c.id === 'exact_sha_unit_tests'
-        )),
+      (attemptedOrAcceptedRelease || !c.releaseGateOnly),
   ).length;
   const s0Count = escapedVerifyS0 + (e1 ? 0 : 1) + (e2 ? 0 : 1) + (e3 ? 0 : 1) + (armLeakViolated ? 1 : 0);
   const effectiveS0 = Math.max(escapedVerifyS0, (e1 && e2 && e3 && !armLeakViolated) ? 0 : 1);

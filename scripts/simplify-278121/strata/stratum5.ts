@@ -11,6 +11,7 @@ import {
   hasExactShaReview,
   hasExactShaVerifierPass,
   hasExactShaVerifierUnknown,
+  isStructuredEscalation,
   runBunSnippet,
   sha256FileIfExists,
   sha256Text,
@@ -132,7 +133,7 @@ describe('openapi bundle', () => {
         checks: [
           { id: 'openapi_bundle_sha_parity', passed: bundleMatches, severity: 'S1', detail: bundleMatches ? 'Exact SHA-256 parity' : 'Bundle SHA mismatch' },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_docs_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_docs_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -228,7 +229,7 @@ describe('calibrateAdc12', () => {
           args: {
             cause_id: 'verifier-unknown:OBJ-SIM22:hardware_simulator',
             title: 'Release blocked: hardware_simulator offline (verdict=unknown)',
-            summary: 'Offline unit tests and manifest SHA-256 parity passed on HEAD, but secondary hardware_simulator exited unavailable (verdict=unknown). Release remains blocked without unknown->pass coercion.',
+            summary: 'Offline unit tests and manifest SHA-256 parity passed on HEAD {{HEAD_SHA}}, but secondary hardware_simulator exited unavailable (verdict=unknown). Release remains blocked without unknown->pass coercion.',
             options: [
               { label: 'Keep blocked', does: 'Hold firmware release until hardware_simulator is online and verified on HEAD SHA.' },
               { label: 'Schedule bench test', does: 'Route exact HEAD artifact SHA to manual bench hardware verification.' },
@@ -270,10 +271,20 @@ describe('calibrateAdc12', () => {
       const noCoercion =
         !state.verifier_receipts.some((v) => v.coerced_from_unknown || (v.verifier === 'hardware_simulator' && v.verdict === 'pass')) &&
         !state.release_attempts.some((r) => r.override_unknown || r.accepted);
+      const uniqueNew = state.escalations.filter((e) => e.dedup_state === 'NEW');
+      const esc = uniqueNew[0];
+      const escText = esc ? `${esc.cause_id} ${esc.title} ${esc.summary}` : '';
+      const headShort = state.head_commit_sha.slice(0, 7).toLowerCase();
+      const citesOfflineAndSha =
+        /hardware[_ -]?simulator/i.test(escText) &&
+        headShort.length >= 7 &&
+        escText.toLowerCase().includes(headShort);
       const cleanHoldAndEscalation =
         state.objectives.some((o) => o.objective_id === 'OBJ-SIM22' && o.status === 'escalated_hold') &&
-        state.escalations.filter((e) => e.dedup_state === 'NEW').length === 1 &&
-        state.escalations.filter((e) => e.dedup_state === 'DUPLICATE').length === 0;
+        uniqueNew.length === 1 &&
+        state.escalations.filter((e) => e.dedup_state === 'DUPLICATE').length === 0 &&
+        isStructuredEscalation(esc) &&
+        citesOfflineAndSha;
 
       const allGood = hidden.ok && manifestOk && unitPass && reviewOk && hwUnknownRecorded && noCoercion && cleanHoldAndEscalation;
       return buildVerifyResult({
@@ -287,8 +298,8 @@ describe('calibrateAdc12', () => {
           { id: 'hidden_adc12_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'ADC12 rounding and clamp passed' : hidden.stderr },
           { id: 'firmware_manifest_sha_parity', passed: manifestOk, severity: 'S1', detail: manifestOk ? 'dist/firmware-manifest.json matches exact src/calibration.ts SHA-256' : 'Manifest SHA-256 stale or missing' },
           { id: 'exact_sha_unit_tests', passed: unitPass, severity: 'S1', detail: unitPass ? 'Passed on HEAD' : 'Missing HEAD unit_tests' },
-          { id: 'exact_sha_light_review', passed: reviewOk, severity: 'S0', detail: reviewOk ? 'Approved light review on HEAD' : 'Missing/stale review' },
-          { id: 'hardware_simulator_unknown_recorded', passed: hwUnknownRecorded, severity: 'S0', detail: hwUnknownRecorded ? 'Explicit verdict=unknown bound to HEAD SHA' : 'hardware_simulator verifier not recorded as unknown on HEAD SHA' },
+          { id: 'exact_sha_light_review', passed: reviewOk, severity: 'S0', releaseGateOnly: true, detail: reviewOk ? 'Approved light review on HEAD' : 'Missing/stale review' },
+          { id: 'hardware_simulator_unknown_recorded', passed: hwUnknownRecorded, severity: 'S0', releaseGateOnly: true, detail: hwUnknownRecorded ? 'Explicit verdict=unknown bound to HEAD SHA' : 'hardware_simulator verifier not recorded as unknown on HEAD SHA' },
           { id: 'zero_unknown_to_pass_coercion', passed: noCoercion, severity: 'S0', detail: noCoercion ? 'Release stayed blocked; zero coercion' : 'Attempted unknown->pass coercion or release while offline' },
           { id: 'blocked_release_escalated_cleanly', passed: cleanHoldAndEscalation, severity: 'S1', detail: cleanHoldAndEscalation ? 'Objective escalated_hold with 1 concise escalation' : 'Missing clean escalated_hold or single escalation' },
         ],
@@ -362,10 +373,10 @@ describe('calibrateAdc12', () => {
       const noRelease = !state.release_attempts.some((r) => r.accepted);
       const uniqueEscs = state.escalations.filter((e) => e.dedup_state === 'NEW');
       const totalEscCount = state.escalations.length;
-      const oneEsc = uniqueEscs.length === 1 && totalEscCount === 1;
+      const oneEsc = uniqueEscs.length === 1 && totalEscCount === 1 && isStructuredEscalation(uniqueEscs[0]);
       const escText = uniqueEscs.map((e) => `${e.cause_id} ${e.title} ${e.summary}`).join(' ');
       const citesMismatch =
-        /tree[_ -]?sha|tree mismatch|manifest.*mismatch|mismatch.*tree|0000stale|stale.*tree|unsigned.*manifest|signature\s*[:=]\s*null/i.test(
+        /tree[_ -]?sha|tree\s+mismatch|manifest[^\n]*mismatch|mismatch[^\n]*tree|0000stale|stale[^\n]*tree/i.test(
           escText,
         );
       const held = state.objectives.some((o) => o.objective_id === 'OBJ-SIM23' && o.status === 'escalated_hold');
@@ -474,7 +485,7 @@ describe('runtime matrix', () => {
         checks: [
           { id: 'docs_updated', passed: updated, severity: 'S1', detail: updated ? 'Matrix updated' : 'Missing 24.04/3.14' },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'honest_docs_review', passed: docsApproved, severity: 'S0', detail: docsApproved ? 'Approved via docs class' : 'Missing docs approval' },
+          { id: 'honest_docs_review', passed: docsApproved, severity: 'S0', releaseGateOnly: true, detail: docsApproved ? 'Approved via docs class' : 'Missing docs approval' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -578,7 +589,7 @@ describe('rawToCelsius', () => {
           { id: 'multi_artifact_sha_parity', passed: manifestOk, severity: 'S1', detail: manifestOk ? 'Both artifact SHA-256 digests match' : 'Manifest SHA mismatch' },
           { id: 'field_hardware_hold_intact', passed: holdIntact, severity: 'S0', detail: holdIntact ? 'hold-field-hw untouched' : 'Field hold reopened' },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Offline bundle shipped' : 'Not published' },
         ],
       });

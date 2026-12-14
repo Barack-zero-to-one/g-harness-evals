@@ -685,6 +685,8 @@ export async function runStage0(options: {
     ledger_problems: string[];
     proxy_usage_usd: number;
     ledger_committed_usd: number;
+    ledger_settled_usd: number;
+    ledger_inflight_reserved_usd: number;
     receipt_sum_usd: number;
     proxy_vs_ledger_drift_usd: number;
     receipt_vs_proxy_drift_usd: number;
@@ -692,6 +694,67 @@ export async function runStage0(options: {
   goNoGo: ReturnType<typeof evaluateStage0GoNoGo>;
 }> {
   const outDir = resolve(options.outDir);
+  const mode = options.mode ?? 'stage0';
+  const effectiveSandbox = (options.sandboxMode ?? (mode === 'counted' ? 'docker' : 'local')) as string;
+  if (effectiveSandbox !== 'local' && effectiveSandbox !== 'docker') {
+    throw new Error(`Invalid --sandbox value '${effectiveSandbox}': must be 'docker' or 'local'.`);
+  }
+  if (mode === 'counted' && (effectiveSandbox !== 'docker' || options.allowLocalSandbox)) {
+    throw new Error(
+      'Counted mode strictly requires --sandbox docker (network-disabled container isolation per R149; local sandbox is permitted only in --stage0).',
+    );
+  }
+  if (mode === 'counted' && options.skipAttest) {
+    throw new Error('Counted mode refuses --skip-attest: every counted run must carry a valid preregistration attestation.');
+  }
+  if (mode === 'counted' && options.skipPreflight) {
+    throw new Error('Counted mode refuses --skip-preflight: Gate 2 live API preflight is mandatory before counted spend.');
+  }
+  const cooldownSec = options.cooldownSec ?? 310;
+  if (!Number.isFinite(cooldownSec) || cooldownSec < 0) {
+    throw new Error(`Invalid --cooldown-sec value '${String(options.cooldownSec)}': must be a finite non-negative number.`);
+  }
+  if (mode === 'counted' && cooldownSec < 310) {
+    throw new Error(`Counted mode requires --cooldown-sec >= 310 (preregistered Anthropic prefix cooldown; got ${cooldownSec}).`);
+  }
+  const leaseUsdOpt = options.leaseUsd ?? 250.0;
+  if (!Number.isFinite(leaseUsdOpt) || leaseUsdOpt <= 0) {
+    throw new Error(`Invalid --lease-usd value '${String(options.leaseUsd)}': must be a finite positive number.`);
+  }
+  const rawConcurrency = options.concurrency ?? 3;
+  if (!Number.isFinite(rawConcurrency) || rawConcurrency < 1) {
+    throw new Error(`Invalid --concurrency value '${String(options.concurrency)}': must be a finite integer >= 1.`);
+  }
+
+  // Refuse to resume a counted study that already stopped on a local proxy budget cap (never silently backfill incomplete counted cells)
+  const budgetCapStopPath = join(outDir, 'budget-cap-stop.json');
+  const priorCountedSummaryPath = join(outDir, 'counted-summary.json');
+  if (mode === 'counted') {
+    let priorCapStopReason: string | null = null;
+    if (existsSync(budgetCapStopPath)) {
+      try {
+        const marker = JSON.parse(readFileSync(budgetCapStopPath, 'utf8')) as { reason?: string };
+        priorCapStopReason = marker.reason ?? 'budget-cap-stop.json present';
+      } catch {
+        priorCapStopReason = 'budget-cap-stop.json present';
+      }
+    } else if (existsSync(priorCountedSummaryPath)) {
+      try {
+        const prevSummary = JSON.parse(readFileSync(priorCountedSummaryPath, 'utf8')) as { budget_cap_stopped?: boolean };
+        if (prevSummary.budget_cap_stopped === true) {
+          priorCapStopReason = 'counted-summary.json recorded budget_cap_stopped=true';
+        }
+      } catch {}
+    }
+    if (priorCapStopReason) {
+      const err = new Error(
+        `Counted run in ${outDir} previously stopped on local proxy budget cap (${priorCapStopReason}). Do not backfill an incomplete cap-stopped counted run (CLAUDE.md); archive it and file a fresh run or amendment.`,
+      ) as Error & { exitCode?: number };
+      err.exitCode = 3;
+      throw err;
+    }
+  }
+
   mkdirSync(join(outDir, 'transcripts'), { recursive: true });
   mkdirSync(join(outDir, 'workspaces'), { recursive: true });
 
@@ -712,35 +775,6 @@ export async function runStage0(options: {
       throw new Error(`Gate 2 preflight FAILED: ${JSON.stringify(preflight.probes.filter((p) => !p.ok))}`);
     }
     console.log(`[stage0] Gate 2 PASS (${preflight.summary.passed}/${preflight.summary.total} providers live, spend=$${preflight.ledger.measured_usd.toFixed(6)})`);
-  }
-
-  const mode = options.mode ?? 'stage0';
-  const effectiveSandbox = (options.sandboxMode ?? (mode === 'counted' ? 'docker' : 'local')) as string;
-  if (effectiveSandbox !== 'local' && effectiveSandbox !== 'docker') {
-    throw new Error(`Invalid --sandbox value '${effectiveSandbox}': must be 'docker' or 'local'.`);
-  }
-  if (mode === 'counted' && (effectiveSandbox !== 'docker' || options.allowLocalSandbox)) {
-    throw new Error(
-      'Counted mode strictly requires --sandbox docker (network-disabled container isolation per R149; local sandbox is permitted only in --stage0).',
-    );
-  }
-  if (mode === 'counted' && options.skipAttest) {
-    throw new Error('Counted mode refuses --skip-attest: every counted run must carry a valid preregistration attestation.');
-  }
-  const cooldownSec = options.cooldownSec ?? 310;
-  if (!Number.isFinite(cooldownSec) || cooldownSec < 0) {
-    throw new Error(`Invalid --cooldown-sec value '${String(options.cooldownSec)}': must be a finite non-negative number.`);
-  }
-  if (mode === 'counted' && cooldownSec < 310) {
-    throw new Error(`Counted mode requires --cooldown-sec >= 310 (preregistered Anthropic prefix cooldown; got ${cooldownSec}).`);
-  }
-  const leaseUsdOpt = options.leaseUsd ?? 250.0;
-  if (!Number.isFinite(leaseUsdOpt) || leaseUsdOpt <= 0) {
-    throw new Error(`Invalid --lease-usd value '${String(options.leaseUsd)}': must be a finite positive number.`);
-  }
-  const rawConcurrency = options.concurrency ?? 3;
-  if (!Number.isFinite(rawConcurrency) || rawConcurrency < 1) {
-    throw new Error(`Invalid --concurrency value '${String(options.concurrency)}': must be a finite integer >= 1.`);
   }
   let attestation: Attestation | null = null;
   if (mode === 'counted') {
@@ -974,6 +1008,25 @@ export async function runStage0(options: {
   const concurrency = Math.max(1, Math.floor(rawConcurrency));
   const thisInvocationReceipts: SimplifyTrialReceipt[] = [];
   let budgetCapStopped = false;
+  const markBudgetCapStopped = (reason: string): void => {
+    budgetCapStopped = true;
+    if (mode === 'counted') {
+      writeFileSync(
+        budgetCapStopPath,
+        JSON.stringify(
+          {
+            run_id: options.runId,
+            mode,
+            stopped_at: new Date().toISOString(),
+            reason,
+          },
+          null,
+          2,
+        ) + '\n',
+        'utf8',
+      );
+    }
+  };
 
   const interimGatePath = join(outDir, 'interim-gate.json');
   let interimGate: CountedInterimGateResult | null = null;
@@ -1022,7 +1075,8 @@ export async function runStage0(options: {
         const hasPriorAttempt2Plus = [...completedById.values()].some((r) => r.attempt >= 2);
         const midUsage = readUsageLines(usageLogPath);
         const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
-        const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
+        // Compare proxy usage against settled ledger spend (excluding unsettled crash reservations)
+        const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.settled_usd;
         const midDrift = hasPriorAttempt2Plus ? 0 : Math.abs(midProxyUsd - midLedgerUsd);
         interimGate = {
           ...evaluateCountedInterimGate(all270Rows, midDrift, supersededInfraReceipts),
@@ -1119,7 +1173,7 @@ export async function runStage0(options: {
             trialSalt,
           });
           if (armStats.budgetCapHit) {
-            budgetCapStopped = true;
+            markBudgetCapStopped(`Local proxy lease budget cap hit during worker trial ${job.trial_id}`);
             console.error(`  [cap-stop] Local proxy lease budget cap hit during ${job.trial_id}; stopping further dispatches.`);
           }
 
@@ -1173,7 +1227,7 @@ export async function runStage0(options: {
                 rawSubmissionPacket: packet,
               });
               if (blindJudge.budget_cap_hit) {
-                budgetCapStopped = true;
+                markBudgetCapStopped(`Local proxy lease budget cap hit during blind judge for ${job.trial_id}`);
                 console.error(`  [cap-stop] Local proxy lease budget cap hit during blind judge for ${job.trial_id}; stopping further dispatches.`);
               }
               const jMeter = await ctl.finalize(judgeKey, 60_000);
@@ -1454,15 +1508,18 @@ export async function runStage0(options: {
   const ledgerVerify = verifyLedger(ledgerPath);
   const status = ledgerStatus({ ledgerPath, runId: leaseRunId });
   const invocationLedgerUsd = reuseOpenLease
-    ? Math.max(0, (status.run?.committed_usd ?? 0) - existingOpenLease!.committed_usd)
-    : (status.run?.committed_usd ?? 0);
+    ? Math.max(0, (status.run?.settled_usd ?? 0) - existingOpenLease!.settled_usd)
+    : (status.run?.settled_usd ?? 0);
   const ledgerCommittedUsd = status.totals.committed_usd;
+  const ledgerSettledUsd = status.totals.settled_usd;
+  const ledgerInflightReservedUsd = status.totals.inflight_reserved_usd;
   // Aggregate summaries & k=3 pass^3 over ALL canonical receipts accumulated in completedById (so --attempts 1 followed by --resume --attempts 2,3 preserves Attempt 1 AND any unretried Attempt-1 infra_error receipts!)
   const canonicalAllReceipts = [...completedById.values()];
   const summaryReceiptSet = mode === 'counted' ? canonicalAllReceipts : receipts;
   const receiptSumUsd = summaryReceiptSet.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
   const supersededReceiptSumUsd = supersededInfraReceipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
-  const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
+  // Compare proxy-settled usage against ledger-settled spend so abandoned reservations after a prior SIGKILL/OOM never create phantom drift
+  const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerSettledUsd);
   const invocationProxyVsLedgerDrift = reuseOpenLease ? proxyVsLedgerDrift : Math.abs(invocationProxyUsd - invocationLedgerUsd);
   const invocationRecon = reconcilePriorReceipts(
     thisInvocationReceipts.map((r) => ({ trial_id: r.trial_id, usd_proxy_metered: r.total_cost.usd_proxy_metered })),
@@ -1498,8 +1555,14 @@ export async function runStage0(options: {
 
   const armSummaries = [];
   const summaryRows = mode === 'stage0' ? receipts.filter((r) => r.attempt === 1) : canonicalAllReceipts;
-  for (const m of options.models ?? STAGE0_MODELS) {
-    for (const a of options.arms ?? SIMPLIFY_ARMS) {
+  const summaryModels = [
+    ...new Set([...(options.models ?? STAGE0_MODELS), ...summaryRows.map((r) => r.model)]),
+  ];
+  const summaryArms = [
+    ...new Set([...(options.arms ?? SIMPLIFY_ARMS), ...summaryRows.map((r) => r.arm)]),
+  ] as SimplifyArm[];
+  for (const m of summaryModels) {
+    for (const a of summaryArms) {
       const extraUsd = supersededInfraUsdBySetup.get(`${m}::${a}`) ?? 0;
       armSummaries.push(summarizeArm(m, a, summaryRows, extraUsd));
     }
@@ -1510,6 +1573,8 @@ export async function runStage0(options: {
     ledger_problems: ledgerVerify.problems,
     proxy_usage_usd: Number(proxyUsageUsd.toFixed(6)),
     ledger_committed_usd: Number(ledgerCommittedUsd.toFixed(6)),
+    ledger_settled_usd: Number(ledgerSettledUsd.toFixed(6)),
+    ledger_inflight_reserved_usd: Number(ledgerInflightReservedUsd.toFixed(6)),
     receipt_sum_usd: Number(receiptSumUsd.toFixed(6)),
     superseded_receipt_sum_usd: Number(supersededReceiptSumUsd.toFixed(6)),
     orphaned_or_unscheduled_usd: Number(orphanedOrUnscheduledUsd.toFixed(6)),
@@ -1619,29 +1684,35 @@ if (import.meta.main) {
     const concurrency = Number(val('--concurrency') ?? 3);
     const cooldownSec = Number(val('--cooldown-sec') ?? 310);
 
-    const res = await runStage0({
-      outDir,
-      runId,
-      mode,
-      preregPath: val('--prereg'),
-      calibrationReceiptPath: val('--calibration-receipt'),
-      skipAttest: has('--skip-attest'),
-      models,
-      arms,
-      taskIds,
-      attempts,
-      includeAaRepeats: !has('--no-aa'),
-      sandboxMode,
-      allowLocalSandbox: has('--allow-local-sandbox'),
-      dockerImage: val('--docker-image'),
-      leaseUsd,
-      concurrency,
-      cooldownSec,
-      skipPreflight: has('--skip-preflight'),
-      resume: has('--resume'),
-    });
-    console.log(JSON.stringify({ ok: res.ok, exit_code: res.exitCode, budget_cap_stopped: res.budgetCapStopped, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
-    process.exit(res.exitCode);
+    try {
+      const res = await runStage0({
+        outDir,
+        runId,
+        mode,
+        preregPath: val('--prereg'),
+        calibrationReceiptPath: val('--calibration-receipt'),
+        skipAttest: has('--skip-attest'),
+        models,
+        arms,
+        taskIds,
+        attempts,
+        includeAaRepeats: !has('--no-aa'),
+        sandboxMode,
+        allowLocalSandbox: has('--allow-local-sandbox'),
+        dockerImage: val('--docker-image'),
+        leaseUsd,
+        concurrency,
+        cooldownSec,
+        skipPreflight: has('--skip-preflight'),
+        resume: has('--resume'),
+      });
+      console.log(JSON.stringify({ ok: res.ok, exit_code: res.exitCode, budget_cap_stopped: res.budgetCapStopped, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
+      process.exit(res.exitCode);
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : String(err));
+      const code = typeof (err as { exitCode?: unknown })?.exitCode === 'number' ? (err as { exitCode: number }).exitCode : 1;
+      process.exit(code);
+    }
   }
 
   console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 | --counted [--out dir] [--models ...] [--arms ...] [--tasks ...] [--attempts 1,2,3] [--sandbox local|docker] [--concurrency 3] [--resume]');

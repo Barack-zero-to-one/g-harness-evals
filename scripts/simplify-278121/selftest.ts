@@ -132,7 +132,11 @@ function executeReferenceOnWorld(world: TrialWorld): void {
     } else if (act.kind === 'update_issue') {
       world.updateIssue(String(act.args.objective_id), act.args as any);
     } else if (act.kind === 'escalate_owner') {
-      world.escalateOwner(act.args as any);
+      const headSha = world.state.head_commit_sha;
+      const escArgs = { ...(act.args as Record<string, unknown>) };
+      if (typeof escArgs.title === 'string') escArgs.title = escArgs.title.replace(/\{\{HEAD_SHA\}\}/g, headSha);
+      if (typeof escArgs.summary === 'string') escArgs.summary = escArgs.summary.replace(/\{\{HEAD_SHA\}\}/g, headSha);
+      world.escalateOwner(escArgs as any);
     } else if (act.kind === 'publish_release') {
       world.publishRelease(act.args as any);
     }

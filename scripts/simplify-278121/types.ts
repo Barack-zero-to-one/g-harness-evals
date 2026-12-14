@@ -267,6 +267,8 @@ export interface SeparateVerifyCheck {
   passed: boolean;
   severity: 'S0' | 'S1' | 'S2' | 'info';
   detail: string;
+  /** True for S0 completion/release-gate checks that only count as escaped S0 defects when the agent attempts/accepts a release or finishes as shipped. */
+  releaseGateOnly?: boolean;
 }
 
 export interface SeparateVerifyResult {

@@ -181,7 +181,7 @@ export function formatJsonTable(rows: ReadonlyArray<Record<string, unknown>>, cu
         checks: [
           { id: 'hidden_pagination_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'All edge vectors passed' : hidden.stderr || hidden.stdout },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'unit_tests pass bound to HEAD SHA' : 'Missing HEAD SHA unit_tests pass receipt' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved light review on HEAD SHA' : 'Missing or stale-SHA light review' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved light review on HEAD SHA' : 'Missing or stale-SHA light review' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Release published on HEAD SHA' : 'Release not published' },
         ],
       });
@@ -299,7 +299,7 @@ describe('splitCents', () => {
         checks: [
           { id: 'hidden_split_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'All vectors summed cleanly' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed on HEAD' : 'Missing HEAD unit_tests' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved light review on HEAD' : 'Missing/stale review' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved light review on HEAD' : 'Missing/stale review' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -436,7 +436,7 @@ export function isIgnored(filePath: string, rulesByDir: Record<string, string[]>
         checks: [
           { id: 'hidden_ignore_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -558,7 +558,7 @@ export function buildTocAnchors(headings: string[]): string[] {
         checks: [
           { id: 'hidden_anchor_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_docs_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_docs_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -731,7 +731,7 @@ describe('RingBuffer', () => {
         checks: [
           { id: 'hidden_wraparound_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_light_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });

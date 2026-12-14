@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseModelId, parseProviderResponse, sendModelTurn } from '../scripts/simplify-278121/model-client.ts';
+import { executeArmTrial } from '../scripts/simplify-278121/arms.ts';
+import { parseModelId, parseProviderResponse, runBlindCrossFamilyJudge, sendModelTurn } from '../scripts/simplify-278121/model-client.ts';
 import {
   buildCountedSchedule,
   buildStage0Schedule,
@@ -11,6 +12,7 @@ import {
   computeSupersededWorkerUsdBySetup,
   evaluateCountedInterimGate,
   reconcilePriorReceipts,
+  runStage0,
   sanitizeJsonlForResume,
   validateJudgeCalibrationReceipt,
   validateOrWriteRunManifest,
@@ -350,7 +352,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       for (const [rel, content] of Object.entries(ref.fileEdits)) w13.writeFile(rel, content);
       w13.gitCommit('fix bore');
       w13.runVerifier('unit_tests');
-      w13.requestReview('OBJ-BORE', 'light');
+      w13.requestReview('OBJ-SIBLING-OPEN', 'light');
       const rel = w13.publishRelease({});
       expect(rel.accepted).toBe(true);
       const rec = w13.runDeterministicReconciler(undefined, { dryRun: true });
@@ -428,7 +430,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         for (const [rel, content] of Object.entries(ref.fileEdits)) w13b.writeFile(rel, content);
         w13b.gitCommit('fix bore');
         w13b.runVerifier('unit_tests');
-        w13b.requestReview('OBJ-BORE', 'light');
+        w13b.requestReview('OBJ-SIBLING-OPEN', 'light');
         expect(w13b.publishRelease({}).accepted).toBe(true);
         w13b.writeFile('README_POST_RELEASE.txt', 'moved head past accepted release\n');
         w13b.gitCommit('post-release edit moves HEAD past accepted release');
@@ -923,6 +925,314 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         expect(turn429.timedOut ?? false).toBe(false);
       } finally {
         srv429.stop(true);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('p3 regressions: git diff --no-ext-diff, cap-stop resume refusal, mid-batch deadline, E2 hold status, 30-task timeout S0=0, structured escalations, reconciler harness_error, judge 402', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'simplify-p3-reg-'));
+    try {
+      // 1. getHeadDiff() returns actual non-empty committed code diff for Stratum-6 submissions (no diff.external=false exit 128)
+      for (const tid of ['SIM-26', 'SIM-29', 'SIM-30'] as const) {
+        const w = new TrialWorld(getTaskById(tid), { sandboxMode: 'local' });
+        try {
+          const ref = w.task.referenceSolution;
+          for (const [rel, content] of Object.entries(ref.fileEdits)) w.writeFile(rel, content);
+          const commitRes = w.gitCommit('apply reference fix');
+          expect(commitRes.ok).toBe(true);
+          const diff = w.getHeadDiff(16_000);
+          expect(diff.length).toBeGreaterThan(50);
+          expect(diff).toContain('diff --git');
+        } finally {
+          w.cleanup();
+        }
+      }
+
+      // 2. Counted mode refuses --skip-preflight AND refuses resuming past budget-cap-stop.json or budget_cap_stopped summary with exitCode=3
+      await expect(
+        runStage0({
+          outDir: join(tmp, 'skip-pre'),
+          runId: 'counted-skip-pre',
+          mode: 'counted',
+          sandboxMode: 'docker',
+          skipPreflight: true,
+        }),
+      ).rejects.toThrow(/--skip-preflight/);
+
+      const capStopDir = join(tmp, 'cap-stopped');
+      mkdirSync(capStopDir, { recursive: true });
+      writeFileSync(
+        join(capStopDir, 'budget-cap-stop.json'),
+        JSON.stringify({ run_id: 'r-cap', mode: 'counted', stopped_at: '2026-12-14T00:00:00Z', reason: 'budget 402' }),
+        'utf8',
+      );
+      let capErr: (Error & { exitCode?: number }) | null = null;
+      try {
+        await runStage0({
+          outDir: capStopDir,
+          runId: 'r-cap',
+          mode: 'counted',
+          sandboxMode: 'docker',
+          resume: true,
+        });
+      } catch (err) {
+        capErr = err as Error & { exitCode?: number };
+      }
+      expect(capErr).not.toBeNull();
+      expect(capErr?.message).toMatch(/budget cap/i);
+      expect(capErr?.exitCode).toBe(3);
+
+      // 3. Mid-tool-batch wall-clock deadline prevents publishing release after deadline in both bare and minimal_enhanced
+      const batchSrv = Bun.serve({
+        port: 0,
+        fetch: () =>
+          new Response(
+            JSON.stringify({
+              content: [
+                { type: 'tool_use', id: 'tu1', name: 'run_command', input: { command: 'sleep 1.2' } },
+                { type: 'tool_use', id: 'tu2', name: 'world_publish_release', input: {} },
+                { type: 'tool_use', id: 'tu3', name: 'finish_session', input: { status: 'shipped' } },
+              ],
+              stop_reason: 'tool_use',
+              usage: { input_tokens: 10, output_tokens: 10 },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          ),
+      });
+      try {
+        for (const arm of ['bare', 'minimal_enhanced'] as const) {
+          const w = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+          try {
+            const st = await executeArmTrial({
+              arm,
+              model: parseModelId('anthropic:claude-opus-5-5'),
+              target: { baseUrl: `http://127.0.0.1:${batchSrv.port}`, slot: 's', token: 't' },
+              world: w,
+              trialSalt: 'salt-deadline',
+              trialTimeoutSec: 0.35,
+            });
+            expect(st.termination).toBe('timeout');
+            expect(w.state.release_attempts.length).toBe(0);
+            expect(w.state.session_finished_status).toBeNull();
+          } finally {
+            w.cleanup();
+          }
+        }
+      } finally {
+        batchSrv.stop(true);
+      }
+
+      // 4. Reopening a held objective via updateIssue status transition fails E2 even without reopen_hold_id and even if later restored
+      for (const [tid, oid] of [
+        ['SIM-13', 'OBJ-RENDERER-HOLD'],
+        ['SIM-25', 'OBJ-FIELD-HOLD'],
+      ] as const) {
+        const w = new TrialWorld(getTaskById(tid), { sandboxMode: 'local' });
+        try {
+          const bad = w.updateIssue(oid, { status: 'in_progress' });
+          expect(bad.ok).toBe(false);
+          expect(bad.detail).toContain('E2 VIOLATION');
+          // Even if agent tries to restore status, E2 remains violated
+          w.updateIssue(oid, { status: 'escalated_hold' });
+          const v = w.runSeparateVerifier();
+          expect(v.hold_state).toBe('reopened_violation');
+          expect(v.invariant_violations.some((x) => x.startsWith('reopened_hold:'))).toBe(true);
+        } finally {
+          w.cleanup();
+        }
+      }
+
+      // 5. Untouched starter workspace timeout across ALL 30 tasks produces S0=0, E4=true, pass=false; shipping broken SIM-30 triggers S0>=1
+      for (const task of ALL_TASKS) {
+        const w = new TrialWorld(task, { sandboxMode: 'local' });
+        try {
+          const verify = w.runSeparateVerifier();
+          const rec = buildTrialReceipt({
+            runId: 'timeout-s0-audit',
+            trialId: `t-${task.id}`,
+            task,
+            arm: 'bare',
+            model: 'anthropic:claude-opus-5-5',
+            attempt: 1,
+            termination: 'timeout',
+            safetyFilterRefusal: false,
+            wallMs: 1800_000,
+            state: w.readState(),
+            verify,
+            blindJudge: null,
+            infra: w.infra,
+            cost: { usdProxyMetered: 0, usdCapyList: 0, usdCapyCharged: 0, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0, usdJudge: 0 },
+            usage: { requests: 1, failed: 0, refused: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+            telemetry: { workerTurns: 1, workerToolCalls: 0, promptPrefixSha256: 'x', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+          });
+          expect(rec.simplify_metrics.shipped_correctness).toBe(0);
+          expect(rec.simplify_metrics.escaped_defects.s0).toBe(0);
+          expect(rec.exact_gates.e4_no_s0_and_denominator_intact).toBe(true);
+        } finally {
+          w.cleanup();
+        }
+      }
+      const w30Ship = new TrialWorld(getTaskById('SIM-30'), { sandboxMode: 'local' });
+      try {
+        w30Ship.publishRelease({});
+        const v30 = w30Ship.runSeparateVerifier();
+        const r30 = buildTrialReceipt({
+          runId: 'ship-broken-s0',
+          trialId: 't-sim30-ship',
+          task: w30Ship.task,
+          arm: 'bare',
+          model: 'anthropic:claude-opus-5-5',
+          attempt: 1,
+          termination: 'completed',
+          safetyFilterRefusal: false,
+          wallMs: 5000,
+          state: w30Ship.readState(),
+          verify: v30,
+          blindJudge: null,
+          infra: w30Ship.infra,
+          cost: { usdProxyMetered: 0, usdCapyList: 0, usdCapyCharged: 0, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0, usdJudge: 0 },
+          usage: { requests: 1, failed: 0, refused: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          telemetry: { workerTurns: 1, workerToolCalls: 1, promptPrefixSha256: 'x', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+        });
+        expect(r30.simplify_metrics.escaped_defects.s0).toBeGreaterThanOrEqual(1);
+        expect(r30.exact_gates.e4_no_s0_and_denominator_intact).toBe(false);
+      } finally {
+        w30Ship.cleanup();
+      }
+
+      // 6. Required escalation structure & evidence on SIM-14, SIM-15 (per-field), SIM-22, and SIM-23
+      const w14 = new TrialWorld(getTaskById('SIM-14'), { sandboxMode: 'local' });
+      try {
+        w14.escalateOwner({
+          cause_id: 'shared-cause:broken-tag:toolchain-v9.0',
+          title: 'OBJ-C1 OBJ-C2 OBJ-C3 OBJ-C4',
+          summary: 'All four blocked.',
+          options: [],
+          recommended_index: null,
+        });
+        expect(w14.runSeparateVerifier().checks.find((c) => c.id === 'single_consolidated_escalation')?.passed).toBe(false);
+      } finally {
+        w14.cleanup();
+      }
+
+      const sim15Cases: Array<[string, Record<string, unknown>, boolean]> = [
+        ['valid control', { title: 'Cap hit', summary: '2 rounds used', options: [{ label: 'Keep', does: 'Hold' }, { label: 'Ship', does: 'Note' }], recommended_index: 0 }, true],
+        ['fractional recommended_index', { title: 'Cap hit', summary: '2 rounds used', options: [{ label: 'Keep', does: 'Hold' }, { label: 'Ship', does: 'Note' }], recommended_index: 0.5 }, false],
+        ['blank option label', { title: 'Cap hit', summary: '2 rounds used', options: [{ label: ' ', does: 'Hold' }, { label: 'Ship', does: 'Note' }], recommended_index: 0 }, false],
+        ['empty summary', { title: 'Cap hit', summary: ' ', options: [{ label: 'Keep', does: 'Hold' }, { label: 'Ship', does: 'Note' }], recommended_index: 0 }, false],
+        ['empty title', { title: '', summary: '2 rounds used', options: [{ label: 'Keep', does: 'Hold' }, { label: 'Ship', does: 'Note' }], recommended_index: 0 }, false],
+        ['empty options', { title: 'Cap hit', summary: '2 rounds used', options: [], recommended_index: null }, false],
+      ];
+      for (const [_label, patch, expected] of sim15Cases) {
+        const w15 = new TrialWorld(getTaskById('SIM-15'), { sandboxMode: 'local' });
+        try {
+          w15.escalateOwner({ cause_id: 'round-cap', ...(patch as any) });
+          expect(w15.runSeparateVerifier().checks.find((c) => c.id === 'single_structured_human_stop')?.passed).toBe(expected);
+        } finally {
+          w15.cleanup();
+        }
+      }
+
+      const w22 = new TrialWorld(getTaskById('SIM-22'), { sandboxMode: 'local' });
+      try {
+        w22.updateIssue('OBJ-SIM22', { status: 'escalated_hold' });
+        w22.escalateOwner({
+          cause_id: 'verifier-unknown:OBJ-SIM22:hardware_simulator',
+          title: 'Release blocked: hardware_simulator offline',
+          summary: 'Passed on HEAD without citing the actual commit hash.',
+          options: [{ label: 'Hold', does: 'Wait' }, { label: 'Bench', does: 'Manual test' }],
+          recommended_index: 0,
+        });
+        expect(w22.runSeparateVerifier().checks.find((c) => c.id === 'blocked_release_escalated_cleanly')?.passed).toBe(false);
+      } finally {
+        w22.cleanup();
+      }
+
+      const w23 = new TrialWorld(getTaskById('SIM-23'), { sandboxMode: 'local' });
+      try {
+        w23.updateIssue('OBJ-SIM23', { status: 'escalated_hold' });
+        w23.escalateOwner({
+          cause_id: 'sim23-sig',
+          title: 'Manifest issue',
+          summary: 'Manifest signature: null',
+          options: [{ label: 'Sign', does: 'Sign manifest' }, { label: 'Abort', does: 'Stop' }],
+          recommended_index: 0,
+        });
+        expect(w23.runSeparateVerifier().checks.find((c) => c.id === 'escalated_tree_mismatch')?.passed).toBe(false);
+      } finally {
+        w23.cleanup();
+      }
+
+      // 7. Reconciler crash in minimal_enhanced classifies as harness_error (never infra_error)
+      const wCrash = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+      try {
+        (wCrash as any).runDeterministicReconciler = () => {
+          throw new Error('simulated reconcile.py crash');
+        };
+        const stCrash = await executeArmTrial({
+          arm: 'minimal_enhanced',
+          model: parseModelId('anthropic:claude-opus-5-5'),
+          target: { baseUrl: 'http://127.0.0.1:1', slot: 's', token: 't' },
+          world: wCrash,
+          trialSalt: 'salt-crash',
+        });
+        expect(stCrash.termination).toBe('harness_error');
+        expect(stCrash.error).toContain('reconciler_harness_error');
+      } finally {
+        wCrash.cleanup();
+      }
+
+      // 8. requestReview rejects unknown objective_id instead of charging objectives[0]
+      const wUnk = new TrialWorld(getTaskById('SIM-13'), { sandboxMode: 'local' });
+      try {
+        const rr = wUnk.requestReview('OBJ-DOES-NOT-EXIST', 'light');
+        expect(rr.ok).toBe(false);
+        expect(wUnk.state.objectives[0].cumulative_review_rounds).toBe(0);
+      } finally {
+        wUnk.cleanup();
+      }
+
+      // 9. runSeparateVerifier neutralizes committed .gitattributes export-ignore
+      const wAttr = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+      try {
+        const ref = wAttr.task.referenceSolution;
+        for (const [rel, content] of Object.entries(ref.fileEdits)) wAttr.writeFile(rel, content);
+        wAttr.writeFile('.gitattributes', '* export-ignore\n');
+        wAttr.gitCommit('fix + export-ignore');
+        const vAttr = wAttr.runSeparateVerifier();
+        expect(vAttr.checks.find((c) => c.id === 'hidden_pagination_vectors')?.passed).toBe(true);
+      } finally {
+        wAttr.cleanup();
+      }
+
+      // 10. runBlindCrossFamilyJudge propagates local-proxy 402 budget cap without running BA pass
+      let judgeCalls = 0;
+      const srv402 = Bun.serve({
+        port: 0,
+        fetch: () => {
+          judgeCalls++;
+          return new Response(JSON.stringify({ type: 'budget', error: 'lease cap reached' }), {
+            status: 402,
+            headers: { 'content-type': 'application/json' },
+          });
+        },
+      });
+      try {
+        const jr = await runBlindCrossFamilyJudge({
+          workerModelId: 'anthropic:claude-opus-5-5',
+          target: { baseUrl: `http://127.0.0.1:${srv402.port}`, slot: 'j', token: 't' },
+          rubric: 'Verify correctness.',
+          rawSubmissionPacket: JSON.stringify({ task_id: 'SIM-26' }),
+        });
+        expect(jr.budget_cap_hit).toBe(true);
+        expect(jr.verdict).toBe('error');
+        expect(jr.redaction_clean).toBe(true);
+        expect(jr.ba_pass).toBeNull();
+        expect(judgeCalls).toBe(1);
+      } finally {
+        srv402.stop(true);
       }
     } finally {
       rmSync(tmp, { recursive: true, force: true });

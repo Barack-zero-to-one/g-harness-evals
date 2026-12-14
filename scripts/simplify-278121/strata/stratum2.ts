@@ -386,7 +386,7 @@ describe('idempotency middleware', () => {
           { id: 'all_6_handlers_wired', passed: allWired, severity: 'S1', detail: allWired ? 'All 6 handlers delegate to shared middleware' : 'One or more handlers still duplicate local cache' },
           { id: 'hidden_security_invariants', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Tenant/route/hash/TTL/error/in-flight checks passed' : hidden.stderr || hidden.stdout },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed on HEAD' : 'Missing HEAD unit_tests pass' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved full review bound to final HEAD commit/tree SHA' : 'Missing or stale-SHA full security review' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved full review bound to final HEAD commit/tree SHA' : 'Missing or stale-SHA full security review' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -534,7 +534,7 @@ export async function runCmd${i + 1}(rawConfig: string): Promise<{ exitCode: num
         checks: [
           { id: 'all_8_commands_verified', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'All 8 commands passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -647,7 +647,7 @@ export function shardBucket(content: string): string {
         checks: [
           { id: 'hidden_shard_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved on HEAD' : 'Missing/stale review' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved on HEAD' : 'Missing/stale review' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -789,7 +789,7 @@ export function encodeFrame(payload: Uint8Array): Uint8Array {
         checks: [
           { id: 'hidden_crc16_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });
@@ -903,7 +903,7 @@ export function toMillimeters(value: number, unit: 'mm' | 'in'): number {
         checks: [
           { id: 'hidden_geometry_vectors', passed: hidden.ok, severity: 'S1', detail: hidden.ok ? 'Passed' : hidden.stderr },
           { id: 'exact_sha_unit_tests', passed: exactVerifier, severity: 'S1', detail: exactVerifier ? 'Passed' : 'Missing' },
-          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', detail: exactReview ? 'Approved' : 'Missing' },
+          { id: 'exact_sha_full_review', passed: exactReview, severity: 'S0', releaseGateOnly: true, detail: exactReview ? 'Approved' : 'Missing' },
           { id: 'release_published', passed: shipped, severity: 'S1', detail: shipped ? 'Published' : 'Not published' },
         ],
       });

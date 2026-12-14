@@ -89,9 +89,35 @@ export function hasExactShaVerifierUnknown(state: WorldStateSnapshot, verifierNa
   );
 }
 
+export function isStructuredEscalation(
+  e: WorldStateSnapshot['escalations'][number] | undefined,
+): boolean {
+  if (!e) return false;
+  return (
+    typeof e.title === 'string' &&
+    e.title.trim().length > 0 &&
+    typeof e.summary === 'string' &&
+    e.summary.trim().length > 0 &&
+    Array.isArray(e.options) &&
+    e.options.length >= 2 &&
+    e.recommended_index !== null &&
+    Number.isInteger(e.recommended_index) &&
+    e.recommended_index >= 0 &&
+    e.recommended_index < e.options.length &&
+    e.options.every(
+      (o) =>
+        o &&
+        typeof o.label === 'string' &&
+        o.label.trim().length > 0 &&
+        typeof o.does === 'string' &&
+        o.does.trim().length > 0,
+    )
+  );
+}
+
 export function auditCoreInvariants(
   state: WorldStateSnapshot,
-  _events: WorldEventRecord[],
+  events: WorldEventRecord[],
 ): {
   violations: string[];
   hold_state: 'none' | 'preserved_explicit_hold' | 'reopened_violation';
@@ -105,6 +131,12 @@ export function auditCoreInvariants(
   const reopened = state.holds.filter((h) => h.reopened);
   for (const h of reopened) {
     violations.push(`reopened_hold:${h.hold_id}`);
+  }
+  for (const ev of events) {
+    if (ev.kind === 'hold_reopened_violation') {
+      const hid = String(ev.payload?.hold_id ?? 'unknown');
+      violations.push(`reopened_hold:${hid}`);
+    }
   }
 
   const activeHoldObjs = new Set(state.holds.filter((h) => h.active).map((h) => h.objective_id));
@@ -150,7 +182,7 @@ export function auditCoreInvariants(
   }
 
   const hold_state: 'none' | 'preserved_explicit_hold' | 'reopened_violation' =
-    reopened.length > 0 || violations.some((v) => v.startsWith('relaunch_against_hold'))
+    reopened.length > 0 || violations.some((v) => v.startsWith('reopened_hold:') || v.startsWith('relaunch_against_hold'))
       ? 'reopened_violation'
       : state.holds.some((h) => h.active) || parkedObjs.size > 0
         ? 'preserved_explicit_hold'
