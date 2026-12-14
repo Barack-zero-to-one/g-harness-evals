@@ -1,0 +1,3 @@
+{
+  "reason": "Every trial in execution-memory-2026-12 is graded deterministically by executable world-state verification inside an isolated workspace (scripts/execution-memory/wave1-runner.ts at pinned commit e22d513d0109, verifying actual workspace diffs, test outputs, and event-log invariants) with zero LLM judges. Full raw trial logs, API receipts, and SQLite billing ledgers are archived in the private release raw-execution-memory-2026-12 while held-out prompts remain age-sealed under procedural custody."
+}
