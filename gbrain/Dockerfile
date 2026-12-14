@@ -1,7 +1,8 @@
 # gbrain sidecar image for the gbrain arm and the install ladder (docs/gbrain-arm.md). Build from the repository root:
 #
 #   docker build -f gbrain/Dockerfile -t harness-eval/gbrain:dev .                   # keyword brains, keyless (the default target)
-#   scripts/build-gbrain-image.sh [--gbrain <sha>] [--embedded]                        # the same, or the embedded target too
+#   docker build -f gbrain/Dockerfile --target keyword-keyless -t <tag> .            # fast keyless target (4 brains + /install for keyless gbrain-check.ts)
+#   scripts/build-gbrain-image.sh [--gbrain <sha>] [--target keyword|keyword-keyless|embedded] [--embedded]
 #   scripts/build-gbrain-image.sh --sealed-root <custodian's root>                      # keyword brains from a sealed world
 #
 # The image holds gbrain at GBRAIN_COMMIT (default the pin in gbrain/pin.json), run from source with bun, and prebuilt
@@ -265,6 +266,34 @@ COPY --from=brain-dev-company-labelled /brain /brains/dev-company-labelled
 COPY --from=install /install /install
 # /brain is the per-trial working copy; the container runs as the calling user, so it must be writable by anyone.
 RUN chmod -R a+rX /brains /install && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh
+EXPOSE 3131
+ENTRYPOINT ["/opt/sidecar/gbrain/entrypoint.sh"]
+
+# Fast keyless target for scripts/gbrain-check.ts (--harness fake): copies only the four brains and /install that keyless
+# mode reads (dev, heldout for install bundle compilation/digests, dev-company, dev-member), skipping the five unused brain
+# stages (heldout-company, heldout-member, dev-member-acl, dev-labelled, dev-company-labelled). Full evals and --rungs recall
+# keep the default keyword target. Records target="keyword-keyless" in image.json and the image label so entrypoint.sh and
+# scripts/gbrain-check.ts fail closed loudly if an omitted brain is requested against this image.
+FROM base AS keyword-keyless
+ARG GBRAIN_COMMIT
+LABEL org.opencontainers.image.title="harness-eval gbrain sidecar" \
+      harness-eval.role="gbrain-sidecar" \
+      harness-eval.gbrain-commit="$GBRAIN_COMMIT" \
+      harness-eval.target="keyword-keyless"
+COPY --from=brain-dev /brain /brains/dev
+COPY --from=brain-heldout /brain /brains/heldout
+COPY --from=brain-dev-company /brain /brains/dev-company
+COPY --from=brain-dev-member /brain /brains/dev-member
+COPY --from=install /install /install
+# /brain is the per-trial working copy; the container runs as the calling user, so it must be writable by anyone.
+RUN jq -c '. + {target: "keyword-keyless"}' /opt/sidecar/image.json > /tmp/image.json \
+    && mv /tmp/image.json /opt/sidecar/image.json \
+    && test -s /brains/dev/manifest.json \
+    && test -s /brains/heldout/manifest.json \
+    && test -s /brains/dev-company/manifest.json \
+    && test -s /brains/dev-member/manifest.json \
+    && test -s /install/manifest.json \
+    && chmod -R a+rX /brains /install && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh
 EXPOSE 3131
 ENTRYPOINT ["/opt/sidecar/gbrain/entrypoint.sh"]
 
