@@ -1,0 +1,62 @@
+{
+  "run": "2026-12-execution-memory",
+  "about": "Execution Memory & Learning Transfer (execution-memory-2026-12): deterministic cluster-bootstrap statistical analysis (10,000 draws, seed 20261213) and preregistered release-gate verdict rebuilt keylessly from committed opaque Wave 1 trial records (2,700 trials across 30 sealed clusters under procedural custody) plus live P1 drift, Half-N operational check, curation metadata, and shard reconciliation receipts.",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/execution-memory/analyze-wave1.ts",
+        "--trials",
+        "{run}/results/wave1-trials.jsonl",
+        "--p1",
+        "{run}/results/p1-drift-receipts.json",
+        "--half-n",
+        "{run}/results/half-n-operational-check.json",
+        "--curation",
+        "{run}/results/curation-receipts.json",
+        "--shards",
+        "{run}/results/shard-summaries.json",
+        "--seed",
+        "20261213",
+        "--draws",
+        "10000",
+        "--json",
+        "--out",
+        "{run}/results/analysis/analysis.json"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/execution-memory/analyze-wave1.ts",
+        "--trials",
+        "{run}/results/wave1-trials.jsonl",
+        "--p1",
+        "{run}/results/p1-drift-receipts.json",
+        "--half-n",
+        "{run}/results/half-n-operational-check.json",
+        "--curation",
+        "{run}/results/curation-receipts.json",
+        "--shards",
+        "{run}/results/shard-summaries.json",
+        "--seed",
+        "20261213",
+        "--draws",
+        "10000",
+        "--markdown"
+      ],
+      "stdout": {
+        "file": "results/analysis/analysis.md"
+      }
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "results/wave1-trials.jsonl, results/shard-summaries.json, results/cooldown-log.jsonl, results/half-n-operational-check.json, results/p1-drift-receipts.json, and results/curation-receipts.json",
+      "reason": "These receipts come from paid live model runs on the age-sealed execution-memory-holdout-v2 bank under procedural custody and isolated pinned gbrain#11746@7da23de9c1c3 replay; full raw shard logs, API receipts, and SQLite ledgers are archived in the private raw release named in reproduce.md."
+    }
+  ]
+}

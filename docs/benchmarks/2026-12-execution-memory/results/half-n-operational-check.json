@@ -1,0 +1,124 @@
+{
+  "schema": "execution-memory-half-n-check@1",
+  "half_n_trials": 1350,
+  "unique_ids": 1350,
+  "duplicates": 0,
+  "total_api_calls": 6642,
+  "billing_drift_usd": 0,
+  "charged_reservations": 0,
+  "operational_stop_bounds": {
+    "ok": true,
+    "reasons": []
+  },
+  "by_arm_operational": {
+    "gbrain-candidate": {
+      "n": 270,
+      "infra": 0,
+      "timeout": 0,
+      "refusal": 0,
+      "contam": 0,
+      "leaks": 0
+    },
+    "no-memory": {
+      "n": 270,
+      "infra": 0,
+      "timeout": 0,
+      "refusal": 0,
+      "contam": 0,
+      "leaks": 0
+    },
+    "simple-search": {
+      "n": 270,
+      "infra": 0,
+      "timeout": 1,
+      "refusal": 0,
+      "contam": 0,
+      "leaks": 0
+    },
+    "lessons-file": {
+      "n": 270,
+      "infra": 0,
+      "timeout": 0,
+      "refusal": 0,
+      "contam": 0,
+      "leaks": 0
+    },
+    "gold-selected-evidence": {
+      "n": 270,
+      "infra": 0,
+      "timeout": 0,
+      "refusal": 0,
+      "contam": 0,
+      "leaks": 0
+    }
+  },
+  "by_model_operational": {
+    "google:gemini-4-neon": {
+      "n": 450,
+      "infra": 0,
+      "timeout": 0,
+      "refusal": 0,
+      "tokens_in": 29990764,
+      "cache_read": 20812256,
+      "cache_write": 0,
+      "cache_read_share": 0.6940
+    },
+    "particle:particle-1": {
+      "n": 450,
+      "infra": 0,
+      "timeout": 1,
+      "refusal": 0,
+      "tokens_in": 35282562,
+      "cache_read": 27843072,
+      "cache_write": 0,
+      "cache_read_share": 0.7891
+    },
+    "anthropic:claude-opus-5-5": {
+      "n": 450,
+      "infra": 0,
+      "timeout": 0,
+      "refusal": 0,
+      "tokens_in": 7086458,
+      "cache_read": 1600826,
+      "cache_write": 4857,
+      "cache_read_share": 0.2259
+    }
+  },
+  "anthropic_cooldowns": [
+    {
+      "shard": "h1-opus-c10-gb",
+      "from": "part1",
+      "to": "part2",
+      "started_wait": "2026-12-14T01:47:02Z",
+      "resumed_at": "2026-12-14T01:52:17Z",
+      "required_s": 315
+    },
+    {
+      "shard": "h1-opus-c10-rest",
+      "from": "no-memory:c10",
+      "to": "simple-search:c10",
+      "started_wait": "2026-12-14T02:13:56.649Z",
+      "resumed_at": "2026-12-14T02:19:06.669Z",
+      "elapsed_s": 310.02,
+      "required_s": 310
+    },
+    {
+      "shard": "h1-opus-c10-rest",
+      "from": "simple-search:c10",
+      "to": "lessons-file:c10",
+      "started_wait": "2026-12-14T02:45:34.706Z",
+      "resumed_at": "2026-12-14T02:50:44.738Z",
+      "elapsed_s": 310.04,
+      "required_s": 310
+    },
+    {
+      "shard": "h1-opus-c10-rest",
+      "from": "lessons-file:c10",
+      "to": "gold-selected-evidence:c10",
+      "started_wait": "2026-12-14T03:13:03.149Z",
+      "resumed_at": "2026-12-14T03:18:13.173Z",
+      "elapsed_s": 310.02,
+      "required_s": 310
+    }
+  ]
+}

@@ -8,9 +8,10 @@
  * keys, task prompts, domain names, cluster IDs, or answer keys.
  */
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { closeSync, constants, existsSync, fchmodSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { armor, Decrypter, identityToRecipient } from 'age-encryption';
 import { identityFromText, identityPath } from './identity.ts';
 
@@ -77,6 +78,187 @@ export async function openSealedExecutionMemoryBundle<T = Record<string, unknown
     throw new Error(`SEALED_PLAINTEXT_SHA_MISMATCH: expected ${commitment.plaintext_sha256}, got ${actualPlainSha}`);
   }
 
+  const bundle = JSON.parse(plaintext) as T;
+  return { commitment, bundle };
+}
+
+async function openSealedExecutionMemoryBundleWithPlaintext<T = Record<string, unknown>>(
+  opts: OpenExecutionMemoryOptions,
+): Promise<{ commitment: ExecutionMemoryCommitment; bundle: T; plaintext: string }> {
+  const commitPath = resolve(opts.commitmentPath ?? 'docs/benchmarks/2026-12-execution-memory/holdout-commitment.json');
+  const commitment = JSON.parse(readFileSync(commitPath, 'utf8')) as ExecutionMemoryCommitment;
+
+  const bundleAbs = resolve(opts.bundlePath);
+  if (!existsSync(bundleAbs)) {
+    throw new Error(`SEALED_BUNDLE_MISSING: ${bundleAbs}`);
+  }
+  const cipherBytes = readFileSync(bundleAbs);
+  const actualBundleSha = sha256Buf(cipherBytes);
+  if (actualBundleSha !== commitment.bundle_sha256) {
+    throw new Error(`SEALED_BUNDLE_SHA_MISMATCH: expected ${commitment.bundle_sha256}, got ${actualBundleSha}`);
+  }
+
+  const keyPath = identityPath(opts.identityPath);
+  if (!existsSync(keyPath)) {
+    throw new Error(`CUSTODY_IDENTITY_MISSING: ${keyPath}`);
+  }
+  const identity = identityFromText(readFileSync(keyPath, 'utf8'), keyPath);
+  const derivedRecipient = await identityToRecipient(identity);
+  if (derivedRecipient !== commitment.recipient) {
+    throw new Error(`CUSTODY_RECIPIENT_MISMATCH: derived ${derivedRecipient.slice(0, 16)}... != committed ${commitment.recipient.slice(0, 16)}...`);
+  }
+
+  const dec = new Decrypter();
+  dec.addIdentity(identity);
+  const cipherTextStart = cipherBytes.subarray(0, 40).toString('utf8');
+  const rawCipher = cipherTextStart.startsWith('-----BEGIN AGE ENCRYPTED FILE-----')
+    ? armor.decode(cipherBytes.toString('utf8'))
+    : new Uint8Array(cipherBytes);
+  const plaintext = await dec.decrypt(rawCipher, 'text');
+  const actualPlainSha = sha256Buf(plaintext);
+  if (actualPlainSha !== commitment.plaintext_sha256) {
+    throw new Error(`SEALED_PLAINTEXT_SHA_MISMATCH: expected ${commitment.plaintext_sha256}, got ${actualPlainSha}`);
+  }
+  return { commitment, bundle: JSON.parse(plaintext) as T, plaintext };
+}
+
+const STRIPPED_GIT_ENV_KEYS = new Set([
+  'GIT_DIR',
+  'GIT_WORK_TREE',
+  'GIT_COMMON_DIR',
+  'GIT_INDEX_FILE',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_CEILING_DIRECTORIES',
+  'GIT_DISCOVERY_ACROSS_FILESYSTEM',
+]);
+
+function hasGitMarkerInAncestors(dirPath: string): boolean {
+  let cur = resolve(dirPath);
+  while (true) {
+    if (existsSync(join(cur, '.git'))) return true;
+    if (existsSync(join(cur, 'HEAD')) && existsSync(join(cur, 'objects')) && existsSync(join(cur, 'refs'))) {
+      return true;
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  return false;
+}
+
+function isDirInsideGitWorkTree(dirPath: string): boolean {
+  if (hasGitMarkerInAncestors(dirPath)) return true;
+  const cleanEnv: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (!STRIPPED_GIT_ENV_KEYS.has(k)) cleanEnv[k] = v;
+  }
+  const r = spawnSync('git', ['-c', 'safe.directory=*', '-C', dirPath, 'rev-parse', '--is-inside-work-tree', '--is-inside-git-dir'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: cleanEnv,
+  });
+  if (r.error !== undefined) return true;
+  if (r.status === 128 && /not a git repository/i.test(r.stderr ?? '')) return false;
+  if (r.status === 0) {
+    const lines = (r.stdout ?? '').trim().split(/\r?\n/).map((l) => l.trim());
+    return !(lines.length === 2 && lines[0] === 'false' && lines[1] === 'false');
+  }
+  return true;
+}
+
+function isInsideGitWorkTree(filePath: string): boolean {
+  const abs = resolve(filePath);
+  if (existsSync(abs)) {
+    try {
+      const real = realpathSync(abs);
+      const st = lstatSync(real);
+      if (st.isDirectory() && isDirInsideGitWorkTree(real)) return true;
+      if (isDirInsideGitWorkTree(dirname(real))) return true;
+    } catch {
+      return true;
+    }
+  }
+  let probe = dirname(abs);
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    probe = parent;
+  }
+  try {
+    const realProbe = realpathSync(probe);
+    if (isDirInsideGitWorkTree(realProbe)) return true;
+  } catch {
+    return true;
+  }
+  return isDirInsideGitWorkTree(probe);
+}
+
+function validateSealedExportDest(outPath: string): string {
+  const outAbs = resolve(outPath);
+  if (isInsideGitWorkTree(outAbs)) {
+    throw new Error(`SEALED_OPENED_BUNDLE_IN_GIT_TREE: ${outAbs} must live outside every git checkout`);
+  }
+  let existingStat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    existingStat = lstatSync(outAbs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      throw new Error(`SEALED_EXPORT_SYMLINK_REFUSED: ${outAbs} must not be a symlink`);
+    }
+    throw new Error(`SEALED_EXPORT_DEST_EXISTS: ${outAbs} already exists; pass a fresh path outside every git checkout`);
+  }
+  return outAbs;
+}
+
+export function writeSealedPlaintextSafely(outPath: string, plaintext: string): string {
+  const outAbs = validateSealedExportDest(outPath);
+  mkdirSync(dirname(outAbs), { recursive: true, mode: 0o700 });
+  const realParent = realpathSync(dirname(outAbs));
+  if (isDirInsideGitWorkTree(realParent)) {
+    throw new Error(`SEALED_OPENED_BUNDLE_IN_GIT_TREE: ${outAbs} resolves inside a git checkout`);
+  }
+  const realTarget = join(realParent, basename(outAbs));
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(realTarget, flags, 0o600);
+  try {
+    writeFileSync(fd, plaintext, { encoding: 'utf8' });
+    fchmodSync(fd, 0o600);
+    fsyncSync(fd);
+  } catch (err) {
+    try {
+      unlinkSync(realTarget);
+    } catch {
+      // best-effort cleanup of partial plaintext
+    }
+    throw err;
+  } finally {
+    closeSync(fd);
+  }
+  return realTarget;
+}
+
+export function openPreOpenedExecutionMemoryBundle<T = Record<string, unknown>>(opts: {
+  openedBundlePath: string;
+  commitmentPath?: string;
+}): { commitment: ExecutionMemoryCommitment; bundle: T } {
+  const commitPath = resolve(opts.commitmentPath ?? 'docs/benchmarks/2026-12-execution-memory/holdout-commitment.json');
+  const commitment = JSON.parse(readFileSync(commitPath, 'utf8')) as ExecutionMemoryCommitment;
+  const openedAbs = resolve(opts.openedBundlePath);
+  if (isInsideGitWorkTree(openedAbs)) {
+    throw new Error(`SEALED_OPENED_BUNDLE_IN_GIT_TREE: ${openedAbs} must live outside every git checkout`);
+  }
+  if (!existsSync(openedAbs)) {
+    throw new Error(`SEALED_OPENED_BUNDLE_MISSING: ${openedAbs}`);
+  }
+  const plaintext = readFileSync(openedAbs, 'utf8');
+  const actualPlainSha = sha256Buf(plaintext);
+  if (actualPlainSha !== commitment.plaintext_sha256) {
+    throw new Error(`SEALED_PLAINTEXT_SHA_MISMATCH: expected ${commitment.plaintext_sha256}, got ${actualPlainSha}`);
+  }
   const bundle = JSON.parse(plaintext) as T;
   return { commitment, bundle };
 }
@@ -219,8 +401,30 @@ if (import.meta.main) {
       commitmentPath: flag('--commitment'),
     });
     console.log(JSON.stringify(report, null, 2));
+  } else if (process.argv.includes('--export-opened')) {
+    const bundlePath = flag('--bundle');
+    const outPath = flag('--out');
+    if (!bundlePath || !outPath) {
+      console.error('Usage: bun scripts/sealed/open-execution-memory.ts --export-opened --bundle <path> --out <file> [--identity <path>] [--commitment <path>]');
+      process.exit(2);
+    }
+    const outAbs = validateSealedExportDest(outPath);
+    const { commitment, bundle, plaintext: exactPlaintext } = await openSealedExecutionMemoryBundleWithPlaintext<Record<string, unknown>>({
+      bundlePath,
+      identityPath: flag('--identity'),
+      commitmentPath: flag('--commitment'),
+    });
+    writeSealedPlaintextSafely(outAbs, exactPlaintext);
+    console.log(JSON.stringify({
+      exported: true,
+      out: outAbs,
+      plaintext_sha256: commitment.plaintext_sha256,
+      bundle_sha256: commitment.bundle_sha256,
+      cluster_count: Array.isArray(bundle.tasks) ? bundle.tasks.length : 0,
+      event_count: Array.isArray(bundle.events) ? bundle.events.length : 0,
+    }));
   } else {
-    console.error('Pass --audit-structure');
+    console.error('Pass --audit-structure or --export-opened');
     process.exit(2);
   }
 }
