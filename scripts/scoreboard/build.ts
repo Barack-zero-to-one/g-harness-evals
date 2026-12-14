@@ -12,7 +12,7 @@
 // Usage: bun scripts/scoreboard/build.ts            (write)
 //        bun scripts/scoreboard/build.ts --check    (exit 1 when a committed page or a README ranking table differs)
 // --check skips the reports index's "Not yet indexed" list, so a new run folder with no row never fails it.
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { costPerSolve, pairedCostRatio, sharedAttempts, type CostPerSolve } from '../../runner/stats/frontier.ts';
@@ -737,12 +737,42 @@ export function renderReportsIndex(rows: ReportRow[], folders: string[], finding
 export const withoutUnindexed = (page: string) => page.slice(0, page.indexOf(UNINDEXED_HEADING) < 0 ? undefined : page.indexOf(UNINDEXED_HEADING));
 
 function isRegularFile(p: string): boolean {
-  try { return statSync(p).isFile(); } catch { return false; }
+  try { return lstatSync(p).isFile(); } catch { return false; }
 }
 
-const PENDING_VERIFIER_RE = /^non_author_verifier:\s*["']?pending["']?\s*$/im;
-const PENDING_STATUS_RE = /^status:\s*["']?pending-non-author-verification["']?\s*$/im;
-const PENDING_SECTION8_RE = /^##\s*8\.[^\n]*\n[\s\S]*?(?:\*\*Status:\*\*\s*PENDING\b|pending independent non-author)/im;
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
+const PLACEHOLDER_RE = /(?:^|\b)pending(?:\b|$)|^(?:draft|tbd|todo|none|n\/a|unassigned|unknown|<[^>]+>)$/i;
+const SECTION8_HEADING_RE = /^##\s+8\.[^\n]*$/m;
+const NEXT_H2_RE = /^##\s+/m;
+const SECTION8_PENDING_RE = /\*\*(?:Status:\*\*\s*)?PENDING\b|^\s*[-*]?\s*(?:\*\*)?Status:(?:\*\*)?\s*PENDING\b|^\s*-\s+\[\s\]|must complete this (?:check|section) before merge/im;
+
+export function validateR170Report(text: string): string | null {
+  const fmMatch = FRONTMATTER_RE.exec(text);
+  if (!fmMatch) return 'missing leading YAML frontmatter';
+  let fm: Record<string, unknown>;
+  try {
+    const parsed = Bun.YAML.parse(fmMatch[1]!);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return 'frontmatter must be a YAML mapping';
+    fm = parsed as Record<string, unknown>;
+  } catch {
+    return 'frontmatter is not valid YAML';
+  }
+  const status = typeof fm.status === 'string' ? fm.status.trim() : '';
+  if (!status || PLACEHOLDER_RE.test(status)) return `frontmatter status "${status || '(missing)'}" is still pending or draft`;
+  const verifier = typeof fm.non_author_verifier === 'string' ? fm.non_author_verifier.trim() : '';
+  if (!verifier || PLACEHOLDER_RE.test(verifier)) return `frontmatter non_author_verifier "${verifier || '(missing)'}" is still pending`;
+  const reproCheck = typeof fm.reproduction_check === 'string' ? fm.reproduction_check.trim() : '';
+  if (!reproCheck || PLACEHOLDER_RE.test(reproCheck)) return `frontmatter reproduction_check "${reproCheck || '(missing)'}" is still pending`;
+
+  const body = text.slice(fmMatch[0].length);
+  const s8Match = SECTION8_HEADING_RE.exec(body);
+  if (!s8Match) return 'missing Section 8 ("## 8. ...") heading';
+  const afterS8 = body.slice(s8Match.index + s8Match[0].length);
+  const nextH2 = NEXT_H2_RE.exec(afterS8);
+  const section8 = nextH2 ? afterS8.slice(0, nextH2.index) : afterS8;
+  if (SECTION8_PENDING_RE.test(section8)) return 'Section 8 still contains a PENDING marker or unchecked item';
+  return null;
+}
 
 export function loadFindings(root: string): FindingRow[] {
   const rows = validateFindings(JSON.parse(readFileSync(join(root, 'docs/scoreboard/reports.json'), 'utf8')), 'docs/scoreboard/reports.json');
@@ -766,11 +796,13 @@ export function loadReports(root: string, folders: string[]): ReportRow[] {
     seen.add(r.folder);
     if (!folders.includes(r.folder)) { errors.push(`reports.json: no folder docs/benchmarks/${r.folder}`); continue; }
     const target = join(root, 'docs/benchmarks', r.folder, r.report ?? 'PREREGISTRATION.md');
-    if (!existsSync(target)) errors.push(`reports.json: ${relative(root, target)} is missing`);
+    if (!isRegularFile(target)) errors.push(`reports.json: ${relative(root, target)} is missing`);
     else if (r.report_standard === 'r170') {
-      const text = readFileSync(target, 'utf8');
-      if (PENDING_VERIFIER_RE.test(text) || PENDING_STATUS_RE.test(text) || PENDING_SECTION8_RE.test(text)) {
-        errors.push(`reports.json: ${r.folder} claims report_standard "r170" while independent Section 8 verification is still pending (use "r170-pending" until verified)`);
+      if (r.report === null) {
+        errors.push(`reports.json: ${r.folder} claims report_standard "r170" without a report file`);
+      } else {
+        const reason = validateR170Report(readFileSync(target, 'utf8'));
+        if (reason) errors.push(`reports.json: ${r.folder} claims report_standard "r170" while independent Section 8 verification is still pending (${reason}; use "r170-pending" until verified)`);
       }
     }
     for (const a of r.also ?? []) if (!existsSync(join(root, 'docs/benchmarks', r.folder, a))) errors.push(`reports.json: docs/benchmarks/${r.folder}/${a} is missing`);

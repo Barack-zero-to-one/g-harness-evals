@@ -1,6 +1,6 @@
 # Reproduce and inspect: 2026-12-simplify-278121
 
-This guide separates replication into three tiers so an external reader can (1) verify every headline figure offline at $0 without API keys, (2) inspect exact coordinates and unit-cost formulas for a live paid rerun, and (3) audit what raw evidence stays private and why. The [report](report.md) and frozen receipts under `results/` stay unmodified.
+This guide separates replication into three tiers so an external reader can (1) verify every headline figure offline at $0 without API keys, (2) inspect exact coordinates and unit-cost formulas for a live paid rerun, and (3) audit what raw evidence stays private and why. Frozen receipts under `results/` and [PREREGISTRATION.md](PREREGISTRATION.md) stay unmodified; [report.md](report.md) carries the eight-part Report Standard presentation of those frozen figures.
 
 ## Tier 1: Offline verification ($0 API, no keys needed)
 
@@ -67,7 +67,7 @@ Expected runtime: under 15 seconds on a standard laptop or CI runner.
 | Calibration panel (xAI) | `xai:grok-4.7` | $2.00 | $6.00 | n/a | $0.50 |
 | Calibration panel (DeepSeek via OpenRouter) | `openrouter:deepseek/deepseek-v4.1-flash-1017` | $0.30 | $1.20 | n/a | $0.006 |
 
-Meta calibration votes used `openrouter:meta/muse-spark-open` metered directly from OpenRouter `usage.cost`.
+Meta calibration votes used `openrouter:meta/muse-spark-open` metered directly from OpenRouter `usage.cost`. Long-prompt tiers in `prices-2026-12-11.json` apply when total prompt tokens exceed the threshold: `openai:gpt-6.3-astra` (>272,000 tokens: $16.00 input, $60.00 output, $20.00 cache write, $0.80 cache read) and `xai:grok-4.7` (>199,999 tokens: $4.00 input, $12.00 output, $1.00 cache read).
 
 ### Observed per-trial and per-solve unit costs (for budgeting a live rerun)
 

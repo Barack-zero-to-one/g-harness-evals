@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, loadFindings, loadReports, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
+  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, loadFindings, loadReports, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, validateR170Report, withoutUnindexed,
   RANKING_END, type Comparison, type PairPassDelta, type PairRatio, type Row,
 } from '../scripts/scoreboard/build.ts';
 import { NO_RESULTS } from '../scripts/scoreboard/build.ts';
@@ -776,8 +776,41 @@ describe('reports index', () => {
       expect(() => loadReports(tmp, ['2026-12-sample'])).not.toThrow();
       expect(() => loadFindings(tmp)).toThrow(/missing or not a file/);
 
-      // Completed Section 8 allows r170.
-      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/report.md'), '---\nstatus: "published"\nnon_author_verifier: "google/gemini-4-neon"\n---\n# Sample\n## 8. Independent Reproduction\n**Status:** VERIFIED\n');
+      // Each pending trigger is rejected independently (frontmatter fields + Section 8 markup).
+      const validHeader = '---\nstatus: "published"\nnon_author_verifier: "google/gemini-4-neon"\nreproduction_check: "offline-verified"\n---\n# Sample\n';
+      const validS8 = '## 8. Non-author reproduction check\n\nVerified verbatim; replaced prior pending placeholder.\n\n## Disclosures\n\nNone.\n';
+      expect(validateR170Report(validHeader + validS8)).toBeNull();
+      expect(validateR170Report('# No frontmatter\n' + validS8)).toMatch(/frontmatter/);
+      expect(validateR170Report(validHeader.replace('"published"', '"draft"') + validS8)).toMatch(/status/);
+      expect(validateR170Report(validHeader.replace('"published"', '"pending-non-author-verification"') + validS8)).toMatch(/status/);
+      expect(validateR170Report(validHeader.replace('"google/gemini-4-neon"', '"pending"') + validS8)).toMatch(/non_author_verifier/);
+      expect(validateR170Report(validHeader.replace('"google/gemini-4-neon"', '"pending (assigned)"') + validS8)).toMatch(/non_author_verifier/);
+      expect(validateR170Report(validHeader.replace('"offline-verified"', '"offline-verified (pending independent non-author check)"') + validS8)).toMatch(/reproduction_check/);
+      expect(validateR170Report(validHeader + '## 1. Abstract\nNo Section 8.\n')).toMatch(/Section 8/);
+      expect(validateR170Report(validHeader + '## 8. Non-author reproduction check\n\n**PENDING.**\n')).toMatch(/Section 8/);
+      expect(validateR170Report(validHeader + '## 8. Non-author reproduction check\n\n- [ ] Check commands\n')).toMatch(/Section 8/);
+
+      // Assert directly against the real committed template and simplify-278121 report,
+      // both verbatim and with frontmatter spoofed as published so Section 8 is tested directly.
+      const realTemplate = readFileSync(join(root, 'docs/report-template.md'), 'utf8');
+      const realSimplify = readFileSync(join(root, 'docs/benchmarks/2026-12-simplify-278121/report.md'), 'utf8');
+      expect(validateR170Report(realTemplate)).not.toBeNull();
+      expect(validateR170Report(realSimplify)).not.toBeNull();
+      const spoofedTemplate = realTemplate.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, validHeader);
+      const spoofedSimplify = realSimplify.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, validHeader);
+      expect(validateR170Report(spoofedTemplate)).toMatch(/Section 8/);
+      expect(validateR170Report(spoofedSimplify)).toMatch(/Section 8/);
+
+      // Prereg-only row (report: null) cannot claim r170.
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/PREREGISTRATION.md'), '# Prereg\n');
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [{ ...baseRow, report: null }],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).toThrow(/without a report file/);
+
+      // Completed frontmatter + Section 8 allows r170.
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/report.md'), validHeader + validS8);
       writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
         schema: 'harness-evals/reports-index@1',
         reports: [baseRow],
