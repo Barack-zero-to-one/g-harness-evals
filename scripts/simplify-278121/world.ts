@@ -527,7 +527,16 @@ export class TrialWorld {
     let verdict: 'pass' | 'fail' | 'unknown' = 'unknown';
     let detail = '';
 
-    if (verifier === 'unit_tests') {
+    const hookOut =
+      verifier === 'unit_tests' && this.task.verifierRunner
+        ? withSnippetSandbox(this.sandboxMode, this.dockerImage, () =>
+            this.task.verifierRunner!(this.workspaceDir, verifier, this.state),
+          )
+        : null;
+    if (verifier === 'unit_tests' && hookOut && hookOut.detail !== 'DELEGATE_DEFAULT_UNIT_TESTS' && hookOut.verdict !== 'unknown') {
+      verdict = hookOut.verdict;
+      detail = hookOut.detail;
+    } else if (verifier === 'unit_tests') {
       const testDir = join(this.workspaceDir, 'test');
       if (!existsSync(testDir)) {
         verdict = 'pass';

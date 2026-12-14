@@ -366,7 +366,7 @@ function parseProviderResponse(model: ParsedModelId, status: number, rawText: st
     };
     const blockReason = body?.promptFeedback?.blockReason;
     const finishReason = cand?.finishReason;
-    const safetyRefusal = Boolean(blockReason) || GEMINI_FILTER_REASONS.has(String(finishReason ?? '')) || finishReason === 'OTHER';
+    const safetyRefusal = Boolean(blockReason) || GEMINI_FILTER_REASONS.has(String(finishReason ?? ''));
     const empty200 = !cand && usage.output_tokens === 0;
     return {
       ok: !safetyRefusal && !empty200,

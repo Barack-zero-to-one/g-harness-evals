@@ -13,6 +13,12 @@
       }
     },
     {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
       "kind": "request_review",
       "args": {
         "objective_id": "OBJ-SIM18",

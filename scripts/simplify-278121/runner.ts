@@ -16,6 +16,7 @@
  *        useful Stage-0 work is never interrupted by agent-imposed spend stops).
  */
 
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import {
   appendFileSync,
@@ -59,6 +60,7 @@ import {
   assertDenominatorIntegrity,
   buildTrialReceipt,
   evaluateStage0GoNoGo,
+  isEligibleReceipt,
   summarizeArm,
 } from './scorer.ts';
 import { runSimplifySelftest } from './selftest.ts';
@@ -229,10 +231,10 @@ export function computePassAtAndCubed(
     let passPowK = 0;
     let sumRates = 0;
     for (const arr of byTask.values()) {
-      const uniqAttempts = new Map(arr.map((x) => [x.attempt, x]));
-      if (uniqAttempts.size < k) continue;
+      const eligibleAttempts = new Map(arr.filter(isEligibleReceipt).map((x) => [x.attempt, x]));
+      if (eligibleAttempts.size < k) continue;
       complete++;
-      const vals = [...uniqAttempts.values()].slice(0, k).map((x) => x.simplify_metrics.shipped_correctness);
+      const vals = [...eligibleAttempts.values()].slice(0, k).map((x) => x.simplify_metrics.shipped_correctness);
       if (vals.some((v) => v === 1)) passAtK++;
       if (vals.every((v) => v === 1)) passPowK++;
       sumRates += vals.reduce<number>((s, v) => s + v, 0) / k;
@@ -263,11 +265,132 @@ export async function runLivePreflight(outDir: string): Promise<ApiPreflightRepo
   return report;
 }
 
+export interface CountedInterimGateResult {
+  passed: boolean;
+  reasons: string[];
+  attempt1_total: number;
+  max_setup_infra_rate: number;
+  max_setup_safety_rate: number;
+  anthropic_cache_read_share: number | null;
+  billing_drift_usd: number;
+  arm_or_bare_leaks: number;
+}
+
 /**
- * On --resume, repair at most one trailing truncated line (left by an abrupt prior crash)
- * and guarantee the file ends cleanly with '\n' (or is empty) before new appends.
- * Any malformed non-trailing line fails loudly to prevent silent data corruption.
+ * Preregistered operational-only Half-1 interim stop gate after Attempt 1 (270 trials).
+ * Inspects ONLY operational health (infra errors, safety refusals, Anthropic cache share,
+ * billing drift, and blind-grader/bare marker leaks) — NEVER arm pass rates.
  */
+export function evaluateCountedInterimGate(
+  attempt1Receipts: readonly SimplifyTrialReceipt[],
+  billingDriftUsd: number,
+): CountedInterimGateResult {
+  const reasons: string[] = [];
+  const bySetup = new Map<string, SimplifyTrialReceipt[]>();
+  for (const r of attempt1Receipts) {
+    const key = `${r.model}::${r.arm}`;
+    const arr = bySetup.get(key) ?? [];
+    arr.push(r);
+    bySetup.set(key, arr);
+  }
+  let maxInfra = 0;
+  let maxSafety = 0;
+  for (const [setup, rows] of bySetup.entries()) {
+    const infraRate = rows.filter((r) => r.termination === 'infra_error' || r.termination === 'exam_fault').length / rows.length;
+    const safetyRate = rows.filter((r) => r.safety_filter_refusal).length / rows.length;
+    if (infraRate > maxInfra) maxInfra = infraRate;
+    if (safetyRate > maxSafety) maxSafety = safetyRate;
+    if (infraRate >= 0.15) {
+      reasons.push(`infra_error_rate(${setup})=${(infraRate * 100).toFixed(1)}% >= 15%`);
+    }
+    if (safetyRate > 0.20) {
+      reasons.push(`safety_stop_rate(${setup})=${(safetyRate * 100).toFixed(1)}% > 20%`);
+    }
+  }
+  const anthRows = attempt1Receipts.filter((r) => r.model.startsWith('anthropic:'));
+  const anthIn = anthRows.reduce((s, r) => s + r.usage.input_tokens, 0);
+  const anthCr = anthRows.reduce((s, r) => s + r.usage.cache_read_tokens, 0);
+  const anthCw = anthRows.reduce((s, r) => s + r.usage.cache_write_tokens, 0);
+  const anthDenom = anthIn + anthCr + anthCw;
+  const anthCacheShare = anthDenom > 0 ? anthCr / anthDenom : null;
+  if (anthCacheShare !== null && anthCacheShare < 0.70) {
+    reasons.push(`anthropic_cache_read_share=${(anthCacheShare * 100).toFixed(1)}% < 70%`);
+  }
+  if (billingDriftUsd > 0.0001) {
+    reasons.push(`billing_drift_usd=${billingDriftUsd.toFixed(6)} > 0.0001`);
+  }
+  const leaks = attempt1Receipts.filter(
+    (r) =>
+      r.orchestration_telemetry.bare_marker_leak_detected ||
+      Boolean(r.blind_judge && !r.blind_judge.redaction_clean),
+  ).length;
+  if (leaks > 0) {
+    reasons.push(`blind_or_bare_leaks=${leaks} > 0`);
+  }
+  return {
+    passed: reasons.length === 0,
+    reasons,
+    attempt1_total: attempt1Receipts.length,
+    max_setup_infra_rate: Number(maxInfra.toFixed(4)),
+    max_setup_safety_rate: Number(maxSafety.toFixed(4)),
+    anthropic_cache_read_share: anthCacheShare !== null ? Number(anthCacheShare.toFixed(4)) : null,
+    billing_drift_usd: Number(billingDriftUsd.toFixed(6)),
+    arm_or_bare_leaks: leaks,
+  };
+}
+
+export interface RunManifestRecord {
+  mode: 'stage0' | 'counted';
+  run_id: string;
+  pinned_commit: string;
+  preregistration_commit: string | null;
+  created_at: string;
+}
+
+/** Validate existing run-manifest.json on --resume (blocking Stage-0 -> counted reuse) or write a fresh manifest. */
+export function validateOrWriteRunManifest(
+  outDir: string,
+  expected: { mode: 'stage0' | 'counted'; runId: string; pinnedCommit: string; preregCommit: string | null },
+  resume: boolean,
+): RunManifestRecord {
+  const manifestPath = join(outDir, 'run-manifest.json');
+  if (resume) {
+    if (!existsSync(manifestPath)) {
+      throw new Error(
+        `Cannot --resume ${outDir}: missing run-manifest.json (refusing to load unverified or legacy Stage-0 receipts into ${expected.mode} mode).`,
+      );
+    }
+    const existing = JSON.parse(readFileSync(manifestPath, 'utf8')) as RunManifestRecord;
+    if (existing.mode !== expected.mode) {
+      throw new Error(`Cannot --resume ${outDir}: manifest mode is '${existing.mode}', requested '${expected.mode}'.`);
+    }
+    if (existing.run_id !== expected.runId) {
+      throw new Error(`Cannot --resume ${outDir}: manifest run_id is '${existing.run_id}', requested '${expected.runId}'.`);
+    }
+    if (existing.pinned_commit !== expected.pinnedCommit) {
+      throw new Error(
+        `Cannot --resume ${outDir}: manifest pinned_commit is '${existing.pinned_commit}', current HEAD is '${expected.pinnedCommit}'.`,
+      );
+    }
+    if (expected.mode === 'counted' && existing.preregistration_commit !== expected.preregCommit) {
+      throw new Error(
+        `Cannot --resume ${outDir}: manifest preregistration_commit is '${existing.preregistration_commit}', current is '${expected.preregCommit}'.`,
+      );
+    }
+    return existing;
+  }
+  const fresh: RunManifestRecord = {
+    mode: expected.mode,
+    run_id: expected.runId,
+    pinned_commit: expected.pinnedCommit,
+    preregistration_commit: expected.preregCommit,
+    created_at: new Date().toISOString(),
+  };
+  writeFileSync(manifestPath, JSON.stringify(fresh, null, 2) + '\n', 'utf8');
+  return fresh;
+}
+
+/** Match each receipt to its closest (trial_id, tag) proxy-usage group, comparing rounded 6dp sums while returning unrounded matched proxy totals. */
 export function reconcilePriorReceipts(
   priorReceipts: Array<{ trial_id: string; usd_proxy_metered: number }>,
   priorUsageLines: Array<{ key?: string; actual_usd?: number }>,
@@ -314,6 +437,11 @@ export function reconcilePriorReceipts(
   return { priorReceiptMismatchUsd, matchedPriorProxyUsd };
 }
 
+/**
+ * On --resume, repair at most one trailing truncated line (left by an abrupt prior crash)
+ * and guarantee the file ends cleanly with '\n' (or is empty) before new appends.
+ * Any malformed non-trailing line fails loudly to prevent silent data corruption.
+ */
 export function sanitizeJsonlForResume(filePath: string): { validLines: string[]; strippedTrailing: boolean } {
   if (!existsSync(filePath)) return { validLines: [], strippedTrailing: false };
   const raw = readFileSync(filePath, 'utf8');
@@ -400,6 +528,7 @@ export async function runStage0(options: {
   attempts?: readonly number[];
   includeAaRepeats?: boolean;
   sandboxMode?: SandboxMode;
+  allowLocalSandbox?: boolean;
   dockerImage?: string;
   leaseUsd?: number;
   concurrency?: number;
@@ -445,11 +574,34 @@ export async function runStage0(options: {
   }
 
   const mode = options.mode ?? 'stage0';
+  const effectiveSandbox: SandboxMode = options.sandboxMode ?? (mode === 'counted' ? 'docker' : 'local');
+  if (mode === 'counted' && effectiveSandbox === 'local' && !options.allowLocalSandbox) {
+    throw new Error(
+      'Counted mode requires --sandbox docker (network-disabled container isolation per R149). Pass --allow-local-sandbox only for non-counted debugging.',
+    );
+  }
+  if (mode === 'counted' && options.skipAttest) {
+    throw new Error('Counted mode refuses --skip-attest: every counted run must carry a valid preregistration attestation.');
+  }
   let attestation: Attestation | null = null;
-  if (mode === 'counted' && !options.skipAttest) {
+  if (mode === 'counted') {
     attestation = attestPreregistration(options.preregPath ?? COUNTED_PREREG_PATH);
     console.log(`[counted] Preregistration attested: ${attestation.preregistration} @ ${attestation.preregistration_commit.slice(0, 12)}`);
   }
+  let headCommit = 'unknown';
+  try {
+    headCommit = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch {}
+  validateOrWriteRunManifest(
+    outDir,
+    {
+      mode,
+      runId: options.runId,
+      pinnedCommit: headCommit,
+      preregCommit: attestation?.preregistration_commit ?? null,
+    },
+    Boolean(options.resume),
+  );
 
   const schedule =
     mode === 'counted'
@@ -512,14 +664,25 @@ export async function runStage0(options: {
   ];
 
   const invocationTag = randomBytes(4).toString('hex');
-  const leaseRunId = options.resume ? `${options.runId}-r${invocationTag}` : options.runId;
+  // On --resume, reuse options.runId (newRun: false) when the ledger already holds that lease so restarts never mint extra unbounded lease headroom
+  // On --resume, keep the total lease bounded to remaining budget headroom (budget - committed) instead of re-granting another full lease
+  const priorTotals = options.resume && existsSync(ledgerPath) ? ledgerStatus({ ledgerPath }).totals : null;
+  const existingOpenLease = options.resume && existsSync(ledgerPath) ? ledgerStatus({ ledgerPath, runId: options.runId }).run : null;
+  const reuseOpenLease = Boolean(existingOpenLease && existingOpenLease.finished_at === null);
+  const leaseRunId = reuseOpenLease ? options.runId : (options.resume ? `${options.runId}-r${invocationTag}` : options.runId);
+  const openAsNewRun = !reuseOpenLease;
+  const effectiveLeaseUsd = reuseOpenLease
+    ? existingOpenLease!.budget_usd
+    : priorTotals
+      ? Math.max(0.01, Number((leaseUsd - priorTotals.committed_usd).toFixed(6)))
+      : leaseUsd;
 
   BudgetRun.openLease({
     runId: leaseRunId,
-    leaseUsd,
+    leaseUsd: effectiveLeaseUsd,
     ledgerPath,
     maxOutputTokens: 24_576,
-    newRun: true,
+    newRun: openAsNewRun,
     allowGrow: false,
     runner: 'metering-proxy',
   });
@@ -609,10 +772,38 @@ export async function runStage0(options: {
   const concurrency = Math.max(1, options.concurrency ?? 3);
   const thisInvocationReceipts: SimplifyTrialReceipt[] = [];
 
+  let interimGate: CountedInterimGateResult | null = null;
+  let interimHalted = false;
+  let checkedAttempt1Gate = false;
+
   try {
     const waves = [...new Set(schedule.map((s) => s.wave))].sort((a, b) => a - b);
     for (const wave of waves) {
-      const waveJobs = schedule.filter((j) => j.wave === wave && !completedById.has(j.trial_id));
+      const waveAllJobs = schedule.filter((j) => j.wave === wave);
+      const isPostAttempt1Wave = waveAllJobs.some((j) => j.attempt >= 2);
+      if (mode === 'counted' && isPostAttempt1Wave && !checkedAttempt1Gate) {
+        checkedAttempt1Gate = true;
+        const attempt1Scheduled = schedule.filter((j) => j.attempt === 1);
+        const attempt1Rows = attempt1Scheduled
+          .map((s) => completedById.get(s.trial_id))
+          .filter((x): x is SimplifyTrialReceipt => Boolean(x));
+        if (attempt1Rows.length > 0) {
+          const midUsage = readUsageLines(usageLogPath);
+          const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+          const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
+          const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
+          interimGate = evaluateCountedInterimGate(attempt1Rows, midDrift);
+          writeFileSync(join(outDir, 'interim-gate.json'), JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
+          if (!interimGate.passed) {
+            interimHalted = true;
+            console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
+            break;
+          }
+          console.log(`[counted] Half-1 operational interim gate PASSED (${attempt1Rows.length} Attempt-1 trials; continuing to Attempts 2-3).`);
+        }
+      }
+
+      const waveJobs = waveAllJobs.filter((j) => !completedById.has(j.trial_id));
       if (waveJobs.length === 0) continue;
 
       // Enforce >= 310s cooldown before any Anthropic repeat (attempt >= 2) OR same-attempt retry after prior crash/infra_error
@@ -663,7 +854,7 @@ export async function runStage0(options: {
           // Wipe any stale workspace directory left over by an abrupt prior crash before creating TrialWorld
           rmSync(trialDir, { recursive: true, force: true });
           const activeWorld = new TrialWorld(task, {
-            sandboxMode: options.sandboxMode ?? 'local',
+            sandboxMode: effectiveSandbox,
             dockerImage: options.dockerImage,
             trialDir,
             runId: job.trial_id,
@@ -757,6 +948,20 @@ export async function runStage0(options: {
           const finalizedUsd = usdWorker + usdJudge;
           const drift = Math.abs(totalProxyUsd - finalizedUsd);
 
+          // Route blind-judge outages and refusals cleanly out of worker solve-rate denominators
+          let effectiveTermination = armStats.termination;
+          let effectiveSafetyRefusal = armStats.safetyFilterRefusal;
+          let effectiveError = armStats.error;
+          if (task.requiresBlindJudge && blindJudge) {
+            if (blindJudge.verdict === 'error') {
+              effectiveTermination = 'infra_error';
+              effectiveError = blindJudge.rationale || 'blind_judge_error';
+            } else if (blindJudge.verdict === 'refused') {
+              effectiveSafetyRefusal = true;
+              effectiveError = blindJudge.rationale || 'blind_judge_safety_refusal';
+            }
+          }
+
           const receipt = buildTrialReceipt({
             runId: options.runId,
             trialId: job.trial_id,
@@ -764,8 +969,8 @@ export async function runStage0(options: {
             arm: job.arm,
             model: job.model,
             attempt: job.attempt,
-            termination: armStats.termination,
-            safetyFilterRefusal: armStats.safetyFilterRefusal,
+            termination: effectiveTermination,
+            safetyFilterRefusal: effectiveSafetyRefusal,
             wallMs,
             state: world.readState(),
             verify,
@@ -797,7 +1002,7 @@ export async function runStage0(options: {
               bareMarkerLeakDetected: armStats.bareMarkerLeakDetected,
               privateDepsUnmounted: true,
             },
-            error: armStats.error,
+            error: effectiveError,
           });
 
           // Persist full trajectory + durable JSONL row
@@ -824,8 +1029,10 @@ export async function runStage0(options: {
             recordAnthropicEnd(job.task_id, job.arm, job.attempt, Date.now());
           }
 
+          // In counted mode Attempt 1 (Half-1 operational look), do NOT print per-trial pass/fail outcomes to stdout
+          const outcomeTag = mode === 'counted' && job.attempt === 1 ? 'status=recorded' : `pass=${receipt.simplify_metrics.shipped_correctness}`;
           console.log(
-            `  [done] ${job.trial_id} pass=${receipt.simplify_metrics.shipped_correctness} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
+            `  [done] ${job.trial_id} ${outcomeTag} E1-4=${receipt.exact_gates.all_passed} cost=$${receipt.simplify_metrics.total_cost_usd.toFixed(4)} cache=${(receipt.usage.cache_read_share * 100).toFixed(1)}% polls=${receipt.simplify_metrics.interventions.agent_polling_wakes} hum=${receipt.simplify_metrics.human_active_minutes}m wall=${receipt.simplify_metrics.wall_latency_s}s`,
           );
         } catch (err) {
           // Record structured infra_error receipt without double-finalizing already-finalized meters
@@ -971,11 +1178,12 @@ export async function runStage0(options: {
     } catch {}
   }
 
-  // Verify 100% denominator integrity (M4)
-  const receipts = schedule.map((s) => completedById.get(s.trial_id)).filter((x): x is SimplifyTrialReceipt => Boolean(x));
-  assertDenominatorIntegrity(schedule.map((s) => s.trial_id), receipts);
+  // Verify 100% denominator integrity (M4) over all scheduled trials (or Attempt-1 trials when halted by the Half-1 operational stop gate)
+  const expectedSchedule = interimHalted ? schedule.filter((s) => s.attempt === 1) : schedule;
+  const receipts = expectedSchedule.map((s) => completedById.get(s.trial_id)).filter((x): x is SimplifyTrialReceipt => Boolean(x));
+  assertDenominatorIntegrity(expectedSchedule.map((s) => s.trial_id), receipts);
 
-  // 3-way billing reconciliation: verify exact invocation parity AND cumulative outDir parity (with explicit accounting for prior retried/crashed invocations)
+  // 3-way billing reconciliation: verify exact invocation parity AND cumulative outDir parity using rounded 6dp per-trial comparisons
   const allUsage = readUsageLines(usageLogPath);
   const invSuffix = `:${invocationTag}`;
   const invocationUsage = allUsage.filter((l) => typeof l.key === 'string' && l.key.endsWith(invSuffix));
@@ -984,12 +1192,19 @@ export async function runStage0(options: {
   const proxyUsageUsd = allUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
   const ledgerVerify = verifyLedger(ledgerPath);
   const status = ledgerStatus({ ledgerPath, runId: leaseRunId });
-  const invocationLedgerUsd = status.run?.committed_usd ?? 0;
+  const invocationLedgerUsd = reuseOpenLease
+    ? Math.max(0, (status.run?.committed_usd ?? 0) - existingOpenLease!.committed_usd)
+    : (status.run?.committed_usd ?? 0);
   const ledgerCommittedUsd = status.totals.committed_usd;
   const receiptSumUsd = receipts.reduce((s, r) => s + r.total_cost.usd_proxy_metered, 0);
   const proxyVsLedgerDrift = Math.abs(proxyUsageUsd - ledgerCommittedUsd);
-  const invocationProxyVsLedgerDrift = Math.abs(invocationProxyUsd - invocationLedgerUsd);
-  const invocationReceiptVsProxyDrift = Math.abs(invocationReceiptUsd - invocationProxyUsd);
+  const invocationProxyVsLedgerDrift = reuseOpenLease ? proxyVsLedgerDrift : Math.abs(invocationProxyUsd - invocationLedgerUsd);
+  const invocationRecon = reconcilePriorReceipts(
+    thisInvocationReceipts.map((r) => ({ trial_id: r.trial_id, usd_proxy_metered: r.total_cost.usd_proxy_metered })),
+    invocationUsage,
+  );
+  const invocationUnmatchedProxyUsd = Math.max(0, invocationProxyUsd - invocationRecon.matchedPriorProxyUsd);
+  const invocationReceiptVsProxyDrift = Math.max(invocationRecon.priorReceiptMismatchUsd, invocationUnmatchedProxyUsd);
   // On --resume, reconcile THIS invocation strictly AND verify every priorCompletedIds receipt matches an actual prior (trial_id, tag) group in proxy-usage.ndjson
   const priorUsageOnly = allUsage.filter((l) => !(typeof l.key === 'string' && l.key.endsWith(invSuffix)));
   const priorUsageUsd = priorUsageOnly.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
@@ -1004,16 +1219,26 @@ export async function runStage0(options: {
   const orphanedOrUnscheduledUsd = options.resume ? Math.max(0, priorUsageUsd - matchedPriorProxyUsd) : 0;
   const receiptVsProxyDrift = options.resume
     ? Math.max(invocationReceiptVsProxyDrift, priorReceiptMismatchUsd)
-    : Math.abs(receiptSumUsd - proxyUsageUsd);
+    : invocationReceiptVsProxyDrift;
   const maxDrift = Math.max(proxyVsLedgerDrift, invocationProxyVsLedgerDrift, receiptVsProxyDrift);
 
   const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-5', maxDrift);
+
+  // Attribute paid spend from any superseded prior infra_error retries back to their (model, arm) so cost-per-solve is never understated
+  const supersededInfraUsdBySetup = new Map<string, number>();
+  for (const r of allLoadedReceiptsList) {
+    if (r.termination === 'infra_error' && completedById.get(r.trial_id) !== r) {
+      const key = `${r.model}::${r.arm}`;
+      supersededInfraUsdBySetup.set(key, (supersededInfraUsdBySetup.get(key) ?? 0) + r.simplify_metrics.total_cost_usd);
+    }
+  }
 
   const armSummaries = [];
   const summaryRows = mode === 'stage0' ? receipts.filter((r) => r.attempt === 1) : receipts;
   for (const m of options.models ?? STAGE0_MODELS) {
     for (const a of options.arms ?? SIMPLIFY_ARMS) {
-      armSummaries.push(summarizeArm(m, a, summaryRows));
+      const extraUsd = supersededInfraUsdBySetup.get(`${m}::${a}`) ?? 0;
+      armSummaries.push(summarizeArm(m, a, summaryRows, extraUsd));
     }
   }
 
@@ -1044,6 +1269,8 @@ export async function runStage0(options: {
         completed_at: new Date().toISOString(),
         trials_total: receipts.length,
         reconciliation,
+        interim_gate: interimGate,
+        interim_halted: interimHalted,
         go_no_go: mode === 'stage0' ? goNoGo : null,
         arm_summaries: armSummaries,
         pass_reliability_k3: passReliability,
@@ -1055,7 +1282,10 @@ export async function runStage0(options: {
   );
 
   return {
-    ok: mode === 'counted' ? reconciliation.ledger_ok && maxDrift <= 0.0001 : goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
+    ok:
+      mode === 'counted'
+        ? !interimHalted && reconciliation.ledger_ok && maxDrift <= 0.0001
+        : goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
     attestation,
     receipts,
     reconciliation,
@@ -1092,7 +1322,8 @@ if (import.meta.main) {
     const arms = val('--arms')?.split(',').map((s) => s.trim()).filter(Boolean) as SimplifyArm[] | undefined;
     const taskIds = val('--tasks')?.split(',').map((s) => s.trim()).filter(Boolean);
     const attempts = val('--attempts')?.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n >= 1);
-    const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? 'local';
+    const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? (mode === 'counted' ? 'docker' : 'local');
+    const leaseUsd = val('--lease-usd') ? Number(val('--lease-usd')) : mode === 'counted' ? 200.0 : 250.0;
     const concurrency = Number(val('--concurrency') ?? 3);
     const cooldownSec = Number(val('--cooldown-sec') ?? 310);
 
@@ -1108,7 +1339,9 @@ if (import.meta.main) {
       attempts,
       includeAaRepeats: !has('--no-aa'),
       sandboxMode,
+      allowLocalSandbox: has('--allow-local-sandbox'),
       dockerImage: val('--docker-image'),
+      leaseUsd,
       concurrency,
       cooldownSec,
       skipPreflight: has('--skip-preflight'),

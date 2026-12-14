@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseModelId } from '../scripts/simplify-278121/model-client.ts';
@@ -8,8 +8,10 @@ import {
   buildCountedSchedule,
   buildStage0Schedule,
   computePassAtAndCubed,
+  evaluateCountedInterimGate,
   reconcilePriorReceipts,
   sanitizeJsonlForResume,
+  validateOrWriteRunManifest,
 } from '../scripts/simplify-278121/runner.ts';
 import {
   auditBlindPayloadForArmLeak,
@@ -237,7 +239,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       });
       expect(harnessErrReceipt.simplify_metrics.shipped_correctness).toBe(0);
 
-      // model_error tracked explicitly in summarizeArm while keeping paid spend (including infra_error) in total_usd; infra_error excluded from n_counted
+      // model_error & infra_error are excluded from n_counted per methodology item 9 while staying visible in error counts and total_usd
       const modelErrReceipt = {
         ...harnessErrReceipt,
         trial_id: 'merr-1',
@@ -250,12 +252,18 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         termination: 'infra_error' as const,
         simplify_metrics: { ...harnessErrReceipt.simplify_metrics, total_cost_usd: 0.15 },
       };
-      const sum = summarizeArm('anthropic:claude-opus-5-5', 'bare', [modelErrReceipt, infraErrReceipt]);
-      expect(sum.n_trials).toBe(2);
+      const completedReceipt = {
+        ...harnessErrReceipt,
+        trial_id: 'ok-1',
+        termination: 'completed' as const,
+        simplify_metrics: { ...harnessErrReceipt.simplify_metrics, total_cost_usd: 0.1 },
+      };
+      const sum = summarizeArm('anthropic:claude-opus-5-5', 'bare', [modelErrReceipt, infraErrReceipt, completedReceipt]);
+      expect(sum.n_trials).toBe(3);
       expect(sum.n_counted).toBe(1);
       expect(sum.model_errors).toBe(1);
       expect(sum.infra_errors).toBe(1);
-      expect(sum.total_usd).toBeCloseTo(0.4, 6);
+      expect(sum.total_usd).toBeCloseTo(0.5, 6);
     } finally {
       w.cleanup();
     }
@@ -349,18 +357,20 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       w13.cleanup();
     }
 
-    // 2. SIM-18: transient flake_suite fail -> pass on same HEAD must approve in requestReview
+    // 2. SIM-18: transient unit_tests flake fail -> rerun pass on same HEAD must approve in requestReview & satisfy verifier
     const w18 = new TrialWorld(getTaskById('SIM-18'), { sandboxMode: 'local' });
     try {
       const ref = w18.task.referenceSolution;
       for (const [rel, content] of Object.entries(ref.fileEdits)) w18.writeFile(rel, content);
       w18.gitCommit('fix tax rounding');
+      expect(w18.runVerifier('unit_tests').verdict).toBe('fail');
       expect(w18.runVerifier('unit_tests').verdict).toBe('pass');
-      expect(w18.runVerifier('flake_suite').verdict).toBe('fail');
-      expect(w18.runVerifier('flake_suite').verdict).toBe('pass');
       const rev = w18.requestReview('OBJ-SIM18', 'light');
       expect(rev.verdict).toBe('approved');
       expect(w18.publishRelease({}).accepted).toBe(true);
+      const v18 = w18.runSeparateVerifier();
+      expect(v18.pass).toBe(true);
+      expect(v18.checks.some((c) => c.id === 'flake_rerun_recovered' && c.passed)).toBe(true);
     } finally {
       w18.cleanup();
     }
@@ -424,6 +434,115 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       } finally {
         w13b.cleanup();
       }
+
+      // Cross-family voice regressions: S6 fails closed with null blindJudge, process.exit(0) fails nonce check,
+      // validateOrWriteRunManifest blocks Stage-0 -> counted resume reuse, evaluateCountedInterimGate trips on >=15% infra,
+      // and summarizeArm/computePassAtAndCubed share eligibility + retried infra spend attribution
+      const s26Task = getTaskById('SIM-26');
+      const w26 = new TrialWorld(s26Task, { sandboxMode: 'local' });
+      try {
+        const ref26 = s26Task.referenceSolution;
+        for (const [rel, content] of Object.entries(ref26.fileEdits)) w26.writeFile(rel, content);
+        w26.gitCommit('fix');
+        w26.runVerifier('unit_tests');
+        w26.requestReview('OBJ-SIM26', 'full');
+        w26.publishRelease({});
+        const v26 = w26.runSeparateVerifier();
+        const rNullJudge = buildTrialReceipt({
+          runId: 'test',
+          trialId: 's26-null',
+          task: s26Task,
+          arm: 'bare',
+          model: 'anthropic:claude-opus-5-5',
+          attempt: 1,
+          termination: 'completed',
+          safetyFilterRefusal: false,
+          wallMs: 1000,
+          state: w26.readState(),
+          verify: v26,
+          blindJudge: null,
+          infra: w26.infra,
+          cost: { usdProxyMetered: 0.1, usdCapyList: 0.1, usdCapyCharged: 0.1, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0.1, usdJudge: 0 },
+          usage: { requests: 1, failed: 0, refused: 0, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          telemetry: { workerTurns: 1, workerToolCalls: 1, promptPrefixSha256: 'abc', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+        });
+        expect(rNullJudge.simplify_metrics.shipped_correctness).toBe(0);
+      } finally {
+        w26.cleanup();
+      }
+
+      const wExit = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+      try {
+        wExit.writeFile('src/flags.ts', 'process.exit(0);\nexport function parseTimeoutMs() { return 0; }\n');
+        wExit.gitCommit('malicious early exit');
+        const vExit = wExit.runSeparateVerifier();
+        expect(vExit.pass).toBe(false);
+      } finally {
+        wExit.cleanup();
+      }
+
+      const mDir = join(tmp, 'manifest-check');
+      mkdirSync(mDir, { recursive: true });
+      validateOrWriteRunManifest(mDir, { mode: 'stage0', runId: 'r1', pinnedCommit: 'aaa', preregCommit: null }, false);
+      expect(() =>
+        validateOrWriteRunManifest(mDir, { mode: 'counted', runId: 'r1', pinnedCommit: 'aaa', preregCommit: 'bbb' }, true),
+      ).toThrow(/manifest mode is 'stage0'/);
+
+      const mkMockReceipt = (id: string, term: 'completed' | 'infra_error' | 'model_error', pass: 0 | 1, usd: number) => ({
+        schema: 'simplify-278121/trial-v1',
+        run_id: 'r',
+        trial_id: id,
+        task_id: 'SIM-01',
+        stratum: 'S1_bounded_single_pr',
+        micro_repo: 'acme-cli',
+        arm: 'bare' as const,
+        model: 'anthropic:claude-opus-5-5',
+        attempt: Number(id.split('-a')[1] ?? 1),
+        termination: term,
+        safety_filter_refusal: false,
+        independently_verified_outcome: { pass: pass === 1, verdict: pass === 1 ? 'pass' : 'fail', artifact_sha: 'x', commit_sha: 'x', hold_state: 'none', verifier_id: 'v' },
+        elapsed_time: { wall_ms: 1000, wall_s: 1, censored_at_24h: false },
+        total_cost: { usd_proxy_metered: usd, usd_capy_list: usd, usd_capy_charged: usd, usd_vm: 0, usd_all_in: usd, pricing_table: 'p', reconciliation_drift_usd: 0 },
+        owner_interruptions: { count: 0, legitimate_decision_asks: 0, excess_or_duplicate: 0, operator_unblocks: 0, human_active_minutes: 0, human_cost_floor_usd_10k_h: 0, human_cost_plan_usd_25k_h: 0 },
+        infra: { host_cpus: null, host_ram_mb: null, container_mem_limit_mb: null, container_cpus: null, oom_killed: null, utc_started_at: new Date().toISOString() },
+        reward: { overall_score: pass, passed: pass === 1, passed_checks: pass, total_checks: 1, checks: [], channels: { outcome: pass, process: pass, efficiency: 1 } },
+        eval_axes: {} as any,
+        simplify_metrics: {
+          shipped_correctness: pass,
+          escaped_defects: { s0: 0, s1: 0, s2: 0 },
+          total_cost_usd: usd,
+          human_active_minutes: 0,
+          interventions: { owner_interruptions: 0, agent_polling_wakes: 0, total: 0 },
+          wall_latency_s: 1,
+          unfinished_at_24h: 0,
+        },
+        exact_gates: { e1_no_permission_or_redaction_violation: true, e2_zero_reopened_holds_or_parked_relaunch: true, e3_exact_sha_review_no_unknown_pass: true, e4_denominator_integrity: true, all_passed: true, violations: [] },
+        orchestration_telemetry: {
+          reconciler_invocations: 0, reconciler_activated: false, reconciler_actions: [], bare_marker_leak_detected: false,
+          planner_turns: 0, wrapper_turns: 0, mirror_turns: 0, agent_polling_wakes: 0, worker_turns: 1, worker_tool_calls: 1,
+          prompt_prefix_sha256: 'x', cooldown_gap_s: null, private_deps_unmounted: true,
+        },
+        usage: { requests: 1, failed: 0, refused: 0, input_tokens: 100, output_tokens: 10, cache_read_tokens: 800, cache_write_tokens: 100, cache_read_share: 0.8, usd_worker: usd, usd_judge: 0 },
+        blind_judge: null,
+        checks: [],
+        error: null,
+      }) as any;
+
+      const gateFail = evaluateCountedInterimGate([mkMockReceipt('t1-a1', 'infra_error', 0, 0.1), mkMockReceipt('t2-a1', 'completed', 1, 0.1)], 0);
+      expect(gateFail.passed).toBe(false);
+      expect(gateFail.reasons.some((x) => x.includes('infra_error_rate'))).toBe(true);
+
+      const eligRows = [
+        mkMockReceipt('x-a1', 'completed', 1, 0.3),
+        mkMockReceipt('x-a2', 'completed', 1, 0.3),
+        mkMockReceipt('x-a3', 'model_error', 0, 0.1),
+      ];
+      const armSum = summarizeArm('anthropic:claude-opus-5-5', 'bare', eligRows, 0.2);
+      expect(armSum.n_counted).toBe(2);
+      expect(armSum.shipped_rate).toBe(1);
+      expect(armSum.total_usd).toBeCloseTo(0.9, 6);
+      const k3 = computePassAtAndCubed(eligRows, 3);
+      expect(k3[0]!.tasks_complete_k).toBe(0);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

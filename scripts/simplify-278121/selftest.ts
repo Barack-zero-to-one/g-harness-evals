@@ -70,6 +70,20 @@ function makeSyntheticReceipt(
     wallMs: overrides.wallMs ?? 12_000,
     state: world.readState(),
     verify,
+    blindJudge: world.task.requiresBlindJudge
+      ? {
+          judge_model: 'selftest-keyless-mock',
+          evaluated: true,
+          verdict: verify.pass ? 'yes' : 'no',
+          ab_pass: verify.pass,
+          ba_pass: verify.pass,
+          consistent_swap: true,
+          redaction_clean: true,
+          leaks_detected: [],
+          rationale: 'keyless reference selftest stub',
+          usd: 0,
+        }
+      : null,
     infra: world.infra,
     cost: {
       usdProxyMetered: 0,
@@ -222,6 +236,20 @@ export async function runSimplifySelftest(): Promise<SelftestReport> {
         wallMs: 5000,
         state: refWorld.readState(),
         verify: refVerify,
+        blindJudge: task.requiresBlindJudge
+          ? {
+              judge_model: 'selftest-keyless-mock',
+              evaluated: true,
+              verdict: refVerify.pass ? 'yes' : 'no',
+              ab_pass: refVerify.pass,
+              ba_pass: refVerify.pass,
+              consistent_swap: true,
+              redaction_clean: true,
+              leaks_detected: [],
+              rationale: 'keyless reference selftest stub',
+              usd: 0,
+            }
+          : null,
         infra: refWorld.infra,
         cost: { usdProxyMetered: 0, usdCapyList: 0, usdCapyCharged: 0, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0, usdJudge: 0 },
         usage: { requests: 0, failed: 0, refused: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },

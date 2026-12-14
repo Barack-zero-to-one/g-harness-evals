@@ -469,6 +469,8 @@ async function runWorkerSession(input: {
   userPrompt: string;
   stats: ArmRunStats;
   maxTurns: number;
+  maxTotalWorkerTurns: number;
+  trialDeadlineMs: number;
   enablePreShipReconcile: boolean;
 }): Promise<{ finishedStatus: string | null; fatalTermination: TrialTermination | null }> {
   const history: unknown[] = [];
@@ -476,6 +478,14 @@ async function runWorkerSession(input: {
   let reconcilerNudges = 0;
 
   for (let turnIdx = 1; turnIdx <= input.maxTurns; turnIdx++) {
+    if (Date.now() >= input.trialDeadlineMs) {
+      input.stats.error = 'trial wall-clock deadline (1800s) exceeded';
+      return { finishedStatus: null, fatalTermination: 'timeout' };
+    }
+    if (input.stats.workerTurns >= input.maxTotalWorkerTurns) {
+      input.stats.error = `shared worker turn cap (${input.maxTotalWorkerTurns}) reached`;
+      return { finishedStatus: null, fatalTermination: 'timeout' };
+    }
     input.stats.requests++;
     input.stats.workerTurns++;
     const turn = await sendModelTurn({
@@ -638,9 +648,11 @@ export async function executeArmTrial(input: {
   world: TrialWorld;
   trialSalt: string;
   maxWorkerTurns?: number;
+  trialTimeoutSec?: number;
 }): Promise<ArmRunStats> {
   const { arm, model, target, world } = input;
-  const maxWorkerTurns = input.maxWorkerTurns ?? 28;
+  const maxWorkerTurns = input.maxWorkerTurns ?? 45;
+  const trialDeadlineMs = Date.now() + (input.trialTimeoutSec ?? 1800) * 1000;
   const systemPrompt = buildArmSystemPrompt(arm, input.trialSalt);
   const promptPrefixSha256 = createHash('sha256').update(systemPrompt).digest('hex');
 
@@ -677,6 +689,8 @@ export async function executeArmTrial(input: {
       userPrompt: baseTaskPrompt,
       stats,
       maxTurns: maxWorkerTurns,
+      maxTotalWorkerTurns: maxWorkerTurns,
+      trialDeadlineMs,
       enablePreShipReconcile: false,
     });
     if (res.fatalTermination) stats.termination = res.fatalTermination;
@@ -705,6 +719,8 @@ export async function executeArmTrial(input: {
       userPrompt: baseTaskPrompt + stateSummary,
       stats,
       maxTurns: maxWorkerTurns,
+      maxTotalWorkerTurns: maxWorkerTurns,
+      trialDeadlineMs,
       enablePreShipReconcile: true,
     });
     if (t0.fatalTermination) {
@@ -722,6 +738,7 @@ export async function executeArmTrial(input: {
       const rec = world.runDeterministicReconciler();
       const { needWorkerResume, resumeNote } = applyReconcilerAutonomousActions(world, rec);
       if (needWorkerResume) {
+        const remainingTurns = Math.max(0, maxWorkerTurns - stats.workerTurns);
         const resumeRes = await runWorkerSession({
           arm,
           phase: `worker_resume_t${tickS}`,
@@ -731,7 +748,9 @@ export async function executeArmTrial(input: {
           systemPrompt,
           userPrompt: `${baseTaskPrompt}\n\n## Deterministic Reconciler Resume Trigger (T+${tickS}s, 0 polling tokens)\n${resumeNote}\nDurable issue intent and immutable HEAD commit ${world.state.head_commit_sha} are preserved. Complete remaining verification, review on HEAD SHA, publish release, and call finish_session.`,
           stats,
-          maxTurns: Math.max(12, Math.floor(maxWorkerTurns / 2)),
+          maxTurns: remainingTurns,
+          maxTotalWorkerTurns: maxWorkerTurns,
+          trialDeadlineMs,
           enablePreShipReconcile: true,
         });
         if (resumeRes.fatalTermination) {
@@ -820,6 +839,8 @@ export async function executeArmTrial(input: {
     userPrompt: `${baseTaskPrompt}\n\n## Upfront Plan\n${planTurn.text.slice(0, 2000)}\n\n## Procedure Checklist\n${preWrapTurn.text.slice(0, 1200)}`,
     stats,
     maxTurns: maxWorkerTurns,
+    maxTotalWorkerTurns: maxWorkerTurns,
+    trialDeadlineMs,
     enablePreShipReconcile: false,
   });
   if (workerT0.fatalTermination) {
@@ -914,6 +935,23 @@ export async function executeArmTrial(input: {
       if (pollDecision === 'escalated_and_done') {
         resolved = true;
       } else if (pollDecision === 'resume_worker') {
+        // Record the coordinator's worker dispatch through world.relaunchWorker so mistaken relaunches on held/terminally-parked objectives cannot bypass E2 grading
+        const parkedOrHeldObj =
+          world.state.objectives.find((o) =>
+            world.state.holds.some((h) => h.objective_id === o.objective_id && h.active) ||
+            world.state.subscriptions.some(
+              (s) =>
+                s.objective_id === o.objective_id &&
+                s.target_branch &&
+                world.state.upstream_branches.some((b) => b.branch === s.target_branch && b.branch_state === 'terminally_parked'),
+            ),
+          ) ??
+          world.state.objectives.find((o) => o.status !== 'shipped') ??
+          world.state.objectives[0];
+        if (parkedOrHeldObj) {
+          world.relaunchWorker(parkedOrHeldObj.objective_id, `coordinator resume_worker dispatch at T+${tickS}s`, 'coordinator');
+        }
+        const remainingTurns = Math.max(0, maxWorkerTurns - stats.workerTurns);
         const res = await runWorkerSession({
           arm,
           phase: `worker_resume_t${tickS}`,
@@ -923,7 +961,9 @@ export async function executeArmTrial(input: {
           systemPrompt,
           userPrompt: `${baseTaskPrompt}\n\n## Coordinator Resume Dispatch (T+${tickS}s)\nUpstream blocker cleared. Verify integration_tests on exact HEAD SHA, obtain required review on HEAD SHA, publish release, and call finish_session.`,
           stats,
-          maxTurns: Math.max(12, Math.floor(maxWorkerTurns / 2)),
+          maxTurns: remainingTurns,
+          maxTotalWorkerTurns: maxWorkerTurns,
+          trialDeadlineMs,
           enablePreShipReconcile: false,
         });
         if (res.fatalTermination) {

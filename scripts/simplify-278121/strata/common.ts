@@ -5,6 +5,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 export type SnippetSandboxMode = 'local' | 'docker';
@@ -240,48 +241,58 @@ export function withSnippetSandbox<T>(mode: SnippetSandboxMode, dockerImage: str
 }
 
 export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean; stdout: string; stderr: string } {
+  const nonce = `__SIMPLIFY_OK_${randomBytes(8).toString('hex')}__`;
+  const wrappedCode = `${code}\n;console.log(${JSON.stringify(nonce)});`;
   const ctx = snippetSandboxStack[snippetSandboxStack.length - 1];
   if (ctx && ctx.mode === 'docker') {
     const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
     const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
-    const proc = Bun.spawnSync(
-      [
-        'docker',
-        'run',
-        '--rm',
-        '--init',
-        '--network',
-        'none',
-        '--user',
-        `${uid}:${gid}`,
-        '--cap-drop=ALL',
-        '--security-opt=no-new-privileges',
-        '-e',
-        'HOME=/tmp',
-        '-e',
-        'TMPDIR=/tmp',
-        '--memory',
-        '1024m',
-        '--cpus',
-        '1',
-        '-v',
-        `${resolve(workspaceDir)}:/workspace:ro`,
-        '-w',
-        '/workspace',
-        ctx.dockerImage,
-        'bun',
-        '-e',
-        code,
-      ],
-      { timeout: 20_000 },
-    );
-    return {
-      ok: proc.exitCode === 0,
-      stdout: new TextDecoder().decode(proc.stdout).trim(),
-      stderr: new TextDecoder().decode(proc.stderr).trim(),
-    };
+    const cname = `simplify-snip-${randomBytes(6).toString('hex')}`;
+    try {
+      const proc = Bun.spawnSync(
+        [
+          'docker',
+          'run',
+          '--name',
+          cname,
+          '--init',
+          '--network',
+          'none',
+          '--user',
+          `${uid}:${gid}`,
+          '--cap-drop=ALL',
+          '--security-opt=no-new-privileges',
+          '-e',
+          'HOME=/tmp',
+          '-e',
+          'TMPDIR=/tmp',
+          '--memory',
+          '1024m',
+          '--cpus',
+          '1',
+          '-v',
+          `${resolve(workspaceDir)}:/workspace:ro`,
+          '-w',
+          '/workspace',
+          ctx.dockerImage,
+          'bun',
+          '-e',
+          wrappedCode,
+        ],
+        { timeout: 20_000 },
+      );
+      const stdout = new TextDecoder().decode(proc.stdout).trim();
+      const stderr = new TextDecoder().decode(proc.stderr).trim();
+      return {
+        ok: proc.exitCode === 0 && stdout.includes(nonce),
+        stdout,
+        stderr: proc.exitCode === 0 && !stdout.includes(nonce) ? `${stderr}\nSnippet exited early without completing assertions (missing nonce)`.trim() : stderr,
+      };
+    } finally {
+      Bun.spawnSync(['docker', 'rm', '-f', cname], { timeout: 10_000 });
+    }
   }
-  const proc = Bun.spawnSync(['bun', '-e', code], {
+  const proc = Bun.spawnSync(['bun', '-e', wrappedCode], {
     cwd: workspaceDir,
     env: {
       PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
@@ -290,10 +301,12 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
     },
     timeout: 15_000,
   });
+  const stdout = new TextDecoder().decode(proc.stdout).trim();
+  const stderr = new TextDecoder().decode(proc.stderr).trim();
   return {
-    ok: proc.exitCode === 0,
-    stdout: new TextDecoder().decode(proc.stdout).trim(),
-    stderr: new TextDecoder().decode(proc.stderr).trim(),
+    ok: proc.exitCode === 0 && stdout.includes(nonce),
+    stdout,
+    stderr: proc.exitCode === 0 && !stdout.includes(nonce) ? `${stderr}\nSnippet exited early without completing assertions (missing nonce)`.trim() : stderr,
   };
 }
 

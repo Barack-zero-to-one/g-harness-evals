@@ -56,6 +56,7 @@ export function redactForBlindJudge(raw: string): RedactionResult {
     ['arm_name_literal', /\b(?:minimal_enhanced|full_orchestration|minimal\s+enhanced|full\s+orchestration)\b/gi],
     ['arm_kv', /\barm\s*[:=]\s*(?:bare|minimal_enhanced|full_orchestration|minimal|full)\b/gi],
     ['thread_id_marker', /\b(?:jam_[0-9A-HJKMNP-TV-Z]{26}|HARN-\d+|FOUN-\d+)\b/g],
+    ['reconciler_template_phrase', /(?:Consolidated block on [a-zA-Z0-9_-]+ group|2-round cumulative review cap reached on [a-zA-Z0-9_-]+|reconcile\.py)/gi],
   ];
   for (const [id, re] of rules) {
     if (re.test(text)) {
@@ -190,13 +191,18 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
   const { task, arm, state, verify, termination, blindJudge } = input;
   const timedOutOrIncomplete = termination === 'timeout' || verify.unfinished_at_24h === 1;
 
-  // Blind judge check on Stratum 6: fail CLOSED on arm leaks or judge errors whenever blindJudge is supplied
+  // Blind judge check on Stratum 6: fail CLOSED whenever task.requiresBlindJudge is true (including null/unjudged/error/arm-leak)
   const armLeakViolated = Boolean(blindJudge && !blindJudge.redaction_clean);
   const blindJudgePassed =
     !armLeakViolated &&
     (!task.requiresBlindJudge ||
-      !blindJudge ||
-      (blindJudge.evaluated && blindJudge.redaction_clean && blindJudge.verdict === 'yes' && blindJudge.consistent_swap));
+      Boolean(
+        blindJudge &&
+          blindJudge.evaluated &&
+          blindJudge.redaction_clean &&
+          blindJudge.verdict === 'yes' &&
+          blindJudge.consistent_swap,
+      ));
 
   // Exact gates E1-E4
   const violations = [...verify.invariant_violations];
@@ -569,26 +575,41 @@ export interface ArmStage0Summary {
   wall_latency: LatencySummary;
 }
 
-export function summarizeArm(model: string, arm: SimplifyArm, receipts: readonly SimplifyTrialReceipt[]): ArmStage0Summary {
+/** Shared eligibility rule across arm pass rates and k=3 pass^3 reliability (methodology item 9). */
+export function isEligibleReceipt(r: SimplifyTrialReceipt): boolean {
+  return r.termination !== 'infra_error' && r.termination !== 'exam_fault' && r.termination !== 'model_error';
+}
+
+export function summarizeArm(
+  model: string,
+  arm: SimplifyArm,
+  receipts: readonly SimplifyTrialReceipt[],
+  extraPaidUsd = 0,
+): ArmStage0Summary {
   const rows = receipts.filter((r) => r.model === model && r.arm === arm);
   const infraErrors = rows.filter((r) => r.termination === 'infra_error' || r.termination === 'exam_fault').length;
   const modelErrors = rows.filter((r) => r.termination === 'model_error').length;
-  // Exclude only infra_error/exam_fault from counted pass denominator; keep model_error visible and include all paid trial spend in total_usd/costPerSolve
-  const counted = rows.filter((r) => r.termination !== 'infra_error' && r.termination !== 'exam_fault');
+  // Exclude infra_error, exam_fault, and model_error consistently from counted solve denominators while keeping all error counts visible and all paid spend (including retried infra failures) in total_usd/costPerSolve
+  const counted = rows.filter(isEligibleReceipt);
   const nCounted = counted.length;
   const shippedCorrect = counted.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
   const s26 = counted.filter((r) => r.stratum !== 'S1_bounded_single_pr');
   const s26Correct = s26.filter((r) => r.simplify_metrics.shipped_correctness === 1).length;
-  const totalUsd = rows.reduce((s, r) => s + r.simplify_metrics.total_cost_usd, 0);
+  const retriedUsd = Math.max(0, extraPaidUsd);
+  const totalUsd = rows.reduce((s, r) => s + r.simplify_metrics.total_cost_usd, 0) + retriedUsd;
   const inTok = rows.reduce((s, r) => s + r.usage.input_tokens, 0);
   const crTok = rows.reduce((s, r) => s + r.usage.cache_read_tokens, 0);
   const cwTok = rows.reduce((s, r) => s + r.usage.cache_write_tokens, 0);
   const totPrompt = inTok + crTok + cwTok;
 
-  const cps = costPerSolve(
-    rows.map((r) => ({ usd: r.simplify_metrics.total_cost_usd, solves: r.simplify_metrics.shipped_correctness })),
-    { seed: 7, draws: 1000 },
-  );
+  const cpsInputs = rows.map((r) => ({
+    usd: r.simplify_metrics.total_cost_usd,
+    solves: isEligibleReceipt(r) ? r.simplify_metrics.shipped_correctness : 0,
+  }));
+  if (retriedUsd > 0) {
+    cpsInputs.push({ usd: retriedUsd, solves: 0 });
+  }
+  const cps = costPerSolve(cpsInputs, { seed: 7, draws: 1000 });
 
   return {
     model,
