@@ -12,9 +12,6 @@ bun scripts/scoreboard/build-site.ts --check
 bun scripts/archive/raw.ts link --check
 ```
 
-<!-- data-archive:start -->
-<!-- data-archive:end -->
-
 <!-- data-archive:start (generated from docs/archive/index.json by scripts/archive/raw.ts link) -->
 ## Data archive
 

@@ -61,7 +61,7 @@
       "tokens_in": 29990764,
       "cache_read": 20812256,
       "cache_write": 0,
-      "cache_read_share": 0.4097
+      "cache_read_share": 0.6940
     },
     "particle:particle-1": {
       "n": 450,
@@ -71,7 +71,7 @@
       "tokens_in": 35282562,
       "cache_read": 27843072,
       "cache_write": 0,
-      "cache_read_share": 0.4411
+      "cache_read_share": 0.7891
     },
     "anthropic:claude-opus-5-5": {
       "n": 450,
@@ -81,7 +81,7 @@
       "tokens_in": 7086458,
       "cache_read": 1600826,
       "cache_write": 4857,
-      "cache_read_share": 0.1842
+      "cache_read_share": 0.2259
     }
   },
   "anthropic_cooldowns": [

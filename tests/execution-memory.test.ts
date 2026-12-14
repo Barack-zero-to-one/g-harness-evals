@@ -1983,6 +1983,23 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
       expect(() =>
         openPreOpenedExecutionMemoryBundle({ openedBundlePath: insideGit, commitmentPath: commitPath }),
       ).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      const { symlinkSync, statSync } = await import('node:fs');
+      const { writeSealedPlaintextSafely } = await import('../scripts/sealed/open-execution-memory.ts');
+      const danglingLinkToRepo = join(tmpRoot, 'link-into-repo.json');
+      symlinkSync(resolvePath('docs/benchmarks/2026-12-execution-memory/should-never-be-written.json'), danglingLinkToRepo);
+      expect(() => writeSealedPlaintextSafely(danglingLinkToRepo, payload)).toThrow('SEALED_EXPORT_SYMLINK_REFUSED');
+
+      const dirLinkToRepo = join(tmpRoot, 'dir-link');
+      symlinkSync(resolvePath('docs/benchmarks/2026-12-execution-memory'), dirLinkToRepo);
+      expect(() => writeSealedPlaintextSafely(join(dirLinkToRepo, 'never.json'), payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      expect(() => writeSealedPlaintextSafely(outsideGood, payload)).toThrow('SEALED_EXPORT_DEST_EXISTS');
+
+      const freshOut = join(tmpRoot, 'nested', 'fresh-opened.json');
+      expect(writeSealedPlaintextSafely(freshOut, payload)).toBe(freshOut);
+      expect(readFileSync(freshOut, 'utf8')).toBe(payload);
+      expect(statSync(freshOut).mode & 0o777).toBe(0o600);
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

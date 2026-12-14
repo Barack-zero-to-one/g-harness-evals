@@ -10,7 +10,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fchmodSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { armor, Decrypter, identityToRecipient } from 'age-encryption';
 import { identityFromText, identityPath } from './identity.ts';
@@ -82,18 +82,70 @@ export async function openSealedExecutionMemoryBundle<T = Record<string, unknown
   return { commitment, bundle };
 }
 
+function isDirInsideGitWorkTree(dirPath: string): boolean {
+  const r = spawnSync('git', ['-C', dirPath, 'rev-parse', '--is-inside-work-tree'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  return r.status === 0 && r.stdout.trim() === 'true';
+}
+
 function isInsideGitWorkTree(filePath: string): boolean {
-  let probe = dirname(resolve(filePath));
+  const abs = resolve(filePath);
+  if (existsSync(abs)) {
+    try {
+      const real = realpathSync(abs);
+      if (isDirInsideGitWorkTree(dirname(real))) return true;
+    } catch {
+      return true;
+    }
+  }
+  let probe = dirname(abs);
   while (!existsSync(probe)) {
     const parent = dirname(probe);
     if (parent === probe) break;
     probe = parent;
   }
-  const r = spawnSync('git', ['-C', probe, 'rev-parse', '--is-inside-work-tree'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-  return r.status === 0 && r.stdout.trim() === 'true';
+  try {
+    const realProbe = realpathSync(probe);
+    if (isDirInsideGitWorkTree(realProbe)) return true;
+  } catch {
+    return true;
+  }
+  return isDirInsideGitWorkTree(probe);
+}
+
+export function writeSealedPlaintextSafely(outPath: string, plaintext: string): string {
+  const outAbs = resolve(outPath);
+  if (isInsideGitWorkTree(outAbs)) {
+    throw new Error(`SEALED_OPENED_BUNDLE_IN_GIT_TREE: ${outAbs} must live outside every git checkout`);
+  }
+  let existingStat: ReturnType<typeof lstatSync> | null = null;
+  try {
+    existingStat = lstatSync(outAbs);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+  if (existingStat) {
+    if (existingStat.isSymbolicLink()) {
+      throw new Error(`SEALED_EXPORT_SYMLINK_REFUSED: ${outAbs} must not be a symlink`);
+    }
+    throw new Error(`SEALED_EXPORT_DEST_EXISTS: ${outAbs} already exists; pass a fresh path outside every git checkout`);
+  }
+  mkdirSync(dirname(outAbs), { recursive: true, mode: 0o700 });
+  const realParent = realpathSync(dirname(outAbs));
+  if (isDirInsideGitWorkTree(realParent)) {
+    throw new Error(`SEALED_OPENED_BUNDLE_IN_GIT_TREE: ${outAbs} resolves inside a git checkout`);
+  }
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
+  const fd = openSync(outAbs, flags, 0o600);
+  try {
+    writeFileSync(fd, plaintext, { encoding: 'utf8' });
+    fchmodSync(fd, 0o600);
+  } finally {
+    closeSync(fd);
+  }
+  return outAbs;
 }
 
 export function openPreOpenedExecutionMemoryBundle<T = Record<string, unknown>>(opts: {
@@ -284,9 +336,7 @@ if (import.meta.main) {
     if (sha256Buf(exactPlaintext) !== commitment.plaintext_sha256) {
       throw new Error('SEALED_PLAINTEXT_SHA_MISMATCH_ON_EXPORT');
     }
-    mkdirSync(dirname(outAbs), { recursive: true, mode: 0o700 });
-    writeFileSync(outAbs, exactPlaintext, { encoding: 'utf8', mode: 0o600 });
-    chmodSync(outAbs, 0o600);
+    writeSealedPlaintextSafely(outAbs, exactPlaintext);
     console.log(JSON.stringify({
       exported: true,
       out: outAbs,
