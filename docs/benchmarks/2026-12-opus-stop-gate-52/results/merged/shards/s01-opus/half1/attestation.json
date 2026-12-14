@@ -1,0 +1,8 @@
+{
+  "preregistration": "docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json",
+  "preregistration_commit": "46890912987b29a8f0f8ba3ac7afe38872c8cbca",
+  "runner_commit": "46890912987b29a8f0f8ba3ac7afe38872c8cbca",
+  "worktree_clean_for_preregistration": true,
+  "on_origin": true,
+  "attested_at": "2026-12-13T16:33:31.304Z"
+}

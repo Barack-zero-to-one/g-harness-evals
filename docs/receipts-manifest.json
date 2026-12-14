@@ -13025,6 +13025,33 @@
         "last_ended_at": "2026-12-13T20:55:12.747881Z"
       },
       "heldout": null
+    },
+    {
+      "directory": "docs/benchmarks/2026-12-opus-stop-gate-52",
+      "run_id": "opus-stop-gate-52-2026-12",
+      "report": "docs/benchmarks/2026-12-opus-stop-gate-52/report.md",
+      "uncounted": null,
+      "preregistration": {
+        "path": "docs/benchmarks/2026-12-opus-stop-gate-52/PREREGISTRATION.md",
+        "first_commit": "46890912987b29a8f0f8ba3ac7afe38872c8cbca",
+        "amendments": []
+      },
+      "trials": 208,
+      "cells": {
+        "opus-plain": 104,
+        "opus-stop-gate": 104
+      },
+      "trials_jsonl_sha256": "be71657f5c991dc4dff1feb8abd8b522c3bf2e9906d8907dd489cdbfc8d78745",
+      "trials_jsonl": "docs/benchmarks/2026-12-opus-stop-gate-52/results/merged/trials.jsonl",
+      "ledgers": [],
+      "proxy_usage_logs": [],
+      "summary_json": false,
+      "taxonomy": false,
+      "trials_window": {
+        "first_started_at": "2026-12-13T16:33:34.259524Z",
+        "last_ended_at": "2026-12-14T21:43:45.670473Z"
+      },
+      "heldout": null
     }
   ],
   "sealed_runs": [

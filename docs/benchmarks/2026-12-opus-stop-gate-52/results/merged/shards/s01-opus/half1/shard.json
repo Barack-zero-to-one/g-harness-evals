@@ -1,0 +1,7 @@
+{
+ "name": "s01-opus",
+ "machine": "vmjkp3p3",
+ "commit": "46890912987b29a8f0f8ba3ac7afe38872c8cbca",
+ "images": null,
+ "workload": "frontier-harbor"
+}

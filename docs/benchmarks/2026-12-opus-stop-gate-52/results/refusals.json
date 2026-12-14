@@ -1,0 +1,40 @@
+{
+ "markers": {
+  "claude-code, codex (Harbor exception)": "AgentSafetyRefusalError",
+  "hermes": "safety filter refused this request",
+  "openclaw": "The provider refused this request",
+  "pi": "\"rawStopReason\":\"refusal\""
+ },
+ "trial_ids": [
+  "opus-stop-gate-52-2026-12/opus-plain/dna-assembly/a1",
+  "opus-stop-gate-52-2026-12/opus-plain/dna-assembly/a2",
+  "opus-stop-gate-52-2026-12/opus-plain/dna-insert/a1",
+  "opus-stop-gate-52-2026-12/opus-plain/dna-insert/a2",
+  "opus-stop-gate-52-2026-12/opus-plain/feal-differential-cryptanalysis/a1",
+  "opus-stop-gate-52-2026-12/opus-plain/feal-differential-cryptanalysis/a2",
+  "opus-stop-gate-52-2026-12/opus-plain/feal-linear-cryptanalysis/a2",
+  "opus-stop-gate-52-2026-12/opus-plain/protein-assembly/a1",
+  "opus-stop-gate-52-2026-12/opus-plain/protein-assembly/a2",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/dna-assembly/a1",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/dna-assembly/a2",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/dna-insert/a1",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/dna-insert/a2",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a1",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a2",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a2",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/protein-assembly/a1",
+  "opus-stop-gate-52-2026-12/opus-stop-gate/protein-assembly/a2"
+ ],
+ "by_cell": {
+  "opus-plain": {
+   "trials": 9,
+   "pass": 0,
+   "fail": 9
+  },
+  "opus-stop-gate": {
+   "trials": 9,
+   "pass": 0,
+   "fail": 9
+  }
+ }
+}

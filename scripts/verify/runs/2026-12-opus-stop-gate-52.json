@@ -1,0 +1,34 @@
+{
+  "run": "2026-12-opus-stop-gate-52",
+  "about": "opus-stop-gate-52-2026-12: confirmatory 52-task Terminal-Bench 2.1 study comparing standalone cross-family stop-gate (google:gemini-4-neon high-effort observer, max 2 reminders, fail-open) against plain Pi 1.5.0 on Claude Opus 5.5 high effort (2 attempts per task, 208 counted trials).",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/ideal-harness/analyze-opus-stop-gate-52.ts",
+        "--results",
+        "{run}/results/merged",
+        "--telemetry",
+        "{run}/results/merged/telemetry.jsonl",
+        "--refusals",
+        "{run}/results/refusals.json",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json",
+        "--subsets",
+        "{run}/subsets.json",
+        "--out",
+        "{run}/results/analysis"
+      ],
+      "outputs": [
+        "results/analysis/analysis.json",
+        "results/analysis/analysis.md"
+      ]
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "The merged per-trial receipt file (results/merged/trials.jsonl), compact telemetry receipt (results/merged/telemetry.jsonl), refusal list (results/refusals.json), and contamination audit (results/audit.json)",
+      "reason": "scripts/frontier-harbor/merge-stages.ts, refusals.ts, audit.ts, and per-trial telemetry extraction wrote them from the two per-half shard directories (s01-opus Half 1 and Half 2), proxy-bodies captures, ideal-exposure logs, and proxy-usage.ndjson logs on the run controller; verify uses the committed receipts as this run's inputs. Raw shard directories, proxy captures, verifier outputs, and SQLite ledgers are in private raw release raw-opus-stop-gate-52-2026-12, listed in reproduce.md."
+    }
+  ]
+}

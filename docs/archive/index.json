@@ -3725,6 +3725,22 @@
           "covers": "all 810 counted trials across 30 clean-room tasks, 3 repetitions, 3 setups, and 3 models (Claude Opus 5.5, Gemini 4 Neon, Particle-1), all 810 immutable trial transcripts, 3-way billing ledgers and proxy usage logs, the operational Attempt-1 interim gate receipt, the 102-output 3-family blind-judge calibration panel and ledgers, keyless selftest, and live API preflight pinned to a9fcf607f7cd"
         }
       ]
+    },
+    "2026-12-opus-stop-gate-52": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-opus-stop-gate-52-2026-12/opus-stop-gate-52-2026-12.manifest.json",
+          "manifest_sha256": "faa5319ed7c48c4ccfe68724c784d37878f8d41d647c8c7c817e1169ace2ef64",
+          "bytes": 154487807,
+          "files": 8615,
+          "parts": 1,
+          "why_private": "raw transcripts, proxy capture bodies, container verifier logs and SQLite billing ledgers carry full provider responses and internal billing records, which are kept private rather than committed to the public repository",
+          "covers": "all 208 counted trials across 52 public Terminal-Bench 2.1 tasks, 2 attempts and 2 Pi 1.5.0 setups on Claude Opus 5.5 (plain vs Gemini 4 Neon stop-gate observer), pinned to 46890912987b: Half 1 and clean Half 2 shard outputs, proxy bodies, container verifier logs, SQLite billing ledgers and proxy usage logs, the discarded 6-record aborted first Half-2 launch preserved untouched for spend accounting, live API preflight, merged audit receipts and refusal/verifier scan logs"
+        }
+      ],
+      "bundle": null
     }
   },
   "other": {

@@ -1,0 +1,3 @@
+{
+  "reason": "Every trial in opus-stop-gate-52-2026-12 is graded inside its Docker container by Terminal-Bench 2.1's deterministic pytest and shell verifier suites (Harbor 0.24.0, pinned commit d49e28f1e4dd), with no model judge or multi-user world-event predicate grader. Full per-trial verifier logs, proxy captures, and agent trajectories are archived in the private release raw-opus-stop-gate-52-2026-12 so third-party prompts and benchmark test bodies are not copied into the public repository."
+}
