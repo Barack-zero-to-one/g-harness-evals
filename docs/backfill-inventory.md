@@ -8,7 +8,7 @@ Complete git-verified audit of all 91 public benchmark run folders under [benchm
 
 | Wave | Benchmark folders | Standalone findings | Priority & rule |
 |---|---:|---:|---|
-| Inaugural (R170) | 1 | 0 | Converted to the eight-part [Research-First Report Standard](report-standard.md) in this PR (`r170-pending` until independent Section 8 sign-off), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria. |
+| Inaugural (R170) | 1 | 0 | Converted to the eight-part [Research-First Report Standard](report-standard.md) (`r170`; independent Section 8 verification complete), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria. |
 | Wave 1 | 13 | 0 | Recent December 2026 frontier studies and post-cutover public flagships. Highest backfill priority for adding checked related work, three-tier replication, falsification tests, and independent non-author checks. |
 | Wave 2 | 40 | 10 | Earlier frontier studies (October and November 2026), unindexed frontier runs, and topic synthesis articles under `findings/`. Backfill after Wave 1. |
 | Wave 3 | 26 | 5 | Method pilots, calibration rounds, tooling checks, and archived Sonnet/Haiku appendix runs. Retain historical text and add standard headers only where actively cited. |
@@ -62,11 +62,11 @@ External researchers often learn more from fair tests where an intervention fail
 
 ## Inaugural (R170) (1 benchmark folder)
 
-Converted to the eight-part [Research-First Report Standard](report-standard.md) in this PR (`r170-pending` until independent Section 8 sign-off), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria.
+Converted to the eight-part [Research-First Report Standard](report-standard.md) (`r170`; independent Section 8 verification complete), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria.
 
 | Folder | Date | Permalink | Indexed | Grade | Verdict | Replication tier | Audited missing standard sections |
 |---|---|---|---|---|---|---|---|
-| [2026-12-simplify-278121](benchmarks/2026-12-simplify-278121/report.md) ([reproduce](benchmarks/2026-12-simplify-278121/reproduce.md)) | 2026-12-14 | [`0910a0b`](https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121) · [#84](https://github.com/garrytan/g-harness-evals/pull/84) | yes | frontier | **KEEP** (baseline) | offline / live / private | None (converted; Section 8 pending independent non-author check) |
+| [2026-12-simplify-278121](benchmarks/2026-12-simplify-278121/report.md) ([reproduce](benchmarks/2026-12-simplify-278121/reproduce.md)) | 2026-12-14 | [`0910a0b`](https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121) · [#84](https://github.com/garrytan/g-harness-evals/pull/84) | yes | frontier | **KEEP** (baseline) | offline / live / private | None (converted; Section 8 verified PASS) |
 
 ## Wave 1 (13 benchmark folders)
 

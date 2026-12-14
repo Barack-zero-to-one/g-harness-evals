@@ -708,7 +708,7 @@ describe('reports index', () => {
 
   test('versioned metadata fields and standalone findings validate cleanly and render permalinks', () => {
     const simplify = doc.reports.find((r) => r.folder === '2026-12-simplify-278121')!;
-    expect(simplify.report_standard).toBe('r170-pending');
+    expect(simplify.report_standard).toBe('r170');
     expect(simplify.permalink_commit).toMatch(/^[0-9a-f]{40}$/);
     expect(simplify.public_pr).toBe('#84');
     expect(() => validateReports({ ...doc, reports: [{ ...simplify, permalink_commit: 'not-a-sha' }] }, 'fixture')).toThrow(/40-char hex SHA/);
@@ -726,14 +726,14 @@ describe('reports index', () => {
     expect(() => validateFindings({ findings: [{ ...validFinding, extra: 42 }] }, 'fixture')).toThrow(/holds no numbers/);
     const idx = readFileSync(join(root, 'docs/reports-index.md'), 'utf8');
     expect(idx).toContain('https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121');
-    expect(idx).toContain('[8-part standard (pending check)](report-standard.md)');
+    expect(idx).toContain('[8-part standard](report-standard.md)');
     expect(idx).toContain('## Standalone findings articles');
     const escaped = renderReportsIndex(
-      [{ ...simplify, report_standard: 'r170', question: 'Q | A\nB' }],
+      [{ ...simplify, report_standard: 'r170-pending', question: 'Q | A\nB' }],
       [simplify.folder],
       [{ ...validFinding, public_pr: '#84', wave: 'Wave | 2', title: 'Topic | Title' }],
     );
-    expect(escaped).toContain('[8-part standard](report-standard.md)');
+    expect(escaped).toContain('[8-part standard (pending check)](report-standard.md)');
     expect(escaped).toContain('Q \\| A B');
     expect(escaped).toContain('[#84](https://github.com/garrytan/g-harness-evals/pull/84)');
     expect(escaped).toContain('| Wave \\| 2 | Topic \\| Title |');
@@ -790,16 +790,15 @@ describe('reports index', () => {
       expect(validateR170Report(validHeader + '## 8. Non-author reproduction check\n\n**PENDING.**\n')).toMatch(/Section 8/);
       expect(validateR170Report(validHeader + '## 8. Non-author reproduction check\n\n- [ ] Check commands\n')).toMatch(/Section 8/);
 
-      // Assert directly against the real committed template and simplify-278121 report,
-      // both verbatim and with frontmatter spoofed as published so Section 8 is tested directly.
+      // Assert directly against the real committed template (still pending, both verbatim
+      // and with frontmatter spoofed as published) and the verified simplify-278121 report
+      // (which now passes validateR170Report() cleanly and exercises the live r170 gate).
       const realTemplate = readFileSync(join(root, 'docs/report-template.md'), 'utf8');
       const realSimplify = readFileSync(join(root, 'docs/benchmarks/2026-12-simplify-278121/report.md'), 'utf8');
       expect(validateR170Report(realTemplate)).not.toBeNull();
-      expect(validateR170Report(realSimplify)).not.toBeNull();
+      expect(validateR170Report(realSimplify)).toBeNull();
       const spoofedTemplate = realTemplate.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, validHeader);
-      const spoofedSimplify = realSimplify.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, validHeader);
       expect(validateR170Report(spoofedTemplate)).toMatch(/Section 8/);
-      expect(validateR170Report(spoofedSimplify)).toMatch(/Section 8/);
 
       // Prereg-only row (report: null) cannot claim r170.
       writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/PREREGISTRATION.md'), '# Prereg\n');
