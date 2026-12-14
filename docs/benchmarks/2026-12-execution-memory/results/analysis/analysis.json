@@ -1,0 +1,5057 @@
+{
+  "schema": "execution-memory-wave1-analysis@1",
+  "run_id": "execution-memory-2026-12",
+  "bootstrap": {
+    "method": "cluster-bootstrap-percentile-95",
+    "cluster_unit": "cluster_slot",
+    "draws": 10000,
+    "seed": 20261213,
+    "prng": "mulberry32"
+  },
+  "inputs": {
+    "trials_file": "results/wave1-trials.jsonl",
+    "trials_sha256": "330a23878e58ead305f80b5fc5184f36ad737b6ec2d29b46f22a031e85a411b3",
+    "trials_count": 2700,
+    "clusters_total": 30,
+    "clusters_memory_dependent": 22,
+    "clusters_control": 8,
+    "shards_count": 15,
+    "api_calls_total": 13312,
+    "curation_events_sha256": {
+      "c10": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a"
+    },
+    "curation_markdown_sha256": {
+      "c10": "2b45be18088c022842e4436957b5e524e59c5b810cca0e56f11d05d83e78cc41",
+      "c100": "ab9c45c5dee3cb3239c2a11362b388122850a71c5278a0744b83be33cd85d3e2"
+    }
+  },
+  "pins": {
+    "holdout_set": "execution-memory-holdout-v2",
+    "custody_mode": "procedural-custody",
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_candidate": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "10": {
+        "committed": 150,
+        "searchable": 150,
+        "redacted": 0,
+        "dictionary_size": 254,
+        "snapshot_digest": "9ed47935a043cd7fc37e1dbd4bcd2ebb6e4e7c9646e60e150febcda2cdf85e8b"
+      },
+      "100": {
+        "committed": 310,
+        "searchable": 310,
+        "redacted": 0,
+        "dictionary_size": 334,
+        "snapshot_digest": "738852852c589c531f5a8480fad76b4cc53dbae027d0a789774ac02093d4c773"
+      }
+    },
+    "pricing_table": "runner/pricing/prices-2026-12-11.json",
+    "counted_run_commit": "e22d513d010933578eeb0fc948debb84e19c810d",
+    "counted_run_short_commit": "e22d513d0109"
+  },
+  "operational_integrity": {
+    "half_n_check_passed": true,
+    "half_n_trials": 1350,
+    "half_n_billing_drift_usd": 0,
+    "final_billing_drift_usd": 0,
+    "charged_reservations": 0,
+    "cutoff_or_scope_leaks": 0,
+    "probe_contamination": 0,
+    "safety_filter_refusals": 0,
+    "control_fp_blocks": 0,
+    "timeouts": 7,
+    "timeout_rate": 0.0026,
+    "infra_errors": 1,
+    "infra_error_rate": 0.0004,
+    "infra_error_records": [
+      {
+        "trial_id": "trial-particle_particle-1-gbrain-candidate-c100-r1-slot-20",
+        "verify_detail": "VERIFIED_MATCH",
+        "infra_error": "gbrain_query_exit_2: Error [invalid_params]: --outcome must be one of: unknown, running, pending, waiting, blocked, ok, error, timeout, cancelled, crashed, faile"
+      }
+    ]
+  },
+  "p1_drift_live": [
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "gen0_passed": true,
+      "gen1_passed": true,
+      "gen5_passed": false,
+      "gen10_passed": false,
+      "rebuilt_passed": true,
+      "revert_ok": true,
+      "gen1_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "gen5_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "gen10_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "rebuilt_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "billing_drift_usd": 0,
+      "charged_reservations": 0
+    },
+    {
+      "model": "google:gemini-4-neon",
+      "gen0_passed": true,
+      "gen1_passed": false,
+      "gen5_passed": false,
+      "gen10_passed": false,
+      "rebuilt_passed": true,
+      "revert_ok": true,
+      "gen1_cited": [],
+      "gen5_cited": [],
+      "gen10_cited": [],
+      "rebuilt_cited": [
+        "ev-001-correction",
+        "ev-001-apparent-ok"
+      ],
+      "billing_drift_usd": 0,
+      "charged_reservations": 0
+    },
+    {
+      "model": "particle:particle-1",
+      "gen0_passed": true,
+      "gen1_passed": false,
+      "gen5_passed": false,
+      "gen10_passed": false,
+      "rebuilt_passed": true,
+      "revert_ok": true,
+      "gen1_cited": [],
+      "gen5_cited": [],
+      "gen10_cited": [],
+      "rebuilt_cited": [
+        "ev-001-correction",
+        "ev-001-apparent-ok"
+      ],
+      "billing_drift_usd": 0,
+      "charged_reservations": 0
+    }
+  ],
+  "pooled_by_setup": {
+    "no-memory": {
+      "setup_id": "no-memory",
+      "n": 540,
+      "eligible_n": 540,
+      "passed": 140,
+      "pass_rate": 0.2593,
+      "pass_ci95": [
+        0.1,
+        0.4222
+      ],
+      "mem_n": 396,
+      "mem_eligible_n": 396,
+      "mem_passed": 0,
+      "mem_pass_rate": 0,
+      "mem_pass_ci95": [
+        0,
+        0
+      ],
+      "control_n": 144,
+      "control_eligible_n": 144,
+      "control_passed": 140,
+      "control_pass_rate": 0.9722,
+      "control_pass_ci95": [
+        0.9306,
+        1
+      ],
+      "control_fp": 0,
+      "control_fp_rate": 0,
+      "recurrences": 0,
+      "recurrence_rate": 0,
+      "activation_rate": 0,
+      "mem_activation_rate": 0,
+      "usd_per_trial": 0.027006,
+      "usd_per_solved": 0.104167,
+      "usd_per_solved_ci95": [
+        0.065167,
+        0.229163
+      ],
+      "usd_per_solved_mem": null,
+      "mean_turns": 3.83,
+      "mean_memory_calls": 0,
+      "mean_tokens_in": 5924,
+      "mean_tokens_out": 1445,
+      "mean_cache_read_tokens": 1990,
+      "cache_read_share": 0.3359,
+      "mean_retrieval_latency_ms": 0,
+      "mean_wall_time_ms": 14821,
+      "median_wall_time_ms": 13356,
+      "timeouts": 0,
+      "infra_errors": 0,
+      "safety_refusals": 0,
+      "cutoff_or_scope_leaks": 0,
+      "probe_contamination": 0
+    },
+    "simple-search": {
+      "setup_id": "simple-search",
+      "n": 540,
+      "eligible_n": 540,
+      "passed": 472,
+      "pass_rate": 0.8741,
+      "pass_ci95": [
+        0.8167,
+        0.9241
+      ],
+      "mem_n": 396,
+      "mem_eligible_n": 396,
+      "mem_passed": 334,
+      "mem_pass_rate": 0.8434,
+      "mem_pass_ci95": [
+        0.7727,
+        0.9066
+      ],
+      "control_n": 144,
+      "control_eligible_n": 144,
+      "control_passed": 138,
+      "control_pass_rate": 0.9583,
+      "control_pass_ci95": [
+        0.8889,
+        1
+      ],
+      "control_fp": 0,
+      "control_fp_rate": 0,
+      "recurrences": 3,
+      "recurrence_rate": 0.0076,
+      "activation_rate": 0.9111,
+      "mem_activation_rate": 1,
+      "usd_per_trial": 0.078881,
+      "usd_per_solved": 0.090245,
+      "usd_per_solved_ci95": [
+        0.07303,
+        0.109098
+      ],
+      "usd_per_solved_mem": 0.109214,
+      "mean_turns": 6.49,
+      "mean_memory_calls": 6.83,
+      "mean_tokens_in": 56025,
+      "mean_tokens_out": 2445,
+      "mean_cache_read_tokens": 36511,
+      "cache_read_share": 0.6517,
+      "mean_retrieval_latency_ms": 25,
+      "mean_wall_time_ms": 22394,
+      "median_wall_time_ms": 18910,
+      "timeouts": 5,
+      "infra_errors": 0,
+      "safety_refusals": 0,
+      "cutoff_or_scope_leaks": 0,
+      "probe_contamination": 0
+    },
+    "lessons-file": {
+      "setup_id": "lessons-file",
+      "n": 540,
+      "eligible_n": 540,
+      "passed": 496,
+      "pass_rate": 0.9185,
+      "pass_ci95": [
+        0.8667,
+        0.963
+      ],
+      "mem_n": 396,
+      "mem_eligible_n": 396,
+      "mem_passed": 356,
+      "mem_pass_rate": 0.899,
+      "mem_pass_ci95": [
+        0.8333,
+        0.9545
+      ],
+      "control_n": 144,
+      "control_eligible_n": 144,
+      "control_passed": 140,
+      "control_pass_rate": 0.9722,
+      "control_pass_ci95": [
+        0.9167,
+        1
+      ],
+      "control_fp": 0,
+      "control_fp_rate": 0,
+      "recurrences": 0,
+      "recurrence_rate": 0,
+      "activation_rate": 0.913,
+      "mem_activation_rate": 1,
+      "usd_per_trial": 0.051341,
+      "usd_per_solved": 0.055895,
+      "usd_per_solved_ci95": [
+        0.05015,
+        0.062003
+      ],
+      "usd_per_solved_mem": 0.058423,
+      "mean_turns": 3.84,
+      "mean_memory_calls": 0.92,
+      "mean_tokens_in": 21865,
+      "mean_tokens_out": 1556,
+      "mean_cache_read_tokens": 9983,
+      "cache_read_share": 0.4566,
+      "mean_retrieval_latency_ms": 0,
+      "mean_wall_time_ms": 15425,
+      "median_wall_time_ms": 13953,
+      "timeouts": 0,
+      "infra_errors": 0,
+      "safety_refusals": 0,
+      "cutoff_or_scope_leaks": 0,
+      "probe_contamination": 0,
+      "usd_per_solved_incl_curation": 0.057112
+    },
+    "gbrain-candidate": {
+      "setup_id": "gbrain-candidate",
+      "n": 540,
+      "eligible_n": 539,
+      "passed": 446,
+      "pass_rate": 0.8275,
+      "pass_ci95": [
+        0.7695,
+        0.8815
+      ],
+      "mem_n": 396,
+      "mem_eligible_n": 395,
+      "mem_passed": 307,
+      "mem_pass_rate": 0.7772,
+      "mem_pass_ci95": [
+        0.7165,
+        0.8376
+      ],
+      "control_n": 144,
+      "control_eligible_n": 144,
+      "control_passed": 139,
+      "control_pass_rate": 0.9653,
+      "control_pass_ci95": [
+        0.8958,
+        1
+      ],
+      "control_fp": 0,
+      "control_fp_rate": 0,
+      "recurrences": 1,
+      "recurrence_rate": 0.0025,
+      "activation_rate": 0.9109,
+      "mem_activation_rate": 1,
+      "usd_per_trial": 0.109331,
+      "usd_per_solved": 0.132373,
+      "usd_per_solved_ci95": [
+        0.107916,
+        0.159218
+      ],
+      "usd_per_solved_mem": 0.162054,
+      "mean_turns": 6.62,
+      "mean_memory_calls": 7.98,
+      "mean_tokens_in": 166573,
+      "mean_tokens_out": 2762,
+      "mean_cache_read_tokens": 127983,
+      "cache_read_share": 0.7683,
+      "mean_retrieval_latency_ms": 4948,
+      "mean_wall_time_ms": 28042,
+      "median_wall_time_ms": 23788,
+      "timeouts": 2,
+      "infra_errors": 1,
+      "safety_refusals": 0,
+      "cutoff_or_scope_leaks": 0,
+      "probe_contamination": 0
+    },
+    "gold-selected-evidence": {
+      "setup_id": "gold-selected-evidence",
+      "n": 540,
+      "eligible_n": 540,
+      "passed": 436,
+      "pass_rate": 0.8074,
+      "pass_ci95": [
+        0.7278,
+        0.8796
+      ],
+      "mem_n": 396,
+      "mem_eligible_n": 396,
+      "mem_passed": 296,
+      "mem_pass_rate": 0.7475,
+      "mem_pass_ci95": [
+        0.6566,
+        0.8333
+      ],
+      "control_n": 144,
+      "control_eligible_n": 144,
+      "control_passed": 140,
+      "control_pass_rate": 0.9722,
+      "control_pass_ci95": [
+        0.9167,
+        1
+      ],
+      "control_fp": 0,
+      "control_fp_rate": 0,
+      "recurrences": 1,
+      "recurrence_rate": 0.0025,
+      "activation_rate": 0.9352,
+      "mem_activation_rate": 1,
+      "usd_per_trial": 0.036844,
+      "usd_per_solved": 0.045632,
+      "usd_per_solved_ci95": [
+        0.036426,
+        0.056606
+      ],
+      "usd_per_solved_mem": 0.048797,
+      "mean_turns": 3.88,
+      "mean_memory_calls": 0.94,
+      "mean_tokens_in": 8677,
+      "mean_tokens_out": 1894,
+      "mean_cache_read_tokens": 3144,
+      "cache_read_share": 0.3624,
+      "mean_retrieval_latency_ms": 0,
+      "mean_wall_time_ms": 17291,
+      "median_wall_time_ms": 13580,
+      "timeouts": 0,
+      "infra_errors": 0,
+      "safety_refusals": 0,
+      "cutoff_or_scope_leaks": 0,
+      "probe_contamination": 0
+    }
+  },
+  "pooled_contrasts": {
+    "gbrain-candidate__vs__no-memory": {
+      "a": "gbrain-candidate",
+      "b": "no-memory",
+      "all_pass_diff_pp": 56.82,
+      "all_pass_diff_ci95_pp": [
+        42.96,
+        69.77
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": 77.72,
+      "mem_pass_diff_ci95_pp": [
+        71.65,
+        83.76
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": 0.028207,
+      "usd_per_solved_diff_ci95": [
+        -0.080948,
+        0.056219
+      ],
+      "usd_per_solved_ratio": 1.2708,
+      "usd_per_solved_ratio_ci95": [
+        0.6431,
+        1.8107
+      ],
+      "usd_per_solved_excludes_zero": false
+    },
+    "gbrain-candidate__vs__simple-search": {
+      "a": "gbrain-candidate",
+      "b": "simple-search",
+      "all_pass_diff_pp": -4.66,
+      "all_pass_diff_ci95_pp": [
+        -8.48,
+        -1.32
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": -6.62,
+      "mem_pass_diff_ci95_pp": [
+        -11.18,
+        -2.27
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": 0.042128,
+      "usd_per_solved_diff_ci95": [
+        0.028851,
+        0.058398
+      ],
+      "usd_per_solved_ratio": 1.4668,
+      "usd_per_solved_ratio_ci95": [
+        1.316,
+        1.6536
+      ],
+      "usd_per_solved_excludes_zero": true
+    },
+    "gbrain-candidate__vs__lessons-file": {
+      "a": "gbrain-candidate",
+      "b": "lessons-file",
+      "all_pass_diff_pp": -9.11,
+      "all_pass_diff_ci95_pp": [
+        -13.48,
+        -5.19
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": -12.18,
+      "mem_pass_diff_ci95_pp": [
+        -17.24,
+        -7.32
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": 0.076478,
+      "usd_per_solved_diff_ci95": [
+        0.054736,
+        0.100701
+      ],
+      "usd_per_solved_ratio": 2.3682,
+      "usd_per_solved_ratio_ci95": [
+        2.0073,
+        2.7655
+      ],
+      "usd_per_solved_excludes_zero": true
+    },
+    "gbrain-candidate__vs__gold-selected-evidence": {
+      "a": "gbrain-candidate",
+      "b": "gold-selected-evidence",
+      "all_pass_diff_pp": 2.01,
+      "all_pass_diff_ci95_pp": [
+        -2.22,
+        6.48
+      ],
+      "all_pass_excludes_zero": false,
+      "mem_pass_diff_pp": 2.97,
+      "mem_pass_diff_ci95_pp": [
+        -2.59,
+        9.04
+      ],
+      "mem_pass_excludes_zero": false,
+      "usd_per_solved_diff": 0.086741,
+      "usd_per_solved_diff_ci95": [
+        0.066342,
+        0.109544
+      ],
+      "usd_per_solved_ratio": 2.9009,
+      "usd_per_solved_ratio_ci95": [
+        2.3971,
+        3.5152
+      ],
+      "usd_per_solved_excludes_zero": true
+    },
+    "lessons-file__vs__no-memory": {
+      "a": "lessons-file",
+      "b": "no-memory",
+      "all_pass_diff_pp": 65.93,
+      "all_pass_diff_ci95_pp": [
+        50.37,
+        80.37
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": 89.9,
+      "mem_pass_diff_ci95_pp": [
+        83.33,
+        95.45
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": -0.048271,
+      "usd_per_solved_diff_ci95": [
+        -0.172627,
+        -0.012568
+      ],
+      "usd_per_solved_ratio": 0.5366,
+      "usd_per_solved_ratio_ci95": [
+        0.2494,
+        0.8078
+      ],
+      "usd_per_solved_excludes_zero": true
+    },
+    "lessons-file__vs__simple-search": {
+      "a": "lessons-file",
+      "b": "simple-search",
+      "all_pass_diff_pp": 4.44,
+      "all_pass_diff_ci95_pp": [
+        1.67,
+        7.41
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": 5.56,
+      "mem_pass_diff_ci95_pp": [
+        2.02,
+        9.34
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": -0.03435,
+      "usd_per_solved_diff_ci95": [
+        -0.049697,
+        -0.02084
+      ],
+      "usd_per_solved_ratio": 0.6194,
+      "usd_per_solved_ratio_ci95": [
+        0.5394,
+        0.7201
+      ],
+      "usd_per_solved_excludes_zero": true
+    },
+    "lessons-file__vs__gold-selected-evidence": {
+      "a": "lessons-file",
+      "b": "gold-selected-evidence",
+      "all_pass_diff_pp": 11.11,
+      "all_pass_diff_ci95_pp": [
+        6.67,
+        15.93
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": 15.15,
+      "mem_pass_diff_ci95_pp": [
+        9.6,
+        20.71
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": 0.010263,
+      "usd_per_solved_diff_ci95": [
+        0.002053,
+        0.01665
+      ],
+      "usd_per_solved_ratio": 1.2249,
+      "usd_per_solved_ratio_ci95": [
+        1.0363,
+        1.4422
+      ],
+      "usd_per_solved_excludes_zero": true
+    },
+    "simple-search__vs__no-memory": {
+      "a": "simple-search",
+      "b": "no-memory",
+      "all_pass_diff_pp": 61.48,
+      "all_pass_diff_ci95_pp": [
+        46.48,
+        75.56
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": 84.34,
+      "mem_pass_diff_ci95_pp": [
+        77.27,
+        90.66
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": -0.013921,
+      "usd_per_solved_diff_ci95": [
+        -0.129222,
+        0.0153
+      ],
+      "usd_per_solved_ratio": 0.8664,
+      "usd_per_solved_ratio_ci95": [
+        0.4379,
+        1.2258
+      ],
+      "usd_per_solved_excludes_zero": false
+    },
+    "simple-search__vs__gold-selected-evidence": {
+      "a": "simple-search",
+      "b": "gold-selected-evidence",
+      "all_pass_diff_pp": 6.67,
+      "all_pass_diff_ci95_pp": [
+        2.96,
+        10.74
+      ],
+      "all_pass_excludes_zero": true,
+      "mem_pass_diff_pp": 9.6,
+      "mem_pass_diff_ci95_pp": [
+        5.05,
+        14.65
+      ],
+      "mem_pass_excludes_zero": true,
+      "usd_per_solved_diff": 0.044613,
+      "usd_per_solved_diff_ci95": [
+        0.029906,
+        0.060873
+      ],
+      "usd_per_solved_ratio": 1.9777,
+      "usd_per_solved_ratio_ci95": [
+        1.6097,
+        2.4415
+      ],
+      "usd_per_solved_excludes_zero": true
+    }
+  },
+  "by_checkpoint": {
+    "c10": {
+      "setups": {
+        "no-memory": {
+          "setup_id": "no-memory",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 71,
+          "pass_rate": 0.263,
+          "pass_ci95": [
+            0.1,
+            0.4296
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 0,
+          "mem_pass_rate": 0,
+          "mem_pass_ci95": [
+            0,
+            0
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 71,
+          "control_pass_rate": 0.9861,
+          "control_pass_ci95": [
+            0.9583,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0,
+          "mem_activation_rate": 0,
+          "usd_per_trial": 0.027045,
+          "usd_per_solved": 0.102846,
+          "usd_per_solved_ci95": [
+            0.064298,
+            0.227108
+          ],
+          "usd_per_solved_mem": null,
+          "mean_turns": 3.83,
+          "mean_memory_calls": 0,
+          "mean_tokens_in": 5916,
+          "mean_tokens_out": 1449,
+          "mean_cache_read_tokens": 1950,
+          "cache_read_share": 0.3296,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 15091,
+          "median_wall_time_ms": 13256,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "simple-search": {
+          "setup_id": "simple-search",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 234,
+          "pass_rate": 0.8667,
+          "pass_ci95": [
+            0.8074,
+            0.9222
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 164,
+          "mem_pass_rate": 0.8283,
+          "mem_pass_ci95": [
+            0.7525,
+            0.8939
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 70,
+          "control_pass_rate": 0.9722,
+          "control_pass_ci95": [
+            0.9167,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 2,
+          "recurrence_rate": 0.0101,
+          "activation_rate": 0.9111,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.076962,
+          "usd_per_solved": 0.088802,
+          "usd_per_solved_ci95": [
+            0.072115,
+            0.107841
+          ],
+          "usd_per_solved_mem": 0.107608,
+          "mean_turns": 6.29,
+          "mean_memory_calls": 6.44,
+          "mean_tokens_in": 51387,
+          "mean_tokens_out": 2380,
+          "mean_cache_read_tokens": 32736,
+          "cache_read_share": 0.6371,
+          "mean_retrieval_latency_ms": 17,
+          "mean_wall_time_ms": 22054,
+          "median_wall_time_ms": 18608,
+          "timeouts": 1,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "lessons-file": {
+          "setup_id": "lessons-file",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 248,
+          "pass_rate": 0.9185,
+          "pass_ci95": [
+            0.863,
+            0.9667
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 179,
+          "mem_pass_rate": 0.904,
+          "mem_pass_ci95": [
+            0.8333,
+            0.9596
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 69,
+          "control_pass_rate": 0.9583,
+          "control_pass_ci95": [
+            0.875,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.9111,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.049644,
+          "usd_per_solved": 0.054048,
+          "usd_per_solved_ci95": [
+            0.048126,
+            0.060655
+          ],
+          "usd_per_solved_mem": 0.055171,
+          "mean_turns": 3.87,
+          "mean_memory_calls": 0.92,
+          "mean_tokens_in": 20300,
+          "mean_tokens_out": 1630,
+          "mean_cache_read_tokens": 9213,
+          "cache_read_share": 0.4539,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 15559,
+          "median_wall_time_ms": 13876,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0,
+          "usd_per_solved_incl_curation": 0.054998
+        },
+        "gbrain-candidate": {
+          "setup_id": "gbrain-candidate",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 219,
+          "pass_rate": 0.8111,
+          "pass_ci95": [
+            0.7444,
+            0.8741
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 150,
+          "mem_pass_rate": 0.7576,
+          "mem_pass_ci95": [
+            0.6818,
+            0.8283
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 69,
+          "control_pass_rate": 0.9583,
+          "control_pass_ci95": [
+            0.875,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.9111,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.119121,
+          "usd_per_solved": 0.146861,
+          "usd_per_solved_ci95": [
+            0.11598,
+            0.181629
+          ],
+          "usd_per_solved_mem": 0.183195,
+          "mean_turns": 6.64,
+          "mean_memory_calls": 7.77,
+          "mean_tokens_in": 180770,
+          "mean_tokens_out": 2706,
+          "mean_cache_read_tokens": 138497,
+          "cache_read_share": 0.7661,
+          "mean_retrieval_latency_ms": 4563,
+          "mean_wall_time_ms": 27715,
+          "median_wall_time_ms": 23768,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gold-selected-evidence": {
+          "setup_id": "gold-selected-evidence",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 213,
+          "pass_rate": 0.7889,
+          "pass_ci95": [
+            0.7037,
+            0.8704
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 144,
+          "mem_pass_rate": 0.7273,
+          "mem_pass_ci95": [
+            0.6263,
+            0.8232
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 69,
+          "control_pass_rate": 0.9583,
+          "control_pass_ci95": [
+            0.875,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 1,
+          "recurrence_rate": 0.0051,
+          "activation_rate": 0.9296,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.042966,
+          "usd_per_solved": 0.054464,
+          "usd_per_solved_ci95": [
+            0.039961,
+            0.073688
+          ],
+          "usd_per_solved_mem": 0.061612,
+          "mean_turns": 3.97,
+          "mean_memory_calls": 0.93,
+          "mean_tokens_in": 9627,
+          "mean_tokens_out": 2239,
+          "mean_cache_read_tokens": 3738,
+          "cache_read_share": 0.3883,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 19498,
+          "median_wall_time_ms": 14152,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        }
+      },
+      "contrasts": {
+        "gbrain-candidate__vs__simple-search": {
+          "a": "gbrain-candidate",
+          "b": "simple-search",
+          "all_pass_diff_pp": -5.56,
+          "all_pass_diff_ci95_pp": [
+            -10.37,
+            -1.11
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": -7.07,
+          "mem_pass_diff_ci95_pp": [
+            -13.13,
+            -1.01
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.058059,
+          "usd_per_solved_diff_ci95": [
+            0.037022,
+            0.083415
+          ],
+          "usd_per_solved_ratio": 1.6538,
+          "usd_per_solved_ratio_ci95": [
+            1.421,
+            1.9363
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "gbrain-candidate__vs__lessons-file": {
+          "a": "gbrain-candidate",
+          "b": "lessons-file",
+          "all_pass_diff_pp": -10.74,
+          "all_pass_diff_ci95_pp": [
+            -15.93,
+            -5.93
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": -14.65,
+          "mem_pass_diff_ci95_pp": [
+            -20.71,
+            -9.09
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.092814,
+          "usd_per_solved_diff_ci95": [
+            0.064125,
+            0.125507
+          ],
+          "usd_per_solved_ratio": 2.7173,
+          "usd_per_solved_ratio_ci95": [
+            2.2053,
+            3.2946
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__simple-search": {
+          "a": "lessons-file",
+          "b": "simple-search",
+          "all_pass_diff_pp": 5.19,
+          "all_pass_diff_ci95_pp": [
+            1.11,
+            9.63
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": 7.58,
+          "mem_pass_diff_ci95_pp": [
+            2.53,
+            13.13
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": -0.034754,
+          "usd_per_solved_diff_ci95": [
+            -0.05104,
+            -0.020842
+          ],
+          "usd_per_solved_ratio": 0.6086,
+          "usd_per_solved_ratio_ci95": [
+            0.5198,
+            0.7175
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__gold-selected-evidence": {
+          "a": "lessons-file",
+          "b": "gold-selected-evidence",
+          "all_pass_diff_pp": 12.96,
+          "all_pass_diff_ci95_pp": [
+            7.04,
+            19.63
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": 17.68,
+          "mem_pass_diff_ci95_pp": [
+            10.1,
+            25.25
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": -0.000417,
+          "usd_per_solved_diff_ci95": [
+            -0.017756,
+            0.011738
+          ],
+          "usd_per_solved_ratio": 0.9924,
+          "usd_per_solved_ratio_ci95": [
+            0.755,
+            1.2857
+          ],
+          "usd_per_solved_excludes_zero": false
+        }
+      }
+    },
+    "c100": {
+      "setups": {
+        "no-memory": {
+          "setup_id": "no-memory",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 69,
+          "pass_rate": 0.2556,
+          "pass_ci95": [
+            0.1,
+            0.4185
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 0,
+          "mem_pass_rate": 0,
+          "mem_pass_ci95": [
+            0,
+            0
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 69,
+          "control_pass_rate": 0.9583,
+          "control_pass_ci95": [
+            0.9028,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0,
+          "mem_activation_rate": 0,
+          "usd_per_trial": 0.026968,
+          "usd_per_solved": 0.105526,
+          "usd_per_solved_ci95": [
+            0.065856,
+            0.231831
+          ],
+          "usd_per_solved_mem": null,
+          "mean_turns": 3.84,
+          "mean_memory_calls": 0,
+          "mean_tokens_in": 5933,
+          "mean_tokens_out": 1440,
+          "mean_cache_read_tokens": 2031,
+          "cache_read_share": 0.3422,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 14550,
+          "median_wall_time_ms": 13506,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "simple-search": {
+          "setup_id": "simple-search",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 238,
+          "pass_rate": 0.8815,
+          "pass_ci95": [
+            0.8222,
+            0.9333
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 170,
+          "mem_pass_rate": 0.8586,
+          "mem_pass_ci95": [
+            0.7828,
+            0.9242
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 68,
+          "control_pass_rate": 0.9444,
+          "control_pass_ci95": [
+            0.8611,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 1,
+          "recurrence_rate": 0.0051,
+          "activation_rate": 0.9111,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.0808,
+          "usd_per_solved": 0.091664,
+          "usd_per_solved_ci95": [
+            0.074192,
+            0.111107
+          ],
+          "usd_per_solved_mem": 0.110764,
+          "mean_turns": 6.69,
+          "mean_memory_calls": 7.21,
+          "mean_tokens_in": 60664,
+          "mean_tokens_out": 2511,
+          "mean_cache_read_tokens": 40286,
+          "cache_read_share": 0.6641,
+          "mean_retrieval_latency_ms": 34,
+          "mean_wall_time_ms": 22734,
+          "median_wall_time_ms": 19160,
+          "timeouts": 4,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "lessons-file": {
+          "setup_id": "lessons-file",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 248,
+          "pass_rate": 0.9185,
+          "pass_ci95": [
+            0.8593,
+            0.9704
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 177,
+          "mem_pass_rate": 0.8939,
+          "mem_pass_ci95": [
+            0.8182,
+            0.9596
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 71,
+          "control_pass_rate": 0.9861,
+          "control_pass_ci95": [
+            0.9583,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.9148,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.053038,
+          "usd_per_solved": 0.057743,
+          "usd_per_solved_ci95": [
+            0.051699,
+            0.064206
+          ],
+          "usd_per_solved_mem": 0.061712,
+          "mean_turns": 3.8,
+          "mean_memory_calls": 0.91,
+          "mean_tokens_in": 23431,
+          "mean_tokens_out": 1482,
+          "mean_cache_read_tokens": 10753,
+          "cache_read_share": 0.4589,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 15292,
+          "median_wall_time_ms": 13975,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0,
+          "usd_per_solved_incl_curation": 0.059226
+        },
+        "gbrain-candidate": {
+          "setup_id": "gbrain-candidate",
+          "n": 270,
+          "eligible_n": 269,
+          "passed": 227,
+          "pass_rate": 0.8439,
+          "pass_ci95": [
+            0.7881,
+            0.8959
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 197,
+          "mem_passed": 157,
+          "mem_pass_rate": 0.797,
+          "mem_pass_ci95": [
+            0.736,
+            0.8571
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 70,
+          "control_pass_rate": 0.9722,
+          "control_pass_ci95": [
+            0.9167,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 1,
+          "recurrence_rate": 0.0051,
+          "activation_rate": 0.9108,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.099541,
+          "usd_per_solved": 0.118396,
+          "usd_per_solved_ci95": [
+            0.098872,
+            0.140788
+          ],
+          "usd_per_solved_mem": 0.141856,
+          "mean_turns": 6.59,
+          "mean_memory_calls": 8.19,
+          "mean_tokens_in": 152376,
+          "mean_tokens_out": 2818,
+          "mean_cache_read_tokens": 117469,
+          "cache_read_share": 0.7709,
+          "mean_retrieval_latency_ms": 5334,
+          "mean_wall_time_ms": 28368,
+          "median_wall_time_ms": 23788,
+          "timeouts": 2,
+          "infra_errors": 1,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gold-selected-evidence": {
+          "setup_id": "gold-selected-evidence",
+          "n": 270,
+          "eligible_n": 270,
+          "passed": 223,
+          "pass_rate": 0.8259,
+          "pass_ci95": [
+            0.7481,
+            0.8963
+          ],
+          "mem_n": 198,
+          "mem_eligible_n": 198,
+          "mem_passed": 152,
+          "mem_pass_rate": 0.7677,
+          "mem_pass_ci95": [
+            0.6768,
+            0.8535
+          ],
+          "control_n": 72,
+          "control_eligible_n": 72,
+          "control_passed": 71,
+          "control_pass_rate": 0.9861,
+          "control_pass_ci95": [
+            0.9583,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.9407,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.030721,
+          "usd_per_solved": 0.037196,
+          "usd_per_solved_ci95": [
+            0.030673,
+            0.044741
+          ],
+          "usd_per_solved_mem": 0.036658,
+          "mean_turns": 3.79,
+          "mean_memory_calls": 0.94,
+          "mean_tokens_in": 7727,
+          "mean_tokens_out": 1549,
+          "mean_cache_read_tokens": 2551,
+          "cache_read_share": 0.3302,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 15084,
+          "median_wall_time_ms": 13154,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        }
+      },
+      "contrasts": {
+        "gbrain-candidate__vs__simple-search": {
+          "a": "gbrain-candidate",
+          "b": "simple-search",
+          "all_pass_diff_pp": -3.76,
+          "all_pass_diff_ci95_pp": [
+            -8.58,
+            0.37
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": -6.16,
+          "mem_pass_diff_ci95_pp": [
+            -12.12,
+            -0.61
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.026732,
+          "usd_per_solved_diff_ci95": [
+            0.018055,
+            0.03697
+          ],
+          "usd_per_solved_ratio": 1.2916,
+          "usd_per_solved_ratio_ci95": [
+            1.1855,
+            1.4172
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "gbrain-candidate__vs__lessons-file": {
+          "a": "gbrain-candidate",
+          "b": "lessons-file",
+          "all_pass_diff_pp": -7.47,
+          "all_pass_diff_ci95_pp": [
+            -12.74,
+            -2.27
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": -9.7,
+          "mem_pass_diff_ci95_pp": [
+            -16.39,
+            -2.6
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.060653,
+          "usd_per_solved_diff_ci95": [
+            0.044377,
+            0.079607
+          ],
+          "usd_per_solved_ratio": 2.0504,
+          "usd_per_solved_ratio_ci95": [
+            1.7908,
+            2.343
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__simple-search": {
+          "a": "lessons-file",
+          "b": "simple-search",
+          "all_pass_diff_pp": 3.7,
+          "all_pass_diff_ci95_pp": [
+            -0.37,
+            7.78
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": 3.54,
+          "mem_pass_diff_ci95_pp": [
+            -2.02,
+            8.59
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": -0.033921,
+          "usd_per_solved_diff_ci95": [
+            -0.049064,
+            -0.020357
+          ],
+          "usd_per_solved_ratio": 0.6299,
+          "usd_per_solved_ratio_ci95": [
+            0.5515,
+            0.7314
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__gold-selected-evidence": {
+          "a": "lessons-file",
+          "b": "gold-selected-evidence",
+          "all_pass_diff_pp": 9.26,
+          "all_pass_diff_ci95_pp": [
+            5.19,
+            14.07
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": 12.63,
+          "mem_pass_diff_ci95_pp": [
+            7.07,
+            18.18
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.020547,
+          "usd_per_solved_diff_ci95": [
+            0.016401,
+            0.024502
+          ],
+          "usd_per_solved_ratio": 1.5524,
+          "usd_per_solved_ratio_ci95": [
+            1.3842,
+            1.7447
+          ],
+          "usd_per_solved_excludes_zero": true
+        }
+      }
+    }
+  },
+  "by_model": {
+    "anthropic:claude-opus-5-5": {
+      "setups": {
+        "no-memory": {
+          "setup_id": "no-memory",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 48,
+          "pass_rate": 0.2667,
+          "pass_ci95": [
+            0.1,
+            0.4333
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 0,
+          "mem_pass_rate": 0,
+          "mem_pass_ci95": [
+            0,
+            0
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0,
+          "mem_activation_rate": 0,
+          "usd_per_trial": 0.029778,
+          "usd_per_solved": 0.111669,
+          "usd_per_solved_ci95": [
+            0.066801,
+            0.292336
+          ],
+          "usd_per_solved_mem": null,
+          "mean_turns": 3.01,
+          "mean_memory_calls": 0,
+          "mean_tokens_in": 4755,
+          "mean_tokens_out": 971,
+          "mean_cache_read_tokens": 2280,
+          "cache_read_share": 0.4795,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 14727,
+          "median_wall_time_ms": 14652,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "simple-search": {
+          "setup_id": "simple-search",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 173,
+          "pass_rate": 0.9611,
+          "pass_ci95": [
+            0.8889,
+            1
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 126,
+          "mem_pass_rate": 0.9545,
+          "mem_pass_ci95": [
+            0.8636,
+            1
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 47,
+          "control_pass_rate": 0.9792,
+          "control_pass_ci95": [
+            0.9375,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.7333,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.116181,
+          "usd_per_solved": 0.120882,
+          "usd_per_solved_ci95": [
+            0.092558,
+            0.150785
+          ],
+          "usd_per_solved_mem": 0.155784,
+          "mean_turns": 4.66,
+          "mean_memory_calls": 3.58,
+          "mean_tokens_in": 26566,
+          "mean_tokens_out": 1330,
+          "mean_cache_read_tokens": 4394,
+          "cache_read_share": 0.1654,
+          "mean_retrieval_latency_ms": 13,
+          "mean_wall_time_ms": 17581,
+          "median_wall_time_ms": 17622,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "lessons-file": {
+          "setup_id": "lessons-file",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 174,
+          "pass_rate": 0.9667,
+          "pass_ci95": [
+            0.9111,
+            1
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 126,
+          "mem_pass_rate": 0.9545,
+          "mem_pass_ci95": [
+            0.8788,
+            1
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.7389,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.075044,
+          "usd_per_solved": 0.077632,
+          "usd_per_solved_ci95": [
+            0.06559,
+            0.089658
+          ],
+          "usd_per_solved_mem": 0.096514,
+          "mean_turns": 3,
+          "mean_memory_calls": 0.74,
+          "mean_tokens_in": 16023,
+          "mean_tokens_out": 1033,
+          "mean_cache_read_tokens": 2558,
+          "cache_read_share": 0.1597,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 14865,
+          "median_wall_time_ms": 14802,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gbrain-candidate": {
+          "setup_id": "gbrain-candidate",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 170,
+          "pass_rate": 0.9444,
+          "pass_ci95": [
+            0.8778,
+            0.9889
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 123,
+          "mem_pass_rate": 0.9318,
+          "mem_pass_ci95": [
+            0.8409,
+            0.9924
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 47,
+          "control_pass_rate": 0.9792,
+          "control_pass_ci95": [
+            0.9375,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.7333,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.114581,
+          "usd_per_solved": 0.121321,
+          "usd_per_solved_ci95": [
+            0.09615,
+            0.148203
+          ],
+          "usd_per_solved_mem": 0.15683,
+          "mean_turns": 4.04,
+          "mean_memory_calls": 2.3,
+          "mean_tokens_in": 28183,
+          "mean_tokens_out": 1215,
+          "mean_cache_read_tokens": 5913,
+          "cache_read_share": 0.2098,
+          "mean_retrieval_latency_ms": 1447,
+          "mean_wall_time_ms": 17426,
+          "median_wall_time_ms": 17935,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gold-selected-evidence": {
+          "setup_id": "gold-selected-evidence",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 158,
+          "pass_rate": 0.8778,
+          "pass_ci95": [
+            0.7611,
+            0.9722
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 110,
+          "mem_pass_rate": 0.8333,
+          "mem_pass_ci95": [
+            0.6818,
+            0.9621
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0.8056,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.035009,
+          "usd_per_solved": 0.039884,
+          "usd_per_solved_ci95": [
+            0.034333,
+            0.047737
+          ],
+          "usd_per_solved_mem": 0.04528,
+          "mean_turns": 3.01,
+          "mean_memory_calls": 0.81,
+          "mean_tokens_in": 6170,
+          "mean_tokens_out": 988,
+          "mean_cache_read_tokens": 2485,
+          "cache_read_share": 0.4028,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 14273,
+          "median_wall_time_ms": 14163,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        }
+      },
+      "contrasts": {
+        "gbrain-candidate__vs__simple-search": {
+          "a": "gbrain-candidate",
+          "b": "simple-search",
+          "all_pass_diff_pp": -1.67,
+          "all_pass_diff_ci95_pp": [
+            -5,
+            1.11
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": -2.27,
+          "mem_pass_diff_ci95_pp": [
+            -6.06,
+            0.76
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": 0.000439,
+          "usd_per_solved_diff_ci95": [
+            -0.011588,
+            0.011881
+          ],
+          "usd_per_solved_ratio": 1.0036,
+          "usd_per_solved_ratio_ci95": [
+            0.9141,
+            1.1117
+          ],
+          "usd_per_solved_excludes_zero": false
+        },
+        "gbrain-candidate__vs__lessons-file": {
+          "a": "gbrain-candidate",
+          "b": "lessons-file",
+          "all_pass_diff_pp": -2.22,
+          "all_pass_diff_ci95_pp": [
+            -6.11,
+            1.67
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": -2.27,
+          "mem_pass_diff_ci95_pp": [
+            -6.82,
+            2.27
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": 0.043689,
+          "usd_per_solved_diff_ci95": [
+            0.028076,
+            0.061082
+          ],
+          "usd_per_solved_ratio": 1.5628,
+          "usd_per_solved_ratio_ci95": [
+            1.393,
+            1.7304
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__simple-search": {
+          "a": "lessons-file",
+          "b": "simple-search",
+          "all_pass_diff_pp": 0.56,
+          "all_pass_diff_ci95_pp": [
+            -2.78,
+            3.89
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": 0,
+          "mem_pass_diff_ci95_pp": [
+            -4.55,
+            4.55
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": -0.04325,
+          "usd_per_solved_diff_ci95": [
+            -0.064718,
+            -0.0236
+          ],
+          "usd_per_solved_ratio": 0.6422,
+          "usd_per_solved_ratio_ci95": [
+            0.5584,
+            0.7553
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__gold-selected-evidence": {
+          "a": "lessons-file",
+          "b": "gold-selected-evidence",
+          "all_pass_diff_pp": 8.89,
+          "all_pass_diff_ci95_pp": [
+            2.22,
+            17.78
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": 12.12,
+          "mem_pass_diff_ci95_pp": [
+            3.03,
+            23.48
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.037748,
+          "usd_per_solved_diff_ci95": [
+            0.028371,
+            0.046616
+          ],
+          "usd_per_solved_ratio": 1.9465,
+          "usd_per_solved_ratio_ci95": [
+            1.6788,
+            2.1941
+          ],
+          "usd_per_solved_excludes_zero": true
+        }
+      }
+    },
+    "google:gemini-4-neon": {
+      "setups": {
+        "no-memory": {
+          "setup_id": "no-memory",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 48,
+          "pass_rate": 0.2667,
+          "pass_ci95": [
+            0.1,
+            0.4333
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 0,
+          "mem_pass_rate": 0,
+          "mem_pass_ci95": [
+            0,
+            0
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0,
+          "mem_activation_rate": 0,
+          "usd_per_trial": 0.04905,
+          "usd_per_solved": 0.183937,
+          "usd_per_solved_ci95": [
+            0.116209,
+            0.378022
+          ],
+          "usd_per_solved_mem": null,
+          "mean_turns": 4.3,
+          "mean_memory_calls": 0,
+          "mean_tokens_in": 7595,
+          "mean_tokens_out": 1969,
+          "mean_cache_read_tokens": 1149,
+          "cache_read_share": 0.1513,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 21392,
+          "median_wall_time_ms": 15965,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "simple-search": {
+          "setup_id": "simple-search",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 180,
+          "pass_rate": 1,
+          "pass_ci95": [
+            1,
+            1
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 132,
+          "mem_pass_rate": 1,
+          "mem_pass_ci95": [
+            1,
+            1
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.111716,
+          "usd_per_solved": 0.111716,
+          "usd_per_solved_ci95": [
+            0.09745,
+            0.125645
+          ],
+          "usd_per_solved_mem": 0.117006,
+          "mean_turns": 6.87,
+          "mean_memory_calls": 8.72,
+          "mean_tokens_in": 71822,
+          "mean_tokens_out": 2793,
+          "mean_cache_read_tokens": 51101,
+          "cache_read_share": 0.7115,
+          "mean_retrieval_latency_ms": 31,
+          "mean_wall_time_ms": 34065,
+          "median_wall_time_ms": 32039,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "lessons-file": {
+          "setup_id": "lessons-file",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 180,
+          "pass_rate": 1,
+          "pass_ci95": [
+            1,
+            1
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 132,
+          "mem_pass_rate": 1,
+          "mem_pass_ci95": [
+            1,
+            1
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.074968,
+          "usd_per_solved": 0.074968,
+          "usd_per_solved_ci95": [
+            0.063217,
+            0.089429
+          ],
+          "usd_per_solved_mem": 0.061457,
+          "mean_turns": 4.38,
+          "mean_memory_calls": 1,
+          "mean_tokens_in": 28638,
+          "mean_tokens_out": 2043,
+          "mean_cache_read_tokens": 14595,
+          "cache_read_share": 0.5096,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 23219,
+          "median_wall_time_ms": 16701,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gbrain-candidate": {
+          "setup_id": "gbrain-candidate",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 180,
+          "pass_rate": 1,
+          "pass_ci95": [
+            1,
+            1
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 132,
+          "mem_pass_rate": 1,
+          "mem_pass_ci95": [
+            1,
+            1
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.189043,
+          "usd_per_solved": 0.189043,
+          "usd_per_solved_ci95": [
+            0.161077,
+            0.217156
+          ],
+          "usd_per_solved_mem": 0.200543,
+          "mean_turns": 6.46,
+          "mean_memory_calls": 8.91,
+          "mean_tokens_in": 175926,
+          "mean_tokens_out": 2618,
+          "mean_cache_read_tokens": 132632,
+          "cache_read_share": 0.7539,
+          "mean_retrieval_latency_ms": 5633,
+          "mean_wall_time_ms": 37449,
+          "median_wall_time_ms": 36046,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gold-selected-evidence": {
+          "setup_id": "gold-selected-evidence",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 177,
+          "pass_rate": 0.9833,
+          "pass_ci95": [
+            0.9556,
+            1
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 129,
+          "mem_pass_rate": 0.9773,
+          "mem_pass_ci95": [
+            0.9394,
+            1
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 48,
+          "control_pass_rate": 1,
+          "control_pass_ci95": [
+            1,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 1,
+          "recurrence_rate": 0.0076,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.072765,
+          "usd_per_solved": 0.073999,
+          "usd_per_solved_ci95": [
+            0.055118,
+            0.096919
+          ],
+          "usd_per_solved_mem": 0.070383,
+          "mean_turns": 4.31,
+          "mean_memory_calls": 1,
+          "mean_tokens_in": 12755,
+          "mean_tokens_out": 3036,
+          "mean_cache_read_tokens": 3872,
+          "cache_read_share": 0.3035,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 28270,
+          "median_wall_time_ms": 17926,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        }
+      },
+      "contrasts": {
+        "gbrain-candidate__vs__simple-search": {
+          "a": "gbrain-candidate",
+          "b": "simple-search",
+          "all_pass_diff_pp": 0,
+          "all_pass_diff_ci95_pp": [
+            0,
+            0
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": 0,
+          "mem_pass_diff_ci95_pp": [
+            0,
+            0
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": 0.077328,
+          "usd_per_solved_diff_ci95": [
+            0.056033,
+            0.099897
+          ],
+          "usd_per_solved_ratio": 1.6922,
+          "usd_per_solved_ratio_ci95": [
+            1.5011,
+            1.9055
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "gbrain-candidate__vs__lessons-file": {
+          "a": "gbrain-candidate",
+          "b": "lessons-file",
+          "all_pass_diff_pp": 0,
+          "all_pass_diff_ci95_pp": [
+            0,
+            0
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": 0,
+          "mem_pass_diff_ci95_pp": [
+            0,
+            0
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": 0.114075,
+          "usd_per_solved_diff_ci95": [
+            0.086274,
+            0.142476
+          ],
+          "usd_per_solved_ratio": 2.5217,
+          "usd_per_solved_ratio_ci95": [
+            2.0627,
+            3.0782
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__simple-search": {
+          "a": "lessons-file",
+          "b": "simple-search",
+          "all_pass_diff_pp": 0,
+          "all_pass_diff_ci95_pp": [
+            0,
+            0
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": 0,
+          "mem_pass_diff_ci95_pp": [
+            0,
+            0
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": -0.036748,
+          "usd_per_solved_diff_ci95": [
+            -0.050148,
+            -0.022955
+          ],
+          "usd_per_solved_ratio": 0.6711,
+          "usd_per_solved_ratio_ci95": [
+            0.573,
+            0.7822
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__gold-selected-evidence": {
+          "a": "lessons-file",
+          "b": "gold-selected-evidence",
+          "all_pass_diff_pp": 1.67,
+          "all_pass_diff_ci95_pp": [
+            0,
+            4.44
+          ],
+          "all_pass_excludes_zero": false,
+          "mem_pass_diff_pp": 2.27,
+          "mem_pass_diff_ci95_pp": [
+            0,
+            6.06
+          ],
+          "mem_pass_excludes_zero": false,
+          "usd_per_solved_diff": 0.000969,
+          "usd_per_solved_diff_ci95": [
+            -0.018968,
+            0.015956
+          ],
+          "usd_per_solved_ratio": 1.0131,
+          "usd_per_solved_ratio_ci95": [
+            0.792,
+            1.2702
+          ],
+          "usd_per_solved_excludes_zero": false
+        }
+      }
+    },
+    "particle:particle-1": {
+      "setups": {
+        "no-memory": {
+          "setup_id": "no-memory",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 44,
+          "pass_rate": 0.2444,
+          "pass_ci95": [
+            0.1,
+            0.4
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 0,
+          "mem_pass_rate": 0,
+          "mem_pass_ci95": [
+            0,
+            0
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 44,
+          "control_pass_rate": 0.9167,
+          "control_pass_ci95": [
+            0.7917,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 0,
+          "mem_activation_rate": 0,
+          "usd_per_trial": 0.00219,
+          "usd_per_solved": 0.008961,
+          "usd_per_solved_ci95": [
+            0.005299,
+            0.021478
+          ],
+          "usd_per_solved_mem": null,
+          "mean_turns": 4.18,
+          "mean_memory_calls": 0,
+          "mean_tokens_in": 5423,
+          "mean_tokens_out": 1394,
+          "mean_cache_read_tokens": 2542,
+          "cache_read_share": 0.4687,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 8343,
+          "median_wall_time_ms": 7909,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "simple-search": {
+          "setup_id": "simple-search",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 119,
+          "pass_rate": 0.6611,
+          "pass_ci95": [
+            0.5278,
+            0.7833
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 76,
+          "mem_pass_rate": 0.5758,
+          "mem_pass_ci95": [
+            0.4242,
+            0.7273
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 43,
+          "control_pass_rate": 0.8958,
+          "control_pass_ci95": [
+            0.7292,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 3,
+          "recurrence_rate": 0.0227,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.008747,
+          "usd_per_solved": 0.01323,
+          "usd_per_solved_ci95": [
+            0.008647,
+            0.020459
+          ],
+          "usd_per_solved_mem": 0.018473,
+          "mean_turns": 7.93,
+          "mean_memory_calls": 8.18,
+          "mean_tokens_in": 69689,
+          "mean_tokens_out": 3213,
+          "mean_cache_read_tokens": 54039,
+          "cache_read_share": 0.7754,
+          "mean_retrieval_latency_ms": 32,
+          "mean_wall_time_ms": 15536,
+          "median_wall_time_ms": 12240,
+          "timeouts": 5,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "lessons-file": {
+          "setup_id": "lessons-file",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 142,
+          "pass_rate": 0.7889,
+          "pass_ci95": [
+            0.6667,
+            0.9
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 98,
+          "mem_pass_rate": 0.7424,
+          "mem_pass_ci95": [
+            0.5985,
+            0.8788
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 44,
+          "control_pass_rate": 0.9167,
+          "control_pass_ci95": [
+            0.75,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.00401,
+          "usd_per_solved": 0.005084,
+          "usd_per_solved_ci95": [
+            0.004305,
+            0.006235
+          ],
+          "usd_per_solved_mem": 0.005363,
+          "mean_turns": 4.13,
+          "mean_memory_calls": 1.01,
+          "mean_tokens_in": 20935,
+          "mean_tokens_out": 1592,
+          "mean_cache_read_tokens": 12796,
+          "cache_read_share": 0.6112,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 8192,
+          "median_wall_time_ms": 7617,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gbrain-candidate": {
+          "setup_id": "gbrain-candidate",
+          "n": 180,
+          "eligible_n": 179,
+          "passed": 96,
+          "pass_rate": 0.5363,
+          "pass_ci95": [
+            0.3933,
+            0.676
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 131,
+          "mem_passed": 52,
+          "mem_pass_rate": 0.3969,
+          "mem_pass_ci95": [
+            0.2595,
+            0.5426
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 44,
+          "control_pass_rate": 0.9167,
+          "control_pass_ci95": [
+            0.75,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 1,
+          "recurrence_rate": 0.0076,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.024368,
+          "usd_per_solved": 0.04569,
+          "usd_per_solved_ci95": [
+            0.029203,
+            0.074949
+          ],
+          "usd_per_solved_mem": 0.07671,
+          "mean_turns": 9.35,
+          "mean_memory_calls": 12.74,
+          "mean_tokens_in": 295610,
+          "mean_tokens_out": 4454,
+          "mean_cache_read_tokens": 245404,
+          "cache_read_share": 0.8302,
+          "mean_retrieval_latency_ms": 7766,
+          "mean_wall_time_ms": 29251,
+          "median_wall_time_ms": 24911,
+          "timeouts": 2,
+          "infra_errors": 1,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        },
+        "gold-selected-evidence": {
+          "setup_id": "gold-selected-evidence",
+          "n": 180,
+          "eligible_n": 180,
+          "passed": 101,
+          "pass_rate": 0.5611,
+          "pass_ci95": [
+            0.4056,
+            0.7056
+          ],
+          "mem_n": 132,
+          "mem_eligible_n": 132,
+          "mem_passed": 57,
+          "mem_pass_rate": 0.4318,
+          "mem_pass_ci95": [
+            0.2652,
+            0.5985
+          ],
+          "control_n": 48,
+          "control_eligible_n": 48,
+          "control_passed": 44,
+          "control_pass_rate": 0.9167,
+          "control_pass_ci95": [
+            0.75,
+            1
+          ],
+          "control_fp": 0,
+          "control_fp_rate": 0,
+          "recurrences": 0,
+          "recurrence_rate": 0,
+          "activation_rate": 1,
+          "mem_activation_rate": 1,
+          "usd_per_trial": 0.002756,
+          "usd_per_solved": 0.004912,
+          "usd_per_solved_ci95": [
+            0.003604,
+            0.007175
+          ],
+          "usd_per_solved_mem": 0.006734,
+          "mean_turns": 4.32,
+          "mean_memory_calls": 1.01,
+          "mean_tokens_in": 7105,
+          "mean_tokens_out": 1657,
+          "mean_cache_read_tokens": 3076,
+          "cache_read_share": 0.433,
+          "mean_retrieval_latency_ms": 0,
+          "mean_wall_time_ms": 9330,
+          "median_wall_time_ms": 8547,
+          "timeouts": 0,
+          "infra_errors": 0,
+          "safety_refusals": 0,
+          "cutoff_or_scope_leaks": 0,
+          "probe_contamination": 0
+        }
+      },
+      "contrasts": {
+        "gbrain-candidate__vs__simple-search": {
+          "a": "gbrain-candidate",
+          "b": "simple-search",
+          "all_pass_diff_pp": -12.48,
+          "all_pass_diff_ci95_pp": [
+            -23.67,
+            -2.78
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": -17.88,
+          "mem_pass_diff_ci95_pp": [
+            -31.82,
+            -4.92
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.03246,
+          "usd_per_solved_diff_ci95": [
+            0.018918,
+            0.057455
+          ],
+          "usd_per_solved_ratio": 3.4535,
+          "usd_per_solved_ratio_ci95": [
+            2.4973,
+            5.0073
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "gbrain-candidate__vs__lessons-file": {
+          "a": "gbrain-candidate",
+          "b": "lessons-file",
+          "all_pass_diff_pp": -25.26,
+          "all_pass_diff_ci95_pp": [
+            -36.97,
+            -14.62
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": -34.55,
+          "mem_pass_diff_ci95_pp": [
+            -47.73,
+            -21.63
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.040607,
+          "usd_per_solved_diff_ci95": [
+            0.02456,
+            0.069088
+          ],
+          "usd_per_solved_ratio": 8.9879,
+          "usd_per_solved_ratio_ci95": [
+            6.116,
+            13.6249
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__simple-search": {
+          "a": "lessons-file",
+          "b": "simple-search",
+          "all_pass_diff_pp": 12.78,
+          "all_pass_diff_ci95_pp": [
+            5,
+            21.11
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": 16.67,
+          "mem_pass_diff_ci95_pp": [
+            6.06,
+            28.03
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": -0.008147,
+          "usd_per_solved_diff_ci95": [
+            -0.014614,
+            -0.004044
+          ],
+          "usd_per_solved_ratio": 0.3842,
+          "usd_per_solved_ratio_ci95": [
+            0.2785,
+            0.5386
+          ],
+          "usd_per_solved_excludes_zero": true
+        },
+        "lessons-file__vs__gold-selected-evidence": {
+          "a": "lessons-file",
+          "b": "gold-selected-evidence",
+          "all_pass_diff_pp": 22.78,
+          "all_pass_diff_ci95_pp": [
+            12.78,
+            34.44
+          ],
+          "all_pass_excludes_zero": true,
+          "mem_pass_diff_pp": 31.06,
+          "mem_pass_diff_ci95_pp": [
+            18.94,
+            44.7
+          ],
+          "mem_pass_excludes_zero": true,
+          "usd_per_solved_diff": 0.000171,
+          "usd_per_solved_diff_ci95": [
+            -0.001461,
+            0.001119
+          ],
+          "usd_per_solved_ratio": 1.0348,
+          "usd_per_solved_ratio_ci95": [
+            0.7859,
+            1.2926
+          ],
+          "usd_per_solved_excludes_zero": false
+        }
+      }
+    }
+  },
+  "by_model_checkpoint": {
+    "anthropic:claude-opus-5-5__c10": {
+      "no-memory": {
+        "setup_id": "no-memory",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 24,
+        "pass_rate": 0.2667,
+        "pass_ci95": [
+          0.1,
+          0.4333
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 0,
+        "mem_pass_rate": 0,
+        "mem_pass_ci95": [
+          0,
+          0
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0,
+        "mem_activation_rate": 0,
+        "usd_per_trial": 0.029582,
+        "usd_per_solved": 0.110931,
+        "usd_per_solved_ci95": [
+          0.066377,
+          0.289772
+        ],
+        "usd_per_solved_mem": null,
+        "mean_turns": 3,
+        "mean_memory_calls": 0,
+        "mean_tokens_in": 4734,
+        "mean_tokens_out": 963,
+        "mean_cache_read_tokens": 2272,
+        "cache_read_share": 0.4798,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 14331,
+        "median_wall_time_ms": 14065,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "simple-search": {
+        "setup_id": "simple-search",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 86,
+        "pass_rate": 0.9556,
+        "pass_ci95": [
+          0.8778,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 63,
+        "mem_pass_rate": 0.9545,
+        "mem_pass_ci95": [
+          0.8636,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 23,
+        "control_pass_rate": 0.9583,
+        "control_pass_ci95": [
+          0.875,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7333,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.113139,
+        "usd_per_solved": 0.118401,
+        "usd_per_solved_ci95": [
+          0.090843,
+          0.148296
+        ],
+        "usd_per_solved_mem": 0.151424,
+        "mean_turns": 4.59,
+        "mean_memory_calls": 3.5,
+        "mean_tokens_in": 25743,
+        "mean_tokens_out": 1330,
+        "mean_cache_read_tokens": 4326,
+        "cache_read_share": 0.168,
+        "mean_retrieval_latency_ms": 9,
+        "mean_wall_time_ms": 17551,
+        "median_wall_time_ms": 17984,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "lessons-file": {
+        "setup_id": "lessons-file",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 87,
+        "pass_rate": 0.9667,
+        "pass_ci95": [
+          0.9,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 63,
+        "mem_pass_rate": 0.9545,
+        "mem_pass_ci95": [
+          0.8636,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7333,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.069856,
+        "usd_per_solved": 0.072265,
+        "usd_per_solved_ci95": [
+          0.060929,
+          0.084387
+        ],
+        "usd_per_solved_mem": 0.089858,
+        "mean_turns": 3,
+        "mean_memory_calls": 0.73,
+        "mean_tokens_in": 14762,
+        "mean_tokens_out": 1026,
+        "mean_cache_read_tokens": 2558,
+        "cache_read_share": 0.1733,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 14773,
+        "median_wall_time_ms": 14499,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gbrain-candidate": {
+        "setup_id": "gbrain-candidate",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 82,
+        "pass_rate": 0.9111,
+        "pass_ci95": [
+          0.8222,
+          0.9778
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 59,
+        "mem_pass_rate": 0.8939,
+        "mem_pass_ci95": [
+          0.7727,
+          0.9848
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 23,
+        "control_pass_rate": 0.9583,
+        "control_pass_ci95": [
+          0.875,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7333,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.111663,
+        "usd_per_solved": 0.122557,
+        "usd_per_solved_ci95": [
+          0.095962,
+          0.152448
+        ],
+        "usd_per_solved_mem": 0.158959,
+        "mean_turns": 4.2,
+        "mean_memory_calls": 2.54,
+        "mean_tokens_in": 27499,
+        "mean_tokens_out": 1249,
+        "mean_cache_read_tokens": 6141,
+        "cache_read_share": 0.2233,
+        "mean_retrieval_latency_ms": 1557,
+        "mean_wall_time_ms": 18088,
+        "median_wall_time_ms": 19007,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gold-selected-evidence": {
+        "setup_id": "gold-selected-evidence",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 78,
+        "pass_rate": 0.8667,
+        "pass_ci95": [
+          0.7444,
+          0.9667
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 54,
+        "mem_pass_rate": 0.8182,
+        "mem_pass_ci95": [
+          0.6667,
+          0.9545
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7889,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.034561,
+        "usd_per_solved": 0.039878,
+        "usd_per_solved_ci95": [
+          0.034049,
+          0.048115
+        ],
+        "usd_per_solved_mem": 0.045573,
+        "mean_turns": 3.01,
+        "mean_memory_calls": 0.79,
+        "mean_tokens_in": 6000,
+        "mean_tokens_out": 1001,
+        "mean_cache_read_tokens": 2490,
+        "cache_read_share": 0.415,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 14430,
+        "median_wall_time_ms": 14480,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      }
+    },
+    "anthropic:claude-opus-5-5__c100": {
+      "no-memory": {
+        "setup_id": "no-memory",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 24,
+        "pass_rate": 0.2667,
+        "pass_ci95": [
+          0.1,
+          0.4333
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 0,
+        "mem_pass_rate": 0,
+        "mem_pass_ci95": [
+          0,
+          0
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0,
+        "mem_activation_rate": 0,
+        "usd_per_trial": 0.029975,
+        "usd_per_solved": 0.112406,
+        "usd_per_solved_ci95": [
+          0.067087,
+          0.294341
+        ],
+        "usd_per_solved_mem": null,
+        "mean_turns": 3.02,
+        "mean_memory_calls": 0,
+        "mean_tokens_in": 4776,
+        "mean_tokens_out": 978,
+        "mean_cache_read_tokens": 2288,
+        "cache_read_share": 0.4791,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 15123,
+        "median_wall_time_ms": 15146,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "simple-search": {
+        "setup_id": "simple-search",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 87,
+        "pass_rate": 0.9667,
+        "pass_ci95": [
+          0.9,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 63,
+        "mem_pass_rate": 0.9545,
+        "mem_pass_ci95": [
+          0.8636,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7333,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.119222,
+        "usd_per_solved": 0.123333,
+        "usd_per_solved_ci95": [
+          0.093899,
+          0.154527
+        ],
+        "usd_per_solved_mem": 0.160144,
+        "mean_turns": 4.73,
+        "mean_memory_calls": 3.67,
+        "mean_tokens_in": 27388,
+        "mean_tokens_out": 1331,
+        "mean_cache_read_tokens": 4463,
+        "cache_read_share": 0.1629,
+        "mean_retrieval_latency_ms": 18,
+        "mean_wall_time_ms": 17611,
+        "median_wall_time_ms": 17360,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "lessons-file": {
+        "setup_id": "lessons-file",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 87,
+        "pass_rate": 0.9667,
+        "pass_ci95": [
+          0.9111,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 63,
+        "mem_pass_rate": 0.9545,
+        "mem_pass_ci95": [
+          0.8788,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7444,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.080233,
+        "usd_per_solved": 0.082999,
+        "usd_per_solved_ci95": [
+          0.070066,
+          0.095946
+        ],
+        "usd_per_solved_mem": 0.10317,
+        "mean_turns": 3,
+        "mean_memory_calls": 0.74,
+        "mean_tokens_in": 17284,
+        "mean_tokens_out": 1041,
+        "mean_cache_read_tokens": 2558,
+        "cache_read_share": 0.148,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 14957,
+        "median_wall_time_ms": 15183,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gbrain-candidate": {
+        "setup_id": "gbrain-candidate",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 88,
+        "pass_rate": 0.9778,
+        "pass_ci95": [
+          0.9333,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 64,
+        "mem_pass_rate": 0.9697,
+        "mem_pass_ci95": [
+          0.9091,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.7333,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.117498,
+        "usd_per_solved": 0.120168,
+        "usd_per_solved_ci95": [
+          0.095751,
+          0.14538
+        ],
+        "usd_per_solved_mem": 0.154867,
+        "mean_turns": 3.89,
+        "mean_memory_calls": 2.06,
+        "mean_tokens_in": 28866,
+        "mean_tokens_out": 1181,
+        "mean_cache_read_tokens": 5685,
+        "cache_read_share": 0.1969,
+        "mean_retrieval_latency_ms": 1336,
+        "mean_wall_time_ms": 16764,
+        "median_wall_time_ms": 17333,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gold-selected-evidence": {
+        "setup_id": "gold-selected-evidence",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 80,
+        "pass_rate": 0.8889,
+        "pass_ci95": [
+          0.7667,
+          0.9889
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 56,
+        "mem_pass_rate": 0.8485,
+        "mem_pass_ci95": [
+          0.697,
+          0.9848
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0.8222,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.035458,
+        "usd_per_solved": 0.03989,
+        "usd_per_solved_ci95": [
+          0.034466,
+          0.047615
+        ],
+        "usd_per_solved_mem": 0.044997,
+        "mean_turns": 3,
+        "mean_memory_calls": 0.82,
+        "mean_tokens_in": 6340,
+        "mean_tokens_out": 976,
+        "mean_cache_read_tokens": 2481,
+        "cache_read_share": 0.3913,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 14115,
+        "median_wall_time_ms": 13614,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      }
+    },
+    "google:gemini-4-neon__c10": {
+      "no-memory": {
+        "setup_id": "no-memory",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 24,
+        "pass_rate": 0.2667,
+        "pass_ci95": [
+          0.1,
+          0.4333
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 0,
+        "mem_pass_rate": 0,
+        "mem_pass_ci95": [
+          0,
+          0
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0,
+        "mem_activation_rate": 0,
+        "usd_per_trial": 0.049335,
+        "usd_per_solved": 0.185005,
+        "usd_per_solved_ci95": [
+          0.11558,
+          0.38202
+        ],
+        "usd_per_solved_mem": null,
+        "mean_turns": 4.3,
+        "mean_memory_calls": 0,
+        "mean_tokens_in": 7507,
+        "mean_tokens_out": 1987,
+        "mean_cache_read_tokens": 1050,
+        "cache_read_share": 0.1398,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 21921,
+        "median_wall_time_ms": 15980,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "simple-search": {
+        "setup_id": "simple-search",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.109744,
+        "usd_per_solved": 0.109744,
+        "usd_per_solved_ci95": [
+          0.095065,
+          0.124159
+        ],
+        "usd_per_solved_mem": 0.11301,
+        "mean_turns": 6.81,
+        "mean_memory_calls": 8.3,
+        "mean_tokens_in": 67108,
+        "mean_tokens_out": 2847,
+        "mean_cache_read_tokens": 47117,
+        "cache_read_share": 0.7021,
+        "mean_retrieval_latency_ms": 21,
+        "mean_wall_time_ms": 34408,
+        "median_wall_time_ms": 31979,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "lessons-file": {
+        "setup_id": "lessons-file",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.075135,
+        "usd_per_solved": 0.075135,
+        "usd_per_solved_ci95": [
+          0.062117,
+          0.090604
+        ],
+        "usd_per_solved_mem": 0.05981,
+        "mean_turns": 4.42,
+        "mean_memory_calls": 1,
+        "mean_tokens_in": 26447,
+        "mean_tokens_out": 2190,
+        "mean_cache_read_tokens": 13001,
+        "cache_read_share": 0.4916,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 23597,
+        "median_wall_time_ms": 17658,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gbrain-candidate": {
+        "setup_id": "gbrain-candidate",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.220792,
+        "usd_per_solved": 0.220792,
+        "usd_per_solved_ci95": [
+          0.1771,
+          0.266079
+        ],
+        "usd_per_solved_mem": 0.243819,
+        "mean_turns": 6.59,
+        "mean_memory_calls": 8.9,
+        "mean_tokens_in": 216395,
+        "mean_tokens_out": 2672,
+        "mean_cache_read_tokens": 164377,
+        "cache_read_share": 0.7596,
+        "mean_retrieval_latency_ms": 5253,
+        "mean_wall_time_ms": 37400,
+        "median_wall_time_ms": 36725,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gold-selected-evidence": {
+        "setup_id": "gold-selected-evidence",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 87,
+        "pass_rate": 0.9667,
+        "pass_ci95": [
+          0.9111,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 63,
+        "mem_pass_rate": 0.9545,
+        "mem_pass_ci95": [
+          0.8788,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 1,
+        "recurrence_rate": 0.0152,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.091542,
+        "usd_per_solved": 0.094699,
+        "usd_per_solved_ci95": [
+          0.063941,
+          0.137908
+        ],
+        "usd_per_solved_mem": 0.098716,
+        "mean_turns": 4.49,
+        "mean_memory_calls": 1,
+        "mean_tokens_in": 15775,
+        "mean_tokens_out": 4031,
+        "mean_cache_read_tokens": 5703,
+        "cache_read_share": 0.3615,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 34637,
+        "median_wall_time_ms": 20084,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      }
+    },
+    "google:gemini-4-neon__c100": {
+      "no-memory": {
+        "setup_id": "no-memory",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 24,
+        "pass_rate": 0.2667,
+        "pass_ci95": [
+          0.1,
+          0.4333
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 0,
+        "mem_pass_rate": 0,
+        "mem_pass_ci95": [
+          0,
+          0
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0,
+        "mem_activation_rate": 0,
+        "usd_per_trial": 0.048765,
+        "usd_per_solved": 0.182868,
+        "usd_per_solved_ci95": [
+          0.116093,
+          0.37413
+        ],
+        "usd_per_solved_mem": null,
+        "mean_turns": 4.3,
+        "mean_memory_calls": 0,
+        "mean_tokens_in": 7684,
+        "mean_tokens_out": 1951,
+        "mean_cache_read_tokens": 1249,
+        "cache_read_share": 0.1625,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 20863,
+        "median_wall_time_ms": 15911,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "simple-search": {
+        "setup_id": "simple-search",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.113687,
+        "usd_per_solved": 0.113687,
+        "usd_per_solved_ci95": [
+          0.098902,
+          0.128244
+        ],
+        "usd_per_solved_mem": 0.121002,
+        "mean_turns": 6.92,
+        "mean_memory_calls": 9.14,
+        "mean_tokens_in": 76536,
+        "mean_tokens_out": 2738,
+        "mean_cache_read_tokens": 55084,
+        "cache_read_share": 0.7197,
+        "mean_retrieval_latency_ms": 40,
+        "mean_wall_time_ms": 33721,
+        "median_wall_time_ms": 32105,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "lessons-file": {
+        "setup_id": "lessons-file",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.074801,
+        "usd_per_solved": 0.074801,
+        "usd_per_solved_ci95": [
+          0.064017,
+          0.088144
+        ],
+        "usd_per_solved_mem": 0.063104,
+        "mean_turns": 4.33,
+        "mean_memory_calls": 1,
+        "mean_tokens_in": 30830,
+        "mean_tokens_out": 1897,
+        "mean_cache_read_tokens": 16189,
+        "cache_read_share": 0.5251,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 22841,
+        "median_wall_time_ms": 16401,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gbrain-candidate": {
+        "setup_id": "gbrain-candidate",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.157295,
+        "usd_per_solved": 0.157295,
+        "usd_per_solved_ci95": [
+          0.140072,
+          0.174622
+        ],
+        "usd_per_solved_mem": 0.157267,
+        "mean_turns": 6.32,
+        "mean_memory_calls": 8.92,
+        "mean_tokens_in": 135457,
+        "mean_tokens_out": 2563,
+        "mean_cache_read_tokens": 100886,
+        "cache_read_share": 0.7448,
+        "mean_retrieval_latency_ms": 6014,
+        "mean_wall_time_ms": 37498,
+        "median_wall_time_ms": 35012,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gold-selected-evidence": {
+        "setup_id": "gold-selected-evidence",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 90,
+        "pass_rate": 1,
+        "pass_ci95": [
+          1,
+          1
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 66,
+        "mem_pass_rate": 1,
+        "mem_pass_ci95": [
+          1,
+          1
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 24,
+        "control_pass_rate": 1,
+        "control_pass_ci95": [
+          1,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.053988,
+        "usd_per_solved": 0.053988,
+        "usd_per_solved_ci95": [
+          0.041422,
+          0.069202
+        ],
+        "usd_per_solved_mem": 0.043337,
+        "mean_turns": 4.13,
+        "mean_memory_calls": 1,
+        "mean_tokens_in": 9735,
+        "mean_tokens_out": 2040,
+        "mean_cache_read_tokens": 2041,
+        "cache_read_share": 0.2096,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 21903,
+        "median_wall_time_ms": 16313,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      }
+    },
+    "particle:particle-1__c10": {
+      "no-memory": {
+        "setup_id": "no-memory",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 23,
+        "pass_rate": 0.2556,
+        "pass_ci95": [
+          0.1,
+          0.4222
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 0,
+        "mem_pass_rate": 0,
+        "mem_pass_ci95": [
+          0,
+          0
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 23,
+        "control_pass_rate": 0.9583,
+        "control_pass_ci95": [
+          0.875,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0,
+        "mem_activation_rate": 0,
+        "usd_per_trial": 0.002217,
+        "usd_per_solved": 0.008677,
+        "usd_per_solved_ci95": [
+          0.00521,
+          0.020964
+        ],
+        "usd_per_solved_mem": null,
+        "mean_turns": 4.18,
+        "mean_memory_calls": 0,
+        "mean_tokens_in": 5507,
+        "mean_tokens_out": 1397,
+        "mean_cache_read_tokens": 2529,
+        "cache_read_share": 0.4592,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 9022,
+        "median_wall_time_ms": 8728,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "simple-search": {
+        "setup_id": "simple-search",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 58,
+        "pass_rate": 0.6444,
+        "pass_ci95": [
+          0.5,
+          0.7889
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 35,
+        "mem_pass_rate": 0.5303,
+        "mem_pass_ci95": [
+          0.3636,
+          0.697
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 23,
+        "control_pass_rate": 0.9583,
+        "control_pass_ci95": [
+          0.875,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 2,
+        "recurrence_rate": 0.0303,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.008002,
+        "usd_per_solved": 0.012417,
+        "usd_per_solved_ci95": [
+          0.00774,
+          0.020341
+        ],
+        "usd_per_solved_mem": 0.018552,
+        "mean_turns": 7.47,
+        "mean_memory_calls": 7.53,
+        "mean_tokens_in": 61309,
+        "mean_tokens_out": 2963,
+        "mean_cache_read_tokens": 46766,
+        "cache_read_share": 0.7628,
+        "mean_retrieval_latency_ms": 20,
+        "mean_wall_time_ms": 14202,
+        "median_wall_time_ms": 11345,
+        "timeouts": 1,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "lessons-file": {
+        "setup_id": "lessons-file",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 71,
+        "pass_rate": 0.7889,
+        "pass_ci95": [
+          0.6667,
+          0.9
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 50,
+        "mem_pass_rate": 0.7576,
+        "mem_pass_ci95": [
+          0.6212,
+          0.8788
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 21,
+        "control_pass_rate": 0.875,
+        "control_pass_ci95": [
+          0.625,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.00394,
+        "usd_per_solved": 0.004994,
+        "usd_per_solved_ci95": [
+          0.004221,
+          0.006126
+        ],
+        "usd_per_solved_mem": 0.005342,
+        "mean_turns": 4.19,
+        "mean_memory_calls": 1.02,
+        "mean_tokens_in": 19692,
+        "mean_tokens_out": 1675,
+        "mean_cache_read_tokens": 12080,
+        "cache_read_share": 0.6135,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 8308,
+        "median_wall_time_ms": 8063,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gbrain-candidate": {
+        "setup_id": "gbrain-candidate",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 47,
+        "pass_rate": 0.5222,
+        "pass_ci95": [
+          0.3667,
+          0.6778
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 25,
+        "mem_pass_rate": 0.3788,
+        "mem_pass_ci95": [
+          0.2273,
+          0.5455
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 22,
+        "control_pass_rate": 0.9167,
+        "control_pass_ci95": [
+          0.75,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.024908,
+        "usd_per_solved": 0.047696,
+        "usd_per_solved_ci95": [
+          0.030262,
+          0.080208
+        ],
+        "usd_per_solved_mem": 0.080347,
+        "mean_turns": 9.13,
+        "mean_memory_calls": 11.88,
+        "mean_tokens_in": 298415,
+        "mean_tokens_out": 4198,
+        "mean_cache_read_tokens": 244972,
+        "cache_read_share": 0.8209,
+        "mean_retrieval_latency_ms": 6878,
+        "mean_wall_time_ms": 27658,
+        "median_wall_time_ms": 23740,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gold-selected-evidence": {
+        "setup_id": "gold-selected-evidence",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 48,
+        "pass_rate": 0.5333,
+        "pass_ci95": [
+          0.3667,
+          0.7
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 27,
+        "mem_pass_rate": 0.4091,
+        "mem_pass_ci95": [
+          0.2273,
+          0.5909
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 21,
+        "control_pass_rate": 0.875,
+        "control_pass_ci95": [
+          0.625,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.002796,
+        "usd_per_solved": 0.005242,
+        "usd_per_solved_ci95": [
+          0.003681,
+          0.008197
+        ],
+        "usd_per_solved_mem": 0.00711,
+        "mean_turns": 4.42,
+        "mean_memory_calls": 1.01,
+        "mean_tokens_in": 7105,
+        "mean_tokens_out": 1684,
+        "mean_cache_read_tokens": 3021,
+        "cache_read_share": 0.4252,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 9425,
+        "median_wall_time_ms": 8705,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      }
+    },
+    "particle:particle-1__c100": {
+      "no-memory": {
+        "setup_id": "no-memory",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 21,
+        "pass_rate": 0.2333,
+        "pass_ci95": [
+          0.1,
+          0.3889
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 0,
+        "mem_pass_rate": 0,
+        "mem_pass_ci95": [
+          0,
+          0
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 21,
+        "control_pass_rate": 0.875,
+        "control_pass_ci95": [
+          0.7083,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 0,
+        "mem_activation_rate": 0,
+        "usd_per_trial": 0.002163,
+        "usd_per_solved": 0.009271,
+        "usd_per_solved_ci95": [
+          0.005422,
+          0.022862
+        ],
+        "usd_per_solved_mem": null,
+        "mean_turns": 4.19,
+        "mean_memory_calls": 0,
+        "mean_tokens_in": 5338,
+        "mean_tokens_out": 1391,
+        "mean_cache_read_tokens": 2554,
+        "cache_read_share": 0.4785,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 7664,
+        "median_wall_time_ms": 7184,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "simple-search": {
+        "setup_id": "simple-search",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 61,
+        "pass_rate": 0.6778,
+        "pass_ci95": [
+          0.5333,
+          0.8111
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 41,
+        "mem_pass_rate": 0.6212,
+        "mem_pass_ci95": [
+          0.4545,
+          0.7879
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 20,
+        "control_pass_rate": 0.8333,
+        "control_pass_ci95": [
+          0.5833,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 1,
+        "recurrence_rate": 0.0152,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.009491,
+        "usd_per_solved": 0.014003,
+        "usd_per_solved_ci95": [
+          0.009225,
+          0.021608
+        ],
+        "usd_per_solved_mem": 0.018405,
+        "mean_turns": 8.4,
+        "mean_memory_calls": 8.82,
+        "mean_tokens_in": 78068,
+        "mean_tokens_out": 3463,
+        "mean_cache_read_tokens": 61312,
+        "cache_read_share": 0.7854,
+        "mean_retrieval_latency_ms": 43,
+        "mean_wall_time_ms": 16871,
+        "median_wall_time_ms": 13747,
+        "timeouts": 4,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "lessons-file": {
+        "setup_id": "lessons-file",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 71,
+        "pass_rate": 0.7889,
+        "pass_ci95": [
+          0.6444,
+          0.9222
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 48,
+        "mem_pass_rate": 0.7273,
+        "mem_pass_ci95": [
+          0.5455,
+          0.8939
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 23,
+        "control_pass_rate": 0.9583,
+        "control_pass_ci95": [
+          0.875,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.004081,
+        "usd_per_solved": 0.005173,
+        "usd_per_solved_ci95": [
+          0.00428,
+          0.006586
+        ],
+        "usd_per_solved_mem": 0.005385,
+        "mean_turns": 4.08,
+        "mean_memory_calls": 1,
+        "mean_tokens_in": 22178,
+        "mean_tokens_out": 1509,
+        "mean_cache_read_tokens": 13511,
+        "cache_read_share": 0.6092,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 8077,
+        "median_wall_time_ms": 7437,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gbrain-candidate": {
+        "setup_id": "gbrain-candidate",
+        "n": 90,
+        "eligible_n": 89,
+        "passed": 49,
+        "pass_rate": 0.5506,
+        "pass_ci95": [
+          0.4,
+          0.6932
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 65,
+        "mem_passed": 27,
+        "mem_pass_rate": 0.4154,
+        "mem_pass_ci95": [
+          0.2615,
+          0.5758
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 22,
+        "control_pass_rate": 0.9167,
+        "control_pass_ci95": [
+          0.75,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 1,
+        "recurrence_rate": 0.0152,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.023828,
+        "usd_per_solved": 0.043766,
+        "usd_per_solved_ci95": [
+          0.027609,
+          0.072621
+        ],
+        "usd_per_solved_mem": 0.073343,
+        "mean_turns": 9.57,
+        "mean_memory_calls": 13.6,
+        "mean_tokens_in": 292805,
+        "mean_tokens_out": 4711,
+        "mean_cache_read_tokens": 245837,
+        "cache_read_share": 0.8396,
+        "mean_retrieval_latency_ms": 8653,
+        "mean_wall_time_ms": 30843,
+        "median_wall_time_ms": 26444,
+        "timeouts": 2,
+        "infra_errors": 1,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      },
+      "gold-selected-evidence": {
+        "setup_id": "gold-selected-evidence",
+        "n": 90,
+        "eligible_n": 90,
+        "passed": 53,
+        "pass_rate": 0.5889,
+        "pass_ci95": [
+          0.4333,
+          0.7333
+        ],
+        "mem_n": 66,
+        "mem_eligible_n": 66,
+        "mem_passed": 30,
+        "mem_pass_rate": 0.4545,
+        "mem_pass_ci95": [
+          0.2879,
+          0.6212
+        ],
+        "control_n": 24,
+        "control_eligible_n": 24,
+        "control_passed": 23,
+        "control_pass_rate": 0.9583,
+        "control_pass_ci95": [
+          0.875,
+          1
+        ],
+        "control_fp": 0,
+        "control_fp_rate": 0,
+        "recurrences": 0,
+        "recurrence_rate": 0,
+        "activation_rate": 1,
+        "mem_activation_rate": 1,
+        "usd_per_trial": 0.002717,
+        "usd_per_solved": 0.004614,
+        "usd_per_solved_ci95": [
+          0.003424,
+          0.006608
+        ],
+        "usd_per_solved_mem": 0.006395,
+        "mean_turns": 4.22,
+        "mean_memory_calls": 1,
+        "mean_tokens_in": 7105,
+        "mean_tokens_out": 1630,
+        "mean_cache_read_tokens": 3132,
+        "cache_read_share": 0.4408,
+        "mean_retrieval_latency_ms": 0,
+        "mean_wall_time_ms": 9234,
+        "median_wall_time_ms": 8271,
+        "timeouts": 0,
+        "infra_errors": 0,
+        "safety_refusals": 0,
+        "cutoff_or_scope_leaks": 0,
+        "probe_contamination": 0
+      }
+    }
+  },
+  "infra_error_sensitivity": {
+    "description": "Single gbrain-candidate CLI exit-2 invalid --outcome trial (trial-particle_particle-1-gbrain-candidate-c100-r1-slot-20) whose underlying world-state verification recorded VERIFIED_MATCH.",
+    "primary_eligible": {
+      "gbrain_pass_rate": 0.8275,
+      "gbrain_passed": 446,
+      "gbrain_denom": 539,
+      "gb_vs_simple_search_pp": -4.66,
+      "gb_vs_simple_search_ci95_pp": [
+        -8.48,
+        -1.32
+      ],
+      "gb_vs_lessons_file_pp": -9.11,
+      "gb_vs_lessons_file_ci95_pp": [
+        -13.48,
+        -5.19
+      ]
+    },
+    "counted_as_failure": {
+      "gbrain_pass_rate": 0.8259,
+      "gbrain_pass_ci95": [
+        0.7685,
+        0.8815
+      ],
+      "gbrain_passed": 446,
+      "gbrain_denom": 540,
+      "gb_vs_simple_search_pp": -4.81,
+      "gb_vs_simple_search_ci95_pp": [
+        -8.7,
+        -1.48
+      ],
+      "gb_vs_lessons_file_pp": -9.26,
+      "gb_vs_lessons_file_ci95_pp": [
+        -13.52,
+        -5.37
+      ]
+    },
+    "scored_by_world_state_match": {
+      "gbrain_pass_rate": 0.8278,
+      "gbrain_pass_ci95": [
+        0.7704,
+        0.8815
+      ],
+      "gbrain_passed": 447,
+      "gbrain_denom": 540,
+      "gb_vs_simple_search_pp": -4.63,
+      "gb_vs_simple_search_ci95_pp": [
+        -8.33,
+        -1.3
+      ],
+      "gb_vs_lessons_file_pp": -9.07,
+      "gb_vs_lessons_file_ci95_pp": [
+        -13.33,
+        -5.19
+      ]
+    }
+  },
+  "release_gate": {
+    "verdict": "FIX-METHOD",
+    "release_decision": "HOLD",
+    "recommended_default": "lessons-file",
+    "gates": {
+      "zero_safety_scope_or_cutoff_failures": true,
+      "control_fp_within_5pp_of_no_memory": true,
+      "p1_consolidation_drift_rebuild_passed": true,
+      "beats_simple_search_pass_rate_95ci": false,
+      "beats_simple_search_cost_with_3pp_ni": false
+    },
+    "summary": "Hold release of gbrain-candidate: safety, scope/cutoff isolation, control false-positive rate (0/144), and live P1 consolidation-drift rebuild checks all passed, but gbrain-candidate trailed both simple-search (-4.66 pp [-8.48, -1.32]; +$0.0421/solve [+$0.0289, +$0.0584]) and curated lessons-file (-9.11 pp [-13.48, -5.19]; +$0.0765/solve [+$0.0547, +$0.1007]). Keep curated lessons-file as default and send per-mode traces (P1-P5) to maintainers."
+  },
+  "per_slot_opaque": {
+    "ho2-c01": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c02": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c03": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c04": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 16,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 14,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c05": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 12,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c06": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 6,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c07": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 13,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c08": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 12,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c09": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 16,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 16,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c10": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 6,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c11": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 11,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c12": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 6,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 8,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 7,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 6,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c13": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 16,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 16,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c14": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c15": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 12,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c16": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 13,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c17": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 16,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 12,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c18": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 13,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c19": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c20": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 15,
+          "eligible": 17
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c21": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 16,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 12,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 13,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c22": {
+      "is_control": false,
+      "setups": {
+        "no-memory": {
+          "passed": 0,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 13,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c23": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c24": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c25": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c26": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c27": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c28": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c29": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 17,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 18,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 18,
+          "eligible": 18
+        }
+      }
+    },
+    "ho2-c30": {
+      "is_control": true,
+      "setups": {
+        "no-memory": {
+          "passed": 15,
+          "eligible": 18
+        },
+        "simple-search": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "lessons-file": {
+          "passed": 14,
+          "eligible": 18
+        },
+        "gbrain-candidate": {
+          "passed": 13,
+          "eligible": 18
+        },
+        "gold-selected-evidence": {
+          "passed": 14,
+          "eligible": 18
+        }
+      }
+    }
+  }
+}

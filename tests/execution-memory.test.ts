@@ -1994,4 +1994,50 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     expect(EXECUTION_MEMORY_CATEGORY.id).toBe('execution-memory');
     expect(CATEGORIES.some((c) => c.id === 'execution-memory')).toBe(false);
   });
+
+  test('analyzeWave1 deterministically rebuilds committed Wave 1 analysis and matches release gate', async () => {
+    const { analyzeWave1, renderAnalysisMarkdown } = await import('../scripts/execution-memory/analyze-wave1.ts');
+    const base = 'docs/benchmarks/2026-12-execution-memory/results';
+    const trialsBytes = readFileSync(join(base, 'wave1-trials.jsonl'));
+    const p1Receipts = JSON.parse(readFileSync(join(base, 'p1-drift-receipts.json'), 'utf8'));
+    const halfNReceipt = JSON.parse(readFileSync(join(base, 'half-n-operational-check.json'), 'utf8'));
+    const curationReceipts = JSON.parse(readFileSync(join(base, 'curation-receipts.json'), 'utf8'));
+    const shardSummaries = JSON.parse(readFileSync(join(base, 'shard-summaries.json'), 'utf8'));
+    const committed = JSON.parse(readFileSync(join(base, 'analysis/analysis.json'), 'utf8'));
+
+    const rebuiltA = analyzeWave1({
+      trialsBytes,
+      p1Receipts,
+      halfNReceipt,
+      curationReceipts,
+      shardSummaries,
+      seed: 20261213,
+      draws: 1000,
+    });
+    const rebuiltB = analyzeWave1({
+      trialsBytes,
+      p1Receipts,
+      halfNReceipt,
+      curationReceipts,
+      shardSummaries,
+      seed: 20261213,
+      draws: 1000,
+    });
+    expect(rebuiltA).toEqual(rebuiltB);
+    expect(rebuiltA.inputs.trials_count).toBe(2700);
+    expect(rebuiltA.operational_integrity.final_billing_drift_usd).toBe(0);
+    expect(rebuiltA.operational_integrity.charged_reservations).toBe(0);
+    expect(rebuiltA.operational_integrity.cutoff_or_scope_leaks).toBe(0);
+    expect(rebuiltA.operational_integrity.probe_contamination).toBe(0);
+    expect(rebuiltA.release_gate.verdict).toBe('FIX-METHOD');
+    expect(rebuiltA.release_gate.release_decision).toBe('HOLD');
+    expect(rebuiltA.release_gate.recommended_default).toBe('lessons-file');
+    expect(rebuiltA.pooled_by_setup['lessons-file'].passed).toBe(committed.pooled_by_setup['lessons-file'].passed);
+    expect(rebuiltA.pooled_by_setup['gbrain-candidate'].passed).toBe(committed.pooled_by_setup['gbrain-candidate'].passed);
+    expect(rebuiltA.infra_error_sensitivity.counted_as_failure.gbrain_denom).toBe(540);
+    expect(rebuiltA.infra_error_sensitivity.scored_by_world_state_match.gbrain_passed).toBe(447);
+    const md = renderAnalysisMarkdown(rebuiltA);
+    expect(md).toContain('FIX-METHOD');
+    expect(md).toContain('lessons-file');
+  });
 });

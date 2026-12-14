@@ -1,0 +1,9 @@
+{"shard":"h1-opus-c10-gb","file":"inter-shard-cooldown.jsonl","from":"part1","to":"part2","started_wait":"2026-12-14T01:47:02Z","resumed_at":"2026-12-14T01:52:17Z","required_s":315}
+{"shard":"h1-opus-c10-rest","file":"cooldown-log.jsonl","from":"no-memory:c10","to":"simple-search:c10","started_wait":"2026-12-14T02:13:56.649Z","resumed_at":"2026-12-14T02:19:06.669Z","elapsed_s":310.02,"required_s":310}
+{"shard":"h1-opus-c10-rest","file":"cooldown-log.jsonl","from":"simple-search:c10","to":"lessons-file:c10","started_wait":"2026-12-14T02:45:34.706Z","resumed_at":"2026-12-14T02:50:44.738Z","elapsed_s":310.04,"required_s":310}
+{"shard":"h1-opus-c10-rest","file":"cooldown-log.jsonl","from":"lessons-file:c10","to":"gold-selected-evidence:c10","started_wait":"2026-12-14T03:13:03.149Z","resumed_at":"2026-12-14T03:18:13.173Z","elapsed_s":310.02,"required_s":310}
+{"shard":"h2-opus-c100","file":"cooldown-log.jsonl","from":"no-memory:c100","to":"simple-search:c100","started_wait":"2026-12-14T04:09:29.728Z","resumed_at":"2026-12-14T04:14:39.760Z","elapsed_s":310.03,"required_s":310}
+{"shard":"h2-opus-c100","file":"cooldown-log.jsonl","from":"simple-search:c100","to":"lessons-file:c100","started_wait":"2026-12-14T04:41:13.271Z","resumed_at":"2026-12-14T04:46:23.284Z","elapsed_s":310.01,"required_s":310}
+{"shard":"h2-opus-c100","file":"cooldown-log.jsonl","from":"lessons-file:c100","to":"gbrain-candidate:c100","started_wait":"2026-12-14T05:08:57.890Z","resumed_at":"2026-12-14T05:14:07.918Z","elapsed_s":310.03,"required_s":310}
+{"shard":"h2-opus-c100","file":"cooldown-log.jsonl","from":"gbrain-candidate:c100","to":"gold-selected-evidence:c100","started_wait":"2026-12-14T05:41:02.972Z","resumed_at":"2026-12-14T05:46:12.991Z","elapsed_s":310.02,"required_s":310}
+{"shard":"h2-opus-c100","file":"inter-shard-cooldown.jsonl","from":"prior_half","to":"part1","started_wait":"2026-12-14T03:42:21Z","resumed_at":"2026-12-14T03:46:21Z","required_s":240}
