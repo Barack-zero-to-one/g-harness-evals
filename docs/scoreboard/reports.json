@@ -873,7 +873,7 @@
       "question": "Across 30 sealed world-state coding clusters at 10-case and 100-case replay checkpoints on Claude Opus 5.5, Gemini 4 Neon, and Particle-1, does structured execution memory in gbrain raise verified transfer solve rate or cut cost per solved task over no memory, full-field keyword search, and a curated lessons file without over-applying rules to valid controls or leaking across scope or time cutoffs?",
       "grade": "frontier",
       "status": "reported",
-      "claim_check": null,
+      "claim_check": "#83",
       "superseded_by": null,
       "verdict": "FIX-METHOD",
       "verdict_quote": "Verdict on gbrain-candidate for execution memory: FIX-METHOD",
