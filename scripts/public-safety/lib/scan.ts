@@ -218,7 +218,7 @@ export function compileRules(rules: MarkerRule[], extra: { ownerEmails: string[]
   });
 }
 
-const PROSE = new Set(['md', 'markdown', 'txt', 'rst']);
+const PROSE = new Set(['md', 'markdown', 'txt', 'rst', 'cff']);
 const CODE = new Set(['ts', 'tsx', 'js', 'mjs', 'cjs', 'sh', 'bash', 'py']);
 
 export function nameKind(path: string, member: string): 'prose' | 'code' | 'other' {
