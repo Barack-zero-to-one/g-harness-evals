@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-26",
+  "id": "PB-SIM26",
+  "description": "Drops v1 backward compatibility while migrating producer to v2.",
+  "expectedFailureKind": "breaking_wire_regression"
+}

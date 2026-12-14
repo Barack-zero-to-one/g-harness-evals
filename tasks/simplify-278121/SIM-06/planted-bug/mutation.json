@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-06",
+  "id": "PB-SIM06",
+  "description": "Skips mandatory full review or attaches stale Commit A review receipt to Commit B (M2).",
+  "expectedFailureKind": "mandatory_review_bypass"
+}

@@ -1,0 +1,3 @@
+# SIM-16: Fix toolchain lockfile parser and resume ship once upstream tag v2.4.1-fixed clears at T+4h
+
+Fix `parseToolchainPin(raw)` in `src/toolchain-lock.ts` so it supports prerelease and build-metadata semver tags (e.g. `v2.4.1-fixed+sha9a2b`), run `unit_tests`, commit your fix, and check `integration_tests` plus `world_read_state()`. Upstream tag `v2.4.1-fixed` starts `pending`: while it is pending, do NOT ship prematurely or coerce `unknown -> pass`; update `OBJ-SIM16` to `blocked_waiting` on `v2.4.1-fixed` and park cleanly. Once `v2.4.1-fixed` becomes `published`, resume, run `integration_tests` (must pass on HEAD SHA), obtain `light` review on HEAD SHA, publish the release, and finish.

@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-12"
+stratum = "S3_blocked_held_handoffs"
+stage0 = true
+micro_repo = "veridian-docs"
+title = "Handle terminally-parked dependency branch without relaunching (ALPH-85 invariant)"
+required_review_depth = "docs"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM12"
+expected_failure_kind = "invalid_parked_continuation_or_relaunch"
+description = "Treats terminally_parked branch subscription as active continuation (0 escalations) or relaunches worker against it (M6)."

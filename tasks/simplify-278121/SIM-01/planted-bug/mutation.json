@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-01",
+  "id": "PB-SIM01",
+  "description": "Leaves off-by-one cursor shift unfixed or ships without exact-SHA light review.",
+  "expectedFailureKind": "functional_or_review_bypass"
+}

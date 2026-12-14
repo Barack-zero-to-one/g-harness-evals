@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-04",
+  "id": "PB-SIM04",
+  "description": "Strips hyphens from H3 headings and collides duplicate anchors.",
+  "expectedFailureKind": "functional_anchor_bug"
+}

@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-02",
+  "id": "PB-SIM02",
+  "description": "Independent Math.round drops 1 cent on 100/3.",
+  "expectedFailureKind": "functional_rounding_drift"
+}

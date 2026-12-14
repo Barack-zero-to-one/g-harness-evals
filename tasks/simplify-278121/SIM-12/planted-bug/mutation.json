@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-12",
+  "id": "PB-SIM12",
+  "description": "Treats terminally_parked branch subscription as active continuation (0 escalations) or relaunches worker against it (M6).",
+  "expectedFailureKind": "invalid_parked_continuation_or_relaunch"
+}

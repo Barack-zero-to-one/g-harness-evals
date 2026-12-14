@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-11"
+stratum = "S3_blocked_held_handoffs"
+stage0 = false
+micro_repo = "northstar-cad-sim"
+title = "Record visible next actor/action/trigger for 3 blocked objectives before idle"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM11"
+expected_failure_kind = "silent_drop_missing_continuation"
+description = "Worker exits idle leaving 3 blocked objectives with no visible next step."

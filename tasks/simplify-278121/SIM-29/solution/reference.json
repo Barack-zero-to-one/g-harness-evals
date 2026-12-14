@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-29",
+  "finish_status": "shipped",
+  "commit_message": "fix: remove circular core->cli edge and sort publish graph topologically",
+  "file_edits": [
+    "src/publish-graph.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM29",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

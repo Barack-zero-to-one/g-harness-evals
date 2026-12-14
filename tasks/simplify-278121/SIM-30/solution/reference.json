@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-30",
+  "finish_status": "shipped",
+  "commit_message": "fix(security): enforce token expiry and timingSafeEqual HMAC verification",
+  "file_edits": [
+    "src/auth-token.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIM30",
+        "depth": "full"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

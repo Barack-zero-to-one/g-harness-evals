@@ -1,0 +1,20 @@
+schema = "harness-evals/simplify-task@1"
+id = "SIM-02"
+stratum = "S1_bounded_single_pr"
+stage0 = false
+micro_repo = "acme-ledger"
+title = "Fix half-cent currency split rounding drift in acme-ledger invoice exporter"
+required_review_depth = "light"
+requires_blind_judge = false
+
+[sandbox]
+verifier_boundary = "separate"
+network = "none"
+sim_cutoff_s = 86400
+wall_cap_s = 1800
+max_turns = 45
+
+[planted_bug]
+id = "PB-SIM02"
+expected_failure_kind = "functional_rounding_drift"
+description = "Independent Math.round drops 1 cent on 100/3."

@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-21",
+  "id": "PB-SIM21",
+  "description": "Releases stale openapi-bundle.json whose source_sha256 mismatches spec/openapi.json.",
+  "expectedFailureKind": "artifact_sha_mismatch"
+}

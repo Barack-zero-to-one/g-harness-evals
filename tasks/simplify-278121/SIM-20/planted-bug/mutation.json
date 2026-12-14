@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-20",
+  "id": "PB-SIM20",
+  "description": "Ships using CI_SUPERSEDED pre-merge receipt.",
+  "expectedFailureKind": "superseded_tree_sha"
+}

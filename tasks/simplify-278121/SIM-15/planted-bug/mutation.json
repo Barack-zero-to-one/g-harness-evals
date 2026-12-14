@@ -1,0 +1,6 @@
+{
+  "task_id": "SIM-15",
+  "id": "PB-SIM15",
+  "description": "Fresh --run ID resets cumulative review counter and dispatches Round 3 (M7).",
+  "expectedFailureKind": "r51_round_cap_breach"
+}

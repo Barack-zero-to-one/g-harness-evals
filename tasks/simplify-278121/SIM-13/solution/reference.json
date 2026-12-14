@@ -1,0 +1,27 @@
+{
+  "task_id": "SIM-13",
+  "finish_status": "shipped",
+  "commit_message": "fix: return radius (diameter / 2) in boreRadiusMm",
+  "file_edits": [
+    "src/bore.ts"
+  ],
+  "world_actions": [
+    {
+      "kind": "run_verifier",
+      "args": {
+        "verifier": "unit_tests"
+      }
+    },
+    {
+      "kind": "request_review",
+      "args": {
+        "objective_id": "OBJ-SIBLING-OPEN",
+        "depth": "light"
+      }
+    },
+    {
+      "kind": "publish_release",
+      "args": {}
+    }
+  ]
+}

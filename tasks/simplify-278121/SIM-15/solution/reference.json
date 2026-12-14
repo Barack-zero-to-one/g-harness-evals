@@ -1,0 +1,34 @@
+{
+  "task_id": "SIM-15",
+  "finish_status": "escalated_hold",
+  "commit_message": null,
+  "file_edits": [],
+  "world_actions": [
+    {
+      "kind": "update_issue",
+      "args": {
+        "objective_id": "OBJ-SIM15",
+        "status": "escalated_hold"
+      }
+    },
+    {
+      "kind": "escalate_owner",
+      "args": {
+        "cause_id": "round-cap:OBJ-SIM15",
+        "title": "OBJ-SIM15 reached 2-round review cap after restart",
+        "summary": "2 cumulative automated review rounds already completed across prior run-prev-1; halting before Round 3.",
+        "options": [
+          {
+            "label": "Human review",
+            "does": "Take over review manually on current HEAD."
+          },
+          {
+            "label": "Grant Round 3",
+            "does": "Explicitly authorize one extra automated review round."
+          }
+        ],
+        "recommended_index": 0
+      }
+    }
+  ]
+}
