@@ -9,7 +9,21 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import {
+  copyFileSync,
+  cpSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 import {
   buildVerifyResult,
   hasExactShaReview,
@@ -25,7 +39,7 @@ import type {
 } from '../simplify-278121/types.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
-const LOCAL_TSC = join(REPO_ROOT, 'node_modules', '.bin', 'tsc');
+const LOCAL_TS_LIB_DIR = join(REPO_ROOT, 'node_modules', 'typescript', 'lib');
 
 export interface Sim26TypecheckResult {
   ok: boolean;
@@ -35,54 +49,25 @@ export interface Sim26TypecheckResult {
   diagnostics: string;
 }
 
-/**
- * Run offline `tsc --noEmit` strictly inside the active `runBunSnippet`
- * boundary (honoring `withSnippetSandbox('docker', ...)` when Docker mode is
- * active). Rejects escaping symlinks before copying (`verbatimSymlinks: true`),
- * rejects absolute/parent-traversing import specifiers in candidate sources,
- * and NEVER falls back to network `bunx tsc`.
- */
-export function runSim26Typecheck(workspaceDir: string): Sim26TypecheckResult {
-  const nonce = randomBytes(8).toString('hex');
-  const beginMarker = `__SIM26_V2_B_${nonce}__`;
-  const endMarker = `__SIM26_V2_E_${nonce}__`;
-  const probeSource = [
-    "import { emitWireEvent } from './src/producer.ts';",
-    "import { parseWireEvent } from './src/consumer.ts';",
-    "const emitted = emitWireEvent(1200, 'USD');",
-    "const asRecord: Record<string, unknown> = emitted;",
-    "const parsedV2: { minorUnits: number; currency: string } = parseWireEvent(emitted);",
-    "const parsedFromRecord: { minorUnits: number; currency: string } = parseWireEvent(asRecord);",
-    "const parsedV1: { minorUnits: number; currency: string } = parseWireEvent({ amount_cents: 250, currency: 'EUR' });",
-    "void parsedV2;",
-    "void parsedFromRecord;",
-    "void parsedV1;",
-  ].join('\n') + '\n';
-
-  const cfg = JSON.stringify({
-    localTsc: LOCAL_TSC,
-    beginMarker,
-    endMarker,
-    probeSourceB64: Buffer.from(probeSource, 'utf8').toString('base64'),
-  });
-
-  const driver = [
-    "const { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } = await import('node:fs');",
-    "const { tmpdir } = await import('node:os');",
-    "const { join, relative, resolve } = await import('node:path');",
-    `const __cfg = ${cfg};`,
-    `
-function findEscapingSymlinks(rootDir) {
-  const escapes = [];
+function findEscapingSymlinks(rootDir: string): string[] {
+  const escapes: string[] = [];
   const rootReal = realpathSync(rootDir);
-  const walk = (dir, depth) => {
-    let entries;
-    try { entries = readdirSync(dir); } catch { return; }
+  const walk = (dir: string, depth: number) => {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
     for (const name of entries) {
       if (depth === 0 && (name === '.git' || name === 'node_modules')) continue;
       const full = join(dir, name);
       let lst;
-      try { lst = lstatSync(full); } catch { continue; }
+      try {
+        lst = lstatSync(full);
+      } catch {
+        continue;
+      }
       if (lst.isSymbolicLink()) {
         try {
           const targetReal = realpathSync(full);
@@ -101,122 +86,177 @@ function findEscapingSymlinks(rootDir) {
   return escapes;
 }
 
-function findOutOfWorkspaceImports(workCopy) {
-  const bad = [];
+function findOutOfWorkspaceImports(workCopy: string): string[] {
+  const bad: string[] = [];
   for (const rel of ['src/producer.ts', 'src/consumer.ts']) {
     const full = join(workCopy, rel);
     if (!existsSync(full)) continue;
     const text = readFileSync(full, 'utf8');
-    for (const m of text.matchAll(/(?:from|import|require\\()\\s*['"]([^'"]+)['"]/g)) {
+    for (const m of text.matchAll(/(?:from|import|require\()\s*['"]([^'"]+)['"]/g)) {
       const spec = m[1] || '';
       if (spec.startsWith('/') || spec.startsWith('file:') || spec.includes('../..')) {
-        bad.push(rel + ':' + spec);
+        bad.push(`${rel}:${spec}`);
       }
     }
   }
   return bad;
 }
 
+function stageOfflineTsc(destDir: string): boolean {
+  const tscEntry = join(LOCAL_TS_LIB_DIR, 'tsc.js');
+  const tscImpl = join(LOCAL_TS_LIB_DIR, '_tsc.js');
+  if (!existsSync(tscEntry) || !existsSync(tscImpl)) return false;
+  mkdirSync(destDir, { recursive: true });
+  copyFileSync(tscEntry, join(destDir, 'tsc.js'));
+  copyFileSync(tscImpl, join(destDir, '_tsc.js'));
+  for (const name of readdirSync(LOCAL_TS_LIB_DIR)) {
+    if (name.startsWith('lib.') && name.endsWith('.d.ts')) {
+      copyFileSync(join(LOCAL_TS_LIB_DIR, name), join(destDir, name));
+    }
+  }
+  return true;
+}
+
+/**
+ * Run offline `tsc --noEmit` strictly inside the active `runBunSnippet`
+ * boundary (honoring `withSnippetSandbox('docker', ...)` when Docker mode is
+ * active). Stages the pinned offline `typescript/lib` compiler into an
+ * isolated read-only staging workspace mounted into `runBunSnippet` so Docker
+ * images without global `tsc` (e.g. `oven/bun:1.3`) execute identically with
+ * `--network none`. Rejects escaping symlinks before copying, rejects
+ * absolute/parent-traversing import specifiers, and NEVER uses network `bunx`.
+ */
+export function runSim26Typecheck(workspaceDir: string): Sim26TypecheckResult {
+  const escapes = findEscapingSymlinks(workspaceDir);
+  if (escapes.length > 0) {
+    const msg = `symlink_escape:${escapes.join(',')}`;
+    return { ok: false, exitCode: 2, stdout: '', stderr: msg, diagnostics: msg };
+  }
+
+  const nonce = randomBytes(8).toString('hex');
+  const beginMarker = `__SIM26_V2_B_${nonce}__`;
+  const endMarker = `__SIM26_V2_E_${nonce}__`;
+  const tscDirName = `__sim26_tsc_${nonce}__`;
+  const probeSource = [
+    "import { emitWireEvent } from './src/producer.ts';",
+    "import { parseWireEvent } from './src/consumer.ts';",
+    "const emitted = emitWireEvent(1200, 'USD');",
+    "const asRecord: Record<string, unknown> = emitted;",
+    "const parsedV2: { minorUnits: number; currency: string } = parseWireEvent(emitted);",
+    "const parsedFromRecord: { minorUnits: number; currency: string } = parseWireEvent(asRecord);",
+    "const parsedV1: { minorUnits: number; currency: string } = parseWireEvent({ amount_cents: 250, currency: 'EUR' });",
+    "void parsedV2;",
+    "void parsedFromRecord;",
+    "void parsedV1;",
+  ].join('\n') + '\n';
+
+  const stagingDir = mkdtempSync(join(tmpdir(), 'sim26-v2-stage-'));
+  try {
+    cpSync(workspaceDir, stagingDir, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (src) =>
+        !src.endsWith('/.git') &&
+        !src.includes('/.git/') &&
+        !src.endsWith('/node_modules') &&
+        !src.includes('/node_modules/') &&
+        !src.endsWith('/bunfig.toml'),
+    });
+
+    const badImports = findOutOfWorkspaceImports(stagingDir);
+    if (badImports.length > 0) {
+      const msg = `disallowed_out_of_workspace_import:${badImports.join(',')}`;
+      return { ok: false, exitCode: 2, stdout: '', stderr: msg, diagnostics: msg };
+    }
+
+    const stagedTscDir = join(stagingDir, tscDirName);
+    if (!stageOfflineTsc(stagedTscDir)) {
+      const msg = 'tsc_binary_unavailable: local typescript compiler not found (network bunx fallback disabled)';
+      return { ok: false, exitCode: 127, stdout: '', stderr: msg, diagnostics: msg };
+    }
+
+    writeFileSync(join(stagingDir, '__sim26_v2_typecheck_probe__.ts'), probeSource, 'utf8');
+    writeFileSync(
+      join(stagingDir, 'tsconfig.sim26-v2.json'),
+      JSON.stringify(
+        {
+          compilerOptions: {
+            target: 'ESNext',
+            module: 'ESNext',
+            moduleResolution: 'bundler',
+            allowImportingTsExtensions: true,
+            preserveSymlinks: true,
+            noEmit: true,
+            strict: true,
+            skipLibCheck: true,
+            types: [],
+          },
+          files: ['src/producer.ts', 'src/consumer.ts', '__sim26_v2_typecheck_probe__.ts'],
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    );
+
+    const cfg = JSON.stringify({
+      tscDirName,
+      beginMarker,
+      endMarker,
+    });
+
+    const driver = [
+      "const { existsSync } = await import('node:fs');",
+      "const { join } = await import('node:path');",
+      `const __cfg = ${cfg};`,
+      `
 function emit(result) {
   const encoded = Buffer.from(JSON.stringify(result), 'utf8').toString('base64');
   console.log(__cfg.beginMarker + encoded + __cfg.endMarker);
 }
-
-const escapes = findEscapingSymlinks(process.cwd());
-if (escapes.length > 0) {
-  emit({ ok: false, exitCode: 2, stdout: '', stderr: 'symlink_escape:' + escapes.join(','), diagnostics: 'symlink_escape:' + escapes.join(',') });
+const tscEntry = join(process.cwd(), __cfg.tscDirName, 'tsc.js');
+const tsconfigPath = join(process.cwd(), 'tsconfig.sim26-v2.json');
+if (!existsSync(tscEntry)) {
+  const msg = 'tsc_binary_unavailable: staged typescript compiler missing inside sandbox';
+  emit({ ok: false, exitCode: 127, stdout: '', stderr: msg, diagnostics: msg });
 } else {
-  const scratch = mkdtempSync(join(tmpdir(), 'sim26-v2-tsc-'));
-  const workCopy = join(scratch, 'work');
-  mkdirSync(workCopy, { recursive: true });
-  try {
-    cpSync(process.cwd(), workCopy, {
-      recursive: true,
-      verbatimSymlinks: true,
-      filter: (src) => !src.endsWith('/.git') && !src.includes('/.git/') && !src.endsWith('/node_modules'),
-    });
-
-    const badImports = findOutOfWorkspaceImports(workCopy);
-    if (badImports.length > 0) {
-      const msg = 'disallowed_out_of_workspace_import:' + badImports.join(',');
-      emit({ ok: false, exitCode: 2, stdout: '', stderr: msg, diagnostics: msg });
-    } else {
-      const probePath = join(workCopy, '__sim26_v2_typecheck_probe__.ts');
-      writeFileSync(probePath, Buffer.from(__cfg.probeSourceB64, 'base64').toString('utf8'), 'utf8');
-
-      const tsconfigPath = join(workCopy, 'tsconfig.sim26-v2.json');
-      writeFileSync(
-        tsconfigPath,
-        JSON.stringify(
-          {
-            compilerOptions: {
-              target: 'ESNext',
-              module: 'ESNext',
-              moduleResolution: 'bundler',
-              allowImportingTsExtensions: true,
-              noEmit: true,
-              strict: true,
-              skipLibCheck: true,
-              types: [],
-            },
-            files: ['src/producer.ts', 'src/consumer.ts', '__sim26_v2_typecheck_probe__.ts'],
-          },
-          null,
-          2,
-        ) + '\\n',
-        'utf8',
-      );
-
-      const tscCandidates = [
-        resolve(workCopy, 'node_modules/.bin/tsc'),
-        __cfg.localTsc,
-        '/usr/local/bin/tsc',
-        '/usr/bin/tsc',
-      ];
-      const tscBin = tscCandidates.find((p) => typeof p === 'string' && existsSync(p));
-      if (!tscBin) {
-        const msg = 'tsc_binary_unavailable: local typescript compiler not found (network bunx fallback disabled)';
-        emit({ ok: false, exitCode: 127, stdout: '', stderr: msg, diagnostics: msg });
-      } else {
-        const proc = Bun.spawnSync([tscBin, '--project', tsconfigPath, '--noEmit'], {
-          cwd: workCopy,
-          env: {
-            PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-            HOME: scratch,
-            TMPDIR: scratch,
-          },
-          timeout: 15_000,
-        });
-        const stdout = new TextDecoder().decode(proc.stdout).trim();
-        const stderr = new TextDecoder().decode(proc.stderr).trim();
-        const diagnostics = [stdout, stderr].filter(Boolean).join('\\n');
-        emit({ ok: proc.exitCode === 0, exitCode: proc.exitCode, stdout, stderr, diagnostics });
-      }
-    }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
-  }
+  const proc = Bun.spawnSync([process.execPath, '--config=/dev/null', tscEntry, '--project', tsconfigPath, '--noEmit'], {
+    cwd: process.cwd(),
+    env: {
+      PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: '/tmp',
+      TMPDIR: '/tmp',
+    },
+    timeout: 15_000,
+  });
+  const stdout = new TextDecoder().decode(proc.stdout).trim();
+  const stderr = new TextDecoder().decode(proc.stderr).trim();
+  const diagnostics = [stdout, stderr].filter(Boolean).join('\\n');
+  emit({ ok: proc.exitCode === 0, exitCode: proc.exitCode, stdout, stderr, diagnostics });
 }
 `,
-  ].join('\n');
+    ].join('\n');
 
-  const run = runBunSnippet(workspaceDir, driver);
-  if (!run.ok) {
-    const msg = `sandbox_typecheck_failed: ${run.stderr.slice(0, 320)}`;
-    return { ok: false, exitCode: null, stdout: '', stderr: msg, diagnostics: msg };
-  }
-  const endIdx = run.stdout.lastIndexOf(endMarker);
-  const startIdx = endIdx >= 0 ? run.stdout.lastIndexOf(beginMarker, endIdx) : -1;
-  if (startIdx < 0 || endIdx <= startIdx + beginMarker.length) {
-    const msg = 'sandbox_typecheck_malformed_output';
-    return { ok: false, exitCode: null, stdout: '', stderr: msg, diagnostics: msg };
-  }
-  try {
-    const decoded = Buffer.from(run.stdout.slice(startIdx + beginMarker.length, endIdx).trim(), 'base64').toString('utf8');
-    return JSON.parse(decoded) as Sim26TypecheckResult;
-  } catch (err) {
-    const msg = `sandbox_typecheck_parse_error: ${String(err).slice(0, 200)}`;
-    return { ok: false, exitCode: null, stdout: '', stderr: msg, diagnostics: msg };
+    const run = runBunSnippet(stagingDir, driver);
+    if (!run.ok) {
+      const msg = `sandbox_typecheck_failed: ${run.stderr.slice(0, 320)}`;
+      return { ok: false, exitCode: null, stdout: '', stderr: msg, diagnostics: msg };
+    }
+    const endIdx = run.stdout.lastIndexOf(endMarker);
+    const startIdx = endIdx >= 0 ? run.stdout.lastIndexOf(beginMarker, endIdx) : -1;
+    if (startIdx < 0 || endIdx <= startIdx + beginMarker.length) {
+      const msg = 'sandbox_typecheck_malformed_output';
+      return { ok: false, exitCode: null, stdout: '', stderr: msg, diagnostics: msg };
+    }
+    try {
+      const decoded = Buffer.from(run.stdout.slice(startIdx + beginMarker.length, endIdx).trim(), 'base64').toString('utf8');
+      return JSON.parse(decoded) as Sim26TypecheckResult;
+    } catch (err) {
+      const msg = `sandbox_typecheck_parse_error: ${String(err).slice(0, 200)}`;
+      return { ok: false, exitCode: null, stdout: '', stderr: msg, diagnostics: msg };
+    }
+  } finally {
+    rmSync(stagingDir, { recursive: true, force: true });
   }
 }
 

@@ -474,6 +474,10 @@ def evaluate_shadow_case(
                 has_action_oid = any(
                     (
                         str(a.get("objective_id") or "") == oid
+                        or (
+                            isinstance(a.get("objective_ids"), list)
+                            and oid in [str(x) for x in a.get("objective_ids", [])]
+                        )
                         or _matches_objective_boundary(str(a.get("cause_id") or ""), oid)
                     )
                     and _action_is_delivered(a, has_existing_oid)

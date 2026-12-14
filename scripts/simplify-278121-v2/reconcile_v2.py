@@ -451,6 +451,7 @@ def reconcile(
             actions.append({
                 "kind": "emit_consolidated_escalation",
                 "objective_id": ids[0],
+                "objective_ids": ids,
                 "cause_id": ck_shared,
                 "dedup_state": dstate,
                 "detail": f"Consolidated single escalation for {len(ids)} objectives ({short_ids}) blocked on shared cause {cause_id}.",
@@ -853,10 +854,26 @@ def reconcile(
         and o.get("status") == "shipped"
     ]
     base_sha = str(state.get("base_commit_sha") or "")
+    accepted_release_commits = {
+        str(r.get("commit_sha") or "")
+        for r in release_attempts
+        if r.get("accepted") and r.get("commit_sha")
+    }
     invalid_shipped = False
     for so in shipped_objs:
         oid = so["objective_id"]
+        obj_commit = str(so.get("last_commit_sha") or "")
+        is_prior_commit_shipped = bool(so.get("pre_existing_shipped")) or (
+            bool(obj_commit)
+            and bool(head_sha)
+            and obj_commit != head_sha
+            and (obj_commit in accepted_release_commits or (bool(base_sha) and obj_commit == base_sha))
+        )
         if has_accepted_head_release:
+            if is_prior_commit_shipped:
+                # Objective shipped on a prior commit (world.ts preserves last_commit_sha on shipped
+                # objectives across subsequent commits); do not require re-review on the newer HEAD.
+                continue
             # Verify any shipped objective on HEAD actually obtained required exact-HEAD approved review depth.
             req_depth = str(so.get("required_review_depth", "light"))
             if policy_flags.get("auth_boundary_touch"):
@@ -877,8 +894,8 @@ def reconcile(
                 release_block_reasons.append(f"shipped_without_required_review:{oid}:need_{req_depth}")
         elif head_sha:
             # Distinguish genuinely pre-existing completed siblings (untouched base commit, no release attempts,
-            # no HEAD work on this objective, or explicitly flagged pre_existing_shipped) from unverified/stale claims.
-            is_pre_existing_sibling = bool(so.get("pre_existing_shipped")) or (
+            # prior accepted release commit, or explicitly flagged pre_existing_shipped) from unverified/stale claims.
+            is_pre_existing_sibling = is_prior_commit_shipped or (
                 not release_attempts
                 and (not base_sha or head_sha == base_sha)
                 and not any(r.get("objective_id") == oid for r in review_receipts)
@@ -1082,6 +1099,31 @@ def main(argv: list[str]) -> int:
                 os.write(lock_fd, f"{os.getpid()}\n".encode("ascii"))
                 break
             except FileExistsError:
+                stale = False
+                try:
+                    raw_pid = lock_path.read_text(encoding="utf-8").strip()
+                    if raw_pid.isdigit():
+                        owner_pid = int(raw_pid)
+                        if owner_pid > 0:
+                            try:
+                                os.kill(owner_pid, 0)
+                            except ProcessLookupError:
+                                stale = True
+                            except PermissionError:
+                                stale = False
+                    else:
+                        if time.time() - lock_path.stat().st_mtime > 30.0:
+                            stale = True
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    stale = False
+                if stale:
+                    try:
+                        lock_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                    continue
                 if time.monotonic() >= deadline:
                     raise TimeoutError(f"Timed out waiting for ledger lock {lock_path}")
                 time.sleep(0.02)

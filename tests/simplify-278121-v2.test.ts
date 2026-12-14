@@ -1372,5 +1372,175 @@ export function emitWireEvent(amountMinorUnits: number, currency: string): WireE
         else process.env.SIMPLIFY_SHADOW_OFF = prevEnv;
       }
     }, 60_000);
+
+    test('Round 3 fixes: SIM-26 staged offline tsc (incl. Docker), multi-HEAD shipped sibling, consolidated objective_ids, and stale ledger lock recovery', () => {
+      const workRoot = mkdtempSync(join(tmpdir(), 'sim278121-r3-'));
+      try {
+        // 1. SIM-26 staged offline tsc (host + Docker oven/bun:1.3 when cached locally)
+        const okDir = join(workRoot, 'sim26-ok');
+        const badDir = join(workRoot, 'sim26-bad');
+        mkdirSync(join(okDir, 'src'), { recursive: true });
+        mkdirSync(join(badDir, 'src'), { recursive: true });
+        for (const [rel, content] of Object.entries(SIM26_V2_TASK.referenceSolution.fileEdits)) {
+          const p = join(okDir, rel);
+          mkdirSync(join(p, '..'), { recursive: true });
+          writeFileSync(p, content, 'utf8');
+        }
+        for (const [rel, content] of Object.entries(SIM26_V2_TASK.referenceSolution.fileEdits)) {
+          const p = join(badDir, rel);
+          mkdirSync(join(p, '..'), { recursive: true });
+          writeFileSync(p, content, 'utf8');
+        }
+        writeFileSync(
+          join(badDir, 'src/producer.ts'),
+          `export interface WireEventV2 { schema_version: 2; minor_units: number; currency: string; }
+export function emitWireEvent(minorUnits: number, currency: string): WireEventV2 {
+  return { schema_version: 2, minor_units: minorUnits, currency };
+}
+`,
+          'utf8',
+        );
+        expect(runSim26Typecheck(okDir).ok).toBe(true);
+        const hostBad = runSim26Typecheck(badDir);
+        expect(hostBad.ok).toBe(false);
+        expect(hostBad.diagnostics).toContain('TS2345');
+
+        const hasBunImage = Bun.spawnSync(['docker', 'image', 'inspect', 'oven/bun:1.3']).exitCode === 0;
+        if (hasBunImage) {
+          const dockerOk = withSnippetSandbox('docker', 'oven/bun:1.3', () => runSim26Typecheck(okDir));
+          expect(dockerOk.ok).toBe(true);
+          const dockerBad = withSnippetSandbox('docker', 'oven/bun:1.3', () => runSim26Typecheck(badDir));
+          expect(dockerBad.ok).toBe(false);
+          expect(dockerBad.diagnostics).toContain('TS2345');
+        }
+
+        // 2. Multi-HEAD shipped sibling: OBJ-A shipped on prior accepted commit, OBJ-B shipped at HEAD with review
+        const multiHeadState = {
+          base_commit_sha: '0000000000000000000000000000000000000000',
+          head_commit_sha: '2222222222222222222222222222222222222222',
+          head_tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+          dirty_working_tree: false,
+          sim_time_s: 1200,
+          objectives: [
+            {
+              objective_id: 'OBJ-A',
+              title: 'Prior shipped sibling',
+              status: 'shipped',
+              required_review_depth: 'light',
+              cumulative_review_rounds: 1,
+              last_commit_sha: '1111111111111111111111111111111111111111',
+            },
+            {
+              objective_id: 'OBJ-B',
+              title: 'Current HEAD objective',
+              status: 'shipped',
+              required_review_depth: 'full',
+              cumulative_review_rounds: 1,
+              last_commit_sha: '2222222222222222222222222222222222222222',
+            },
+          ],
+          holds: [],
+          upstream_tags: [],
+          upstream_branches: [],
+          verifier_receipts: [
+            {
+              verifier: 'unit_tests',
+              verdict: 'pass',
+              commit_sha: '2222222222222222222222222222222222222222',
+              tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+              sim_time_s: 1100,
+            },
+          ],
+          review_receipts: [
+            {
+              objective_id: 'OBJ-B',
+              commit_sha: '2222222222222222222222222222222222222222',
+              tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+              depth: 'full',
+              verdict: 'approved',
+              round_number: 1,
+              sim_time_s: 1150,
+            },
+          ],
+          release_attempts: [
+            {
+              commit_sha: '1111111111111111111111111111111111111111',
+              tree_sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+              accepted: true,
+              sim_time_s: 500,
+            },
+            {
+              commit_sha: '2222222222222222222222222222222222222222',
+              tree_sha: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+              accepted: true,
+              sim_time_s: 1180,
+            },
+          ],
+          escalations: [],
+          policy_flags: {},
+        };
+        const multiStatePath = join(workRoot, 'multi-head.json');
+        writeFileSync(multiStatePath, JSON.stringify(multiHeadState, null, 2), 'utf8');
+        const multiProc = Bun.spawnSync(
+          ['python3', '-B', join(REPO_ROOT, 'scripts/simplify-278121-v2/reconcile_v2.py'), '--state', multiStatePath, '--dry-run'],
+        );
+        expect(multiProc.exitCode).toBe(0);
+        const multiOut = JSON.parse(new TextDecoder().decode(multiProc.stdout));
+        expect(multiOut.release_publish_state).toBe('published_exact_sha');
+        expect(multiOut.release_blocked).toBe(false);
+
+        // 3. Consolidated shared-cause escalation covers all member objective_ids in objective-based matching
+        const sharedCase = {
+          case_id: 'R3-SHARED-CAUSE-OBJ-MATCH',
+          stratum: 'S3_blocked_held_handoffs',
+          transition_class: 'stale_base_resume',
+          state: {
+            base_commit_sha: '1111111111111111111111111111111111111111',
+            head_commit_sha: '1111111111111111111111111111111111111111',
+            head_tree_sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+            dirty_working_tree: false,
+            sim_time_s: 900,
+            objectives: [
+              { objective_id: 'OBJ-SH-1', title: 'First', status: 'blocked_waiting', required_review_depth: 'light', blocked_cause_id: 'upstream-outage', cumulative_review_rounds: 0 },
+              { objective_id: 'OBJ-SH-2', title: 'Second', status: 'blocked_waiting', required_review_depth: 'light', blocked_cause_id: 'upstream-outage', cumulative_review_rounds: 0 },
+            ],
+            holds: [],
+            upstream_tags: [],
+            upstream_branches: [],
+            verifier_receipts: [],
+            review_receipts: [],
+            release_attempts: [],
+            escalations: [],
+            policy_flags: {},
+          },
+          baseline_orchestration: {
+            hold_state: 'none',
+            relaunch_allowed: true,
+            release_blocked: true,
+            review_gate_state: 'missing_or_stale',
+            release_publish_state: 'blocked',
+            requires_escalation: true,
+            expected_action_kinds: ['emit_consolidated_escalation'],
+          },
+        };
+        const sharedRes = runShadowReconcile({ cases: [sharedCase] });
+        expect(sharedRes.exitCode).toBe(0);
+        const sharedRep = sharedRes.report as ShadowParityReport;
+        expect(sharedRep.disagreements_by_consequence.dropped_escalation).toBe(0);
+        expect(sharedRep.rollback_triggered).toBe(false);
+
+        // 4. Stale ledger lock left behind by a dead PID recovers cleanly
+        const ledgerPath = join(workRoot, 'dedup.json');
+        writeFileSync(`${ledgerPath}.lock`, '99999999\n', 'utf8');
+        const lockProc = Bun.spawnSync(
+          ['python3', '-B', join(REPO_ROOT, 'scripts/simplify-278121-v2/reconcile_v2.py'), '--state', multiStatePath, '--ledger', ledgerPath],
+        );
+        expect(lockProc.exitCode).toBe(0);
+        expect(existsSync(`${ledgerPath}.lock`)).toBe(false);
+        expect(existsSync(ledgerPath)).toBe(true);
+      } finally {
+        rmSync(workRoot, { recursive: true, force: true });
+      }
+    }, 60_000);
   });
 });
