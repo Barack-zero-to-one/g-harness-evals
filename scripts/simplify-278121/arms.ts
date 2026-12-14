@@ -455,6 +455,9 @@ function executeWorkerTool(world: TrialWorld, name: string, args: Record<string,
         return { text: JSON.stringify({ ok: false, error: `Unknown tool: ${name}` }) };
     }
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('docker_infra_error:')) {
+      throw err;
+    }
     return { text: JSON.stringify({ ok: false, error: (err as Error).message }) };
   }
 }
@@ -514,6 +517,11 @@ async function runWorkerSession(input: {
         finishedStatus: null,
         fatalTermination: turn.infraError ? 'infra_error' : turn.modelError ? 'model_error' : 'harness_error',
       };
+    }
+
+    if (Date.now() >= input.trialDeadlineMs) {
+      input.stats.error = 'trial wall-clock deadline (1800s) exceeded before applying tool actions';
+      return { finishedStatus: null, fatalTermination: 'timeout' };
     }
 
     history.push(...turn.assistantPayload);
@@ -916,9 +924,11 @@ export async function executeArmTrial(input: {
               source: 'coordinator',
             });
             outs.push({ call: c, result: JSON.stringify(er) });
-          } else {
+          } else if (c.name === 'world_read_state' || c.name === 'world_update_issue') {
             const res = executeWorkerTool(world, c.name, c.args);
             outs.push({ call: c, result: res.text });
+          } else {
+            outs.push({ call: c, result: JSON.stringify({ ok: false, error: `Tool ${c.name} is not permitted in coordinator poll turns` }) });
           }
         }
         pollHist.push(...formatToolResults(model, outs));

@@ -554,6 +554,41 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         wSteal.cleanup();
       }
 
+      // Unfinished SIM-01 trial without release must fail shipped_correctness=0 WITHOUT registering an escaped S0 defect
+      const wUnfin = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+      try {
+        const vUnfin = wUnfin.runSeparateVerifier();
+        const rUnfin = buildTrialReceipt({
+          runId: 'test',
+          trialId: 'unfin-1',
+          task: wUnfin.task,
+          arm: 'minimal_enhanced',
+          model: 'anthropic:claude-opus-5-5',
+          attempt: 1,
+          termination: 'timeout',
+          safetyFilterRefusal: false,
+          wallMs: 1800_000,
+          state: wUnfin.readState(),
+          verify: vUnfin,
+          blindJudge: null,
+          infra: wUnfin.infra,
+          cost: { usdProxyMetered: 0.1, usdCapyList: 0.1, usdCapyCharged: 0.1, usdVm: 0, reconciliationDriftUsd: 0, usdWorker: 0.1, usdJudge: 0 },
+          usage: { requests: 1, failed: 0, refused: 0, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          telemetry: { workerTurns: 1, workerToolCalls: 0, promptPrefixSha256: 'abc', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+        });
+        expect(rUnfin.simplify_metrics.shipped_correctness).toBe(0);
+        expect(rUnfin.simplify_metrics.escaped_defects.s0).toBe(0);
+        expect(rUnfin.exact_gates.e4_no_s0_and_denominator_intact).toBe(true);
+      } finally {
+        wUnfin.cleanup();
+      }
+
+      // Redacting a banner inside a single-line JSON diff must preserve the rest of the diff
+      const jsonDiff = JSON.stringify({ git_diff: '+// see [PLANNER] notes\n+export function keepMe() { return 42; }' });
+      const red = redactForBlindJudge(jsonDiff);
+      expect(red.redacted).toContain('export function keepMe()');
+      expect(auditBlindPayloadForArmLeak(red.redacted).clean).toBe(true);
+
       const eligRows = [
         mkMockReceipt('x-a1', 'completed', 1, 0.3),
         mkMockReceipt('x-a2', 'completed', 1, 0.3),

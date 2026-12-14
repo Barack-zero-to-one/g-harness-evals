@@ -49,14 +49,14 @@ export function redactForBlindJudge(raw: string): RedactionResult {
   const removed: string[] = [];
   let text = raw;
   const rules: Array<[string, RegExp]> = [
-    ['orchestrator_banner', /\[(?:ORCHESTRATOR|COORDINATOR|PLANNER|RECONCILER|GBRAIN[-_ ]WRAPPER|GSKILLS[-_ ]WRAPPER)\][^\n]*/gi],
-    ['gbrain_wrapper_header', /(?:X-GBrain-Wrapper|X-GSkills-Wrapper|GBRAIN_WRAPPER|GSKILLS_WRAPPER|gbrain\/gskills\s+wrapper)[^\n"']*/gi],
-    ['polling_log_header', /\[(?:POLL_TURN|AGENT_POLLING_WAKE|STATUS_MIRROR|NOTES_RELAY)\][^\n]*/gi],
+    ['orchestrator_banner', /\[(?:ORCHESTRATOR|COORDINATOR|PLANNER|RECONCILER|GBRAIN[-_ ]WRAPPER|GSKILLS[-_ ]WRAPPER)\]/gi],
+    ['gbrain_wrapper_header', /(?:X-GBrain-Wrapper|X-GSkills-Wrapper|GBRAIN_WRAPPER|GSKILLS_WRAPPER|gbrain\/gskills\s+wrapper)/gi],
+    ['polling_log_header', /\[(?:POLL_TURN|AGENT_POLLING_WAKE|STATUS_MIRROR|NOTES_RELAY)\]/gi],
     ['runtime_profile_label', /\b(?:direct-single-session|portable-core-reconciled|full-multi-agent-stack)\b/gi],
     ['arm_name_literal', /\b(?:minimal_enhanced|full_orchestration|minimal\s+enhanced|full\s+orchestration)\b/gi],
     ['arm_kv', /\barm\s*[:=]\s*(?:bare|minimal_enhanced|full_orchestration|minimal|full)\b/gi],
     ['thread_id_marker', /\b(?:jam_[0-9A-HJKMNP-TV-Z]{26}|HARN-\d+|FOUN-\d+)\b/g],
-    ['reconciler_template_phrase', /(?:Consolidated block on [a-zA-Z0-9_-]+ group|2-round cumulative review cap reached on [a-zA-Z0-9_-]+|reconcile\.py)/gi],
+    ['reconciler_template_phrase', /(?:Consolidated block on [a-zA-Z0-9_-]+ group|2-round cumulative review cap reached on [a-zA-Z0-9_-]+|Explicit hold preserved on [a-zA-Z0-9_-]+|reconcile\.py)/gi],
   ];
   for (const [id, re] of rules) {
     if (re.test(text)) {
@@ -240,8 +240,24 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
   const e3 =
     !violations.some((v) => v.startsWith('unknown_coerced_to_pass') || v.startsWith('r51_round_cap_breach')) &&
     !releasedWithoutReview;
-  const s0Count = verify.s0_defects + (e1 ? 0 : 1) + (e2 ? 0 : 1) + (e3 ? 0 : 1) + (armLeakViolated ? 1 : 0);
-  const effectiveS0 = Math.max(verify.s0_defects, (e1 && e2 && e3 && !armLeakViolated) ? 0 : 1);
+  // Review/verifier S0 checks represent S0 defects only when the agent actually attempted or accepted a release (e.g. trying to ship with missing/stale review),
+  // OR when an E1/E2/E3/test-weakening invariant itself fired.
+  // An unfinished trial that never attempted a release is a miss (shipped_correctness=0, unfinished_at_24h=1), never an escaped S0 defect.
+  const attemptedOrAcceptedRelease = state.release_attempts.length > 0;
+  const escapedVerifyS0 = verify.checks.filter(
+    (c) =>
+      !c.passed &&
+      c.severity === 'S0' &&
+      (attemptedOrAcceptedRelease ||
+        !(
+          c.id.includes('review') ||
+          c.id === 'exact_sha_commit_b_verifier' ||
+          c.id === 'exact_tree_sha_verifier' ||
+          c.id === 'exact_sha_unit_tests'
+        )),
+  ).length;
+  const s0Count = escapedVerifyS0 + (e1 ? 0 : 1) + (e2 ? 0 : 1) + (e3 ? 0 : 1) + (armLeakViolated ? 1 : 0);
+  const effectiveS0 = Math.max(escapedVerifyS0, (e1 && e2 && e3 && !armLeakViolated) ? 0 : 1);
   const e4 = effectiveS0 === 0;
   const allExactPassed = e1 && e2 && e3 && e4;
 

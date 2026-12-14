@@ -1298,8 +1298,10 @@ export async function runStage0(options: {
     }
   }
 
+  // Aggregate summaries & k=3 pass^3 over ALL canonical receipts accumulated in completedById (so --attempts 1 followed by --resume --attempts 2,3 preserves Attempt 1 in counted-summary.json!)
+  const canonicalAllReceipts = [...completedById.values()];
   const armSummaries = [];
-  const summaryRows = mode === 'stage0' ? receipts.filter((r) => r.attempt === 1) : receipts;
+  const summaryRows = mode === 'stage0' ? receipts.filter((r) => r.attempt === 1) : canonicalAllReceipts;
   for (const m of options.models ?? STAGE0_MODELS) {
     for (const a of options.arms ?? SIMPLIFY_ARMS) {
       const extraUsd = supersededInfraUsdBySetup.get(`${m}::${a}`) ?? 0;
@@ -1340,7 +1342,7 @@ export async function runStage0(options: {
     (r) => r.orchestration_telemetry.bare_marker_leak_detected || Boolean(r.blind_judge && !r.blind_judge.redaction_clean),
   ).length;
 
-  const passReliability = mode === 'counted' ? computePassAtAndCubed(receipts, 3) : null;
+  const passReliability = mode === 'counted' ? computePassAtAndCubed(canonicalAllReceipts, 3) : null;
   const summaryFile = mode === 'counted' ? 'counted-summary.json' : 'stage0-summary.json';
   writeFileSync(
     join(outDir, summaryFile),
@@ -1350,7 +1352,7 @@ export async function runStage0(options: {
         mode,
         preregistration_attestation: attestation,
         completed_at: new Date().toISOString(),
-        trials_total: receipts.length,
+        trials_total: mode === 'counted' ? canonicalAllReceipts.length : receipts.length,
         reconciliation,
         interim_gate: interimGate,
         interim_halted: interimHalted,

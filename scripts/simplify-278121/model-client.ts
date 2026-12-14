@@ -279,7 +279,9 @@ function parseProviderResponse(model: ParsedModelId, status: number, rawText: st
     const isParticleModelErr =
       model.provider === 'particle' &&
       (status === 402 || (status === 400 && /invalid_value|unsupported_parameter/i.test(rawText)));
-    const isInfraErr = status === 0 || status === 429 || status >= 500;
+    const isLocalProxyBudget402 =
+      status === 402 && /"type"\s*:\s*"budget"|over its \$|budget_exceeded|HE-BUDGET/i.test(rawText);
+    const isInfraErr = status === 0 || status === 429 || status >= 500 || isLocalProxyBudget402;
     return {
       ok: false,
       status,
