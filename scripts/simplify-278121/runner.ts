@@ -296,12 +296,14 @@ export function evaluateCountedInterimGate(
   let maxInfra = 0;
   let maxSafety = 0;
   for (const [setup, rows] of bySetup.entries()) {
-    const infraRate = rows.filter((r) => r.termination === 'infra_error' || r.termination === 'exam_fault').length / rows.length;
+    const infraRate =
+      rows.filter((r) => r.termination === 'infra_error' || r.termination === 'exam_fault' || r.termination === 'timeout').length /
+      rows.length;
     const safetyRate = rows.filter((r) => r.safety_filter_refusal).length / rows.length;
     if (infraRate > maxInfra) maxInfra = infraRate;
     if (safetyRate > maxSafety) maxSafety = safetyRate;
     if (infraRate >= 0.15) {
-      reasons.push(`infra_error_rate(${setup})=${(infraRate * 100).toFixed(1)}% >= 15%`);
+      reasons.push(`infra_or_timeout_rate(${setup})=${(infraRate * 100).toFixed(1)}% >= 15%`);
     }
     if (safetyRate > 0.20) {
       reasons.push(`safety_stop_rate(${setup})=${(safetyRate * 100).toFixed(1)}% > 20%`);
@@ -692,7 +694,7 @@ export async function runStage0(options: {
       host: '127.0.0.1',
       port: 0,
       ledger: ledgerPath,
-      leaseUsd,
+      leaseUsd: effectiveLeaseUsd,
       runId: leaseRunId,
       usageLog: usageLogPath,
       allowModels,
@@ -772,9 +774,21 @@ export async function runStage0(options: {
   const concurrency = Math.max(1, options.concurrency ?? 3);
   const thisInvocationReceipts: SimplifyTrialReceipt[] = [];
 
+  const interimGatePath = join(outDir, 'interim-gate.json');
   let interimGate: CountedInterimGateResult | null = null;
   let interimHalted = false;
   let checkedAttempt1Gate = false;
+
+  // Durable interim-gate enforcement on --resume or Attempt 2+ shards
+  if (mode === 'counted' && existsSync(interimGatePath)) {
+    const priorGate = JSON.parse(readFileSync(interimGatePath, 'utf8')) as CountedInterimGateResult;
+    if (!priorGate.passed) {
+      throw new Error(
+        `Counted run in ${outDir} previously halted on the preregistered Half-1 interim stop gate (${priorGate.reasons.join('; ')}). Start a new investigation/amendment instead of resuming past a halt.`,
+      );
+    }
+    interimGate = priorGate;
+  }
 
   try {
     const waves = [...new Set(schedule.map((s) => s.wave))].sort((a, b) => a - b);
@@ -784,22 +798,30 @@ export async function runStage0(options: {
       if (mode === 'counted' && isPostAttempt1Wave && !checkedAttempt1Gate) {
         checkedAttempt1Gate = true;
         const attempt1Scheduled = schedule.filter((j) => j.attempt === 1);
-        const attempt1Rows = attempt1Scheduled
-          .map((s) => completedById.get(s.trial_id))
-          .filter((x): x is SimplifyTrialReceipt => Boolean(x));
-        if (attempt1Rows.length > 0) {
-          const midUsage = readUsageLines(usageLogPath);
-          const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
-          const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
-          const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
-          interimGate = evaluateCountedInterimGate(attempt1Rows, midDrift);
-          writeFileSync(join(outDir, 'interim-gate.json'), JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
-          if (!interimGate.passed) {
-            interimHalted = true;
-            console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
-            break;
+        if (attempt1Scheduled.length === 0) {
+          if (!interimGate || !interimGate.passed) {
+            throw new Error(
+              `Counted Attempt 2+ run in ${outDir} requires a passing interim-gate.json from Attempt 1 before launching Attempts 2-3.`,
+            );
           }
-          console.log(`[counted] Half-1 operational interim gate PASSED (${attempt1Rows.length} Attempt-1 trials; continuing to Attempts 2-3).`);
+        } else {
+          const attempt1Rows = attempt1Scheduled
+            .map((s) => completedById.get(s.trial_id))
+            .filter((x): x is SimplifyTrialReceipt => Boolean(x));
+          if (attempt1Rows.length > 0) {
+            const midUsage = readUsageLines(usageLogPath);
+            const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+            const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
+            const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
+            interimGate = evaluateCountedInterimGate(attempt1Rows, midDrift);
+            writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
+            if (!interimGate.passed) {
+              interimHalted = true;
+              console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
+              break;
+            }
+            console.log(`[counted] Half-1 operational interim gate PASSED (${attempt1Rows.length} Attempt-1 trials; continuing to Attempts 2-3).`);
+          }
         }
       }
 
@@ -948,16 +970,18 @@ export async function runStage0(options: {
           const finalizedUsd = usdWorker + usdJudge;
           const drift = Math.abs(totalProxyUsd - finalizedUsd);
 
-          // Route blind-judge outages and refusals cleanly out of worker solve-rate denominators
+          // Route ONLY true blind-judge transport/API outages (redaction_clean === true) to infra_error;
+          // an arm-identity redaction leak (redaction_clean === false) MUST stay counted and fail closed!
+          // Blind-judge refusals remain recorded on receipt.blind_judge (never inflating worker safety_filter_refusal).
           let effectiveTermination = armStats.termination;
-          let effectiveSafetyRefusal = armStats.safetyFilterRefusal;
+          const effectiveSafetyRefusal = armStats.safetyFilterRefusal;
           let effectiveError = armStats.error;
           if (task.requiresBlindJudge && blindJudge) {
-            if (blindJudge.verdict === 'error') {
+            if (blindJudge.verdict === 'error' && blindJudge.redaction_clean) {
               effectiveTermination = 'infra_error';
               effectiveError = blindJudge.rationale || 'blind_judge_error';
             } else if (blindJudge.verdict === 'refused') {
-              effectiveSafetyRefusal = true;
+              effectiveTermination = 'exam_fault';
               effectiveError = blindJudge.rationale || 'blind_judge_safety_refusal';
             }
           }
@@ -1257,6 +1281,19 @@ export async function runStage0(options: {
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
 
+  // Evaluate and persist interim-gate.json at the end of Attempt-1-only counted invocations as well
+  if (mode === 'counted' && !interimGate) {
+    const a1Rows = receipts.filter((r) => r.attempt === 1);
+    if (a1Rows.length > 0) {
+      interimGate = evaluateCountedInterimGate(a1Rows, maxDrift);
+      writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
+      if (!interimGate.passed) interimHalted = true;
+    }
+  }
+  const anyLeakCount = receipts.filter(
+    (r) => r.orchestration_telemetry.bare_marker_leak_detected || Boolean(r.blind_judge && !r.blind_judge.redaction_clean),
+  ).length;
+
   const passReliability = mode === 'counted' ? computePassAtAndCubed(receipts, 3) : null;
   const summaryFile = mode === 'counted' ? 'counted-summary.json' : 'stage0-summary.json';
   writeFileSync(
@@ -1284,7 +1321,7 @@ export async function runStage0(options: {
   return {
     ok:
       mode === 'counted'
-        ? !interimHalted && reconciliation.ledger_ok && maxDrift <= 0.0001
+        ? !interimHalted && anyLeakCount === 0 && reconciliation.ledger_ok && maxDrift <= 0.0001
         : goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
     attestation,
     receipts,

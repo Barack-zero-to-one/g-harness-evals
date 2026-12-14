@@ -22,7 +22,7 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Runner: 
 - Plain-arm false-positive marker rate: 0.0%
 - Stage-0 spend: $12.25
 - Stage-0 receipt: stage0-receipt.json
-- Stage-0 receipt sha256: a47342a3f6c866d4ea0b01bee07dbbd327f62b885b46a1b0ad4ed47b802884f8
+- Stage-0 receipt sha256: e4fa6e1095b05171a352293133f08233e2a2d1094946fc3d78ca0fd02400534d
 
 ## Pilot
 

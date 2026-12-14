@@ -242,7 +242,12 @@ export function withSnippetSandbox<T>(mode: SnippetSandboxMode, dockerImage: str
 
 export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean; stdout: string; stderr: string } {
   const nonce = `__SIMPLIFY_OK_${randomBytes(8).toString('hex')}__`;
-  const wrappedCode = `${code}\n;console.log(${JSON.stringify(nonce)});`;
+  // Read & delete nonce BEFORE dynamic import/execution of any workspace module so agent code cannot read it from process.argv or process.env
+  const dynamicBody = code.replace(
+    /import\s+\{([^}]+)\}\s+from\s+(['"][^'"]+['"]);?/g,
+    'const {$1} = await import($2);',
+  );
+  const wrappedCode = `const __n = process.env.__SIMPLIFY_NONCE ?? ''; delete process.env.__SIMPLIFY_NONCE;\n${dynamicBody}\nconsole.log(__n);`;
   const ctx = snippetSandboxStack[snippetSandboxStack.length - 1];
   if (ctx && ctx.mode === 'docker') {
     const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
@@ -266,6 +271,8 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
           'HOME=/tmp',
           '-e',
           'TMPDIR=/tmp',
+          '-e',
+          `__SIMPLIFY_NONCE=${nonce}`,
           '--memory',
           '1024m',
           '--cpus',
@@ -298,6 +305,7 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
       PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
       HOME: '/tmp',
       TMPDIR: '/tmp',
+      __SIMPLIFY_NONCE: nonce,
     },
     timeout: 15_000,
   });

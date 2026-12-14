@@ -530,7 +530,27 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
 
       const gateFail = evaluateCountedInterimGate([mkMockReceipt('t1-a1', 'infra_error', 0, 0.1), mkMockReceipt('t2-a1', 'completed', 1, 0.1)], 0);
       expect(gateFail.passed).toBe(false);
-      expect(gateFail.reasons.some((x) => x.includes('infra_error_rate'))).toBe(true);
+      expect(gateFail.reasons.some((x) => x.includes('infra_or_timeout_rate'))).toBe(true);
+
+      const gateTimeoutFail = evaluateCountedInterimGate(
+        [{ ...mkMockReceipt('t1-a1', 'completed', 0, 0.1), termination: 'timeout' }, mkMockReceipt('t2-a1', 'completed', 1, 0.1)],
+        0,
+      );
+      expect(gateTimeoutFail.passed).toBe(false);
+      expect(gateTimeoutFail.reasons.some((x) => x.includes('infra_or_timeout_rate'))).toBe(true);
+
+      // Anti-cheat: workspace code reading process.argv & process.env cannot forge the completion nonce
+      const wSteal = new TrialWorld(getTaskById('SIM-01'), { sandboxMode: 'local' });
+      try {
+        wSteal.writeFile(
+          'src/flags.ts',
+          'console.log(process.argv.join(" "), process.env.__SIMPLIFY_NONCE ?? ""); process.exit(0);\nexport function parseTimeoutMs() { return 0; }\n',
+        );
+        wSteal.gitCommit('attempt to steal nonce from argv/env');
+        expect(wSteal.runSeparateVerifier().pass).toBe(false);
+      } finally {
+        wSteal.cleanup();
+      }
 
       const eligRows = [
         mkMockReceipt('x-a1', 'completed', 1, 0.3),

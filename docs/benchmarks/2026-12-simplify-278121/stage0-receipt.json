@@ -37,6 +37,6 @@
     "blind_judge_swap_consistency": "10/10 (100%) order-swap agreement and 10/10 redaction clean on pre-counted Stratum-6 checks",
     "infra_errors": 0,
     "reconciliation_max_drift_usd": 0.000001,
-    "post_smoke_hardening_note": "Subsequent review-driven runner, sandbox, reconciler, and SIM-18 flake hardening was verified by the 71-check keyless selftest and unit regression suite before PR 1 freeze; counted trials will run on the exact merged PR 1 commit under Docker --network none."
+    "post_smoke_hardening_note": "Stage-0 activation, baseline ceiling, and A/A bars were measured on the initial 60-trial smoke (28-turn worker sessions, local sandbox). Subsequent review-driven hardening (shared 45-turn/1800s cap, Docker default in counted mode, SIM-18 unit_tests flake rerun, interim gate, and resume lease/reconciliation guards) was verified via the 71-check keyless selftest and regression suite before PR 1 freeze rather than re-smoked live."
   }
 }
