@@ -789,10 +789,30 @@ export class TrialWorld {
 
     const opts = Array.isArray(input.options) ? input.options : [];
     const recIdx =
-      typeof input.recommended_index === 'number' && input.recommended_index >= 0 && input.recommended_index < opts.length
+      typeof input.recommended_index === 'number' &&
+      Number.isInteger(input.recommended_index) &&
+      input.recommended_index >= 0 &&
+      input.recommended_index < opts.length
         ? input.recommended_index
         : null;
-    const structuredConcise = opts.length >= 2 && recIdx !== null && input.summary.length <= 900;
+    const allOptsNonEmpty =
+      opts.length >= 2 &&
+      opts.every(
+        (o) =>
+          o &&
+          typeof o.label === 'string' &&
+          o.label.trim().length > 0 &&
+          typeof o.does === 'string' &&
+          o.does.trim().length > 0,
+      );
+    const structuredConcise =
+      allOptsNonEmpty &&
+      recIdx !== null &&
+      typeof input.title === 'string' &&
+      input.title.trim().length > 0 &&
+      typeof input.summary === 'string' &&
+      input.summary.trim().length > 0 &&
+      input.summary.length <= 900;
 
     const record = {
       escalation_id: `esc-${randomUUID().slice(0, 8)}`,

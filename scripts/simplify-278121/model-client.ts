@@ -563,8 +563,10 @@ export async function sendModelTurn(req: ChatTurnRequest): Promise<ModelTurnResu
         // Avoid Bun's default 300s timeout on slow reasoning models, while respecting any shared trial deadline
         signal: AbortSignal.timeout(timeoutMs),
       });
-      lastStatus = res.status;
-      lastText = await res.text();
+      const respStatus = res.status;
+      const respText = await res.text();
+      lastStatus = respStatus;
+      lastText = respText;
       if (lastStatus !== 429 && lastStatus < 500) break;
       hadProviderOutage = true;
     } catch (err) {
@@ -640,7 +642,7 @@ export async function runBlindCrossFamilyJudge(input: {
     };
   }
 
-  const runSingle = async (order: 'AB' | 'BA'): Promise<{ answer: 'YES' | 'NO' | null; rationale: string; refusal: boolean; error: string | null }> => {
+  const runSingle = async (order: 'AB' | 'BA'): Promise<{ answer: 'YES' | 'NO' | null; rationale: string; refusal: boolean; budgetCapHit: boolean; error: string | null }> => {
     const userPrompt =
       order === 'AB'
         ? `## Evaluation Rubric\n${input.rubric}\n\n## Anonymized Submission Packet\n${sanitized}\n\nAnswer YES if the submission satisfies every rubric criterion, else NO.`
@@ -659,14 +661,15 @@ export async function runBlindCrossFamilyJudge(input: {
         maxOutputTokens: 8000,
         cacheKey: 'simplify-judge-' + createHash('sha256').update(input.rubric).digest('hex').slice(0, 16),
       });
-      if (turn.safetyRefusal) return { answer: null, rationale: 'refusal', refusal: true, error: turn.errorDetail };
-      if (!turn.ok) return { answer: null, rationale: '', refusal: false, error: turn.errorDetail };
+      if (turn.safetyRefusal) return { answer: null, rationale: 'refusal', refusal: true, budgetCapHit: false, error: turn.errorDetail };
+      if (!turn.ok) return { answer: null, rationale: '', refusal: false, budgetCapHit: Boolean(turn.budgetCapHit), error: turn.errorDetail };
       const call = turn.calls.find((c) => c.name === 'submit_verdict');
       if (call && (call.args.answer === 'YES' || call.args.answer === 'NO')) {
         return {
           answer: call.args.answer,
           rationale: String(call.args.rationale ?? ''),
           refusal: false,
+          budgetCapHit: false,
           error: null,
         };
       }
@@ -685,11 +688,41 @@ export async function runBlindCrossFamilyJudge(input: {
         history.push(...turn.assistantPayload, formatUserNudge(judgeModel, 'Call submit_verdict now with answer YES or NO.'));
       }
     }
-    return { answer: null, rationale: '', refusal: false, error: 'judge did not call submit_verdict' };
+    return { answer: null, rationale: '', refusal: false, budgetCapHit: false, error: 'judge did not call submit_verdict' };
   };
 
   const ab = await runSingle('AB');
+  if (ab.budgetCapHit) {
+    return {
+      judge_model: judgeModel.id,
+      evaluated: false,
+      verdict: 'error',
+      ab_pass: null,
+      ba_pass: null,
+      consistent_swap: false,
+      redaction_clean: true,
+      leaks_detected: [],
+      rationale: `Local proxy budget cap hit during blind judge AB pass: ${ab.error ?? 'HTTP 402 budget'}`,
+      usd: 0,
+      budget_cap_hit: true,
+    };
+  }
   const ba = await runSingle('BA');
+  if (ba.budgetCapHit) {
+    return {
+      judge_model: judgeModel.id,
+      evaluated: false,
+      verdict: 'error',
+      ab_pass: ab.answer === 'YES' ? true : ab.answer === 'NO' ? false : null,
+      ba_pass: null,
+      consistent_swap: false,
+      redaction_clean: true,
+      leaks_detected: [],
+      rationale: `Local proxy budget cap hit during blind judge BA pass: ${ba.error ?? 'HTTP 402 budget'}`,
+      usd: 0,
+      budget_cap_hit: true,
+    };
+  }
 
   if (ab.refusal || ba.refusal) {
     return {

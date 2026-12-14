@@ -595,6 +595,7 @@ async function runWorkerSession(input: {
     }
   }
 
+  input.stats.error = input.stats.error ?? `shared worker turn cap (${input.maxTotalWorkerTurns}) reached`;
   return { finishedStatus: null, fatalTermination: 'timeout' };
 }
 
@@ -1046,6 +1047,9 @@ export async function executeArmTrial(input: {
   });
   addUsage(stats.usage, postWrapTurn.usage);
   world.appendEvent('wrapper', 'post_work_wrapper_hop', { ok: postWrapTurn.ok, chars: postWrapTurn.text.length });
+  if (postWrapTurn.budgetCapHit) {
+    stats.budgetCapHit = true;
+  }
   if (postWrapTurn.safetyRefusal) {
     stats.safetyFilterRefusal = true;
     stats.refusedRequests++;

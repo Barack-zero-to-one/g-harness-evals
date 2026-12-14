@@ -301,14 +301,14 @@ export function validateJudgeCalibrationReceipt(calibrationPath: string): JudgeC
   if (typeof raw.total_outputs !== 'number' || !Number.isInteger(raw.total_outputs) || raw.total_outputs < 102) {
     problems.push(`total_outputs=${String(raw.total_outputs)} < 102`);
   }
-  if (typeof raw.kappa !== 'number' || !Number.isFinite(raw.kappa) || raw.kappa < 0.6) {
-    problems.push(`kappa=${String(raw.kappa)} < 0.6`);
+  if (typeof raw.kappa !== 'number' || !Number.isFinite(raw.kappa) || raw.kappa < 0.6 || raw.kappa > 1.0) {
+    problems.push(`kappa=${String(raw.kappa)} outside [0.6, 1.0]`);
   }
-  if (typeof raw.cant_tell_rate !== 'number' || !Number.isFinite(raw.cant_tell_rate) || raw.cant_tell_rate > 0.15) {
-    problems.push(`cant_tell_rate=${String(raw.cant_tell_rate)} > 0.15`);
+  if (typeof raw.cant_tell_rate !== 'number' || !Number.isFinite(raw.cant_tell_rate) || raw.cant_tell_rate < 0 || raw.cant_tell_rate > 0.15) {
+    problems.push(`cant_tell_rate=${String(raw.cant_tell_rate)} outside [0, 0.15]`);
   }
   if (!raw.per_arm || typeof raw.per_arm !== 'object') {
-    problems.push('per_arm missing (must report outputs >= 34 and kappa >= 0.6 for bare, minimal_enhanced, and full_orchestration)');
+    problems.push('per_arm missing (must report outputs >= 34 and kappa in [0.6, 1.0] for bare, minimal_enhanced, and full_orchestration)');
   } else {
     let perArmSum = 0;
     for (const arm of SIMPLIFY_ARMS) {
@@ -322,8 +322,8 @@ export function validateJudgeCalibrationReceipt(calibrationPath: string): JudgeC
       } else {
         perArmSum += entry.outputs;
       }
-      if (typeof entry.kappa !== 'number' || !Number.isFinite(entry.kappa) || entry.kappa < 0.6) {
-        problems.push(`per_arm.${arm}.kappa=${String(entry.kappa)} < 0.6`);
+      if (typeof entry.kappa !== 'number' || !Number.isFinite(entry.kappa) || entry.kappa < 0.6 || entry.kappa > 1.0) {
+        problems.push(`per_arm.${arm}.kappa=${String(entry.kappa)} outside [0.6, 1.0]`);
       }
     }
     if (typeof raw.total_outputs === 'number' && Number.isInteger(raw.total_outputs) && perArmSum !== raw.total_outputs) {
@@ -413,16 +413,10 @@ export function evaluateCountedInterimGate(
   let maxSafety = 0;
   for (const [setup, rows] of bySetup.entries()) {
     const supInfra = supersededBySetup.get(setup) ?? 0;
-    const isOperationalFailure = (r: SimplifyTrialReceipt): boolean => {
-      if (r.termination === 'infra_error' || r.termination === 'exam_fault') return true;
-      if (r.termination === 'timeout') {
-        // Worker 45-turn budget exhaustion is an arm-efficacy outcome, not an operational/infra fault
-        const isTurnCap = typeof r.error === 'string' && /shared worker turn cap/i.test(r.error);
-        return !isTurnCap;
-      }
-      return false;
-    };
-    const canonicalInfra = rows.filter(isOperationalFailure).length;
+    // Match PREREGISTRATION.md verbatim: every infra_error, exam_fault, or timeout counts toward the 15% Half-1 stop bound
+    const canonicalInfra = rows.filter(
+      (r) => r.termination === 'infra_error' || r.termination === 'exam_fault' || r.termination === 'timeout',
+    ).length;
     const infraRate = (canonicalInfra + supInfra) / (rows.length + supInfra);
     const safetyRate = rows.filter((r) => r.safety_filter_refusal).length / rows.length;
     if (infraRate > maxInfra) maxInfra = infraRate;
@@ -514,9 +508,9 @@ export function validateOrWriteRunManifest(
         `Cannot --resume ${outDir}: manifest preregistration_commit is '${existing.preregistration_commit}', current is '${expected.preregCommit}'.`,
       );
     }
-    if (expected.sandboxMode && existing.sandbox_mode && existing.sandbox_mode !== expected.sandboxMode) {
+    if (expected.sandboxMode && existing.sandbox_mode !== expected.sandboxMode) {
       throw new Error(
-        `Cannot --resume ${outDir}: manifest sandbox_mode is '${existing.sandbox_mode}', requested '${expected.sandboxMode}'.`,
+        `Cannot --resume ${outDir}: manifest sandbox_mode is '${String(existing.sandbox_mode ?? 'missing')}', requested '${expected.sandboxMode}'.`,
       );
     }
     return existing;
@@ -1023,11 +1017,13 @@ export async function runStage0(options: {
             `Counted Attempt 2+ run in ${outDir} requires all ${fullCountedAttempt1Count} preregistered Attempt-1 trial IDs (${presentCount}/${fullCountedAttempt1Count} present) before launching Attempts 2-3.`,
           );
         }
-        // Always recompute from current canonical Attempt-1 receipts + ALL superseded Attempt-1 infra retries before launching Attempts 2-3
+        // Always recompute from current canonical Attempt-1 receipts + ALL superseded Attempt-1 infra retries before launching Attempts 2-3;
+        // if Attempt 2+ rows already exist from an earlier resume, measure Attempt-1 drift from Attempt-1 receipts alone so later spend/cap-stops never rewrite Attempt 1
+        const hasPriorAttempt2Plus = [...completedById.values()].some((r) => r.attempt >= 2);
         const midUsage = readUsageLines(usageLogPath);
         const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
         const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
-        const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
+        const midDrift = hasPriorAttempt2Plus ? 0 : Math.abs(midProxyUsd - midLedgerUsd);
         interimGate = {
           ...evaluateCountedInterimGate(all270Rows, midDrift, supersededInfraReceipts),
           attempt1_expected: fullCountedAttempt1Count,
@@ -1176,6 +1172,10 @@ export async function runStage0(options: {
                 rubric: task.blindJudgeRubric,
                 rawSubmissionPacket: packet,
               });
+              if (blindJudge.budget_cap_hit) {
+                budgetCapStopped = true;
+                console.error(`  [cap-stop] Local proxy lease budget cap hit during blind judge for ${job.trial_id}; stopping further dispatches.`);
+              }
               const jMeter = await ctl.finalize(judgeKey, 60_000);
               usdJudge = Number(jMeter.usd ?? 0);
               judgeFinalized = true;
@@ -1522,8 +1522,8 @@ export async function runStage0(options: {
     receipt_vs_proxy_drift_usd: Number(receiptVsProxyDrift.toFixed(6)),
   };
 
-  // Persist interim-gate.json at end of an Attempt-1 invocation ONLY once all 270 preregistered Attempt-1 trial IDs are present (never after a single-model shard)
-  if (mode === 'counted' && !checkedAttempt1Gate) {
+  // Persist interim-gate.json at end of an Attempt-1 invocation ONLY once all 270 preregistered Attempt-1 trial IDs are present AND the run was not budget-cap-stopped
+  if (mode === 'counted' && !checkedAttempt1Gate && !budgetCapStopped) {
     const all270Rows = collectPreregisteredAttempt1Rows();
     if (all270Rows && (!interimGate || thisInvocationReceipts.some((r) => r.attempt === 1))) {
       interimGate = {

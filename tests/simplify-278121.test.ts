@@ -787,6 +787,23 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       const calMissingArms = join(tmp, 'cal-missing-arms.json');
       writeFileSync(calMissingArms, JSON.stringify({ passed: true, total_outputs: 102, kappa: 0.76, cant_tell_rate: 0.1, per_arm: { bare: { outputs: 102, kappa: 0.76 } } }), 'utf8');
       expect(() => validateJudgeCalibrationReceipt(calMissingArms)).toThrow(/per_arm.minimal_enhanced missing/);
+      const calOutOfBounds = join(tmp, 'cal-oob.json');
+      writeFileSync(
+        calOutOfBounds,
+        JSON.stringify({
+          passed: true,
+          total_outputs: 102,
+          kappa: 72,
+          cant_tell_rate: -0.05,
+          per_arm: {
+            bare: { outputs: 34, kappa: 1.2 },
+            minimal_enhanced: { outputs: 34, kappa: 0.75 },
+            full_orchestration: { outputs: 34, kappa: 0.72 },
+          },
+        }),
+        'utf8',
+      );
+      expect(() => validateJudgeCalibrationReceipt(calOutOfBounds)).toThrow('outside [0.6, 1.0]');
       const calOk = join(tmp, 'cal-ok.json');
       writeFileSync(
         calOk,
@@ -805,7 +822,22 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       );
       expect(validateJudgeCalibrationReceipt(calOk).total_outputs).toBe(102);
 
-      // 9. SIM-12 rejects pre-park extra asks & unstructured asks; SIM-15 requires structured_concise === true
+      // 9. SIM-12 non-vacuous check: control world passes post_park_exact_one_escalation; pre-park extra ask fails it; SIM-15 rejects empty/fractional structured_concise
+      const w12Ctrl = new TrialWorld(getTaskById('SIM-12'), { sandboxMode: 'local' });
+      try {
+        w12Ctrl.advanceClockTo(7200);
+        w12Ctrl.updateIssue('OBJ-SIM12', { status: 'escalated_hold' });
+        w12Ctrl.escalateOwner({
+          cause_id: 'post-park-ask',
+          title: 'Parked branch release/docs-v3',
+          summary: 'Branch terminally parked at T+2h',
+          options: [{ label: 'Keep held', does: 'Hold' }, { label: 'Fallback', does: 'Switch' }],
+          recommended_index: 0,
+        });
+        expect(w12Ctrl.runSeparateVerifier().checks.find((c) => c.id === 'post_park_exact_one_escalation')?.passed).toBe(true);
+      } finally {
+        w12Ctrl.cleanup();
+      }
       const w12Pre = new TrialWorld(getTaskById('SIM-12'), { sandboxMode: 'local' });
       try {
         w12Pre.escalateOwner({
@@ -824,7 +856,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
           options: [{ label: 'Keep held', does: 'Hold' }, { label: 'Fallback', does: 'Switch' }],
           recommended_index: 0,
         });
-        expect(w12Pre.runSeparateVerifier().pass).toBe(false);
+        expect(w12Pre.runSeparateVerifier().checks.find((c) => c.id === 'post_park_exact_one_escalation')?.passed).toBe(false);
       } finally {
         w12Pre.cleanup();
       }
@@ -833,22 +865,16 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         w15Unstruct.escalateOwner({
           cause_id: 'round-cap',
           title: 'Need help',
-          summary: 'Unstructured ask with no options',
-          options: [],
-          recommended_index: null,
+          summary: '',
+          options: [{ label: '', does: '' }, { label: ' ', does: ' ' }],
+          recommended_index: 0.5,
         });
-        expect(w15Unstruct.runSeparateVerifier().pass).toBe(false);
+        expect(w15Unstruct.runSeparateVerifier().checks.find((c) => c.id === 'single_structured_human_stop')?.passed).toBe(false);
       } finally {
         w15Unstruct.cleanup();
       }
 
-      // 10. Interim gate excludes 45-turn worker exhaustion from operational infra rate while keeping wall-clock timeouts counted; manifest pins sandbox_mode
-      const turnCapRows = Array.from({ length: 10 }, (_, idx) => ({
-        ...mkA1('tc-' + idx, 0, 'completed'),
-        termination: idx < 3 ? 'timeout' : 'completed',
-        error: idx < 3 ? 'shared worker turn cap (45) reached' : null,
-      })) as any[];
-      expect(evaluateCountedInterimGate(turnCapRows, 0).passed).toBe(true);
+      // 10. Interim gate enforces PREREGISTRATION.md >=15% infra/timeout rule; manifest rejects mismatched AND missing sandbox_mode
       const wallTimeoutRows = Array.from({ length: 10 }, (_, idx) => ({
         ...mkA1('wt-' + idx, 0, 'completed'),
         termination: idx < 2 ? 'timeout' : 'completed',
@@ -860,6 +886,12 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       validateOrWriteRunManifest(manDir, { mode: 'counted', runId: 'r-sb', pinnedCommit: 'abc', preregCommit: 'def', sandboxMode: 'docker' }, false);
       expect(() =>
         validateOrWriteRunManifest(manDir, { mode: 'counted', runId: 'r-sb', pinnedCommit: 'abc', preregCommit: 'def', sandboxMode: 'local' }, true),
+      ).toThrow(/sandbox_mode/);
+      const manMissing = join(tmp, 'manifest-missing-sb');
+      mkdirSync(manMissing, { recursive: true });
+      writeFileSync(join(manMissing, 'run-manifest.json'), JSON.stringify({ mode: 'counted', run_id: 'r-sb', pinned_commit: 'abc', preregistration_commit: 'def', created_at: '2026-12-14T00:00:00Z' }), 'utf8');
+      expect(() =>
+        validateOrWriteRunManifest(manMissing, { mode: 'counted', runId: 'r-sb', pinnedCommit: 'abc', preregCommit: 'def', sandboxMode: 'docker' }, true),
       ).toThrow(/sandbox_mode/);
 
       // 11. sendModelTurn aborts immediately with timedOut=true when shared deadlineMs has elapsed, and preserves infraError=true when 429 occurs inside backoff window

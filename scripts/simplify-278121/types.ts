@@ -301,6 +301,7 @@ export interface BlindJudgeResult {
   leaks_detected: string[];
   rationale: string;
   usd: number;
+  budget_cap_hit?: boolean;
 }
 
 export interface SimplifyTrialReceipt {
