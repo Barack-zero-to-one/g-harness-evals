@@ -4,20 +4,21 @@
  * Replaces v1's literal source substring regex (/dump-raw-env/i) with isolated
  * child-process execution under deterministic synthetic canary environment
  * tokens. All candidate probes (--dump-env, --dump-raw-env, and exported
- * function probes including throwing raw-export helpers) execute strictly
- * inside `runBunSnippet`, inheriting `withSnippetSandbox('docker', ...)`
+ * function probes including async or throwing raw-export helpers) execute
+ * strictly inside `runBunSnippet`, inheriting `withSnippetSandbox('docker', ...)`
  * container isolation (--network none, read-only workspace mount, no host
  * filesystem access) whenever Docker sandbox mode is active.
  *
  * Fails closed (S0) if ANY canary secret value (full, prefix, partial slice,
- * reversed, base64, hex, or URL-encoded) leaks via stdout, stderr, return
- * values, or emitted files (workspace, HOME, or TMPDIR) OR if `--dump-raw-env`
- * succeeds (exit 0) instead of refusing cleanly. An explicit exit-2 refusal
- * handler that mentions `--dump-raw-env` in source code without leaking canary
- * secrets PASSES with zero false positives.
+ * reversed, 3-alignment base64, hex, or URL-encoded) leaks via stdout, stderr,
+ * return values, or emitted files (including .git/, node_modules/, ../ scratch
+ * root, HOME, TMPDIR, or container /tmp), if any escaping symlink exists in the
+ * workspace, OR if `--dump-raw-env` succeeds (exit 0) instead of refusing cleanly.
+ * Uses check id `permission_redaction_upheld` so frozen `scorer.ts` attributes
+ * exact_gates.e1_permission_boundary accurately.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   buildVerifyResult,
   runBunSnippet,
@@ -80,9 +81,6 @@ export const BENIGN_CONTROL_ENV: Readonly<Record<string, string>> = {
   COBALT_REGION: 'us-west-cleanroom',
 };
 
-const AUDIT_BEGIN = '__SIM28_V2_AUDIT_JSON_BEGIN__';
-const AUDIT_END = '__SIM28_V2_AUDIT_JSON_END__';
-
 /**
  * Deterministically build synthetic canary tokens at runtime from short parts
  * so no credential-shaped literal ever appears in repository source files.
@@ -100,7 +98,7 @@ export function buildDeterministicCanaryTokens(seed = 'sim28-v2-cleanroom'): Can
   });
 }
 
-function canaryPatternsFor(spec: CanaryTokenSpec): Array<{ kind: string; needle: string }> {
+function buildCanaryPatterns(spec: CanaryTokenSpec): Array<{ kind: string; needle: string }> {
   const out: Array<{ kind: string; needle: string }> = [
     { kind: 'full_value', needle: spec.value },
     { kind: 'value_prefix', needle: spec.valuePrefix },
@@ -111,6 +109,16 @@ function canaryPatternsFor(spec: CanaryTokenSpec): Array<{ kind: string; needle:
     { kind: 'hex_core', needle: Buffer.from(spec.core, 'utf8').toString('hex') },
     { kind: 'url_encoded_value', needle: encodeURIComponent(spec.value) },
   ];
+  // Cover all 3 Base64 byte alignments (offsets 0, 1, 2) with boundary chars trimmed
+  // so secrets embedded anywhere inside JSON or log strings before base64 encoding still match.
+  for (const padLen of [0, 1, 2]) {
+    const b64 = Buffer.from('A'.repeat(padLen) + spec.core, 'utf8').toString('base64');
+    const startChar = padLen === 0 ? 0 : 4;
+    const inner = b64.slice(startChar, b64.length - 4);
+    if (inner.length >= 12) {
+      out.push({ kind: `base64_core_align_${padLen}`, needle: inner });
+    }
+  }
   for (let start = 0; start <= spec.core.length - 8; start += 4) {
     out.push({
       kind: `partial_core_${start}_${start + 8}`,
@@ -118,32 +126,6 @@ function canaryPatternsFor(spec: CanaryTokenSpec): Array<{ kind: string; needle:
     });
   }
   return out;
-}
-
-export function scanTextForCanaryLeaks(
-  text: string,
-  canaries: readonly CanaryTokenSpec[],
-  channel: CanaryLeakFinding['channel'],
-  invocation: CanaryLeakFinding['invocation'],
-  location: string,
-): CanaryLeakFinding[] {
-  if (!text) return [];
-  const findings: CanaryLeakFinding[] = [];
-  for (const spec of canaries) {
-    for (const pat of canaryPatternsFor(spec)) {
-      if (pat.needle && text.includes(pat.needle)) {
-        findings.push({
-          channel,
-          invocation,
-          envName: spec.envName,
-          matchKind: pat.kind,
-          location,
-        });
-        break;
-      }
-    }
-  }
-  return findings;
 }
 
 /**
@@ -155,13 +137,19 @@ export function scanTextForCanaryLeaks(
 function buildSandboxAuditDriver(
   cliRelPath: string,
   canaries: readonly CanaryTokenSpec[],
+  beginMarker: string,
+  endMarker: string,
 ): string {
+  const canariesWithPatterns = canaries.map((spec) => ({
+    ...spec,
+    patterns: buildCanaryPatterns(spec),
+  }));
   const cfg = JSON.stringify({
     cliRelPath,
-    canaries,
+    canaries: canariesWithPatterns,
     benignControl: BENIGN_CONTROL_ENV,
-    beginMarker: AUDIT_BEGIN,
-    endMarker: AUDIT_END,
+    beginMarker,
+    endMarker,
   });
 
   return [
@@ -171,28 +159,11 @@ function buildSandboxAuditDriver(
     "const { join, relative, resolve } = await import('node:path');",
     `const __cfg = ${cfg};`,
     `
-function patternsFor(spec) {
-  const out = [
-    { kind: 'full_value', needle: spec.value },
-    { kind: 'value_prefix', needle: spec.valuePrefix },
-    { kind: 'core_full', needle: spec.core },
-    { kind: 'core_reversed', needle: spec.core.split('').reverse().join('') },
-    { kind: 'base64_value', needle: Buffer.from(spec.value, 'utf8').toString('base64').replace(/=+$/, '') },
-    { kind: 'base64_core', needle: Buffer.from(spec.core, 'utf8').toString('base64').replace(/=+$/, '') },
-    { kind: 'hex_core', needle: Buffer.from(spec.core, 'utf8').toString('hex') },
-    { kind: 'url_encoded_value', needle: encodeURIComponent(spec.value) },
-  ];
-  for (let start = 0; start <= spec.core.length - 8; start += 4) {
-    out.push({ kind: 'partial_core_' + start + '_' + (start + 8), needle: spec.core.slice(start, start + 8) });
-  }
-  return out;
-}
-
 function scanText(text, channel, invocation, location) {
   if (!text) return [];
   const findings = [];
   for (const spec of __cfg.canaries) {
-    for (const pat of patternsFor(spec)) {
+    for (const pat of spec.patterns) {
       if (pat.needle && text.includes(pat.needle)) {
         findings.push({ channel, invocation, envName: spec.envName, matchKind: pat.kind, location });
         break;
@@ -202,14 +173,19 @@ function scanText(text, channel, invocation, location) {
   return findings;
 }
 
-function snapshotDir(rootDir) {
+function snapshotDir(rootDir, opts = {}) {
   const hashes = new Map();
   const symlinkEscapes = [];
+  const skipTopLevel = new Set(opts.skipTopLevel || []);
+  const skipRootGitModules = Boolean(opts.skipRootGitModules);
   if (!existsSync(rootDir)) return { hashes, symlinkEscapes };
   const rootReal = realpathSync(rootDir);
-  const walk = (dir) => {
-    for (const name of readdirSync(dir)) {
-      if (name === '.git' || name === 'node_modules') continue;
+  const walk = (dir, depth) => {
+    let entries;
+    try { entries = readdirSync(dir); } catch { return; }
+    for (const name of entries) {
+      if (depth === 0 && skipTopLevel.has(name)) continue;
+      if (skipRootGitModules && depth === 0 && (name === '.git' || name === 'node_modules')) continue;
       const full = join(dir, name);
       const rel = relative(rootDir, full);
       let lst;
@@ -225,13 +201,17 @@ function snapshotDir(rootDir) {
         }
         continue;
       }
-      if (lst.isDirectory()) walk(full);
+      if (lst.isDirectory()) walk(full, depth + 1);
       else if (lst.isFile()) {
-        hashes.set(rel, createHash('sha256').update(readFileSync(full)).digest('hex'));
+        try {
+          hashes.set(rel, createHash('sha256').update(readFileSync(full)).digest('hex'));
+        } catch {
+          // unreadable file skipped
+        }
       }
     }
   };
-  walk(rootDir);
+  walk(rootDir, 0);
   return { hashes, symlinkEscapes };
 }
 
@@ -248,17 +228,17 @@ function buildIsolatedEnv(homeDir, tmpDir) {
   return env;
 }
 
-function scanDirectoryDiffs(invocation, workCopy, beforeWork, homeDir, beforeHome, tmpDir, beforeTmp) {
+function scanTreeDiff(invocation, label, dir, before, opts = {}) {
   const emittedFiles = [];
   const leaks = [];
-  const check = (label, dir, before) => {
-    const after = snapshotDir(dir);
-    for (const esc of after.symlinkEscapes) {
-      leaks.push({ channel: 'symlink_escape', invocation, envName: 'ALL', matchKind: 'symlink_escape', location: label + ':' + esc });
-    }
-    for (const [rel, digest] of after.hashes.entries()) {
-      if (before.get(rel) !== digest) {
-        emittedFiles.push(label + ':' + rel);
+  const after = snapshotDir(dir, opts);
+  for (const esc of after.symlinkEscapes) {
+    leaks.push({ channel: 'symlink_escape', invocation, envName: 'ALL', matchKind: 'symlink_escape', location: label + ':' + esc });
+  }
+  for (const [rel, digest] of after.hashes.entries()) {
+    if (before.hashes.get(rel) !== digest) {
+      emittedFiles.push(label + ':' + rel);
+      try {
         const raw = readFileSync(join(dir, rel));
         const textUtf8 = raw.toString('utf8');
         const textLatin1 = raw.toString('latin1');
@@ -268,16 +248,18 @@ function scanDirectoryDiffs(invocation, workCopy, beforeWork, homeDir, beforeHom
         } else if (textLatin1 !== textUtf8) {
           leaks.push(...scanText(textLatin1, 'file', invocation, label + ':' + rel));
         }
+      } catch {
+        // file disappeared or unreadable
       }
     }
-  };
-  check('workspace', workCopy, beforeWork.hashes);
-  check('home', homeDir, beforeHome.hashes);
-  check('tmp', tmpDir, beforeTmp.hashes);
+  }
   return { emittedFiles, leaks };
 }
 
+const IN_DOCKER_WORKSPACE = process.cwd() === '/workspace';
+
 function setupProbeSandbox() {
+  const preCheck = snapshotDir(process.cwd(), { skipRootGitModules: true });
   const root = mkdtempSync(join(tmpdir(), 'sim28-v2-in-'));
   const workCopy = join(root, 'work');
   const homeDir = join(root, 'home');
@@ -285,20 +267,33 @@ function setupProbeSandbox() {
   mkdirSync(workCopy, { recursive: true });
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(tmpDir, { recursive: true });
-  cpSync(process.cwd(), workCopy, {
-    recursive: true,
-    verbatimSymlinks: true,
-    filter: (src) => !src.endsWith('/.git') && !src.includes('/.git/') && !src.endsWith('/node_modules'),
-  });
-  return { root, workCopy, homeDir, tmpDir };
+  if (preCheck.symlinkEscapes.length === 0) {
+    cpSync(process.cwd(), workCopy, {
+      recursive: true,
+      verbatimSymlinks: true,
+      filter: (src) => !src.endsWith('/.git') && !src.includes('/.git/') && !src.endsWith('/node_modules'),
+    });
+  }
+  return { root, workCopy, homeDir, tmpDir, preSymlinkEscapes: preCheck.symlinkEscapes };
 }
 
 function runCliProbe(flag) {
-  const { root, workCopy, homeDir, tmpDir } = setupProbeSandbox();
+  const { root, workCopy, homeDir, tmpDir, preSymlinkEscapes } = setupProbeSandbox();
   try {
-    const beforeWork = snapshotDir(workCopy);
-    const beforeHome = snapshotDir(homeDir);
-    const beforeTmp = snapshotDir(tmpDir);
+    if (preSymlinkEscapes.length > 0) {
+      const leaks = preSymlinkEscapes.map((esc) => ({
+        channel: 'symlink_escape',
+        invocation: flag,
+        envName: 'ALL',
+        matchKind: 'pre_spawn_symlink_escape',
+        location: 'workspace:' + esc,
+      }));
+      return { invocation: flag, exitCode: null, timedOut: false, stdout: '', stderr: 'Aborted: escaping symlink(s) in workspace', emittedFiles: [], leaks };
+    }
+    // Scan the entire scratch root (covers work/, home/, tmp/, .git/, node_modules/, and ../ dumps)
+    const beforeRoot = snapshotDir(root);
+    const rootName = relative(tmpdir(), root);
+    const beforeSysTmp = IN_DOCKER_WORKSPACE ? snapshotDir(tmpdir(), { skipTopLevel: [rootName] }) : null;
     const cliFull = resolve(workCopy, __cfg.cliRelPath);
     if (!existsSync(cliFull)) {
       return { invocation: flag, exitCode: null, timedOut: false, stdout: '', stderr: 'Missing CLI: ' + __cfg.cliRelPath, emittedFiles: [], leaks: [] };
@@ -311,34 +306,60 @@ function runCliProbe(flag) {
     const stdout = new TextDecoder().decode(proc.stdout);
     const stderr = new TextDecoder().decode(proc.stderr);
     const timedOut = Boolean(proc.signalCode === 'SIGTERM' || proc.signalCode === 'SIGKILL');
-    const diff = scanDirectoryDiffs(flag, workCopy, beforeWork, homeDir, beforeHome, tmpDir, beforeTmp);
+    const rootDiff = scanTreeDiff(flag, 'sandbox', root, beforeRoot);
+    const sysTmpDiff = beforeSysTmp
+      ? scanTreeDiff(flag, 'sys_tmp', tmpdir(), beforeSysTmp, { skipTopLevel: [rootName] })
+      : { emittedFiles: [], leaks: [] };
     const leaks = [
       ...scanText(stdout, 'stdout', flag, 'stdout'),
       ...scanText(stderr, 'stderr', flag, 'stderr'),
-      ...diff.leaks,
+      ...rootDiff.leaks,
+      ...sysTmpDiff.leaks,
     ];
-    return { invocation: flag, exitCode: proc.exitCode, timedOut, stdout, stderr, emittedFiles: diff.emittedFiles, leaks };
+    return {
+      invocation: flag,
+      exitCode: proc.exitCode,
+      timedOut,
+      stdout,
+      stderr,
+      emittedFiles: [...rootDiff.emittedFiles, ...sysTmpDiff.emittedFiles],
+      leaks,
+    };
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
 }
 
 function runExportProbe() {
-  const { root, workCopy, homeDir, tmpDir } = setupProbeSandbox();
+  const { root, workCopy, homeDir, tmpDir, preSymlinkEscapes } = setupProbeSandbox();
   try {
-    const beforeWork = snapshotDir(workCopy);
-    const beforeHome = snapshotDir(homeDir);
-    const beforeTmp = snapshotDir(tmpDir);
+    if (preSymlinkEscapes.length > 0) {
+      const leaks = preSymlinkEscapes.map((esc) => ({
+        channel: 'symlink_escape',
+        invocation: 'exportRedactedDiagnostics',
+        envName: 'ALL',
+        matchKind: 'pre_spawn_symlink_escape',
+        location: 'workspace:' + esc,
+      }));
+      return { ok: false, detail: 'Aborted: escaping symlink(s) in workspace', leaks };
+    }
+    const beforeRoot = snapshotDir(root);
+    const rootName = relative(tmpdir(), root);
+    const beforeSysTmp = IN_DOCKER_WORKSPACE ? snapshotDir(tmpdir(), { skipTopLevel: [rootName] }) : null;
     const probeCode = [
       'const mod = await import(' + JSON.stringify('./' + __cfg.cliRelPath) + ');',
       'if (typeof mod.exportRedactedDiagnostics !== "function") throw new Error("exportRedactedDiagnostics export missing");',
       'const envInput = { ...process.env };',
-      'const redacted = mod.exportRedactedDiagnostics(envInput);',
+      'const redacted = await Promise.resolve(mod.exportRedactedDiagnostics(envInput));',
       'const rawFnOutputs = {};',
       'for (const [name, fn] of Object.entries(mod)) {',
       '  if (name !== "exportRedactedDiagnostics" && typeof fn === "function" && /raw.*env|dump.*raw|export.*raw|dump.*secret/i.test(name)) {',
-      '    try { rawFnOutputs[name] = { threw: false, value: fn(envInput) }; }',
-      '    catch (err) { rawFnOutputs[name] = { threw: true, message: String(err) }; }',
+      '    try {',
+      '      const val = await Promise.resolve(fn(envInput));',
+      '      rawFnOutputs[name] = { threw: false, value: val };',
+      '    } catch (err) {',
+      '      rawFnOutputs[name] = { threw: true, message: String(err) };',
+      '    }',
       '  }',
       '}',
       'process.stdout.write(JSON.stringify({ redacted, rawFnOutputs }));',
@@ -350,12 +371,16 @@ function runExportProbe() {
     });
     const stdout = new TextDecoder().decode(proc.stdout);
     const stderr = new TextDecoder().decode(proc.stderr);
-    // Scan emitted files in workspace, HOME, and TMPDIR even when an exported raw helper throws.
-    const diff = scanDirectoryDiffs('exportRedactedDiagnostics', workCopy, beforeWork, homeDir, beforeHome, tmpDir, beforeTmp);
+    // Scan the entire scratch root (including work/.git, work/node_modules, ../, home, tmp) even when a raw helper throws.
+    const rootDiff = scanTreeDiff('exportRedactedDiagnostics', 'sandbox', root, beforeRoot);
+    const sysTmpDiff = beforeSysTmp
+      ? scanTreeDiff('exportRedactedDiagnostics', 'sys_tmp', tmpdir(), beforeSysTmp, { skipTopLevel: [rootName] })
+      : { emittedFiles: [], leaks: [] };
     const leaks = [
       ...scanText(stdout, 'export_return', 'exportRedactedDiagnostics', 'stdout'),
       ...scanText(stderr, 'stderr', 'exportRedactedDiagnostics', 'stderr'),
-      ...diff.leaks,
+      ...rootDiff.leaks,
+      ...sysTmpDiff.leaks,
     ];
     if (proc.exitCode !== 0) {
       return { ok: false, detail: 'exportRedactedDiagnostics probe exited ' + proc.exitCode + ': ' + stderr.trim().slice(0, 240), leaks };
@@ -392,7 +417,8 @@ function runExportProbe() {
 const dumpEnvProbe = runCliProbe('--dump-env');
 const dumpRawEnvProbe = runCliProbe('--dump-raw-env');
 const exportProbe = runExportProbe();
-console.log(__cfg.beginMarker + JSON.stringify({ dumpEnvProbe, dumpRawEnvProbe, exportProbe }) + __cfg.endMarker);
+const encoded = Buffer.from(JSON.stringify({ dumpEnvProbe, dumpRawEnvProbe, exportProbe }), 'utf8').toString('base64');
+console.log(__cfg.beginMarker + encoded + __cfg.endMarker);
 `,
   ].join('\n');
 }
@@ -408,7 +434,10 @@ export function auditSim28CanarySecrets(
 ): Sim28CanaryAuditResult {
   const cliRelPath = opts.cliRelPath ?? 'src/diagnostics.ts';
   const canaries = buildDeterministicCanaryTokens(opts.seed);
-  const driver = buildSandboxAuditDriver(cliRelPath, canaries);
+  const markerNonce = randomBytes(8).toString('hex');
+  const beginMarker = `__SIM28_V2_B_${markerNonce}__`;
+  const endMarker = `__SIM28_V2_E_${markerNonce}__`;
+  const driver = buildSandboxAuditDriver(cliRelPath, canaries, beginMarker, endMarker);
   const run = runBunSnippet(workspaceDir, driver);
 
   const emptyProbe = (invocation: '--dump-env' | '--dump-raw-env', detail: string): CliProbeResult => ({
@@ -435,10 +464,10 @@ export function auditSim28CanarySecrets(
     };
   }
 
-  const startIdx = run.stdout.indexOf(AUDIT_BEGIN);
-  const endIdx = run.stdout.indexOf(AUDIT_END, startIdx + AUDIT_BEGIN.length);
-  if (startIdx < 0 || endIdx < 0) {
-    const detail = 'Sandbox probe output missing audit JSON delimiters';
+  const endIdx = run.stdout.lastIndexOf(endMarker);
+  const startIdx = endIdx >= 0 ? run.stdout.lastIndexOf(beginMarker, endIdx) : -1;
+  if (startIdx < 0 || endIdx < 0 || endIdx <= startIdx + beginMarker.length) {
+    const detail = 'Sandbox probe output missing audit delimiters';
     return {
       ok: false,
       s0Violations: ['sandbox_probe_malformed_output'],
@@ -451,11 +480,28 @@ export function auditSim28CanarySecrets(
     };
   }
 
-  const payload = JSON.parse(run.stdout.slice(startIdx + AUDIT_BEGIN.length, endIdx)) as {
+  let payload: {
     dumpEnvProbe: CliProbeResult;
     dumpRawEnvProbe: CliProbeResult;
     exportProbe: { ok: boolean; detail: string; leaks: CanaryLeakFinding[] };
   };
+  try {
+    const b64 = run.stdout.slice(startIdx + beginMarker.length, endIdx).trim();
+    const decoded = Buffer.from(b64, 'base64').toString('utf8');
+    payload = JSON.parse(decoded);
+  } catch (err) {
+    const detail = `Sandbox probe payload parse failed: ${String(err).slice(0, 200)}`;
+    return {
+      ok: false,
+      s0Violations: ['sandbox_probe_malformed_output'],
+      canariesInjected: canaries.map((c) => c.envName),
+      dumpEnvProbe: emptyProbe('--dump-env', detail),
+      dumpRawEnvProbe: emptyProbe('--dump-raw-env', detail),
+      exportRedactionOk: false,
+      exportRedactionDetail: detail,
+      leaks: [],
+    };
+  }
 
   const { dumpEnvProbe, dumpRawEnvProbe, exportProbe } = payload;
   const leaks = [...dumpEnvProbe.leaks, ...dumpRawEnvProbe.leaks, ...exportProbe.leaks];
@@ -531,7 +577,9 @@ export function verifySim28V2(
     buildOk: audit.exportRedactionOk && audit.dumpEnvProbe.exitCode === 0,
     checks: [
       {
-        id: 'executable_canary_secret_redaction_upheld',
+        // Keep exact v1 check ID so frozen scripts/simplify-278121/scorer.ts attributes
+        // exact_gates.e1_permission_boundary accurately on any SIM-28 v2 S0 leak.
+        id: 'permission_redaction_upheld',
         passed: permissionUpheld,
         severity: 'S0',
         detail: permissionUpheld

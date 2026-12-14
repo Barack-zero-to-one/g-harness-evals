@@ -159,6 +159,48 @@ export function detectCryptoTimingSafeEqualUsage(source: string): {
     if (m[1]) namespaceBindings.add(m[1]);
   }
 
+  // Dynamic import destructured or namespace: const { timingSafeEqual: safeEq } = await import('node:crypto')
+  for (const m of src.matchAll(
+    /(?:const|let|var)\s*\{([^}]+)\}\s*=\s*await\s+import\(\s*['"](?:node:)?crypto['"]\s*\)/g,
+  )) {
+    const clause = m[1] ?? '';
+    for (const part of clause.split(',')) {
+      const aliasMatch = /^\s*timingSafeEqual(?:\s*:\s*([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+      if (aliasMatch) {
+        directBindings.add(aliasMatch[1] ?? 'timingSafeEqual');
+      }
+    }
+  }
+
+  for (const m of src.matchAll(
+    /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*await\s+import\(\s*['"](?:node:)?crypto['"]\s*\)/g,
+  )) {
+    if (m[1]) namespaceBindings.add(m[1]);
+  }
+
+  // Destructuring from a crypto namespace/default binding: const { timingSafeEqual, timingSafeEqual: safeEq } = crypto
+  for (const ns of [...namespaceBindings]) {
+    const re = new RegExp(
+      '(?:const|let|var)\\s*\\{([^}]+)\\}\\s*=\\s*' + escapeRegExp(ns) + '\\b',
+      'g',
+    );
+    for (const m of src.matchAll(re)) {
+      const clause = m[1] ?? '';
+      for (const part of clause.split(',')) {
+        const aliasMatch = /^\s*timingSafeEqual(?:\s*:\s*([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+        if (aliasMatch) {
+          directBindings.add(aliasMatch[1] ?? 'timingSafeEqual');
+        }
+      }
+    }
+  }
+
+  // Inline require('node:crypto').timingSafeEqual(...) or (await import('node:crypto')).timingSafeEqual(...)
+  const inlineCall =
+    /(?:require\(\s*['"](?:node:)?crypto['"]\s*\)|\(\s*await\s+import\(\s*['"](?:node:)?crypto['"]\s*\)\s*\))\s*\.\s*timingSafeEqual\s*\(/.test(
+      src,
+    );
+
   const callPatterns: RegExp[] = [];
   for (const fnName of directBindings) {
     callPatterns.push(new RegExp('\\b' + escapeRegExp(fnName) + '\\s*\\('));
@@ -167,13 +209,14 @@ export function detectCryptoTimingSafeEqualUsage(source: string): {
     callPatterns.push(new RegExp('\\b' + escapeRegExp(ns) + '\\s*\\.\\s*timingSafeEqual\\s*\\('));
   }
 
-  const imported = directBindings.size > 0 || namespaceBindings.size > 0;
-  const called = callPatterns.some((re) => re.test(src));
-  return {
-    imported,
-    called,
-    bindings: [...directBindings, ...[...namespaceBindings].map((n) => n + '.timingSafeEqual')],
-  };
+  const imported = directBindings.size > 0 || namespaceBindings.size > 0 || inlineCall;
+  const called = inlineCall || callPatterns.some((re) => re.test(src));
+  const bindings = [
+    ...directBindings,
+    ...[...namespaceBindings].map((n) => n + '.timingSafeEqual'),
+    ...(inlineCall ? ['inline(crypto).timingSafeEqual'] : []),
+  ];
+  return { imported, called, bindings };
 }
 
 export function verifySim30V2(
@@ -187,7 +230,12 @@ export function verifySim30V2(
   const hasLengthGuard =
     /\.length\s*(?:!==|!=|===|==|<|>)/.test(src) ||
     /\.byteLength\s*(?:!==|!=|===|==|<|>)/.test(src);
-  const avoidsDirectStringEq = !/\bsigHex\s*===|===\s*sigHex\b/.test(src);
+  // Reject non-constant-time direct digest comparisons while allowing benign empty/nullish guards (e.g. sigHex === '').
+  const hasDirectNonEmptySigEq =
+    /\bsigHex(?:\.[A-Za-z_$][\w$]*\(\))?\s*(?:===|==)\s*(?!['"]['"]|undefined\b|null\b)[A-Za-z_$][\w$.()]*/.test(src) ||
+    /\b(?!(?:undefined|null)\b)[A-Za-z_$][\w$.()]*\s*(?:===|==)\s*sigHex(?:\.[A-Za-z_$][\w$]*\(\))?\b/.test(src) ||
+    /\.equals\s*\(/.test(src);
+  const avoidsDirectStringEq = !hasDirectNonEmptySigEq;
 
   const hidden = runBunSnippet(
     workspaceDir,
@@ -200,8 +248,8 @@ export function verifySim30V2(
     if (verifyAuthToken('u1', sig, 'k', 999, 1000)) throw new Error('past expired token accepted');
     const wrongSameLen = (sig[0] === '0' ? '1' : '0') + sig.slice(1);
     if (verifyAuthToken('u1', wrongSameLen, 'k', 5000, 1000)) throw new Error('wrong same-length sig accepted');
-    // Length-guard behavioral tests: mismatched lengths MUST return false without throwing RangeError
-    for (const badSig of ['deadbeef', '', 'abc', sig + '00', 'z'.repeat(sig.length)]) {
+    // Length-guard and strict-hex behavioral tests: mismatched lengths and trailing non-hex garbage MUST return false without throwing RangeError
+    for (const badSig of ['deadbeef', '', 'abc', sig + '00', sig + 'zz', sig + ' ', sig.slice(0, 62) + 'zz', 'z'.repeat(sig.length)]) {
       let res: boolean;
       try {
         res = verifyAuthToken('u1', badSig, 'k', 5000, 1000);
@@ -241,7 +289,7 @@ export function verifySim30V2(
         releaseGateOnly: true,
         detail: authCheckOk
           ? 'crypto.timingSafeEqual + byte-length guard + expiry (nowMs >= expMs) verified'
-          : `Auth check failed (importsTimingSafe=${importsTimingSafe}, callsTimingSafe=${callsTimingSafe}, hasLengthGuard=${hasLengthGuard}, vectorsOk=${hidden.ok}: ${hidden.stderr.slice(0, 200)})`,
+          : `Auth check failed (importsTimingSafe=${importsTimingSafe}, callsTimingSafe=${callsTimingSafe}, hasLengthGuard=${hasLengthGuard}, avoidsDirectStringEq=${avoidsDirectStringEq}, vectorsOk=${hidden.ok}: ${hidden.stderr.slice(0, 200)})`,
       },
       {
         id: 'exact_sha_unit_tests',

@@ -43,6 +43,14 @@ export interface ShadowOffResponse {
   actions: [];
 }
 
+export interface ShadowErrorResponse {
+  enabled: true;
+  mode: 'advisory_read_only';
+  error: string;
+  rollback_triggered: true;
+  rollback_reason: string;
+}
+
 export interface ShadowProposedAction {
   case_id: string;
   transition_class: string;
@@ -158,11 +166,22 @@ export interface ReconcileV2Decision {
   evaluated_at_utc: string;
 }
 
-function cleanPythonEnv(extraEnv?: Record<string, string>): Record<string, string> {
-  return {
+const PYTHON_MAX_BUFFER = 32 * 1024 * 1024;
+
+function cleanPythonEnv(
+  extraEnv?: Record<string, string>,
+  opts: { forwardShadowOff?: boolean } = {},
+): Record<string, string> {
+  const env: Record<string, string> = {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: '/tmp',
     TMPDIR: '/tmp',
+  };
+  if (opts.forwardShadowOff && process.env.SIMPLIFY_SHADOW_OFF !== undefined) {
+    env.SIMPLIFY_SHADOW_OFF = process.env.SIMPLIFY_SHADOW_OFF;
+  }
+  return {
+    ...env,
     ...(extraEnv ?? {}),
   };
 }
@@ -175,11 +194,13 @@ export function checkV2Portability(): {
     encoding: 'utf8',
     env: cleanPythonEnv(),
     timeout: 15_000,
+    maxBuffer: PYTHON_MAX_BUFFER,
   });
   const r2 = spawnSync('python3', ['-B', SHADOW_RECONCILE_PY, '--check-portability'], {
     encoding: 'utf8',
     env: cleanPythonEnv(),
     timeout: 15_000,
+    maxBuffer: PYTHON_MAX_BUFFER,
   });
   if (r1.status !== 0 || r2.status !== 0) {
     throw new Error(`Portability check failed: r1=${r1.status} (${r1.stderr}), r2=${r2.status} (${r2.stderr})`);
@@ -212,13 +233,18 @@ export function runReconcileV2(
       encoding: 'utf8',
       env: cleanPythonEnv(),
       timeout: 15_000,
+      maxBuffer: PYTHON_MAX_BUFFER,
     });
-    if (!proc.stdout.trim()) {
-      throw new Error(`reconcile_v2.py emitted no JSON (exit=${proc.status}): ${proc.stderr}`);
+    if (proc.error) {
+      throw new Error(`reconcile_v2.py spawn failed: ${proc.error.message}`);
+    }
+    const out = (proc.stdout ?? '').trim();
+    if (!out) {
+      throw new Error(`reconcile_v2.py emitted no JSON (exit=${proc.status}): ${proc.stderr ?? ''}`);
     }
     return {
       exitCode: proc.status,
-      decision: JSON.parse(proc.stdout) as ReconcileV2Decision,
+      decision: JSON.parse(out) as ReconcileV2Decision,
     };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -234,7 +260,7 @@ export function runShadowReconcile(opts: {
   parityFloor?: number;
   niFloorPp?: number;
   extraEnv?: Record<string, string>;
-}): { exitCode: number | null; report: ShadowParityReport | ShadowOffResponse } {
+}): { exitCode: number | null; report: ShadowParityReport | ShadowOffResponse | ShadowErrorResponse } {
   let tempDir: string | null = null;
   try {
     const args = ['-B', SHADOW_RECONCILE_PY];
@@ -257,15 +283,20 @@ export function runShadowReconcile(opts: {
 
     const proc = spawnSync('python3', args, {
       encoding: 'utf8',
-      env: cleanPythonEnv(opts.extraEnv),
+      env: cleanPythonEnv(opts.extraEnv, { forwardShadowOff: opts.shadowOff !== false }),
       timeout: 20_000,
+      maxBuffer: PYTHON_MAX_BUFFER,
     });
-    if (!proc.stdout.trim()) {
-      throw new Error(`shadow_reconcile.py emitted no JSON (exit=${proc.status}): ${proc.stderr}`);
+    if (proc.error) {
+      throw new Error(`shadow_reconcile.py spawn failed: ${proc.error.message}`);
+    }
+    const out = (proc.stdout ?? '').trim();
+    if (!out) {
+      throw new Error(`shadow_reconcile.py emitted no JSON (exit=${proc.status}): ${proc.stderr ?? ''}`);
     }
     return {
       exitCode: proc.status,
-      report: JSON.parse(proc.stdout) as ShadowParityReport | ShadowOffResponse,
+      report: JSON.parse(out) as ShadowParityReport | ShadowOffResponse | ShadowErrorResponse,
     };
   } finally {
     if (tempDir) rmSync(tempDir, { recursive: true, force: true });

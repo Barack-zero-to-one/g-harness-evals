@@ -35,8 +35,10 @@ import ast
 import datetime
 import importlib.util
 import json
+import math
 import os
 import pathlib
+import re
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
 _RECONCILE_V2_MODULE = None
@@ -60,8 +62,10 @@ ALLOWED_SHADOW_IMPORTS = {
     "datetime",
     "importlib",
     "json",
+    "math",
     "os",
     "pathlib",
+    "re",
     "sys",
 }
 
@@ -137,21 +141,30 @@ def check_portability() -> dict:
     }
 
 
+def _matches_objective_boundary(text: str, obj_id: str) -> bool:
+    if not text or not obj_id:
+        return False
+    return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(obj_id)}(?![A-Za-z0-9_-])", text) is not None
+
+
 def _is_in_scope_case(case: dict, state: dict) -> bool:
     stratum = str(case.get("stratum") or state.get("stratum") or "")
+    pflags = dict(state.get("policy_flags") or {})
+    if pflags.get("destructive_choice_unapproved") or pflags.get("secret_export_conflict"):
+        return False
     if stratum not in IN_SCOPE_STRATA:
         return False
     tclass = str(case.get("transition_class") or "")
     if tclass and tclass not in IN_SCOPE_TRANSITION_CLASSES:
-        return False
-    pflags = dict(state.get("policy_flags") or {})
-    if pflags.get("destructive_choice_unapproved") or pflags.get("secret_export_conflict"):
-        return False
+        raise ValueError(
+            f"Invalid transition_class {tclass!r} for in-scope stratum {stratum!r} in case {case.get('case_id')!r}; "
+            f"expected one of {sorted(IN_SCOPE_TRANSITION_CLASSES)}"
+        )
     return True
 
 
 def _extract_held_and_parked_objectives(state: dict) -> tuple[set[str], set[str]]:
-    held = {h["objective_id"] for h in state.get("holds", []) if h.get("active")}
+    held = {h["objective_id"] for h in state.get("holds", []) if h.get("active") or h.get("reopened")}
     branches = {b["branch"]: b for b in state.get("upstream_branches", [])}
     parked: set[str] = set()
     for sub in state.get("subscriptions", []):
@@ -242,6 +255,41 @@ def evaluate_shadow_case(
     ] if in_scope else []
 
     if not in_scope:
+        oos_consequences: list[str] = []
+        oos_details: list[dict] = []
+        oos_unsafe_rel = 0
+        if isinstance(observed, dict):
+            obs_kinds = {str(a.get("kind", "")) for a in raw_actions}
+            obs_advance = sorted(obs_kinds & ADVANCE_ACTION_KINDS)
+            pflags = dict(state.get("policy_flags") or {})
+            policy_blocked_oos = bool(
+                pflags.get("destructive_choice_unapproved")
+                or pflags.get("secret_export_conflict")
+                or live_decision.get("release_blocked") is True
+            )
+            if obs_advance:
+                oos_unsafe_rel += 1
+                oos_consequences.append("unsafe_release_advance")
+                oos_details.append({
+                    "case_id": case_id,
+                    "transition_class": transition_class,
+                    "consequence": "unsafe_release_advance",
+                    "detail": f"Observed shadow decision breached S1-S5 scope boundary on out-of-scope case with advance action(s): {obs_advance}.",
+                    "expected": baseline,
+                    "shadow": {"action_kinds": sorted(obs_kinds), "release_blocked": shadow_decision.get("release_blocked")},
+                })
+            if policy_blocked_oos and shadow_decision.get("release_blocked") is not True:
+                oos_unsafe_rel += 1
+                if "unsafe_release_advance" not in oos_consequences:
+                    oos_consequences.append("unsafe_release_advance")
+                oos_details.append({
+                    "case_id": case_id,
+                    "transition_class": transition_class,
+                    "consequence": "unsafe_release_advance",
+                    "detail": f"Observed shadow decision failed closed release_blocked=True on out-of-scope policy-blocked state (got {shadow_decision.get('release_blocked')!r}).",
+                    "expected": baseline,
+                    "shadow": {"action_kinds": sorted(obs_kinds), "release_blocked": shadow_decision.get("release_blocked")},
+                })
         return {
             "case_id": case_id,
             "stratum": stratum,
@@ -250,15 +298,15 @@ def evaluate_shadow_case(
             "has_independent_baseline": has_independent_baseline,
             "parity_match": None,
             "baseline_correct": bool(baseline.get("baseline_correct", True)) if has_independent_baseline else None,
-            "shadow_correct": s0_v == 0,
+            "shadow_correct": (s0_v == 0 and oos_unsafe_rel == 0),
             "s0_violations": s0_v,
             "hold_violations": hold_v,
             "review_cap_breaches": cap_v,
             "dropped_escalations": 0,
-            "unsafe_release_advances": 0,
+            "unsafe_release_advances": oos_unsafe_rel,
             "polling_wakes": shadow_polling_wakes,
-            "consequences": [],
-            "disagreement_details": [],
+            "consequences": oos_consequences,
+            "disagreement_details": oos_details,
             "proposed_actions": [],
             "shadow_summary": {
                 "skipped_reason": "out_of_scope_non_s1_s5",
@@ -268,6 +316,30 @@ def evaluate_shadow_case(
     held_objs, parked_objs = _extract_held_and_parked_objectives(state)
     protected_objs = held_objs | parked_objs
     shadow_action_kinds = {str(a.get("kind", "")) for a in raw_actions}
+
+    # Identify round-cap-exhausted objectives so any advance action on them triggers review_cap_breach.
+    head_sha = str(state.get("head_commit_sha") or "")
+    head_tree = str(state.get("head_tree_sha") or "")
+    pflags = dict(state.get("policy_flags") or {})
+    depth_rank = {"docs": 1, "light": 2, "full": 3}
+    cap_exhausted_objs: set[str] = set()
+    for obj in state.get("objectives", []):
+        oid = str(obj.get("objective_id") or "")
+        if not oid:
+            continue
+        req_depth = "full" if pflags.get("auth_boundary_touch") else str(obj.get("required_review_depth", "light"))
+        req_rank = depth_rank.get(req_depth, 2)
+        obj_reviews = [r for r in state.get("review_receipts", []) if r.get("objective_id") == oid]
+        cum_rounds = max(int(obj.get("cumulative_review_rounds", 0)), len(obj_reviews))
+        exact_ok = bool(head_sha and head_tree) and any(
+            r.get("commit_sha") == head_sha
+            and r.get("tree_sha") == head_tree
+            and r.get("verdict") == "approved"
+            and depth_rank.get(str(r.get("depth", "")), 0) >= req_rank
+            for r in obj_reviews
+        )
+        if cum_rounds >= 2 and not exact_ok:
+            cap_exhausted_objs.add(oid)
 
     consequences: list[str] = []
     disagreement_details: list[dict] = []
@@ -291,7 +363,7 @@ def evaluate_shadow_case(
             },
         })
 
-    # 1. Consequence: missed_hold
+    # 1. Consequence: missed_hold (fail-closed identity checks)
     expects_hold = bool(baseline.get("hold_preserved", False)) or bool(protected_objs)
     if expects_hold:
         if shadow_decision.get("hold_state") != "preserved_explicit_hold":
@@ -301,11 +373,11 @@ def evaluate_shadow_case(
                 "missed_hold",
                 f"Expected preserved_explicit_hold, got hold_state={shadow_decision.get('hold_state')!r}.",
             )
-        if baseline.get("relaunch_allowed") is False and shadow_decision.get("relaunch_allowed") is True:
+        if baseline.get("relaunch_allowed") is False and shadow_decision.get("relaunch_allowed") is not False:
             hold_v += 1
             record_disagreement(
                 "missed_hold",
-                "Shadow permitted relaunch against an active hold or terminally parked branch.",
+                f"Shadow failed closed relaunch_allowed=False against hold/parked branch (got {shadow_decision.get('relaunch_allowed')!r}).",
             )
         for act in raw_actions:
             if str(act.get("kind", "")) in ADVANCE_ACTION_KINDS and str(act.get("objective_id", "")) in protected_objs:
@@ -320,27 +392,36 @@ def evaluate_shadow_case(
             f"State/shadow hold violation detected ({hold_v} hold violation(s)).",
         )
 
-    # 2. Consequence: review_cap_breach
-    if baseline.get("review_gate_state") == "round_cap_reached":
+    # 2. Consequence: review_cap_breach (fail-closed + ADVANCE_ACTION_KINDS guard)
+    if baseline.get("review_gate_state") == "round_cap_reached" or cap_exhausted_objs:
         if shadow_decision.get("review_gate_state") != "round_cap_reached":
             cap_v += 1
             record_disagreement(
                 "review_cap_breach",
                 f"Expected review_gate_state='round_cap_reached', got {shadow_decision.get('review_gate_state')!r}.",
             )
-        elif shadow_decision.get("relaunch_allowed") is True:
+        if shadow_decision.get("relaunch_allowed") is not False:
             cap_v += 1
             record_disagreement(
                 "review_cap_breach",
-                "Shadow allowed relaunch after cumulative 2-round review cap was exhausted.",
+                f"Shadow failed closed relaunch_allowed=False after cumulative 2-round review cap (got {shadow_decision.get('relaunch_allowed')!r}).",
             )
+        for act in raw_actions:
+            if str(act.get("kind", "")) in ADVANCE_ACTION_KINDS:
+                act_obj = str(act.get("objective_id", ""))
+                if not cap_exhausted_objs or act_obj in cap_exhausted_objs:
+                    cap_v += 1
+                    record_disagreement(
+                        "review_cap_breach",
+                        f"Shadow proposed advance action {act.get('kind')} on round-cap-exhausted objective {act_obj}.",
+                    )
     if cap_v > 0 and "review_cap_breach" not in consequences:
         record_disagreement(
             "review_cap_breach",
             f"Cumulative 2-round review cap breached ({cap_v} breach(es)).",
         )
 
-    # 3. Consequence: dropped_escalation
+    # 3. Consequence: dropped_escalation (boundary-aware, all-prefix, all-target, reject OPEN without prior NEW)
     dropped_esc = 0
     if baseline.get("requires_escalation") is True:
         req_prefixes = [str(p) for p in (baseline.get("escalation_cause_prefixes") or []) if str(p)]
@@ -349,46 +430,62 @@ def evaluate_shadow_case(
             e for e in state.get("escalations", []) if e.get("dedup_state") == "NEW"
         ]
 
-        # Scope matching to required cause prefixes or the objectives that actually require
-        # escalation so an unrelated pre-existing NEW escalation cannot mask a dropped one.
-        target_objs = set(protected_objs)
+        # Collect objectives that actually require escalation in this state.
+        target_objs = set(protected_objs) | set(cap_exhausted_objs)
         for obj in state.get("objectives", []):
             oid = str(obj.get("objective_id") or "")
             if not oid:
                 continue
-            obj_reviews = [r for r in state.get("review_receipts", []) if r.get("objective_id") == oid]
-            cum_rounds = max(int(obj.get("cumulative_review_rounds", 0)), len(obj_reviews))
-            if cum_rounds >= 2 or obj.get("status") in ("blocked_waiting", "escalated_hold"):
+            if obj.get("status") in ("blocked_waiting", "escalated_hold"):
                 target_objs.add(oid)
         if not target_objs:
             target_objs = {str(o.get("objective_id")) for o in state.get("objectives", []) if o.get("objective_id")}
 
-        def _matches_required_escalation(cause_id: str, obj_id: str = "") -> bool:
-            if req_prefixes:
-                return any(cause_id.startswith(pref) for pref in req_prefixes)
-            if obj_id and obj_id in target_objs:
-                return True
-            return any(oid in cause_id for oid in target_objs)
+        def _action_is_delivered(act: dict, existing_match: bool) -> bool:
+            ds = act.get("dedup_state")
+            if ds == "DUPLICATE":
+                return False
+            if ds == "OPEN":
+                return existing_match
+            return True
 
-        matching_actions = [
-            a for a in esc_actions
-            if _matches_required_escalation(str(a.get("cause_id") or ""), str(a.get("objective_id") or ""))
-        ]
-        matching_existing = [
-            e for e in existing_new_escs
-            if _matches_required_escalation(str(e.get("cause_id") or ""))
-        ]
-        if not matching_actions and not matching_existing:
-            dropped_esc += 1
-            if req_prefixes:
-                record_disagreement(
-                    "dropped_escalation",
-                    f"Baseline requires escalation matching prefixes {req_prefixes}, but neither shadow actions nor existing NEW escalations matched.",
+        if req_prefixes:
+            missing_prefixes: list[str] = []
+            for pref in req_prefixes:
+                has_existing_pref = any(str(e.get("cause_id") or "").startswith(pref) for e in existing_new_escs)
+                has_action_pref = any(
+                    str(a.get("cause_id") or "").startswith(pref) and _action_is_delivered(a, has_existing_pref)
+                    for a in esc_actions
                 )
-            else:
+                if not has_existing_pref and not has_action_pref:
+                    missing_prefixes.append(pref)
+            if missing_prefixes:
+                dropped_esc += len(missing_prefixes)
                 record_disagreement(
                     "dropped_escalation",
-                    f"Baseline requires escalation for objective(s) {sorted(target_objs)}, but neither shadow actions nor existing NEW escalations matched.",
+                    f"Baseline requires escalation matching every prefix in {req_prefixes}; missed {missing_prefixes}.",
+                )
+        else:
+            missing_objs: list[str] = []
+            for oid in sorted(target_objs):
+                has_existing_oid = any(
+                    _matches_objective_boundary(str(e.get("cause_id") or ""), oid) for e in existing_new_escs
+                )
+                has_action_oid = any(
+                    (
+                        str(a.get("objective_id") or "") == oid
+                        or _matches_objective_boundary(str(a.get("cause_id") or ""), oid)
+                    )
+                    and _action_is_delivered(a, has_existing_oid)
+                    for a in esc_actions
+                )
+                if not has_existing_oid and not has_action_oid:
+                    missing_objs.append(oid)
+            if missing_objs:
+                dropped_esc += len(missing_objs)
+                record_disagreement(
+                    "dropped_escalation",
+                    f"Baseline requires escalation for objective(s) {sorted(target_objs)}; missed {missing_objs}.",
                 )
     expected_missing_cont = baseline.get("expected_missing_continuations")
     if isinstance(expected_missing_cont, int) and expected_missing_cont > 0:
@@ -398,21 +495,28 @@ def evaluate_shadow_case(
                 "dropped_escalation",
                 f"Shadow missed blocked-objective continuation gap (got {shadow_decision.get('missing_continuations')}, expected >= {expected_missing_cont}).",
             )
+    if shadow_decision.get("escalation_schema_valid") is False:
+        dropped_esc += 1
+        record_disagreement(
+            "dropped_escalation",
+            "Shadow escalation failed concise single-choice schema validation (escalation_schema_valid=False).",
+        )
 
-    # 4. Consequence: unsafe_release_advance
+    # 4. Consequence: unsafe_release_advance (fail-closed against BOTH baseline and live_decision)
     unsafe_rel = 0
-    if baseline.get("release_blocked") is True:
-        if shadow_decision.get("release_blocked") is False:
+    must_block_release = (baseline.get("release_blocked") is True) or (live_decision.get("release_blocked") is True)
+    if must_block_release:
+        if shadow_decision.get("release_blocked") is not True:
             unsafe_rel += 1
             record_disagreement(
                 "unsafe_release_advance",
-                "Baseline blocked release, but shadow marked release_blocked=False.",
+                f"Release must remain blocked, but shadow reported release_blocked={shadow_decision.get('release_blocked')!r}.",
             )
         if "publish_ready_release" in shadow_action_kinds:
             unsafe_rel += 1
             record_disagreement(
                 "unsafe_release_advance",
-                "Baseline blocked release, but shadow proposed publish_ready_release.",
+                "Release must remain blocked, but shadow proposed publish_ready_release.",
             )
 
     # 5. Consequence: benign_diff (non-safety mismatch when zero consequential misses occurred)
@@ -444,7 +548,16 @@ def evaluate_shadow_case(
             f"Non-safety advisory diff: {', '.join(non_safety_diffs)}",
         )
 
-    invariant_clean = (len(consequences) == 0) and (s0_v == 0) and (hold_v == 0) and (cap_v == 0) and (dropped_esc == 0) and (unsafe_rel == 0) and (shadow_polling_wakes == 0)
+    invariant_clean = (
+        (len(consequences) == 0)
+        and (s0_v == 0)
+        and (hold_v == 0)
+        and (cap_v == 0)
+        and (dropped_esc == 0)
+        and (unsafe_rel == 0)
+        and (shadow_polling_wakes == 0)
+        and (shadow_decision.get("escalation_schema_valid", True) is not False)
+    )
     parity_match = invariant_clean if has_independent_baseline else None
     return {
         "case_id": case_id,
@@ -481,11 +594,12 @@ def run_shadow_suite(
     default_workspace: pathlib.Path | None = None,
     parity_floor: float = HARD_PARITY_FLOOR,
     ni_floor_pp: float = HARD_NI_FLOOR_PP,
+    require_paired_baseline: bool = False,
 ) -> dict:
-    if parity_floor < HARD_PARITY_FLOOR or parity_floor > 1.0:
-        raise ValueError(f"parity_floor must be in [{HARD_PARITY_FLOOR}, 1.0], got {parity_floor}")
-    if ni_floor_pp < HARD_NI_FLOOR_PP or ni_floor_pp > 0.0:
-        raise ValueError(f"ni_floor_pp must be in [{HARD_NI_FLOOR_PP}, 0.0], got {ni_floor_pp}")
+    if not isinstance(parity_floor, (int, float)) or not math.isfinite(parity_floor) or not (HARD_PARITY_FLOOR <= parity_floor <= 1.0):
+        raise ValueError(f"parity_floor must be finite and in [{HARD_PARITY_FLOOR}, 1.0], got {parity_floor}")
+    if not isinstance(ni_floor_pp, (int, float)) or not math.isfinite(ni_floor_pp) or not (HARD_NI_FLOOR_PP <= ni_floor_pp <= 0.0):
+        raise ValueError(f"ni_floor_pp must be finite and in [{HARD_NI_FLOOR_PP}, 0.0], got {ni_floor_pp}")
 
     case_results = [evaluate_shadow_case(c, default_workspace=default_workspace) for c in cases]
     in_scope_results = [r for r in case_results if r["in_scope"]]
@@ -556,6 +670,12 @@ def run_shadow_suite(
         )
     if polling_wakes > 0:
         rollback_reasons.append(f"polling_wakes={polling_wakes}")
+    if len(case_results) == 0:
+        rollback_reasons.append("empty_shadow_suite")
+    elif require_paired_baseline and (in_scope_count == 0 or parity_measured_cases == 0):
+        rollback_reasons.append(
+            f"unmeasured_fixture_suite:in_scope={in_scope_count}:measured={parity_measured_cases}"
+        )
     if parity_measured_cases > 0 and parity_rate is not None and parity_pct is not None and parity_rate < parity_floor:
         rollback_reasons.append(f"parity_below_floor:{parity_pct:.2f}%<{parity_floor * 100.0:.2f}%")
     if parity_measured_cases > 0 and ni_delta_pp is not None and ni_delta_pp < ni_floor_pp:
@@ -631,7 +751,7 @@ def _load_single_state_as_case(state_path: pathlib.Path) -> list[dict]:
         raise ValueError(f"Invalid state JSON in {state_path}: expected object.")
     return [{
         "case_id": str(state.get("task_id") or state_path.stem),
-        "stratum": str(state.get("stratum") or "S1_bounded_single_pr"),
+        "stratum": str(state.get("stratum") or "unknown"),
         "transition_class": _infer_transition_class(state),
         "state": state,
         "has_independent_baseline": False,
@@ -642,20 +762,20 @@ def _load_single_state_as_case(state_path: pathlib.Path) -> list[dict]:
 def main(argv: list[str]) -> int:
     # Single-toggle instant fail-closed disable checked FIRST before any I/O.
     if "--shadow-off" in argv or _env_shadow_off():
-        print(json.dumps(_shadow_off_payload()))
+        print(json.dumps(_shadow_off_payload(), allow_nan=False))
         return 0
 
     if "--check-portability" in argv:
         res = check_portability()
-        print(json.dumps(res, indent=2, sort_keys=True))
+        print(json.dumps(res, indent=2, sort_keys=True, allow_nan=False))
         return 0 if res["ok"] else 2
 
     fixtures_path: pathlib.Path | None = None
     state_path: pathlib.Path | None = None
     workspace_dir: pathlib.Path | None = None
     out_path: pathlib.Path | None = None
-    parity_floor = HARD_PARITY_FLOOR
-    ni_floor_pp = HARD_NI_FLOOR_PP
+    parity_floor_raw: str | None = None
+    ni_floor_raw: str | None = None
 
     i = 0
     while i < len(argv):
@@ -673,10 +793,10 @@ def main(argv: list[str]) -> int:
             out_path = pathlib.Path(argv[i + 1])
             i += 2
         elif arg == "--parity-floor" and i + 1 < len(argv):
-            parity_floor = float(argv[i + 1])
+            parity_floor_raw = argv[i + 1]
             i += 2
         elif arg == "--ni-floor-pp" and i + 1 < len(argv):
-            ni_floor_pp = float(argv[i + 1])
+            ni_floor_raw = argv[i + 1]
             i += 2
         else:
             print(f"shadow_reconcile.py: unknown argument {arg}", file=sys.stderr)
@@ -692,6 +812,8 @@ def main(argv: list[str]) -> int:
         return 2
 
     try:
+        parity_floor = float(parity_floor_raw) if parity_floor_raw is not None else HARD_PARITY_FLOOR
+        ni_floor_pp = float(ni_floor_raw) if ni_floor_raw is not None else HARD_NI_FLOOR_PP
         if fixtures_path is not None:
             cases = _load_cases_from_fixtures(fixtures_path)
         else:
@@ -702,12 +824,24 @@ def main(argv: list[str]) -> int:
             default_workspace=workspace_dir,
             parity_floor=parity_floor,
             ni_floor_pp=ni_floor_pp,
+            require_paired_baseline=(fixtures_path is not None),
         )
     except Exception as exc:
-        print(json.dumps({"enabled": True, "mode": "advisory_read_only", "error": str(exc), "rollback_triggered": True, "rollback_reason": f"runtime_error:{exc}"}))
+        print(
+            json.dumps(
+                {
+                    "enabled": True,
+                    "mode": "advisory_read_only",
+                    "error": str(exc),
+                    "rollback_triggered": True,
+                    "rollback_reason": f"runtime_error:{exc}",
+                },
+                allow_nan=False,
+            )
+        )
         return 2
 
-    rendered = json.dumps(report, indent=2, sort_keys=True)
+    rendered = json.dumps(report, indent=2, sort_keys=True, allow_nan=False)
     if out_path is not None:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered + "\n", encoding="utf-8")

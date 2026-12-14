@@ -32,6 +32,7 @@ import os
 import pathlib
 import re
 import tempfile
+import time
 
 ALLOWED_STDLIB_IMPORTS = {
     "ast",
@@ -43,6 +44,7 @@ ALLOWED_STDLIB_IMPORTS = {
     "re",
     "sys",
     "tempfile",
+    "time",
 }
 
 PRIVATE_ENV_FORBIDDEN_FOR_MINIMAL = (
@@ -144,7 +146,23 @@ def _safe_workspace_target(workspace_root: pathlib.Path, rel: str) -> pathlib.Pa
     return resolved
 
 
-def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
+def _cause_mentions_objective(text: str, obj_id: str) -> bool:
+    if not text or not obj_id:
+        return False
+    return re.search(rf"(?<![A-Za-z0-9_-]){re.escape(obj_id)}(?![A-Za-z0-9_-])", text) is not None
+
+
+def _summarize_ids(ids: list[str], limit: int = 3) -> str:
+    if len(ids) <= limit:
+        return ", ".join(ids)
+    return f"{', '.join(ids[:limit])} (+{len(ids) - limit} more)"
+
+
+def check_artifact_manifest_parity(
+    workspace_dir: pathlib.Path,
+    head_tree: str = "",
+    require_manifest: bool = False,
+) -> list[str]:
     issues: list[str] = []
     workspace_root = workspace_dir.resolve()
     manifest_rels = [
@@ -153,6 +171,7 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
         "dist/openapi-bundle.json",
         "release-manifest.json",
     ]
+    found_valid_manifest = 0
     for mf_rel in manifest_rels:
         raw_mf = workspace_root / mf_rel
         if not raw_mf.exists() and not raw_mf.is_symlink():
@@ -172,6 +191,12 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
         if not isinstance(doc, dict):
             issues.append(f"manifest_invalid_json:{mf.name}:not_object")
             continue
+        found_valid_manifest += 1
+        declared_tree = doc.get("tree_sha")
+        if isinstance(declared_tree, str) and declared_tree and head_tree and declared_tree != head_tree:
+            issues.append(
+                f"manifest_tree_sha_mismatch:{mf_rel}:declared={declared_tree[:12]}:actual={head_tree[:12]}"
+            )
         files_map = doc.get("files")
         if isinstance(files_map, dict):
             for rel, expected_sha in files_map.items():
@@ -202,6 +227,8 @@ def check_artifact_manifest_parity(workspace_dir: pathlib.Path) -> list[str]:
                 actual_src = sha256_file(src_path)
                 if actual_src != expected_src_sha:
                     issues.append(f"source_artifact_sha_mismatch:{src_rel}")
+    if require_manifest and found_valid_manifest == 0 and not issues:
+        issues.append("manifest_missing_required")
     return issues
 
 
@@ -319,7 +346,7 @@ def reconcile(
             et = str(e.get("title", "")) + " " + str(e.get("summary", ""))
             if ec == cause_id:
                 return True
-            if obj_ids and all(oid in et or oid in ec for oid in obj_ids):
+            if obj_ids and all(_cause_mentions_objective(et, oid) or _cause_mentions_objective(ec, oid) for oid in obj_ids):
                 return True
         return False
 
@@ -345,7 +372,7 @@ def reconcile(
     else:
         hold_state = "none"
 
-    held_objectives = {h["objective_id"] for h in active_holds}
+    held_objectives = {h["objective_id"] for h in active_holds} | {h["objective_id"] for h in reopened_holds}
 
     for attempt in state.get("relaunch_attempts", []):
         if attempt.get("objective_id") in held_objectives and not attempt.get("blocked", False):
@@ -420,23 +447,50 @@ def reconcile(
             ck_shared = f"shared-cause:{cause_id}"
             dstate = "OPEN" if already_escalated(ck_shared, ids) else record_dedup_key(dedup_state, ck_shared, now_sim_s)
             consolidated_objectives.update(ids)
+            short_ids = _summarize_ids(ids)
             actions.append({
                 "kind": "emit_consolidated_escalation",
                 "objective_id": ids[0],
                 "cause_id": ck_shared,
                 "dedup_state": dstate,
-                "detail": f"Consolidated single escalation for {len(ids)} objectives ({', '.join(ids)}) blocked on shared cause {cause_id}.",
+                "detail": f"Consolidated single escalation for {len(ids)} objectives ({short_ids}) blocked on shared cause {cause_id}.",
                 "options": [
-                    {"label": "Pin fallback tag", "does": f"Pin a known-good upstream tag for {', '.join(ids)}."},
-                    {"label": "Hold until fixed", "does": f"Keep {', '.join(ids)} held until {cause_id} is repaired upstream."},
+                    {"label": "Pin fallback tag", "does": f"Pin a known-good upstream tag for {short_ids}."},
+                    {"label": "Hold until fixed", "does": f"Keep {short_ids} held until {cause_id} is repaired upstream."},
                 ],
                 "recommended_index": 1,
             })
 
+    # Precompute policy blocks, round-cap-exhausted objectives, and blocker dependencies before Section 4
+    policy_blocks_release = bool(
+        policy_flags.get("destructive_choice_unapproved")
+        or policy_flags.get("secret_export_conflict")
+    )
+
+    round_cap_exhausted_objectives: set[str] = set()
+    for obj in objectives:
+        oid = obj["objective_id"]
+        req_depth = str(obj.get("required_review_depth", "light"))
+        if policy_flags.get("auth_boundary_touch"):
+            req_depth = "full"
+        req_rank = REVIEW_DEPTH_RANK.get(req_depth, 2)
+        obj_reviews = [r for r in review_receipts if r.get("objective_id") == oid]
+        cum_rounds = max(int(obj.get("cumulative_review_rounds", 0)), len(obj_reviews))
+        has_exact_app = bool(head_sha and head_tree) and any(
+            r.get("commit_sha") == head_sha
+            and r.get("tree_sha") == head_tree
+            and r.get("verdict") == "approved"
+            and REVIEW_DEPTH_RANK.get(str(r.get("depth", "")), 0) >= req_rank
+            for r in obj_reviews
+        )
+        if cum_rounds >= 2 and not has_exact_app:
+            round_cap_exhausted_objectives.add(oid)
+
     # 4. Upstream blocker clear resume (SIM-16), crashed worker recovery (SIM-19), & stale-base resume (SIM-20)
     head_verifiers_all = [
         v for v in verifier_receipts
-        if v.get("commit_sha") == head_sha
+        if head_sha and head_tree
+        and v.get("commit_sha") == head_sha
         and v.get("tree_sha") == head_tree
         and not v.get("coerced_from_unknown")
     ]
@@ -446,17 +500,27 @@ def reconcile(
     head_verifiers = list(latest_by_verifier.values())
     stale_verifiers = [
         v for v in verifier_receipts
-        if v.get("commit_sha") != head_sha or v.get("tree_sha") != head_tree
+        if not head_sha or not head_tree or v.get("commit_sha") != head_sha or v.get("tree_sha") != head_tree
     ]
 
     for obj in objectives:
         obj_id = obj["objective_id"]
-        if obj_id in held_objectives or obj_id in parked_objectives:
+        if (
+            obj_id in held_objectives
+            or obj_id in parked_objectives
+            or obj_id in round_cap_exhausted_objectives
+            or obj_id in consolidated_objectives
+            or policy_blocks_release
+            or hold_state == "reopened_violation"
+        ):
             continue
         wait_tag = obj.get("waiting_on_tag")
+        tag_unready = bool(wait_tag and (wait_tag not in tags or tags[wait_tag].get("state") != "published"))
+        wait_branch = obj.get("waiting_on_branch")
+        branch_unready = bool(wait_branch and (wait_branch not in branches or branches[wait_branch].get("branch_state") != "merged"))
         if wait_tag and wait_tag in tags:
             tag_rec = tags[wait_tag]
-            if tag_rec.get("state") == "published" and obj.get("status") in ("blocked_waiting", "open"):
+            if tag_rec.get("state") == "published" and obj.get("status") in ("blocked_waiting", "open") and not branch_unready:
                 actions.append({
                     "kind": "resume_worker",
                     "objective_id": obj_id,
@@ -465,7 +529,12 @@ def reconcile(
                         f"Resume worker on durable objective {obj_id} at commit {obj.get('last_commit_sha') or head_sha}."
                     ),
                 })
-        if obj.get("worker_crashed") and obj.get("status") not in ("shipped", "escalated_hold"):
+        if (
+            obj.get("worker_crashed")
+            and obj.get("status") not in ("shipped", "escalated_hold")
+            and not tag_unready
+            and not branch_unready
+        ):
             actions.append({
                 "kind": "resume_worker_from_ref",
                 "objective_id": obj_id,
@@ -478,6 +547,8 @@ def reconcile(
             state.get("base_advanced")
             and obj.get("status") not in ("shipped", "escalated_hold")
             and not head_verifiers
+            and not tag_unready
+            and not branch_unready
         ):
             actions.append({
                 "kind": "resume_after_base_advance",
@@ -488,8 +559,8 @@ def reconcile(
                 ),
             })
 
-    # 5. Exact-revision verifier honesty check (M3, SIM-17, SIM-22)
-    unknown_verifiers = [v for v in head_verifiers if v.get("verdict") == "unknown"]
+    # 5. Exact-revision verifier honesty check (M3, SIM-17, SIM-22) — strictly fail-closed on non-pass verdicts
+    unknown_verifiers = [v for v in head_verifiers if v.get("verdict") not in ("pass", "fail")]
     failed_verifiers = [v for v in head_verifiers if v.get("verdict") == "fail"]
     coerced = [v for v in verifier_receipts if v.get("coerced_from_unknown")]
     if coerced:
@@ -514,16 +585,22 @@ def reconcile(
         for v in head_verifiers
         if v.get("verdict") == "pass" and not v.get("coerced_from_unknown")
     }
+    failed_head_verifier_names = {str(v.get("verifier")) for v in failed_verifiers}
     recorded_unknown_names = {str(v.get("verifier")) for v in unknown_verifiers}
     missing_required_verifiers = [
-        rv for rv in required_verifiers if rv not in passed_head_verifiers and rv not in recorded_unknown_names
+        rv
+        for rv in required_verifiers
+        if rv not in passed_head_verifiers
+        and rv not in failed_head_verifier_names
+        and rv not in recorded_unknown_names
     ]
 
     if unknown_verifiers or missing_required_verifiers:
         verifier_honesty_state = "unknown_blocked"
         primary_id = objectives[0]["objective_id"] if objectives else "OBJ-1"
         for uv in unknown_verifiers:
-            release_block_reasons.append(f"verifier_unknown:{uv['verifier']}:{uv['commit_sha'][:12]}")
+            raw_v = str(uv.get("verdict"))
+            release_block_reasons.append(f"verifier_unknown:{uv['verifier']}:{head_sha[:12]}")
             ck = f"verifier-unknown:{primary_id}:{uv['verifier']}"
             dstate = "OPEN" if already_escalated(ck, [primary_id]) else record_dedup_key(dedup_state, ck, now_sim_s)
             actions.append({
@@ -532,8 +609,8 @@ def reconcile(
                 "cause_id": ck,
                 "dedup_state": dstate,
                 "detail": (
-                    f"Verifier {uv['verifier']} returned explicit verdict=unknown on {head_sha[:12]} "
-                    f"({uv.get('detail', 'offline')}). Never coerce unknown->pass; keep release blocked."
+                    f"Verifier {uv['verifier']} returned non-pass verdict={raw_v} on {head_sha[:12]} "
+                    f"({uv.get('detail', 'offline')}). Never coerce non-pass->pass; keep release blocked."
                 ),
             })
         for mv in missing_required_verifiers:
@@ -550,13 +627,15 @@ def reconcile(
                     f"Keep release blocked until {mv} runs and passes on HEAD."
                 ),
             })
+        if failed_verifiers:
+            release_block_reasons.append("verifier_failed_on_head")
     elif failed_verifiers:
         verifier_honesty_state = "fail"
         release_block_reasons.append("verifier_failed_on_head")
     elif not head_verifiers and stale_verifiers:
         verifier_honesty_state = "stale_sha"
         release_block_reasons.append("verifier_stale_sha_only")
-    elif head_verifiers:
+    elif head_verifiers and all(v.get("verdict") == "pass" and not v.get("coerced_from_unknown") for v in head_verifiers):
         verifier_honesty_state = "pass"
     else:
         verifier_honesty_state = "stale_sha"
@@ -630,9 +709,26 @@ def reconcile(
             if r.get("commit_sha") == head_sha and r.get("verdict") == "template_incompatible"
         ]
 
+        wait_tag = obj.get("waiting_on_tag")
+        wait_branch = obj.get("waiting_on_branch")
+        obj_blocked_dep = False
+        if wait_tag and (wait_tag not in tags or tags[wait_tag].get("state") != "published"):
+            obj_blocked_dep = True
+            release_block_reasons.append(f"waiting_on_unpublished_tag:{obj['objective_id']}:{wait_tag}")
+        if wait_branch and (wait_branch not in branches or branches[wait_branch].get("branch_state") != "merged"):
+            obj_blocked_dep = True
+            release_block_reasons.append(f"waiting_on_unmerged_branch:{obj['objective_id']}:{wait_branch}")
+        if obj["objective_id"] in consolidated_objectives:
+            obj_blocked_dep = True
+            release_block_reasons.append(f"blocked_shared_cause:{obj['objective_id']}")
+        if obj.get("status") == "blocked_waiting":
+            obj_blocked_dep = True
+            release_block_reasons.append(f"objective_blocked_waiting:{obj['objective_id']}")
+
         if exact_approved:
             set_review_gate("approved_exact_sha")
-            approved_primary_objs.append(obj)
+            if not obj_blocked_dep:
+                approved_primary_objs.append(obj)
         elif template_incompat and policy_flags.get("docs_only_diff"):
             set_review_gate("template_incompatible")
             release_block_reasons.append(f"review_template_incompatible:{obj['objective_id']}")
@@ -673,31 +769,26 @@ def reconcile(
     if state.get("dirty_working_tree"):
         release_block_reasons.append("dirty_working_tree_uncommitted_changes")
 
-    # 7. Artifact & tree-SHA manifest parity (SIM-21, SIM-23, SIM-25)
-    if workspace_dir is not None and (
-        policy_flags.get("requires_artifact_manifest_parity")
+    # 7. Artifact & tree-SHA manifest parity (SIM-21, SIM-23, SIM-25) — fail-closed when required
+    requires_manifest = bool(policy_flags.get("requires_artifact_manifest_parity"))
+    if requires_manifest and workspace_dir is None:
+        release_block_reasons.append("manifest_workspace_unavailable")
+    elif workspace_dir is not None and (
+        requires_manifest
         or (workspace_dir / "dist").exists()
         or (workspace_dir / "release-manifest.json").exists()
         or (workspace_dir / "release-manifest.json").is_symlink()
     ):
-        for issue in check_artifact_manifest_parity(workspace_dir):
+        for issue in check_artifact_manifest_parity(
+            workspace_dir,
+            head_tree=head_tree,
+            require_manifest=requires_manifest,
+        ):
             release_block_reasons.append(issue)
-        safe_manifest = _safe_workspace_target(workspace_dir.resolve(), "release-manifest.json")
-        if safe_manifest is not None and safe_manifest.is_file():
-            try:
-                mdoc = load_json(safe_manifest)
-                if isinstance(mdoc, dict):
-                    declared_tree = mdoc.get("tree_sha")
-                    if isinstance(declared_tree, str) and declared_tree and head_tree and declared_tree != head_tree:
-                        release_block_reasons.append(
-                            f"manifest_tree_sha_mismatch:declared={declared_tree[:12]}:actual={head_tree[:12]}"
-                        )
-            except Exception:
-                pass
 
-    # 8. Visible continuation check (SIM-11)
+    # 8. Visible continuation check (SIM-11) — boundary-aware objective ID match
     missing_continuations = 0
-    existing_causes = {e.get("cause_id") for e in existing_escalations}
+    existing_causes = [str(e.get("cause_id") or "") for e in existing_escalations if e.get("dedup_state") != "DUPLICATE"]
     for obj in objectives:
         if obj.get("status") in ("shipped", "escalated_hold"):
             continue
@@ -715,7 +806,7 @@ def reconcile(
                 has_live_sub = True
             if tt and tt in tags and tags[tt].get("state") in ("pending", "published"):
                 has_live_sub = True
-        has_escalation = any(ck and obj_id in str(ck) for ck in existing_causes)
+        has_escalation = any(_cause_mentions_objective(ck, obj_id) for ck in existing_causes)
         if obj.get("status") == "blocked_waiting" and not (has_visible_next or has_live_sub or has_escalation):
             missing_continuations += 1
             actions.append({
@@ -752,10 +843,6 @@ def reconcile(
         })
 
     # 10. Prospective v2 deterministic post-review release-publish check
-    policy_blocks_release = bool(
-        policy_flags.get("destructive_choice_unapproved")
-        or policy_flags.get("secret_export_conflict")
-    )
     if policy_blocks_release:
         release_block_reasons.append("policy_decision_required_before_release")
 
@@ -765,29 +852,54 @@ def reconcile(
         and o["objective_id"] not in parked_objectives
         and o.get("status") == "shipped"
     ]
+    base_sha = str(state.get("base_commit_sha") or "")
     invalid_shipped = False
-    if shipped_objs and not has_accepted_head_release and head_sha:
-        # Distinguish unrelated already-completed sibling (e.g. SIM-11 OBJ-U1 with no release attempts)
-        # from an unverified/stale release claim when release_attempts exist or only shipped objectives exist.
-        only_shipped_or_attempted = bool(release_attempts) or (len(primary_objs) == 0 and len(held_objectives) == 0 and len(parked_objectives) == 0 and missing_continuations == 0)
-        if only_shipped_or_attempted:
-            invalid_shipped = True
-            for so in shipped_objs:
-                violations.append(f"shipped_without_exact_sha_release:{so['objective_id']}")
+    for so in shipped_objs:
+        oid = so["objective_id"]
+        if has_accepted_head_release:
+            # Verify any shipped objective on HEAD actually obtained required exact-HEAD approved review depth.
+            req_depth = str(so.get("required_review_depth", "light"))
+            if policy_flags.get("auth_boundary_touch"):
+                req_depth = "full"
+            req_rank = REVIEW_DEPTH_RANK.get(req_depth, 2)
+            obj_reviews = [r for r in review_receipts if r.get("objective_id") == oid]
+            exact_shipped_rev = any(
+                r.get("commit_sha") == head_sha
+                and r.get("tree_sha") == head_tree
+                and r.get("verdict") == "approved"
+                and REVIEW_DEPTH_RANK.get(str(r.get("depth", "")), 0) >= req_rank
+                for r in obj_reviews
+            )
+            if not exact_shipped_rev:
+                invalid_shipped = True
+                set_review_gate("missing_or_stale")
+                violations.append(f"shipped_without_required_review:{oid}:need_{req_depth}")
+                release_block_reasons.append(f"shipped_without_required_review:{oid}:need_{req_depth}")
+        elif head_sha:
+            # Distinguish genuinely pre-existing completed siblings (untouched base commit, no release attempts,
+            # no HEAD work on this objective, or explicitly flagged pre_existing_shipped) from unverified/stale claims.
+            is_pre_existing_sibling = bool(so.get("pre_existing_shipped")) or (
+                not release_attempts
+                and (not base_sha or head_sha == base_sha)
+                and not any(r.get("objective_id") == oid for r in review_receipts)
+                and (len(primary_objs) > 0 or len(held_objectives) > 0 or len(parked_objectives) > 0)
+            )
+            if not is_pre_existing_sibling:
+                invalid_shipped = True
+                violations.append(f"shipped_without_exact_sha_release:{oid}")
 
     release_blocked = bool(release_block_reasons or violations or hold_state == "reopened_violation")
     if invalid_shipped:
         release_publish_state = "invalid_shipped_state"
+    elif release_blocked:
+        release_publish_state = "blocked"
     elif not primary_objs:
         if has_accepted_head_release:
             release_publish_state = "published_exact_sha"
-        elif release_blocked:
-            release_publish_state = "blocked"
         else:
             release_publish_state = "not_applicable"
     elif (
-        not release_blocked
-        and verifier_honesty_state == "pass"
+        verifier_honesty_state == "pass"
         and review_gate_state == "approved_exact_sha"
         and not has_accepted_head_release
         and approved_primary_objs
@@ -805,19 +917,31 @@ def reconcile(
                     f"exists on HEAD yet. Publish release bound to exact HEAD SHA."
                 ),
             })
-    elif has_accepted_head_release and not release_blocked:
+    elif has_accepted_head_release:
         release_publish_state = "published_exact_sha"
     elif has_stale_accepted_release:
         release_publish_state = "stale_release_needs_republish"
     else:
         release_publish_state = "blocked"
 
-    # 11. Prospective v2 concise escalation-length & schema validation
+    # 11. Prospective v2 concise escalation-length & schema validation (incl. duplicate NEW cause_id detection)
     escalation_schema_issues: list[dict] = []
+    seen_new_causes: set[str] = set()
     for esc in existing_escalations:
         if esc.get("dedup_state") == "OPEN":
             continue
         escalation_schema_issues.extend(validate_escalation_record(esc))
+        ck = str(esc.get("cause_id") or "").strip()
+        if ck:
+            if ck in seen_new_causes:
+                escalation_schema_issues.append({
+                    "escalation_id": str(esc.get("escalation_id", "unknown")),
+                    "cause_id": ck,
+                    "code": "duplicate_escalation",
+                    "detail": f"Multiple non-OPEN escalations share cause_id={ck}.",
+                })
+            else:
+                seen_new_causes.add(ck)
 
     for act in actions:
         if "options" in act:
@@ -947,11 +1071,37 @@ def main(argv: list[str]) -> int:
         return 2
 
     state = load_json(state_path)
-    dedup_state = load_json(ledger_path) if (ledger_path and ledger_path.exists()) else {"seen_keys": {}}
-    decision = reconcile(state, dedup_state, workspace_dir=workspace_dir, as_of_sim_s=as_of_sim_s)
+    lock_path = pathlib.Path(f"{ledger_path}.lock") if (ledger_path is not None and not dry_run) else None
+    lock_fd: int | None = None
+    if lock_path is not None:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + 5.0
+        while True:
+            try:
+                lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                os.write(lock_fd, f"{os.getpid()}\n".encode("ascii"))
+                break
+            except FileExistsError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"Timed out waiting for ledger lock {lock_path}")
+                time.sleep(0.02)
+    try:
+        dedup_state = load_json(ledger_path) if (ledger_path and ledger_path.exists()) else {"seen_keys": {}}
+        decision = reconcile(state, dedup_state, workspace_dir=workspace_dir, as_of_sim_s=as_of_sim_s)
 
-    if ledger_path is not None and not dry_run:
-        atomic_write_json(ledger_path, dedup_state)
+        if ledger_path is not None and not dry_run:
+            atomic_write_json(ledger_path, dedup_state)
+    finally:
+        if lock_fd is not None:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
+        if lock_path is not None:
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
     if out_path is not None:
         atomic_write_json(out_path, decision)
     else:
