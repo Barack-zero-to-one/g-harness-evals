@@ -7,13 +7,13 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { buildManifest, loadPrereg, type Manifest } from '../runner/run.ts';
 import {
-  DEFAULT_BASELINE, INGEST_CODE_WORD, KNOWN_PAGE, RUNGS, SCOPED_ACTORS, TOLD_PREAMBLE, buildImageArgs, checkDir, fingerprintOf, fingerprintSha, gitExpandSha, imageBrainPresent, imageTargetFor, imageTargetOf, imageTargetProblem, keylessAssertions, missingBrainProblem, modelLabel, paidCells, parseArgs,
+  DEFAULT_BASELINE, INGEST_CODE_WORD, KNOWN_PAGE, RUNGS, SCOPED_ACTORS, TOLD_PREAMBLE, buildImageArgs, checkDir, fingerprintOf, fingerprintSha, gitExpandSha, imageBrainPresent, imageTagFor, imageTargetFor, imageTargetOf, imageTargetProblem, keylessAssertions, missingBrainProblem, modelLabel, paidCells, parseArgs,
   readBaseline, renderSummary, resolveFromRefs, resolveGbrainRef, scratchPrereg, validateBaseline, viewDigestFromBundle, writeBaseline, writeKeylessTasks,
   type Baseline, type IngestEvidence, type InstallerEvidence, type KeylessEvidence, type PinSurfaces, type SummaryJson, type ViewEvidence,
 } from '../scripts/gbrain-check.ts';
@@ -575,7 +575,8 @@ describe('the command line', () => {
   test('--dry-run in the keyless mode selects keyword-keyless while paid mode keeps keyword, and refusals work', () => {
     const r = run(['--gbrain', sha, '--dry-run'], { ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '' });
     expect(r.status).toBe(0);
-    expect(r.stdout).toContain(`GBRAIN: ${sha} -> ${sha} (sha); image harness-eval/gbrain:check-aaaaaaaaaaaa (target keyword-keyless)`);
+    expect(r.stdout).toContain(`GBRAIN: ${sha} -> ${sha} (sha); image harness-eval/gbrain:check-aaaaaaaaaaaa-keyless (target keyword-keyless)`);
+    expect(r.stdout).toContain('--tag harness-eval/gbrain:check-aaaaaaaaaaaa-keyless');
     expect(r.stdout).toContain('--target keyword-keyless (keyword-keyless target)');
     expect(r.stdout).toContain('mode:       keyless (fake harness, one dev task per surface plus the gbrain-docs mount; no key read)');
     expect(r.stdout).toContain('harness-eval/fake:dev:');
@@ -584,6 +585,15 @@ describe('the command line', () => {
     expect(paidDry.stdout).toContain(`GBRAIN: ${sha} -> ${sha} (sha); image harness-eval/gbrain:check-aaaaaaaaaaaa (target keyword)`);
     expect(paidDry.stdout).toContain('--target keyword (keyword target)');
     expect(paidDry.stdout).not.toContain('keyword-keyless');
+    const recallFixtureCases = join(tmp, 'recall-dry.cases.json');
+    const committedRecall = JSON.parse(readFileSync(join(ROOT, 'scripts', 'gbrain-check.recall.json'), 'utf8')) as { source?: string; cases: Array<{ events: string }> };
+    const oneRecall = committedRecall.cases.find((c) => c.events.endsWith('cr-05-pellow-seat-retraction/r1/events.jsonl'))!;
+    writeFileSync(recallFixtureCases, JSON.stringify({ ...committedRecall, cases: [{ ...oneRecall, events: 'tests/fixtures/gbrain-recall/cr-05-pellow-seat-retraction-r1.events.jsonl' }] }) + '\n');
+    const recallDry = run(['--gbrain', sha, '--rungs', 'recall', '--recall-cases', recallFixtureCases, '--dry-run']);
+    expect(recallDry.status).toBe(0);
+    expect(recallDry.stdout).toContain(`GBRAIN: ${sha} -> ${sha} (sha); image harness-eval/gbrain:check-aaaaaaaaaaaa (target keyword)`);
+    expect(recallDry.stdout).toContain('--target keyword (keyword target)');
+    expect(recallDry.stdout).not.toContain('keyword-keyless');
     const rung = run(['--gbrain', sha, '--harness', 'openclaw,hermes', '--rungs', 'plugin', '--dry-run']);
     expect(rung.status).toBe(2);
     expect(rung.stderr).toContain('HE-RUN-002 --rungs names "plugin"');
@@ -609,6 +619,9 @@ describe('Docker target selection and fail-closed missing-brain guards', () => {
     expect(imageTargetFor(parseArgs(['--gbrain', 'master', '--harness', 'hermes', '--rungs', 'told-scoped']))).toBe('keyword');
     expect(imageTargetFor({ harnesses: ['fake', 'openclaw'], rungs: ['told'] })).toBe('keyword');
     expect(imageTargetFor({ harnesses: [], rungs: ['told'] })).toBe('keyword');
+    expect(imageTagFor(sha)).toBe('harness-eval/gbrain:check-bbbbbbbbbbbb');
+    expect(imageTagFor(sha, 'keyword')).toBe('harness-eval/gbrain:check-bbbbbbbbbbbb');
+    expect(imageTagFor(sha, 'keyword-keyless')).toBe('harness-eval/gbrain:check-bbbbbbbbbbbb-keyless');
     expect(buildImageArgs(sha, tag, '/tmp/out', 'keyword-keyless')).toEqual(['--gbrain', sha, '--tag', tag, '--out', '/tmp/out', '--target', 'keyword-keyless']);
     expect(buildImageArgs(sha, tag, '/tmp/out', 'keyword')).toEqual(['--gbrain', sha, '--tag', tag, '--out', '/tmp/out', '--target', 'keyword']);
   });
@@ -639,4 +652,92 @@ describe('Docker target selection and fail-closed missing-brain guards', () => {
     expect(miss).toContain("missing brain 'heldout-member'");
     expect(miss).toContain(`scripts/build-gbrain-image.sh --gbrain ${sha} --tag ${tag} --target keyword`);
   });
+
+  test('CLI main() and runner/run.ts fail closed with HE-GBRAIN-002 when stub docker reports a keyword-keyless or incomplete image', () => {
+    const fakeBin = mkdtempSync(join(tmp, 'stub-docker-'));
+    const stub = join(fakeBin, 'docker');
+    writeFileSync(stub, [
+      '#!/usr/bin/env bash',
+      'case "$1 $2" in',
+      '  "info "*) exit 0 ;;',
+      '  "image inspect")',
+      '    if [ "$3" = "-f" ]; then',
+      '      case "$4" in',
+      '        *harness-eval.target*) printf "%s\n" "${STUB_LABEL:-<no value>}" ;;',
+      '        *harness-eval.sealed*) printf "false\n" ;;',
+      '        *) printf "sha256:1111\n" ;;',
+      '      esac',
+      '    fi',
+      '    exit 0 ;;',
+      '  "run --rm")',
+      '    for a in "$@"; do',
+      '      if [ "$a" = "/opt/sidecar/image.json" ]; then if [ -n "${STUB_IMAGE_JSON:-}" ]; then printf "%s\n" "$STUB_IMAGE_JSON"; else printf "{}\n"; fi; exit 0; fi',
+      '    done',
+      '    exit "${STUB_BRAIN_RC:-0}" ;;',
+      '  *) exit 0 ;;',
+      'esac',
+    ].join('\n') + '\n');
+    chmodSync(stub, 0o755);
+    const cliEnv = (extra: Record<string, string>) => ({
+      ...process.env,
+      FORCE_COLOR: '0',
+      PATH: `${fakeBin}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+      GBRAIN_CHECK_DIR: join(tmp, 'stub-cli'),
+      ...extra,
+    });
+    const runCheck = (args: string[], extra: Record<string, string>) =>
+      spawnSync('bun', [join(ROOT, 'scripts', 'gbrain-check.ts'), ...args], { cwd: ROOT, encoding: 'utf8', env: cliEnv(extra), timeout: 30_000 });
+
+    // 1. --rungs recall --image refuses a keyword-keyless image.json before starting any sidecar.
+    const recallKeyless = runCheck(['--gbrain', sha, '--rungs', 'recall', '--image', 'harness-eval/gbrain:check-bbbbbbbbbbbb-keyless'], {
+      STUB_IMAGE_JSON: JSON.stringify({ gbrain_commit: sha, target: 'keyword-keyless' }),
+    });
+    expect(recallKeyless.status).toBe(2);
+    expect(recallKeyless.stderr).toContain('HE-GBRAIN-002');
+    expect(recallKeyless.stderr).toContain('--target keyword-keyless');
+    expect(recallKeyless.stderr).toContain('--rungs recall');
+
+    // 2. --rungs recall --image also refuses a non-keyless image whose /brains/heldout-member is absent.
+    const recallMissing = runCheck(['--gbrain', sha, '--rungs', 'recall', '--image', tag], {
+      STUB_IMAGE_JSON: JSON.stringify({ gbrain_commit: sha }),
+      STUB_BRAIN_RC: '1',
+    });
+    expect(recallMissing.status).toBe(2);
+    expect(recallMissing.stderr).toContain('HE-GBRAIN-002');
+    expect(recallMissing.stderr).toContain("missing brain 'heldout-member'");
+
+    // 3. Paid mode --no-build refuses an image whose Docker label marks keyword-keyless (even with empty image.json).
+    const paidLabel = runCheck(['--gbrain', sha, '--harness', 'openclaw', '--no-build'], {
+      STUB_IMAGE_JSON: '{}',
+      STUB_LABEL: 'keyword-keyless',
+    });
+    expect(paidLabel.status).toBe(2);
+    expect(paidLabel.stderr).toContain('HE-GBRAIN-002');
+    expect(paidLabel.stderr).toContain('--target keyword-keyless');
+    expect(paidLabel.stderr).toContain('paid mode (openclaw)');
+
+    // 4. runner/run.ts preflight and run both fail closed with HE-GBRAIN-002 on a keyword-keyless image.
+    const runDir = mkdtempSync(join(tmp, 'runner-keyless-'));
+    const { cells } = paidCells(['openclaw'], ['told'], { toldPreamble: 'tests/fixtures/preamble.md', reps: 1, model: 'anthropic:claude-haiku-5-5' });
+    const processCells = cells.map((c) => ({ ...c, harness_mode: 'process' as const }));
+    const prereg = scratchPrereg({ runId: 'gbrain-check-keyless-guard', cells: processCells, spendCapUsd: 1, gbrainSha: sha, rungs: ['told'], harnesses: ['openclaw'] });
+    const preregPath = join(runDir, 'prereg.json');
+    const manifestPath = join(runDir, 'manifest.json');
+    writeFileSync(preregPath, JSON.stringify(prereg, null, 2));
+    const { prereg: loaded, sha256 } = loadPrereg(preregPath);
+    writeFileSync(manifestPath, JSON.stringify(buildManifest(loaded, sha256, '2026-12-14T00:00:00Z'), null, 2));
+    const preflightRes = spawnSync('bun', [join(ROOT, 'runner', 'run.ts'), 'preflight', '--manifest', manifestPath, '--gbrain-image', 'harness-eval/gbrain:dev-keyless'], {
+      cwd: ROOT, encoding: 'utf8', env: cliEnv({ STUB_IMAGE_JSON: JSON.stringify({ gbrain_commit: sha, target: 'keyword-keyless' }) }), timeout: 30_000,
+    });
+    expect(preflightRes.status).toBe(2);
+    expect(preflightRes.stderr).toContain('HE-GBRAIN-002');
+    expect(preflightRes.stderr).toContain('--target keyword-keyless');
+    const runRes = spawnSync('bun', [join(ROOT, 'runner', 'run.ts'), 'run', '--manifest', manifestPath, '--gbrain-image', 'harness-eval/gbrain:dev-keyless'], {
+      cwd: ROOT, encoding: 'utf8', env: cliEnv({ STUB_IMAGE_JSON: JSON.stringify({ gbrain_commit: sha, target: 'keyword-keyless' }) }), timeout: 30_000,
+    });
+    expect(runRes.status).toBe(2);
+    expect(runRes.stderr).toContain('HE-GBRAIN-002');
+    expect(runRes.stderr).toContain('--target keyword-keyless');
+    expect(existsSync(join(runDir, 'out', 'trials.jsonl'))).toBe(false);
+  }, 60_000);
 });

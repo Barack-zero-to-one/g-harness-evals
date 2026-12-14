@@ -1316,8 +1316,11 @@ async function main(argv: string[]): Promise<number> {
       const setWorld = gbrainSetWorld(gbrainCells);
       const brain = sealedBrain(sealed);
       const image = flag('--gbrain-image') ?? setWorld?.image ?? (brain ? sealedImageTag(brain.receipt) : DEFAULT_GBRAIN_IMAGE);
-      const { gbrainImagePresent, gbrainImageCommit, gbrainImageInputs, imageCommitProblem, preregCommitProblem, installerHookProblem, probeGbrainImage, exportInstallView } = await import('./trial/gbrain.ts');
+      const { gbrainImagePresent, gbrainImageCommit, gbrainImageInputs, gbrainImageTarget, keylessImageProblem, imageCommitProblem, preregCommitProblem, installerHookProblem, probeGbrainImage, exportInstallView } = await import('./trial/gbrain.ts');
       if (!gbrainImagePresent(image)) throw new RunnerError('HE-GBRAIN-002', `gbrain sidecar image ${image} is not present for cells ${gbrainCells.map((c) => c.id).join(', ')}; fix: scripts/build-gbrain-image.sh ${setWorld ? `--world ${setWorld.path}` : brain ? '--sealed-root <the sealed root>' : `--tag ${image}`}`);
+      // A trimmed keyword-keyless image is only for keyless scripts/gbrain-check.ts; refuse it before probing or spending.
+      const keylessProblem = keylessImageProblem({ image, builtTarget: gbrainImageTarget(image), mode: 'runner preflight / full evaluations' });
+      if (keylessProblem) throw new RunnerError('HE-GBRAIN-002', keylessProblem);
       // A sealed run needs the image built from its root; a run with no sealed root refuses an image built from one.
       const inputs = gbrainImageInputs(image);
       // internal-task v0.4: cells of a set with its own world need the image built from that world and its dev corpus pages.
@@ -1572,9 +1575,11 @@ async function main(argv: string[]): Promise<number> {
     const brain = sealedBrain(sealed);
     const gbrainImage = flag('--gbrain-image') ?? setWorld?.image ?? (brain ? sealedImageTag(brain.receipt) : undefined);
     if (manifest.cells.some((c) => c.gbrain && (cells ? cells.includes(c.id) : true))) {
-      const { gbrainImageCommit, gbrainImageInputs, gbrainImagePresent, preregCommitProblem } = await import('./trial/gbrain.ts');
+      const { gbrainImageCommit, gbrainImageInputs, gbrainImagePresent, gbrainImageTarget, keylessImageProblem, preregCommitProblem } = await import('./trial/gbrain.ts');
       const image = gbrainImage ?? DEFAULT_GBRAIN_IMAGE;
       const inputs = brain || setWorld || gbrainImagePresent(image) ? gbrainImageInputs(image) : undefined;
+      const keylessProblem = inputs === undefined ? null : keylessImageProblem({ image, builtTarget: gbrainImageTarget(image), mode: 'runner/run.ts evaluations' });
+      if (keylessProblem) throw new RunnerError('HE-GBRAIN-002', keylessProblem);
       const worldProblem = inputs === undefined ? null : setWorldImageProblem(image, inputs, setWorld);
       if (worldProblem) throw new RunnerError('HE-GBRAIN-002', worldProblem);
       const problem = setWorld || inputs === undefined ? null : brain ? sealedImageProblem(image, inputs, brain.receipt) : publicImageProblem(image, inputs);

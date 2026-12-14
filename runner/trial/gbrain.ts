@@ -180,6 +180,35 @@ export function gbrainImageInputs(image = DEFAULT_GBRAIN_IMAGE, run: (argv: stri
   return { world_sha256: j.world_sha256 ?? null, heldout_corpus_sha256: j.heldout_corpus_sha256 ?? null, sealed, ...(j.dev_corpus_sha256 ? { dev_corpus_sha256: j.dev_corpus_sha256 } : {}) };
 }
 
+/** The build target recorded in /opt/sidecar/image.json ("keyword-keyless", etc.), falling back to the
+ *  harness-eval.target image label when image.json lacks it or is unreadable; null when neither sets one. */
+export function gbrainImageTarget(image = DEFAULT_GBRAIN_IMAGE, run: (argv: string[]) => { status: number | null; stdout: string } = (argv) => spawnSync('docker', argv, { encoding: 'utf8' })): string | null {
+  const label = () => {
+    const lr = run(['image', 'inspect', '-f', '{{index .Config.Labels "harness-eval.target"}}', image]);
+    const v = lr.status === 0 ? lr.stdout.trim() : '';
+    return v && v !== '<no value>' ? v : null;
+  };
+  const r = run(['run', '--rm', '--entrypoint', 'cat', image, '/opt/sidecar/image.json']);
+  if (r.status === 0) {
+    try {
+      const j = JSON.parse(r.stdout) as { target?: unknown };
+      if (typeof j.target === 'string' && j.target) return j.target;
+    } catch { /* fall through to image label */ }
+  }
+  return label();
+}
+
+/** Fail closed before any trial, budget lease, or paid API preflight when a full evaluation (or recall/paid check)
+ *  receives a trimmed keyword-keyless image. */
+export function keylessImageProblem(o: { image: string; builtTarget?: string | null; sha?: string; mode?: string }): string | null {
+  if (o.builtTarget !== 'keyword-keyless') return null;
+  const why = o.mode ?? 'a full evaluation';
+  const fix = o.sha
+    ? `scripts/build-gbrain-image.sh --gbrain ${o.sha} --tag ${o.image} --target keyword`
+    : `scripts/build-gbrain-image.sh --tag ${o.image} --target keyword`;
+  return `image ${o.image} was built with --target keyword-keyless (omits heldout-company, heldout-member, dev-member-acl, dev-labelled and dev-company-labelled), which cannot serve ${why}; fix: ${fix}`;
+}
+
 /** preflight's installer-hook gate: when gbrain/pin.json's install.installer.turn_hook_expected is true, an installer view whose
  *  record carries no turn_hook (a block-only image) is refused before any trial, with the HE-GBRAIN-006 message body; else null.
  *  The gate is the pin's: a candidate commit named by --gbrain-commit (scripts/gbrain-check.ts) is not held to it, since the check

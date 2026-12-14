@@ -15,8 +15,9 @@
 // --gbrain is a full or abbreviated sha (taken as is, the build's shallow fetch verifies it; an abbreviation is expanded
 // against the remote's refs, else through a treeless clone), a branch or tag (git ls-remote on garrytan/gbrain, annotated
 // tags peeled) or a local checkout path (its HEAD commit, which must be clean, because the sidecar image fetches the
-// commit from GitHub). Anything else is HE-GBRAIN-009 with the ls-remote output. The sidecar image is built as
-// harness-eval/gbrain:check-<sha12> through scripts/build-gbrain-image.sh (--image or --no-build reuses one).
+// commit from GitHub). Anything else is HE-GBRAIN-009 with the ls-remote output. The sidecar image is built through
+// scripts/build-gbrain-image.sh as harness-eval/gbrain:check-<sha12>-keyless (keyless fake mode, --target keyword-keyless)
+// or harness-eval/gbrain:check-<sha12> (--rungs recall and paid mode, --target keyword); --image or --no-build reuses one.
 //
 // Keyless mode (the default, --harness fake): the fake harness runs one dev task per surface through the real runner
 // (plan and run in-process, the way tests/gbrain-runner.test.ts drives executeRun) and the world's gbrain tap, listing the
@@ -58,7 +59,7 @@ import type { InstallViewManifest } from '../runner/trial/gbrain.ts';
 import type { WorldEvent } from '../world/services/events.ts';
 import { factFor, postedAt, RETRYABLE_CODES } from '../world/services/gbrain-ingest.ts';
 import { describeCall, parseRpcBody } from '../world/services/gbrain-tap.ts';
-import { startGbrainSidecar } from '../runner/trial/gbrain.ts';
+import { keylessImageProblem, startGbrainSidecar } from '../runner/trial/gbrain.ts';
 import type { Member, Message, World } from '../world/types.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -174,7 +175,7 @@ export function resolveGbrainRef(input: string, o: ResolveOptions = {}): Resolve
   throw new RunnerError('HE-GBRAIN-009', `--gbrain ${JSON.stringify(value)} is not a sha, a branch, a tag or a local checkout; fix: pass one of those. ${excerpt()}`);
 }
 
-export const imageTagFor = (sha: string) => `harness-eval/gbrain:check-${sha.slice(0, 12)}`;
+export const imageTagFor = (sha: string, target: ImageTarget = 'keyword') => target === 'keyword-keyless' ? `harness-eval/gbrain:check-${sha.slice(0, 12)}-keyless` : `harness-eval/gbrain:check-${sha.slice(0, 12)}`;
 
 // ---- the scratch run directory and preregistration ----------------------------------------------------------------------
 
@@ -831,10 +832,8 @@ export function buildImageArgs(sha: string, tag: string, outDir: string, target:
 
 /** Fail closed when --rungs recall or paid/full harness runs receive a trimmed keyword-keyless image via --image/--no-build. */
 export function imageTargetProblem(o: { image: string; required: ImageTarget; builtTarget?: string | null; sha: string; mode: string }): string | null {
-  if (o.required === 'keyword' && o.builtTarget === 'keyword-keyless') {
-    return `image ${o.image} was built with --target keyword-keyless (omits heldout-company, heldout-member, dev-member-acl, dev-labelled and dev-company-labelled), which cannot serve ${o.mode}; fix: scripts/build-gbrain-image.sh --gbrain ${o.sha} --tag ${o.image} --target keyword`;
-  }
-  return null;
+  if (o.required !== 'keyword') return null;
+  return keylessImageProblem({ image: o.image, builtTarget: o.builtTarget, sha: o.sha, mode: o.mode });
 }
 
 export function imageBrainPresent(tag: string, brain: string, run: (argv: string[]) => { status: number | null } = (argv) => sh(['docker', ...argv])): boolean {
@@ -1848,8 +1847,12 @@ async function main(argv: string[]): Promise<number> {
   if (a.rungs.includes('recall') && (a.rungs.length > 1 || !a.harnesses.includes('fake'))) throw new RunnerError('HE-RUN-002', '--rungs recall is a keyless rung on its own (no --harness, no other rung)');
   const dir = checkDir(a.resume ?? process.env.GBRAIN_CHECK_DIR, ts);
   const ref = resolveGbrainRef(a.gbrain, { scratch: join(dirname(dir), '.refs') });
-  const tag = a.image ?? imageTagFor(ref.sha);
   const target = imageTargetFor(a);
+  const tag = a.image ?? (
+    !a.dryRun && a.noBuild && target === 'keyword-keyless' && !imagePresent(imageTagFor(ref.sha, 'keyword-keyless')) && imagePresent(imageTagFor(ref.sha, 'keyword'))
+      ? imageTagFor(ref.sha, 'keyword')
+      : imageTagFor(ref.sha, target)
+  );
   console.log(`GBRAIN: ${ref.input} -> ${ref.sha} (${ref.kind}${ref.ref ? ` ${ref.ref}` : ''}); image ${tag} (target ${target})`);
   if (a.dryRun && a.rungs.includes('recall')) return recallDryRun(a, ref, tag, dir, target);
   if (a.dryRun) return dryRun(a, ref, tag, dir, ts);

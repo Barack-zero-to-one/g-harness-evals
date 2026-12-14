@@ -9,7 +9,8 @@
 # Default: the keyword target (gbrain at the pin in gbrain/pin.json, all keyword brains, the install bundle) tagged
 # harness-eval/gbrain:dev, no key anywhere. --target keyword-keyless builds only the four brains and /install that
 # keyless scripts/gbrain-check.ts reads (dev, heldout, dev-company, dev-member; omitting heldout-company, heldout-member,
-# dev-member-acl, dev-labelled and dev-company-labelled) and refuses --embedded, --sealed-root and --world. --target embedded
+# dev-member-acl, dev-labelled and dev-company-labelled), defaults its tag to harness-eval/gbrain:dev-keyless (refusing
+# harness-eval/gbrain:dev so it never overwrites the full keyword image), and refuses --embedded, --sealed-root and --world. --target embedded
 # is equivalent to --embedded. --embedded also builds the embedded target: it starts the metering proxy on every
 # interface with a scratch ledger beside the output and a $1 lease, runs the Dockerfile's builder stage as a container with
 # gbrain/.build/brains/<split>-embedded bind-mounted at /brain (the path the sidecar serves from, so the PGLite store's
@@ -52,6 +53,7 @@ cd "$(dirname "$0")/.."
 root=$(pwd)
 gbrain=$(jq -r '.gbrain.commit' gbrain/pin.json)
 tag=harness-eval/gbrain:dev
+tag_set=0
 out=
 embedded=0
 target=keyword
@@ -69,7 +71,7 @@ hermes_args=(--build-arg "HERMES_COMMIT=$(jq -r '.commit' harnesses/hermes/pin.j
 while [ $# -gt 0 ]; do
   case "$1" in
     --gbrain) gbrain="$2"; shift 2 ;;
-    --tag) tag="$2"; shift 2 ;;
+    --tag) tag="$2"; tag_set=1; shift 2 ;;
     --out) out="$2"; shift 2 ;;
     --target) [ $# -ge 2 ] || { echo "build-gbrain-image: --target requires a value (keyword, keyword-keyless or embedded)" >&2; exit 2; }; target="$2"; target_set=1; shift 2 ;;
     --embedded) embedded=1; shift ;;
@@ -99,6 +101,14 @@ elif [ "$embedded" = 1 ]; then
 fi
 build_target="$target"
 [ "$build_target" != embedded ] || build_target=keyword
+if [ "$build_target" = keyword-keyless ]; then
+  if [ "$tag_set" = 0 ]; then
+    tag=harness-eval/gbrain:dev-keyless
+  elif [ "$tag" = harness-eval/gbrain:dev ]; then
+    echo "build-gbrain-image: --target keyword-keyless cannot use tag harness-eval/gbrain:dev (reserved for the full keyword image); omit --tag for harness-eval/gbrain:dev-keyless or pass another --tag" >&2
+    exit 2
+  fi
+fi
 [ -z "$world_file" ] || [ -z "$sealed_root" ] || { echo "build-gbrain-image: --world does not work with --sealed-root: a set's own world is a public dev world" >&2; exit 2; }
 if [ -n "$sealed_root" ]; then
   [ "$embedded" = 0 ] || { echo "build-gbrain-image: --sealed-root does not work with --embedded: the embedded brains are built inside the checkout's gbrain/.build and are not supported for sealed sets yet (docs/sealed-custody.md)" >&2; exit 2; }

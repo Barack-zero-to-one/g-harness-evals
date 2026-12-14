@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { buildInstaller, bundleDigest, compiledTokens, fileEntries, HERMES_ALLOWLIST_LOCK, hermesHookRule, INSTALLER_BLOCK_BEGIN, keptSlugs, listFiles, verifyFiles, viewFiles, type InstallManifest, type InstallerRecord } from '../gbrain/build-install.ts';
 import { EMBEDDING_MODELS, keylessEnv } from '../gbrain/build-brain.ts';
-import { gbrainImageCommit, gbrainImageInputs, imageCommitProblem, installerHookProblem } from '../runner/trial/gbrain.ts';
+import { gbrainImageCommit, gbrainImageInputs, gbrainImageTarget, imageCommitProblem, installerHookProblem, keylessImageProblem } from '../runner/trial/gbrain.ts';
 import { publicImageProblem, sealedImageProblem, sealedImageTag, type OpeningReceipt } from '../runner/heldout/sealed.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -321,6 +321,15 @@ test('scripts/build-gbrain-image.sh supports --target keyword|keyword-keyless|em
   expect(def.out).toContain('target:            keyword');
   expect(def.out).toContain('--target keyword -t harness-eval/gbrain:dev');
   expect(def.out).not.toContain('embedded build:');
+  const klDefault = runDry(['--target', 'keyword-keyless']);
+  expect(klDefault.status).toBe(0);
+  expect(klDefault.out).toContain('target:            keyword-keyless');
+  expect(klDefault.out).toContain('tag:               harness-eval/gbrain:dev-keyless');
+  expect(klDefault.out).toContain('--target keyword-keyless -t harness-eval/gbrain:dev-keyless');
+  expect(klDefault.out).not.toContain('harness-eval/gbrain:dev\n');
+  const klExplicitDev = runDry(['--target', 'keyword-keyless', '--tag', 'harness-eval/gbrain:dev']);
+  expect(klExplicitDev.status).toBe(2);
+  expect(klExplicitDev.err).toContain('--target keyword-keyless cannot use tag harness-eval/gbrain:dev');
   const kl = runDry(['--target', 'keyword-keyless', '--tag', 'harness-eval/gbrain:check-test']);
   expect(kl.status).toBe(0);
   expect(kl.out).toContain('target:            keyword-keyless');
@@ -349,10 +358,28 @@ test('scripts/build-gbrain-image.sh supports --target keyword|keyword-keyless|em
   const conflictKeyword = runDry(['--target', 'keyword', '--embedded']);
   expect(conflictKeyword.status).toBe(2);
   expect(conflictKeyword.err).toContain('--target keyword conflicts with --embedded');
+  const sealedConflict = runDry(['--sealed-root', '/tmp/sealed', '--target', 'keyword-keyless']);
+  expect(sealedConflict.status).toBe(2);
+  expect(sealedConflict.err).toContain('--sealed-root does not work with --target keyword-keyless');
   const worldConflict = runDry(['--world', 'tasks/multiuser/v0.4/rehearsal/world/world.json', '--target', 'keyword-keyless']);
   expect(worldConflict.status).toBe(2);
   expect(worldConflict.err).toContain('--world does not work with --target keyword-keyless');
 }, 30_000);
+
+test('gbrainImageTarget and keylessImageProblem detect keyword-keyless from image.json or label and fail closed for runner evaluations', () => {
+  const fake = (json: unknown, label: string, runStatus = 0) => (argv: string[]) =>
+    argv[0] === 'run' ? { status: runStatus, stdout: typeof json === 'string' ? json : JSON.stringify(json) } : { status: 0, stdout: `${label}\n` };
+  expect(gbrainImageTarget('img', fake({ target: 'keyword-keyless' }, '<no value>'))).toBe('keyword-keyless');
+  expect(gbrainImageTarget('img', fake({ gbrain_commit: 'abc' }, 'keyword-keyless'))).toBe('keyword-keyless');
+  expect(gbrainImageTarget('img', fake('not-json', 'keyword-keyless'))).toBe('keyword-keyless');
+  expect(gbrainImageTarget('img', fake('', 'keyword-keyless', 1))).toBe('keyword-keyless');
+  expect(gbrainImageTarget('img', fake({ gbrain_commit: 'abc' }, '<no value>'))).toBeNull();
+  expect(gbrainImageTarget('img', fake('', '', 1))).toBeNull();
+  expect(keylessImageProblem({ image: 'harness-eval/gbrain:dev-keyless', builtTarget: 'keyword-keyless', mode: 'runner/run.ts evaluations' }))
+    .toContain('was built with --target keyword-keyless');
+  expect(keylessImageProblem({ image: 'harness-eval/gbrain:dev', builtTarget: 'keyword' })).toBeNull();
+  expect(keylessImageProblem({ image: 'harness-eval/gbrain:dev', builtTarget: null })).toBeNull();
+});
 
 test('gbrain/entrypoint.sh fails closed loudly (exit 2) for all five omitted brains against a keyword-keyless image', () => {
   const brainsDir = mkdtempSync(join(tmp, 'keyless-brains-'));
@@ -618,6 +645,26 @@ describe.skipIf(!haveImage)(`the sidecar image ${IMAGE ?? '(HE_GBRAIN_IMAGE unse
       } finally { s.stop(); }
     }
   }, 300_000);
+
+  test('the entrypoint fails closed (exit 2) inside the container when a requested brain is absent from /brains', () => {
+    const emptyBrains = mkdtempSync(join(tmp, 'container-empty-brains-'));
+    const keylessMeta = join(tmp, 'container-keyless-image.json');
+    writeFileSync(keylessMeta, JSON.stringify({ gbrain_commit: pin.gbrain.commit, target: 'keyword-keyless' }) + '\n');
+    const out = mkdtempSync(join(tmp, 'container-missing-out-'));
+    const r = spawnSync('docker', [
+      'run', '--rm',
+      '-v', `${out}:/out`,
+      '-v', `${emptyBrains}:/brains:ro`,
+      '-v', `${keylessMeta}:/opt/sidecar/image.json:ro`,
+      '-e', 'HE_GBRAIN_SPLIT=heldout',
+      '-e', 'HE_GBRAIN_BRAIN=member',
+      '-e', 'HE_GBRAIN_OUT=/out',
+      IMAGE!,
+    ], { encoding: 'utf8', timeout: 30_000 });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain("missing brain 'heldout-member'");
+    expect(r.stderr).toContain('--target keyword-keyless');
+  }, 60_000);
 
   const haveEmbedded = !!EMBEDDED_BRAIN && existsSync(join(EMBEDDED_BRAIN!, 'manifest.json'));
   test.skipIf(!haveEmbedded)('an embedded brain built elsewhere is served from /brain and its query embedding leaves through OPENAI_BASE_URL presenting the proxy slot token (fake embedder, no key)', async () => {

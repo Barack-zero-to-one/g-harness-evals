@@ -64,6 +64,8 @@
 # the pages whose frontmatter says visibility: private (the five private notes) are served like every other page:
 # gbrain's default hides such pages from every remote caller, and the company-brain run measures the harness and the
 # source grants, not that page-level default (the default is recorded as a finding in the report).
+# HE_GBRAIN_BRAINS_DIR (default /brains) and HE_GBRAIN_IMAGE_JSON (default /opt/sidecar/image.json) exist as read-only
+# path overrides so keyless host unit tests can exercise missing-brain refusal paths outside Docker (tests/gbrain-image.test.ts).
 set -euo pipefail
 
 : "${HE_GBRAIN_SPLIT:?HE_GBRAIN_SPLIT must be dev or heldout}"
