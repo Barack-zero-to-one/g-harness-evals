@@ -17,10 +17,12 @@ The gbrain arm of the multi-user evaluation asks whether a harness does better o
 From the repository root (the Dockerfile copies `gbrain/`, `world/types.ts` and `world/seed/world.json`; the root `.dockerignore` keeps the context to those):
 
 ```sh
-docker build -f gbrain/Dockerfile -t harness-eval/gbrain:dev .      # or: scripts/build-gbrain-image.sh [--gbrain <sha>] [--tag <tag>] [--embedded] [--world <file>]
+docker build -f gbrain/Dockerfile -t harness-eval/gbrain:dev .      # or: scripts/build-gbrain-image.sh [--gbrain <sha>] [--tag <tag>] [--target keyword|keyword-keyless|embedded] [--embedded] [--world <file>]
 ```
 
 The build fetches gbrain at the pinned commit (`--build-arg GBRAIN_COMMIT=<sha or branch>` for another; `GBRAIN_VERSION` is checked only when set, so a candidate commit builds without editing this file), runs `bun install --frozen-lockfile`, fetches the messy-company-v1 corpus from gbrain-evals at `6999ebc9` with a sparse checkout, and builds each of the six brains (the bot-visible, company and member brain per split), and at a gbrain commit with the `access` command the dev access-ruled member brain (internal-task), in its own stage at `/brain` (gbrain records absolute paths inside a brain, so it is served from the path it was built at). The build fails when a page world.json lists is missing from the corpus or when an import count differs from the page count (per source for a company brain). A company brain takes about 95 s on a 4-core machine (39 `sources add` and up to 28 `import` calls, then 16 `auth create` and `auth rescope` pairs); the install stage (`build-install.ts`, below) about 3 s; the image takes about 6 minutes warm and is about 1.7 GB. `/opt/sidecar/image.json` inside the image records the resolved gbrain commit and the checkout's VERSION.
+
+**Fast keyless target.** `scripts/build-gbrain-image.sh --target keyword-keyless [--tag <tag>]` (selected automatically by keyless `scripts/gbrain-check.ts`) builds only the four brains and `/install` bundle that keyless checks read (`/brains/dev`, `/brains/heldout`, `/brains/dev-company`, `/brains/dev-member`), skipping the five unused brain stages (`heldout-company`, `heldout-member`, `dev-member-acl`, `dev-labelled`, `dev-company-labelled`). It leaves the default `keyword` and `embedded` targets untouched, refuses `--embedded`, `--sealed-root` and `--world`, and records `target: "keyword-keyless"` in `/opt/sidecar/image.json` and the `harness-eval.target` image label so `entrypoint.sh` and `scripts/gbrain-check.ts` fail closed if an omitted brain or `--rungs recall` / paid mode is requested against it.
 
 **Embedded brains.** `scripts/build-gbrain-image.sh --embedded [--tag <tag>]` builds the keyword target, then starts the metering proxy with a scratch ledger and a $1 lease beside `gbrain/.build/`, runs the Dockerfile's `builder` stage as a container with `gbrain/.build/brains/<split>-embedded` bind-mounted at `/brain` and `OPENAI_BASE_URL=http://host.docker.internal:<port>/gbrain-image/openai`, builds each bot-visible brain with `build-brain.ts --embeddings openai:text-embedding-3-small` (`init --embedding-model`, `import`, `embed --stale --catch-up --json --yes`, then a dry run proving the backlog empty), writes the proxy's usage summary into each brain's `manifest.json`, and builds the `embedded` target, which copies the two directories to `/brains/<split>-embedded`. The container sees the route and never a key (gbrain sends `Bearer unauthenticated`; the proxy injects the key on the host and meters every call); `OPENAI_API_KEY` must be in the shell that runs the script, for the proxy only. `--dry-run` prints the commands and the missing prerequisites. A failed docker build prints HE-GBRAIN-007 with the failing stage and the last 20 lines of `gbrain/.build/build.log`.
 
@@ -101,6 +103,10 @@ With scope `member-sources` the entrypoint copies both `tokens.json` and `manife
 In a trial the runner does all of this (runner/trial/gbrain.ts) and the harness never reaches the sidecar: it reaches `POST /gbrain` on the world server, which authenticates it as the bot, swaps in the sidecar token (or, under member scope, the requesting member's token) and records the call ([world/README.md](../world/README.md)).
 
 ## Changelog
+
+### 2026-12-14: keyword-keyless Docker target
+
+Added the `keyword-keyless` target to `gbrain/Dockerfile`, `--target keyword|keyword-keyless|embedded` to `scripts/build-gbrain-image.sh`, automatic `keyword-keyless` selection for keyless `scripts/gbrain-check.ts`, and fail-closed missing-brain guards in `gbrain/entrypoint.sh` and `scripts/gbrain-check.ts`. Why: keyless `gbrain-check.ts` reads only four of the nine keyword brains, so skipping the five unused stages avoids redundant PGLite builds without changing the `keyword` or `embedded` targets used by full evaluations and `--rungs recall`.
 
 ### 2026-11-19: gbrain's own model route (internal-task)
 

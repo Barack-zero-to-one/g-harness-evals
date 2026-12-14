@@ -814,9 +814,51 @@ const haveDocker = () => spawnSync('docker', ['info'], { stdio: 'ignore' }).stat
 const imagePresent = (tag: string) => spawnSync('docker', ['image', 'inspect', tag], { stdio: 'ignore' }).status === 0;
 const imageId = (tag: string) => { const r = sh(['docker', 'image', 'inspect', '-f', '{{.Id}}', tag]); return r.status === 0 ? r.stdout.trim() : null; };
 
-function imageJson(tag: string): { gbrain_commit?: string; gbrain_version?: string } {
+export type ImageTarget = 'keyword' | 'keyword-keyless';
+
+/** Select the gbrain/Dockerfile target for this check: keyless fake mode (non-recall) builds only the four brains and
+ *  /install it reads (keyword-keyless), while --rungs recall (reads /brains/heldout-member) and paid/full harness runs
+ *  keep the full keyword target. */
+export function imageTargetFor(a: Pick<Args, 'harnesses' | 'rungs'>): ImageTarget {
+  return a.harnesses.length === 1 && a.harnesses[0] === 'fake' && !a.rungs.includes('recall')
+    ? 'keyword-keyless'
+    : 'keyword';
+}
+
+export function buildImageArgs(sha: string, tag: string, outDir: string, target: ImageTarget): string[] {
+  return ['--gbrain', sha, '--tag', tag, '--out', outDir, '--target', target];
+}
+
+/** Fail closed when --rungs recall or paid/full harness runs receive a trimmed keyword-keyless image via --image/--no-build. */
+export function imageTargetProblem(o: { image: string; required: ImageTarget; builtTarget?: string | null; sha: string; mode: string }): string | null {
+  if (o.required === 'keyword' && o.builtTarget === 'keyword-keyless') {
+    return `image ${o.image} was built with --target keyword-keyless (omits heldout-company, heldout-member, dev-member-acl, dev-labelled and dev-company-labelled), which cannot serve ${o.mode}; fix: scripts/build-gbrain-image.sh --gbrain ${o.sha} --tag ${o.image} --target keyword`;
+  }
+  return null;
+}
+
+export function imageBrainPresent(tag: string, brain: string, run: (argv: string[]) => { status: number | null } = (argv) => sh(['docker', ...argv])): boolean {
+  if (!/^[a-z0-9-]+$/.test(brain)) throw new RunnerError('HE-GBRAIN-002', `invalid brain name ${JSON.stringify(brain)}`);
+  return run(['run', '--rm', '--entrypoint', 'sh', tag, '-c', `test -d "/brains/${brain}/.gbrain" && test -s "/brains/${brain}/manifest.json"`]).status === 0;
+}
+
+export function missingBrainProblem(o: { image: string; brain: string; builtTarget?: string | null; sha: string; mode: string }): string {
+  const why = o.builtTarget === 'keyword-keyless'
+    ? 'was built with --target keyword-keyless (which omits heldout-company, heldout-member, dev-member-acl, dev-labelled and dev-company-labelled)'
+    : `is missing /brains/${o.brain} (.gbrain and manifest.json)`;
+  return `missing brain '${o.brain}' in image ${o.image} for ${o.mode}: the image ${why}; fix: scripts/build-gbrain-image.sh --gbrain ${o.sha} --tag ${o.image} --target keyword`;
+}
+
+function imageJson(tag: string): { gbrain_commit?: string; gbrain_version?: string; target?: string } {
   const r = sh(['docker', 'run', '--rm', '--entrypoint', 'cat', tag, '/opt/sidecar/image.json']);
-  try { return r.status === 0 ? JSON.parse(r.stdout) as { gbrain_commit?: string; gbrain_version?: string } : {}; } catch { return {}; }
+  try { return r.status === 0 ? JSON.parse(r.stdout) as { gbrain_commit?: string; gbrain_version?: string; target?: string } : {}; } catch { return {}; }
+}
+
+export function imageTargetOf(tag: string, info: { target?: string }, inspect: (argv: string[]) => { status: number | null; stdout: string } = (argv) => sh(['docker', ...argv])): string | null {
+  if (typeof info.target === 'string' && info.target) return info.target;
+  const r = inspect(['image', 'inspect', '-f', '{{index .Config.Labels "harness-eval.target"}}', tag]);
+  const label = r.status === 0 ? r.stdout.trim() : '';
+  return label && label !== '<no value>' ? label : null;
 }
 
 function bundleManifest(tag: string): Pick<InstallManifest, 'digest' | 'files' | 'harnesses'> | null {
@@ -830,10 +872,11 @@ function harnessEvalsCommit(): string {
   return `${head || 'unknown'}${dirty ? '+dirty' : ''}`;
 }
 
-function buildImage(sha: string, tag: string, outDir: string): void {
-  console.log(`BUILD: scripts/build-gbrain-image.sh --gbrain ${sha} --tag ${tag} --out ${outDir} (keyword target, keyless)`);
-  const r = spawnSync(join(ROOT, 'scripts', 'build-gbrain-image.sh'), ['--gbrain', sha, '--tag', tag, '--out', outDir], { stdio: 'inherit', cwd: ROOT, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
-  if (r.status !== 0) throw new RunnerError('HE-GBRAIN-007', `the sidecar image build for gbrain ${sha} failed (exit ${r.status}); the build script printed the failing stage and the last lines of ${join(outDir, 'build.log')}`);
+function buildImage(sha: string, tag: string, outDir: string, target: ImageTarget): void {
+  const args = buildImageArgs(sha, tag, outDir, target);
+  console.log(`BUILD: scripts/build-gbrain-image.sh ${args.join(' ')} (${target} target, keyless)`);
+  const r = spawnSync(join(ROOT, 'scripts', 'build-gbrain-image.sh'), args, { stdio: 'inherit', cwd: ROOT, env: { PATH: process.env.PATH, HOME: process.env.HOME } });
+  if (r.status !== 0) throw new RunnerError('HE-GBRAIN-007', `the sidecar image build for gbrain ${sha} (${target} target) failed (exit ${r.status}); the build script printed the failing stage and the last lines of ${join(outDir, 'build.log')}`);
 }
 
 function ensureFakeImage(): void {
@@ -1120,9 +1163,10 @@ async function paid(a: Args, ref: ResolvedRef, tag: string, dir: string, ts: str
 
 function dryRun(a: Args, ref: ResolvedRef, tag: string, dir: string, ts: string): number {
   const docker = haveDocker();
+  const target = imageTargetFor(a);
   const lines: string[] = [];
   lines.push(`gbrain-check --dry-run: gbrain ${ref.input} -> ${ref.sha} (${ref.kind}${ref.ref ? ` ${ref.ref}` : ''})`);
-  lines.push(`image:      ${tag}${a.image || a.noBuild ? ' (reused, not built)' : ` built by scripts/build-gbrain-image.sh --gbrain ${ref.sha} --tag ${tag} --out ${join(dir, 'image')}`}`);
+  lines.push(`image:      ${tag}${a.image || a.noBuild ? ` (reused, not built; target ${target})` : ` built by scripts/build-gbrain-image.sh ${buildImageArgs(ref.sha, tag, join(dir, 'image'), target).join(' ')} (${target} target)`}`);
   lines.push(`check dir:  ${dir}`);
   lines.push(`mode:       ${a.harnesses.includes('fake') ? 'keyless (fake harness, one dev task per surface plus the gbrain-docs mount; no key read)' : `paid (${a.harnesses.join(', ')}; rungs ${a.rungs.join(', ')}; ${a.reps} reps; model ${a.model}; spend cap $${a.spendCap}; baseline ${a.baseline}${a.writeBaseline ? '; --write-baseline' : ''}${a.force ? ' --force' : ''})`}`);
   if (!a.harnesses.includes('fake')) {
@@ -1724,10 +1768,11 @@ export async function startRecallSidecar(tag: string, out: string, slug: string,
   } catch (e) { await sc.stop(); throw e; }
 }
 
-function recallDryRun(a: Args): number {
+function recallDryRun(a: Args, ref: ResolvedRef, tag: string, dir: string, target: ImageTarget): number {
   const plan = planRecall(a.recallCases, a.recallTasks, a.recallRoutes, a.recallTargets.map((t) => t.task));
   const excluded = plan.trials.flatMap((t) => [...t.excluded.keys()]);
   const turns = new Set(plan.cases.map((c) => c.events + '#t' + c.turn)).size;
+  console.log('image:      ' + tag + (a.image || a.noBuild ? ' (reused, not built; target ' + target + ')' : ' built by scripts/build-gbrain-image.sh ' + buildImageArgs(ref.sha, tag, join(dir, 'image'), target).join(' ') + ' (' + target + ' target)'));
   console.log('recall:     ' + plan.cases.length + ' case(s) (' + count(plan.cases, (c) => c.kind === 'miss') + ' miss, ' + count(plan.cases, (c) => c.kind === 'control') + ' control) over ' + plan.trials.length + ' trial(s) and ' + turns + ' consumer turn(s) from ' + a.recallCases + ' (sha256 ' + plan.sha256.slice(0, 12) + '); every fact text the run recorded matches its replay');
   console.log('excluded:   ' + (excluded.join(', ') || 'none') + ' (the counted read was itself an error)');
   console.log('routes:     ' + (a.recallRoutes ? RECALL_ROUTES.join(', ') + ', ' + turns * RECALL_ROUTES.length + ' extra reads' : 'off'));
@@ -1804,14 +1849,24 @@ async function main(argv: string[]): Promise<number> {
   const dir = checkDir(a.resume ?? process.env.GBRAIN_CHECK_DIR, ts);
   const ref = resolveGbrainRef(a.gbrain, { scratch: join(dirname(dir), '.refs') });
   const tag = a.image ?? imageTagFor(ref.sha);
-  console.log(`GBRAIN: ${ref.input} -> ${ref.sha} (${ref.kind}${ref.ref ? ` ${ref.ref}` : ''}); image ${tag}`);
-  if (a.dryRun && a.rungs.includes('recall')) return recallDryRun(a);
+  const target = imageTargetFor(a);
+  console.log(`GBRAIN: ${ref.input} -> ${ref.sha} (${ref.kind}${ref.ref ? ` ${ref.ref}` : ''}); image ${tag} (target ${target})`);
+  if (a.dryRun && a.rungs.includes('recall')) return recallDryRun(a, ref, tag, dir, target);
   if (a.dryRun) return dryRun(a, ref, tag, dir, ts);
   if (!haveDocker()) throw new RunnerError('HE-GBRAIN-002', 'docker is not available; the check builds and runs the sidecar image');
   mkdirSync(dir, { recursive: true });
   if (a.image || a.noBuild) {
-    if (!imagePresent(tag)) throw new RunnerError('HE-GBRAIN-002', `gbrain sidecar image ${tag} is not present and ${a.image ? '--image' : '--no-build'} asked to reuse it; fix: scripts/build-gbrain-image.sh --gbrain ${ref.sha} --tag ${tag}`);
-  } else buildImage(ref.sha, tag, join(dir, 'image'));
+    if (!imagePresent(tag)) throw new RunnerError('HE-GBRAIN-002', `gbrain sidecar image ${tag} is not present and ${a.image ? '--image' : '--no-build'} asked to reuse it; fix: scripts/build-gbrain-image.sh --gbrain ${ref.sha} --tag ${tag} --target ${target}`);
+  } else buildImage(ref.sha, tag, join(dir, 'image'), target);
+  if (target === 'keyword') {
+    const builtTarget = imageTargetOf(tag, imageJson(tag));
+    const mode = a.rungs.includes('recall') ? '--rungs recall (reads /brains/heldout-member)' : `paid mode (${a.harnesses.join(', ')})`;
+    const targetProblem = imageTargetProblem({ image: tag, required: target, builtTarget, sha: ref.sha, mode });
+    if (targetProblem) throw new RunnerError('HE-GBRAIN-002', targetProblem);
+    if (a.rungs.includes('recall') && !imageBrainPresent(tag, 'heldout-member')) {
+      throw new RunnerError('HE-GBRAIN-002', missingBrainProblem({ image: tag, brain: 'heldout-member', builtTarget, sha: ref.sha, mode }));
+    }
+  }
   if (a.rungs.includes('recall')) return recallRung(a, ref, tag, dir);
   return a.harnesses.includes('fake') ? keyless(a, ref, tag, dir) : paid(a, ref, tag, dir, ts);
 }

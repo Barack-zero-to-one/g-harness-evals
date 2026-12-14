@@ -81,6 +81,10 @@ set -euo pipefail
 : "${HE_GBRAIN_LLM:=off}"
 refuse() { echo "$1" >&2; exit 2; }
 pin=/opt/sidecar/gbrain/pin.json
+brains_root="${HE_GBRAIN_BRAINS_DIR:-/brains}"
+brains_root="${brains_root%/}"
+[ -n "$brains_root" ] || brains_root=/brains
+image_meta="${HE_GBRAIN_IMAGE_JSON:-/opt/sidecar/image.json}"
 case "$HE_GBRAIN_SPLIT" in dev|heldout) ;; *) refuse "HE_GBRAIN_SPLIT must be dev or heldout (got $HE_GBRAIN_SPLIT)" ;; esac
 case "$HE_GBRAIN_BRAIN" in bot-visible|company|member) ;; *) refuse "HE_GBRAIN_BRAIN must be bot-visible, company or member (got $HE_GBRAIN_BRAIN); fix: set gbrain.brain on the cell to one of them" ;; esac
 case "$HE_GBRAIN_INGEST" in off|live) ;; *) refuse "HE_GBRAIN_INGEST must be off or live (got $HE_GBRAIN_INGEST); fix: set gbrain.ingest on the cell to one of them" ;; esac
@@ -114,19 +118,26 @@ fi
 if [ "$HE_GBRAIN_EMBEDDINGS" != off ]; then
   [ "$HE_GBRAIN_BRAIN" = bot-visible ] || refuse "HE_GBRAIN_EMBEDDINGS=$HE_GBRAIN_EMBEDDINGS needs HE_GBRAIN_BRAIN=bot-visible (got $HE_GBRAIN_BRAIN); only the bot-visible brains are built with embeddings"
   [ -n "${OPENAI_BASE_URL:-}" ] || refuse "HE_GBRAIN_EMBEDDINGS=$HE_GBRAIN_EMBEDDINGS needs OPENAI_BASE_URL (the metering proxy's slot URL); the sidecar never holds a key, so without the route gbrain cannot embed a query"
-  src="/brains/$HE_GBRAIN_SPLIT-embedded"
-  [ -d "$src/.gbrain" ] || refuse "no embedded brain at $src; this is the keyword image; fix: scripts/build-gbrain-image.sh --embedded (gbrain/README.md) and pass its tag as --gbrain-image"
+  src="$brains_root/$HE_GBRAIN_SPLIT-embedded"
+  { [ -d "$src/.gbrain" ] && [ -s "$src/manifest.json" ]; } || refuse "no embedded brain at $src; this is the keyword image; fix: scripts/build-gbrain-image.sh --embedded (gbrain/README.md) and pass its tag as --gbrain-image"
   built_model=$(jq -r '.embeddings.model // empty' "$src/manifest.json")
   [ "$built_model" = "$HE_GBRAIN_EMBEDDINGS" ] || refuse "the brain at $src was built with embeddings '$built_model', the cell asks for $HE_GBRAIN_EMBEDDINGS; fix: rebuild with scripts/build-gbrain-image.sh --embedded"
   : "${GBRAIN_QUERY_EMBED_TIMEOUT_MS:=$(jq -r '.embeddings.query_embed_timeout_ms' "$pin")}"
   export GBRAIN_QUERY_EMBED_TIMEOUT_MS
 else
-  case "$HE_GBRAIN_BRAIN" in bot-visible) src="/brains/$HE_GBRAIN_SPLIT" ;; *) src="/brains/$HE_GBRAIN_SPLIT-$HE_GBRAIN_BRAIN" ;; esac
+  case "$HE_GBRAIN_BRAIN" in bot-visible) src="$brains_root/$HE_GBRAIN_SPLIT" ;; *) src="$brains_root/$HE_GBRAIN_SPLIT-$HE_GBRAIN_BRAIN" ;; esac
   [ "$HE_GBRAIN_ACCESS" = none ] || src="$src-acl"
   [ "$HE_GBRAIN_LABELS" = none ] || src="$src-labelled"
 fi
-[ -d "$src/.gbrain" ] || refuse "no brain at $src; rebuild the image (gbrain/README.md)"
-[ "$HE_GBRAIN_LABELS" = none ] || [ "$(jq -r '.labels // empty' "$src/manifest.json")" = "$HE_GBRAIN_LABELS" ] || refuse "the brain at $src was not built with --labels $HE_GBRAIN_LABELS; rebuild the image (gbrain/Dockerfile stage brain-${src#/brains/})"
+brain_name="${src#"$brains_root"/}"
+if [ ! -d "$src/.gbrain" ] || [ ! -s "$src/manifest.json" ]; then
+  image_target=$([ -f "$image_meta" ] && jq -r '.target // empty' "$image_meta" 2>/dev/null || true)
+  if [ "$image_target" = keyword-keyless ]; then
+    refuse "missing brain '$brain_name' at $src: this image was built with --target keyword-keyless (for keyless gbrain-check.ts only, which omits heldout-company, heldout-member, dev-member-acl, dev-labelled and dev-company-labelled); fix: rebuild with scripts/build-gbrain-image.sh --target keyword (gbrain/README.md)"
+  fi
+  refuse "missing brain '$brain_name' at $src (no brain at $src); rebuild the image with scripts/build-gbrain-image.sh --target keyword (gbrain/README.md)"
+fi
+[ "$HE_GBRAIN_LABELS" = none ] || [ "$(jq -r '.labels // empty' "$src/manifest.json")" = "$HE_GBRAIN_LABELS" ] || refuse "the brain at $src was not built with --labels $HE_GBRAIN_LABELS; rebuild the image (gbrain/Dockerfile stage brain-$brain_name)"
 [ "$HE_GBRAIN_ACCESS" = none ] || [ "$(jq -r '.access // empty' "$src/manifest.json")" = rules ] || refuse "the brain at $src was not built with --access rules; rebuild the image (gbrain/Dockerfile stage brain-dev-member-acl)"
 case "$HE_GBRAIN_SERVES/$HE_GBRAIN_SCOPE" in none/member|none/member-sources) want_tokens=1 ;; *) want_tokens=0 ;; esac
 case "$HE_GBRAIN_SCOPE" in sources|member-sources) want_grants=1 ;; *) want_grants=0 ;; esac

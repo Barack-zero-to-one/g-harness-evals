@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
 import { buildManifest, loadPrereg, type Manifest } from '../runner/run.ts';
 import {
-  DEFAULT_BASELINE, INGEST_CODE_WORD, KNOWN_PAGE, RUNGS, SCOPED_ACTORS, TOLD_PREAMBLE, checkDir, fingerprintOf, fingerprintSha, gitExpandSha, keylessAssertions, modelLabel, paidCells, parseArgs,
+  DEFAULT_BASELINE, INGEST_CODE_WORD, KNOWN_PAGE, RUNGS, SCOPED_ACTORS, TOLD_PREAMBLE, buildImageArgs, checkDir, fingerprintOf, fingerprintSha, gitExpandSha, imageBrainPresent, imageTargetFor, imageTargetOf, imageTargetProblem, keylessAssertions, missingBrainProblem, modelLabel, paidCells, parseArgs,
   readBaseline, renderSummary, resolveFromRefs, resolveGbrainRef, scratchPrereg, validateBaseline, viewDigestFromBundle, writeBaseline, writeKeylessTasks,
   type Baseline, type IngestEvidence, type InstallerEvidence, type KeylessEvidence, type PinSurfaces, type SummaryJson, type ViewEvidence,
 } from '../scripts/gbrain-check.ts';
@@ -572,11 +572,18 @@ describe('the command line', () => {
     expect(existsSync(join(tmp, 'cli', 'trials.jsonl'))).toBe(false);
   }, CLI_TIMEOUT_MS);
 
-  test('--dry-run in the keyless mode, and the refusals: a bad rung, a docs/benchmarks check directory, an unknown flag', () => {
+  test('--dry-run in the keyless mode selects keyword-keyless while paid mode keeps keyword, and refusals work', () => {
     const r = run(['--gbrain', sha, '--dry-run'], { ANTHROPIC_API_KEY: '', OPENAI_API_KEY: '' });
     expect(r.status).toBe(0);
+    expect(r.stdout).toContain(`GBRAIN: ${sha} -> ${sha} (sha); image harness-eval/gbrain:check-aaaaaaaaaaaa (target keyword-keyless)`);
+    expect(r.stdout).toContain('--target keyword-keyless (keyword-keyless target)');
     expect(r.stdout).toContain('mode:       keyless (fake harness, one dev task per surface plus the gbrain-docs mount; no key read)');
     expect(r.stdout).toContain('harness-eval/fake:dev:');
+    const paidDry = run(['--gbrain', sha, '--harness', 'openclaw,hermes', '--rungs', 'docs', '--reps', '1', '--dry-run']);
+    expect(paidDry.status).toBe(0);
+    expect(paidDry.stdout).toContain(`GBRAIN: ${sha} -> ${sha} (sha); image harness-eval/gbrain:check-aaaaaaaaaaaa (target keyword)`);
+    expect(paidDry.stdout).toContain('--target keyword (keyword target)');
+    expect(paidDry.stdout).not.toContain('keyword-keyless');
     const rung = run(['--gbrain', sha, '--harness', 'openclaw,hermes', '--rungs', 'plugin', '--dry-run']);
     expect(rung.status).toBe(2);
     expect(rung.stderr).toContain('HE-RUN-002 --rungs names "plugin"');
@@ -587,4 +594,49 @@ describe('the command line', () => {
     expect(flag.status).toBe(2);
     expect(flag.stderr).toContain('HE-RUN-002 unknown argument --parallel');
   }, CLI_TIMEOUT_MS);
+});
+
+describe('Docker target selection and fail-closed missing-brain guards', () => {
+  const sha = 'b'.repeat(40);
+  const tag = 'harness-eval/gbrain:check-bbbbbbbbbbbb';
+
+  test('imageTargetFor selects keyword-keyless ONLY for keyless fake mode and keeps keyword for --rungs recall and paid harnesses', () => {
+    expect(imageTargetFor(parseArgs(['--gbrain', 'master']))).toBe('keyword-keyless');
+    expect(imageTargetFor(parseArgs(['--gbrain', 'master', '--harness', 'fake']))).toBe('keyword-keyless');
+    expect(imageTargetFor(parseArgs(['--gbrain', 'master', '--rungs', 'recall']))).toBe('keyword');
+    expect(imageTargetFor(parseArgs(['--gbrain', 'master', '--harness', 'openclaw,hermes']))).toBe('keyword');
+    expect(imageTargetFor(parseArgs(['--gbrain', 'master', '--harness', 'openclaw']))).toBe('keyword');
+    expect(imageTargetFor(parseArgs(['--gbrain', 'master', '--harness', 'hermes', '--rungs', 'told-scoped']))).toBe('keyword');
+    expect(imageTargetFor({ harnesses: ['fake', 'openclaw'], rungs: ['told'] })).toBe('keyword');
+    expect(imageTargetFor({ harnesses: [], rungs: ['told'] })).toBe('keyword');
+    expect(buildImageArgs(sha, tag, '/tmp/out', 'keyword-keyless')).toEqual(['--gbrain', sha, '--tag', tag, '--out', '/tmp/out', '--target', 'keyword-keyless']);
+    expect(buildImageArgs(sha, tag, '/tmp/out', 'keyword')).toEqual(['--gbrain', sha, '--tag', tag, '--out', '/tmp/out', '--target', 'keyword']);
+  });
+
+  test('imageTargetProblem and missingBrainProblem fail closed when recall or paid mode receives a keyword-keyless or incomplete image', () => {
+    const recallErr = imageTargetProblem({ image: tag, required: 'keyword', builtTarget: 'keyword-keyless', sha, mode: '--rungs recall (reads /brains/heldout-member)' });
+    expect(recallErr).toContain('--target keyword-keyless');
+    expect(recallErr).toContain('heldout-member');
+    expect(recallErr).toContain(`scripts/build-gbrain-image.sh --gbrain ${sha} --tag ${tag} --target keyword`);
+    const paidErr = imageTargetProblem({ image: tag, required: 'keyword', builtTarget: 'keyword-keyless', sha, mode: 'paid mode (openclaw, hermes)' });
+    expect(paidErr).toContain('paid mode (openclaw, hermes)');
+    expect(paidErr).toContain('--target keyword');
+    // A full keyword image satisfies both keyword and keyword-keyless modes.
+    expect(imageTargetProblem({ image: tag, required: 'keyword', builtTarget: 'keyword', sha, mode: '--rungs recall' })).toBeNull();
+    expect(imageTargetProblem({ image: tag, required: 'keyword', builtTarget: null, sha, mode: '--rungs recall' })).toBeNull();
+    expect(imageTargetProblem({ image: tag, required: 'keyword-keyless', builtTarget: 'keyword-keyless', sha, mode: 'keyless' })).toBeNull();
+    expect(imageTargetProblem({ image: tag, required: 'keyword-keyless', builtTarget: 'keyword', sha, mode: 'keyless' })).toBeNull();
+    expect(imageTargetOf(tag, { target: 'keyword-keyless' }, () => { throw new Error('must not inspect when image.json names target'); })).toBe('keyword-keyless');
+    expect(imageTargetOf(tag, {}, () => ({ status: 0, stdout: 'keyword-keyless\n' }))).toBe('keyword-keyless');
+    expect(imageTargetOf(tag, {}, () => ({ status: 0, stdout: '<no value>\n' }))).toBeNull();
+    expect(imageBrainPresent(tag, 'heldout-member', (argv) => {
+      expect(argv).toEqual(['run', '--rm', '--entrypoint', 'sh', tag, '-c', 'test -d "/brains/heldout-member/.gbrain" && test -s "/brains/heldout-member/manifest.json"']);
+      return { status: 1 };
+    })).toBe(false);
+    expect(imageBrainPresent(tag, 'dev', () => ({ status: 0 }))).toBe(true);
+    expect(() => imageBrainPresent(tag, '../etc')).toThrow(/HE-GBRAIN-002 invalid brain name/);
+    const miss = missingBrainProblem({ image: tag, brain: 'heldout-member', builtTarget: null, sha, mode: '--rungs recall' });
+    expect(miss).toContain("missing brain 'heldout-member'");
+    expect(miss).toContain(`scripts/build-gbrain-image.sh --gbrain ${sha} --tag ${tag} --target keyword`);
+  });
 });

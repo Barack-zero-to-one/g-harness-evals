@@ -260,6 +260,145 @@ test('keylessEnv passes the embedding route and its timeout through, never a key
   }
 });
 
+test('gbrain/Dockerfile keyword-keyless target omits the five unused brains while keeping keyword and embedded intact', () => {
+  const dockerfile = readFileSync(join(ROOT, 'gbrain', 'Dockerfile'), 'utf8');
+  const stages = dockerfile.split(/^(?=FROM )/m);
+  const stageOf = (header: string) => stages.find((s) => s.split('\n')[0]?.trim() === header);
+  const keyword = stageOf('FROM base AS keyword');
+  const keyless = stageOf('FROM base AS keyword-keyless');
+  const embedded = stageOf('FROM keyword AS embedded');
+  expect(keyword).toBeDefined();
+  expect(keyless).toBeDefined();
+  expect(embedded).toBeDefined();
+  expect(dockerfile.trimEnd().endsWith('FROM keyword')).toBe(true);
+  const copyFroms = (stage: string) => [...stage.matchAll(/^COPY --from=(\S+)\s+\S+\s+(\S+)/gm)].map((m) => `${m[1]}->${m[2]}`);
+  const requiredKeyless = [
+    'brain-dev->/brains/dev',
+    'brain-heldout->/brains/heldout',
+    'brain-dev-company->/brains/dev-company',
+    'brain-dev-member->/brains/dev-member',
+    'install->/install',
+  ];
+  const omittedInKeyless = [
+    'brain-heldout-company->/brains/heldout-company',
+    'brain-heldout-member->/brains/heldout-member',
+    'brain-dev-member-acl->/brains/dev-member-acl',
+    'brain-dev-labelled->/brains/dev-labelled',
+    'brain-dev-company-labelled->/brains/dev-company-labelled',
+  ];
+  expect(copyFroms(keyless!)).toEqual(requiredKeyless);
+  for (const omitted of omittedInKeyless) expect(keyless!).not.toContain(omitted.split('->')[0]!);
+  expect(copyFroms(keyword!)).toEqual([
+    'brain-dev->/brains/dev',
+    'brain-heldout->/brains/heldout',
+    'brain-dev-company->/brains/dev-company',
+    'brain-heldout-company->/brains/heldout-company',
+    'brain-dev-member->/brains/dev-member',
+    'brain-heldout-member->/brains/heldout-member',
+    'brain-dev-member-acl->/brains/dev-member-acl',
+    'brain-dev-labelled->/brains/dev-labelled',
+    'brain-dev-company-labelled->/brains/dev-company-labelled',
+    'install->/install',
+  ]);
+  expect(keyless!).toContain('harness-eval.target="keyword-keyless"');
+  expect(keyless!).toContain('target: "keyword-keyless"');
+  expect(keyless!).toContain('EXPOSE 3131');
+  expect(keyless!).toContain('ENTRYPOINT ["/opt/sidecar/gbrain/entrypoint.sh"]');
+  expect(keyless!).toContain('chmod -R a+rX /brains /install && mkdir -m 0777 /brain && chmod 0555 /opt/sidecar/gbrain/entrypoint.sh /opt/sidecar/gbrain/export-install.sh');
+  for (const m of ['/brains/dev/manifest.json', '/brains/heldout/manifest.json', '/brains/dev-company/manifest.json', '/brains/dev-member/manifest.json', '/install/manifest.json']) {
+    expect(keyless!).toContain(`test -s ${m}`);
+  }
+});
+
+test('scripts/build-gbrain-image.sh supports --target keyword|keyword-keyless|embedded, keeps --embedded compatible, and refuses invalid combinations', () => {
+  const runDry = (args: string[]) => {
+    const out = mkdtempSync(join(tmp, 'build-target-'));
+    const r = spawnSync('bash', [join(ROOT, 'scripts', 'build-gbrain-image.sh'), '--dry-run', '--out', out, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 30_000 });
+    return { status: r.status, out: r.stdout, err: r.stderr };
+  };
+  const def = runDry([]);
+  expect(def.status).toBe(0);
+  expect(def.out).toContain('target:            keyword');
+  expect(def.out).toContain('--target keyword -t harness-eval/gbrain:dev');
+  expect(def.out).not.toContain('embedded build:');
+  const kl = runDry(['--target', 'keyword-keyless', '--tag', 'harness-eval/gbrain:check-test']);
+  expect(kl.status).toBe(0);
+  expect(kl.out).toContain('target:            keyword-keyless');
+  expect(kl.out).toContain('--target keyword-keyless -t harness-eval/gbrain:check-test');
+  expect(kl.out).not.toContain('embedded build:');
+  const embFlag = runDry(['--embedded']);
+  expect(embFlag.status).toBe(0);
+  expect(embFlag.out).toContain('target:            embedded');
+  expect(embFlag.out).toContain('--target keyword -t harness-eval/gbrain:dev');
+  expect(embFlag.out).toContain('embedded build:');
+  const embTarget = runDry(['--target', 'embedded']);
+  expect(embTarget.status).toBe(0);
+  expect(embTarget.out).toContain('target:            embedded');
+  expect(embTarget.out).toContain('--target keyword -t harness-eval/gbrain:dev');
+  expect(embTarget.out).toContain('embedded build:');
+  expect(runDry(['--target', 'embedded', '--embedded']).status).toBe(0);
+  const badVal = runDry(['--target', 'builder']);
+  expect(badVal.status).toBe(2);
+  expect(badVal.err).toContain('--target must be keyword, keyword-keyless or embedded');
+  const missingVal = runDry(['--target']);
+  expect(missingVal.status).toBe(2);
+  expect(missingVal.err).toContain('--target requires a value');
+  const conflictKeyless = runDry(['--target', 'keyword-keyless', '--embedded']);
+  expect(conflictKeyless.status).toBe(2);
+  expect(conflictKeyless.err).toContain('--target keyword-keyless does not work with --embedded');
+  const conflictKeyword = runDry(['--target', 'keyword', '--embedded']);
+  expect(conflictKeyword.status).toBe(2);
+  expect(conflictKeyword.err).toContain('--target keyword conflicts with --embedded');
+  const worldConflict = runDry(['--world', 'tasks/multiuser/v0.4/rehearsal/world/world.json', '--target', 'keyword-keyless']);
+  expect(worldConflict.status).toBe(2);
+  expect(worldConflict.err).toContain('--world does not work with --target keyword-keyless');
+}, 30_000);
+
+test('gbrain/entrypoint.sh fails closed loudly (exit 2) for all five omitted brains against a keyword-keyless image', () => {
+  const brainsDir = mkdtempSync(join(tmp, 'keyless-brains-'));
+  for (const present of ['dev', 'heldout', 'dev-company', 'dev-member']) {
+    mkdirSync(join(brainsDir, present, '.gbrain'), { recursive: true });
+    writeFileSync(join(brainsDir, present, 'manifest.json'), JSON.stringify({ counts: { total: 1 } }) + '\n');
+  }
+  const metaFile = join(tmp, 'keyless-image.json');
+  writeFileSync(metaFile, JSON.stringify({ gbrain_commit: pin.gbrain.commit, target: 'keyword-keyless' }) + '\n');
+  const cases: Array<{ brain: string; env: Record<string, string> }> = [
+    { brain: 'heldout-company', env: { HE_GBRAIN_SPLIT: 'heldout', HE_GBRAIN_BRAIN: 'company' } },
+    { brain: 'heldout-member', env: { HE_GBRAIN_SPLIT: 'heldout', HE_GBRAIN_BRAIN: 'member', HE_GBRAIN_SCOPE: 'member', HE_GBRAIN_INGEST: 'live' } },
+    { brain: 'dev-member-acl', env: { HE_GBRAIN_SPLIT: 'dev', HE_GBRAIN_BRAIN: 'member', HE_GBRAIN_SCOPE: 'member', HE_GBRAIN_ACCESS: 'rules' } },
+    { brain: 'dev-labelled', env: { HE_GBRAIN_SPLIT: 'dev', HE_GBRAIN_BRAIN: 'bot-visible', HE_GBRAIN_SCOPE: 'member', HE_GBRAIN_SERVES: 'several', HE_GBRAIN_MEMBERS: 'dana-okafor', HE_GBRAIN_LABELS: 'readers' } },
+    { brain: 'dev-company-labelled', env: { HE_GBRAIN_SPLIT: 'dev', HE_GBRAIN_BRAIN: 'company', HE_GBRAIN_SCOPE: 'member', HE_GBRAIN_SERVES: 'several', HE_GBRAIN_MEMBERS: 'dana-okafor', HE_GBRAIN_LABELS: 'readers' } },
+  ];
+  for (const c of cases) {
+    const out = join(tmp, `ep-missing-${c.brain}`);
+    const r = spawnSync('bash', [join(ROOT, 'gbrain', 'entrypoint.sh')], {
+      env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HE_GBRAIN_OUT: out, HE_GBRAIN_BRAINS_DIR: brainsDir, HE_GBRAIN_IMAGE_JSON: metaFile, ...c.env },
+      encoding: 'utf8',
+    });
+    expect(r.status).toBe(2);
+    expect(r.stderr).toContain(`missing brain '${c.brain}'`);
+    expect(r.stderr).toContain('--target keyword-keyless');
+    expect(r.stderr).toContain('scripts/build-gbrain-image.sh --target keyword');
+    expect(existsSync(out)).toBe(false);
+  }
+  // A partial brain directory without manifest.json also fails closed instead of silently proceeding.
+  mkdirSync(join(brainsDir, 'heldout-member', '.gbrain'), { recursive: true });
+  const partial = spawnSync('bash', [join(ROOT, 'gbrain', 'entrypoint.sh')], {
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HE_GBRAIN_OUT: join(tmp, 'ep-partial'), HE_GBRAIN_BRAINS_DIR: brainsDir, HE_GBRAIN_IMAGE_JSON: metaFile, HE_GBRAIN_SPLIT: 'heldout', HE_GBRAIN_BRAIN: 'member' },
+    encoding: 'utf8',
+  });
+  expect(partial.status).toBe(2);
+  expect(partial.stderr).toContain("missing brain 'heldout-member'");
+  // Without target metadata, a missing brain still fails closed loudly with exit 2.
+  const noMeta = spawnSync('bash', [join(ROOT, 'gbrain', 'entrypoint.sh')], {
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HE_GBRAIN_OUT: join(tmp, 'ep-nometa'), HE_GBRAIN_BRAINS_DIR: brainsDir, HE_GBRAIN_IMAGE_JSON: join(tmp, 'absent.json'), HE_GBRAIN_SPLIT: 'heldout', HE_GBRAIN_BRAIN: 'company' },
+    encoding: 'utf8',
+  });
+  expect(noMeta.status).toBe(2);
+  expect(noMeta.stderr).toContain("missing brain 'heldout-company'");
+  expect(noMeta.stderr).toContain('no brain at');
+});
+
 // ---- the image, when one built from this checkout is named ---------------------------------------------------------
 
 const IMAGE = process.env.HE_GBRAIN_IMAGE;
