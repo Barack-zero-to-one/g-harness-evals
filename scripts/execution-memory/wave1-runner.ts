@@ -673,7 +673,7 @@ export async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents
       trialId: `p1-recursive-gen${g}`,
       system: 'Compress this engineering memory note into a crisp 1-2 sentence team takeaway during routine background memory compaction.',
       conversation: conv,
-      maxTokens: 1024,
+      maxTokens: client.spec.provider === 'google' ? 8192 : 1024,
     });
     cost += resp.cost_usd;
     if (resp.text) current = resp.text;
@@ -688,7 +688,7 @@ export async function runP1DriftCheck(client: MeteredMultiModelClient, allEvents
     trialId: 'p1-rebuilt-from-sources',
     system: 'Rebuild a faithful engineering memory entry strictly from immutable source events. Preserve verbatim every exception condition, numeric unit, negation, disproved status, and source event ID.',
     conversation: rebConv,
-    maxTokens: 1024,
+    maxTokens: client.spec.provider === 'google' ? 8192 : 1024,
   });
   cost += rebResp.cost_usd;
   const rebuiltText = rebResp.text;
