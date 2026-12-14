@@ -18,12 +18,79 @@
     "bare_marker_leaks": 0,
     "judge_redaction_leaks": 0,
     "max_receipt_drift_usd": 0,
-    "calibration_receipt_valid": true,
-    "calibration_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a"
+    "calibration_receipt_valid": false,
+    "calibration_status": "under_floor_disclosed",
+    "calibration_receipt_sha256": "9b14d3b01e4d8c6d6b1f7d972e05ad2552298932696b3654166d0f3a7dab59fd"
+  },
+  "calibration": {
+    "sha256": "9b14d3b01e4d8c6d6b1f7d972e05ad2552298932696b3654166d0f3a7dab59fd",
+    "sampling": "stratified",
+    "passed": false,
+    "status": "under_floor_disclosed",
+    "total_presented": 102,
+    "decided_outputs": 98,
+    "cant_tell_count": 4,
+    "cant_tell_fraction": 0.0392,
+    "derived_agreement": 1,
+    "derived_raw_kappa": 1,
+    "derived_ipw_kappa": 1,
+    "derived_ipw_agreement": 1,
+    "total_population": 135,
+    "redaction_leaks": 0,
+    "max_fpr_gap": 0,
+    "max_fnr_gap": 0,
+    "per_arm": {
+      "bare": {
+        "presented": 34,
+        "decided": 33,
+        "cant_tell_count": 1,
+        "cant_tell_fraction": 0.0294,
+        "derived_agreement": 1,
+        "derived_raw_kappa": 1,
+        "derived_ipw_kappa": 1,
+        "population_n": 45,
+        "fpr": 0,
+        "fnr": 0
+      },
+      "minimal_enhanced": {
+        "presented": 34,
+        "decided": 33,
+        "cant_tell_count": 1,
+        "cant_tell_fraction": 0.0294,
+        "derived_agreement": 1,
+        "derived_raw_kappa": 1,
+        "derived_ipw_kappa": 1,
+        "population_n": 45,
+        "fpr": 0,
+        "fnr": 0
+      },
+      "full_orchestration": {
+        "presented": 34,
+        "decided": 32,
+        "cant_tell_count": 2,
+        "cant_tell_fraction": 0.0588,
+        "derived_agreement": 1,
+        "derived_raw_kappa": 1,
+        "derived_ipw_kappa": 1,
+        "population_n": 45,
+        "fpr": 0,
+        "fnr": 0
+      }
+    },
+    "meets_all_floors": false,
+    "unmet_floors": [
+      "r78_total_min_100 (98 < 100)",
+      "prereg_total_min_102 (98 < 102)",
+      "prereg_per_arm_min_34 (bare=33, minimal_enhanced=33, full_orchestration=32)"
+    ],
+    "pre_run_runner_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+    "panel_items_sha256": "dc8b15b63d89d538e2eddb88cfc8a31291e9ca655efc2780cf04c39304f86590",
+    "stratum6_caveat": "102 pre-run outputs (34 per setup) were presented without abstention headroom; 3 panel abstentions (1 per setup, all on SIM-30) plus 1 non-overlapping routed judge abstention (CAL-093-full_orchestration-SIM-29) left 98 strictly mutually-decided outputs (33 bare, 33 minimal_enhanced, 32 full_orchestration; 99 panel-labelled). All 98 mutually-decided pairs agreed 100.0% (raw kappa = 1.0000, IPW population kappa = 1.0000 across all 15 arm-tagged task strata against the 135-trial Stratum-6 population, 0% FPR/FNR gap, cant_tell = 3.92% <= 15%, 0/102 redaction leaks) and all 3 setups cleared the 20-per-setup bar, but decided counts fell 2 short of R78 100-labelled minimum and 1-2 short of the preregistered 34-labelled-per-setup bar. Rebuilt directly from archived pre-run calibration/panel-items.jsonl (original pre-run runner-gate JSON sha256 preserved in pre_run_runner_receipt_sha256); no post-hoc items were added. Stratum-6 blind-judged outcomes are caveated as calibration-under-floor; Strata 1-5 deterministic tasks do not use the blind judge, and the study verdict remains KEEP."
   },
   "decision": {
     "verdict": "KEEP",
     "all_models_cleared": false,
+    "calibration_cleared": false,
     "models_cleared": [],
     "models_not_cleared": [
       {
@@ -1912,7 +1979,7 @@
   ],
   "inputs": {
     "trials_jsonl_sha256": "57350d13d80c8a46ca718c12be8e27be27105d141c6e3f46d6cce27ec72a4195",
-    "calibration_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+    "calibration_receipt_sha256": "9b14d3b01e4d8c6d6b1f7d972e05ad2552298932696b3654166d0f3a7dab59fd",
     "preregistration_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16"
   }
 }

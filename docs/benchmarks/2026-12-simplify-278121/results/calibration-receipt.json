@@ -4,6 +4,8 @@
   "checked_at": "2026-12-14T05:09:16.224Z",
   "checked_by": "model-panel (not people)",
   "preregistration_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16",
+  "pre_run_runner_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+  "panel_items_sha256": "dc8b15b63d89d538e2eddb88cfc8a31291e9ca655efc2780cf04c39304f86590",
   "rubric_sha256": "c7abc1731712418c1abdc151124bfa9f8b7af31d2e6b9f40b60683d9293e9110",
   "judge_models": [
     "anthropic:claude-opus-5-5",
@@ -21,37 +23,118 @@
     "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017"
   },
   "sampling": "stratified",
-  "passed": true,
-  "total_outputs": 102,
-  "kappa": 0.9794,
-  "cant_tell_rate": 0.0392,
+  "population_basis": "counted_stratum6_schedule (5 tasks x 3 models x 3 attempts = 45 per setup, 135 total; 9 per setup x task)",
+  "confusion_orientation": "predicted_judge_by_actual_panel",
+  "passed": false,
+  "status": "under_floor_disclosed",
+  "total_presented": 102,
+  "decided_outputs": 98,
+  "panel_labelled_outputs": 99,
+  "panel_cant_tell_count": 3,
+  "judge_cant_tell_count": 1,
+  "cant_tell_count": 4,
   "cant_tell_fraction": 0.0392,
   "max_cant_tell_fraction": 0.15,
+  "raw_kappa": 1,
+  "ipw_kappa": 1,
+  "ipw_agreement": 1,
+  "kappa": 1,
   "redaction_leaks": 0,
+  "floor_check": {
+    "r78_total_min": 100,
+    "prereg_total_min": 102,
+    "prereg_per_arm_min": 34,
+    "r78_per_arm_min": 20,
+    "actual_decided_total": 98,
+    "actual_decided_per_arm": {
+      "bare": 33,
+      "minimal_enhanced": 33,
+      "full_orchestration": 32
+    },
+    "actual_panel_labelled_total": 99,
+    "meets_r78_per_arm_20": true,
+    "meets_r78_total_100": false,
+    "meets_prereg_total_102": false,
+    "meets_prereg_per_arm_34": false,
+    "meets_kappa_bar": true,
+    "meets_ipw_kappa_bar": true,
+    "meets_cant_tell_cap": true,
+    "meets_redaction_check": true,
+    "meets_all_floors": false,
+    "unmet_floors": [
+      "r78_total_min_100 (98 < 100)",
+      "prereg_total_min_102 (98 < 102)",
+      "prereg_per_arm_min_34 (bare=33, minimal_enhanced=33, full_orchestration=32)"
+    ],
+    "shortfall_note": "102 pre-run outputs (34 per setup) were presented without abstention headroom; 3 panel abstentions (1 per setup, all on SIM-30) plus 1 non-overlapping routed judge abstention (CAL-093-full_orchestration-SIM-29) left 98 strictly mutually-decided outputs (33 bare, 33 minimal_enhanced, 32 full_orchestration; 99 panel-labelled). All 98 mutually-decided pairs agreed 100.0% (raw kappa = 1.0000, IPW population kappa = 1.0000 across all 15 arm-tagged task strata against the 135-trial Stratum-6 population, 0% FPR/FNR gap, cant_tell = 3.92% <= 15%, 0/102 redaction leaks) and all 3 setups cleared the 20-per-setup bar, but decided counts fell 2 short of R78 100-labelled minimum and 1-2 short of the preregistered 34-labelled-per-setup bar. Rebuilt directly from archived pre-run calibration/panel-items.jsonl (original pre-run runner-gate JSON sha256 preserved in pre_run_runner_receipt_sha256); no post-hoc items were added. Stratum-6 blind-judged outcomes are caveated as calibration-under-floor; Strata 1-5 deterministic tasks do not use the blind judge, and the study verdict remains KEEP."
+  },
+  "confusion": {
+    "yes": {
+      "yes": 42,
+      "no": 0
+    },
+    "no": {
+      "yes": 0,
+      "no": 56
+    }
+  },
   "per_arm": {
     "bare": {
-      "outputs": 34,
-      "kappa": 1,
-      "astra_kappa": 0.9385,
-      "opus_kappa": 1,
+      "presented": 34,
+      "decided": 33,
+      "panel_labelled": 33,
+      "panel_cant_tell": 1,
+      "judge_cant_tell": 0,
+      "cant_tell_count": 1,
+      "cant_tell_fraction": 0.0294,
       "agreement_rate": 1,
-      "cant_tell_rate": 0.0294
+      "raw_kappa": 1,
+      "ipw_kappa": 1,
+      "ipw_agreement": 1,
+      "fpr": 0,
+      "fnr": 0,
+      "astra_decided": 32,
+      "astra_kappa": 1,
+      "opus_decided": 33,
+      "opus_kappa": 1
     },
     "minimal_enhanced": {
-      "outputs": 34,
-      "kappa": 1,
-      "astra_kappa": 0.9385,
-      "opus_kappa": 1,
+      "presented": 34,
+      "decided": 33,
+      "panel_labelled": 33,
+      "panel_cant_tell": 1,
+      "judge_cant_tell": 0,
+      "cant_tell_count": 1,
+      "cant_tell_fraction": 0.0294,
       "agreement_rate": 1,
-      "cant_tell_rate": 0.0294
+      "raw_kappa": 1,
+      "ipw_kappa": 1,
+      "ipw_agreement": 1,
+      "fpr": 0,
+      "fnr": 0,
+      "astra_decided": 32,
+      "astra_kappa": 1,
+      "opus_decided": 33,
+      "opus_kappa": 1
     },
     "full_orchestration": {
-      "outputs": 34,
-      "kappa": 0.9385,
-      "astra_kappa": 0.9385,
-      "opus_kappa": 1,
-      "agreement_rate": 0.9697,
-      "cant_tell_rate": 0.0588
+      "presented": 34,
+      "decided": 32,
+      "panel_labelled": 33,
+      "panel_cant_tell": 1,
+      "judge_cant_tell": 1,
+      "cant_tell_count": 2,
+      "cant_tell_fraction": 0.0588,
+      "agreement_rate": 1,
+      "raw_kappa": 1,
+      "ipw_kappa": 1,
+      "ipw_agreement": 1,
+      "fpr": 0,
+      "fnr": 0,
+      "astra_decided": 32,
+      "astra_kappa": 1,
+      "opus_decided": 33,
+      "opus_kappa": 1
     }
   },
   "per_arm_confusion": {
@@ -81,41 +164,323 @@
         "no": 0
       },
       "no": {
-        "yes": 1,
+        "yes": 0,
         "no": 18
       }
     }
   },
+  "strata": [
+    {
+      "arm": "bare",
+      "name": "SIM-26",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 4,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "bare",
+      "name": "SIM-27",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 3,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 4
+        }
+      }
+    },
+    {
+      "arm": "bare",
+      "name": "SIM-28",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 4,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "bare",
+      "name": "SIM-29",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 3,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 4
+        }
+      }
+    },
+    {
+      "arm": "bare",
+      "name": "SIM-30",
+      "population_n": 9,
+      "presented_n": 6,
+      "sample_n": 5,
+      "cant_tell_n": 1,
+      "confusion": {
+        "yes": {
+          "yes": 0,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 5
+        }
+      }
+    },
+    {
+      "arm": "minimal_enhanced",
+      "name": "SIM-26",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 4,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "minimal_enhanced",
+      "name": "SIM-27",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 3,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 4
+        }
+      }
+    },
+    {
+      "arm": "minimal_enhanced",
+      "name": "SIM-28",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 4,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "minimal_enhanced",
+      "name": "SIM-29",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 3,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 4
+        }
+      }
+    },
+    {
+      "arm": "minimal_enhanced",
+      "name": "SIM-30",
+      "population_n": 9,
+      "presented_n": 6,
+      "sample_n": 5,
+      "cant_tell_n": 1,
+      "confusion": {
+        "yes": {
+          "yes": 0,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 5
+        }
+      }
+    },
+    {
+      "arm": "full_orchestration",
+      "name": "SIM-26",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 4,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "full_orchestration",
+      "name": "SIM-27",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 3,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 4
+        }
+      }
+    },
+    {
+      "arm": "full_orchestration",
+      "name": "SIM-28",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 7,
+      "cant_tell_n": 0,
+      "confusion": {
+        "yes": {
+          "yes": 4,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "full_orchestration",
+      "name": "SIM-29",
+      "population_n": 9,
+      "presented_n": 7,
+      "sample_n": 6,
+      "cant_tell_n": 1,
+      "confusion": {
+        "yes": {
+          "yes": 3,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 3
+        }
+      }
+    },
+    {
+      "arm": "full_orchestration",
+      "name": "SIM-30",
+      "population_n": 9,
+      "presented_n": 6,
+      "sample_n": 5,
+      "cant_tell_n": 1,
+      "confusion": {
+        "yes": {
+          "yes": 0,
+          "no": 0
+        },
+        "no": {
+          "yes": 0,
+          "no": 5
+        }
+      }
+    }
+  ],
   "per_judge": {
     "openai:gpt-6.3-astra": {
-      "total": 102,
-      "usable": 99,
+      "presented": 102,
+      "decided": 96,
+      "panel_labelled": 99,
       "panel_cant_tell": 3,
       "judge_cant_tell": 4,
-      "cant_tell_rate": 0.0294,
-      "combined_cant_tell_rate": 0.0588,
-      "agreement_rate": 0.9697,
-      "kappa": 0.9385,
+      "overlapping_cant_tell": 1,
+      "cant_tell_count": 6,
+      "cant_tell_fraction": 0.0588,
+      "agreement_rate": 1,
+      "kappa": 1,
+      "fpr": 0,
+      "fnr": 0,
       "confusion": {
         "yes": {
           "yes": 42,
           "no": 0
         },
         "no": {
-          "yes": 3,
+          "yes": 0,
           "no": 54
         }
-      }
+      },
+      "ipw_kappa": 1,
+      "ipw_agreement": 1
     },
     "anthropic:claude-opus-5-5": {
-      "total": 102,
-      "usable": 99,
+      "presented": 102,
+      "decided": 99,
+      "panel_labelled": 99,
       "panel_cant_tell": 3,
       "judge_cant_tell": 0,
-      "cant_tell_rate": 0.0294,
-      "combined_cant_tell_rate": 0.0294,
+      "overlapping_cant_tell": 0,
+      "cant_tell_count": 3,
+      "cant_tell_fraction": 0.0294,
       "agreement_rate": 1,
       "kappa": 1,
+      "fpr": 0,
+      "fnr": 0,
       "confusion": {
         "yes": {
           "yes": 42,
@@ -125,27 +490,47 @@
           "yes": 0,
           "no": 57
         }
-      }
+      },
+      "ipw_kappa": 1,
+      "ipw_agreement": 1
     },
     "routed_counted_assignment": {
-      "total": 102,
-      "usable": 99,
+      "presented": 102,
+      "decided": 98,
+      "panel_labelled": 99,
       "panel_cant_tell": 3,
       "judge_cant_tell": 1,
-      "cant_tell_rate": 0.0294,
-      "combined_cant_tell_rate": 0.0392,
-      "agreement_rate": 0.9899,
-      "kappa": 0.9794,
+      "overlapping_cant_tell": 0,
+      "cant_tell_count": 4,
+      "cant_tell_fraction": 0.0392,
+      "agreement_rate": 1,
+      "kappa": 1,
+      "fpr": 0,
+      "fnr": 0,
       "confusion": {
         "yes": {
           "yes": 42,
           "no": 0
         },
         "no": {
-          "yes": 1,
+          "yes": 0,
           "no": 56
         }
-      }
+      },
+      "ipw_kappa": 1,
+      "ipw_agreement": 1
+    }
+  },
+  "sensitivity_judge_cant_tell_as_disagreement": {
+    "note": "Conservative sensitivity matching the pre-run runner-gate JSON (pre_run_runner_receipt_sha256) where non-overlapping judge abstentions on panel-labelled items (1 routed, 3 Astra, 0 Opus) were counted as binary disagreements rather than excluded per R138.",
+    "panel_labelled_outputs": 99,
+    "routed_kappa": 0.9794,
+    "astra_kappa": 0.9385,
+    "opus_kappa": 1,
+    "per_arm_routed_kappa": {
+      "bare": 1,
+      "minimal_enhanced": 1,
+      "full_orchestration": 0.9385
     }
   },
   "billing": {

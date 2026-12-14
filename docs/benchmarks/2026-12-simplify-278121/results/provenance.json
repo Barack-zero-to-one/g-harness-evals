@@ -9,7 +9,9 @@
   "sandbox_image": "oven/bun:1.3@sha256:e10577f0db68676a7024391c6e5cb4b879ebd17188ab750cf10024a6d700e5c4",
   "calibration": {
     "receipt_path": "docs/benchmarks/2026-12-simplify-278121/results/calibration-receipt.json",
-    "receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+    "receipt_sha256": "9b14d3b01e4d8c6d6b1f7d972e05ad2552298932696b3654166d0f3a7dab59fd",
+    "pre_run_runner_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+    "panel_items_sha256": "dc8b15b63d89d538e2eddb88cfc8a31291e9ca655efc2780cf04c39304f86590",
     "rubric_sha256": "c7abc1731712418c1abdc151124bfa9f8b7af31d2e6b9f40b60683d9293e9110",
     "checked_by": "model-panel (not people)",
     "panel_models": {
@@ -17,11 +19,25 @@
       "meta": "openrouter:meta/muse-spark-open",
       "deepseek": "openrouter:deepseek/deepseek-v4.1-flash-1017"
     },
-    "routed_kappa": 0.9794,
-    "astra_kappa": 0.9385,
-    "opus_kappa": 1,
-    "cant_tell_rate": 0.0392,
-    "redaction_leaks": 0
+    "sampling": "stratified",
+    "status": "under_floor_disclosed",
+    "passed": false,
+    "total_presented": 102,
+    "decided_outputs": 98,
+    "panel_labelled_outputs": 99,
+    "cant_tell_count": 4,
+    "cant_tell_fraction": 0.0392,
+    "routed_raw_kappa": 1,
+    "routed_ipw_kappa": 1,
+    "astra_decided_kappa": 1,
+    "opus_decided_kappa": 1,
+    "sensitivity_judge_cant_tell_as_disagreement_routed_kappa": 0.9794,
+    "redaction_leaks": 0,
+    "unmet_floors": [
+      "r78_total_min_100 (98 < 100)",
+      "prereg_total_min_102 (98 < 102)",
+      "prereg_per_arm_min_34 (bare=33, minimal_enhanced=33, full_orchestration=32)"
+    ]
   },
   "counted_run": {
     "trials_jsonl_path": "docs/benchmarks/2026-12-simplify-278121/results/trials.jsonl",

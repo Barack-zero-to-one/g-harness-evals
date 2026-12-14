@@ -13,8 +13,13 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import {
+  confusionKappa,
+  ipwKappa,
+  type StratifiedStratum,
+} from '../runner/prereg/practices.ts';
 import { passHatK } from '../runner/stats/frontier.ts';
 import {
   noRoomReason,
@@ -31,7 +36,8 @@ import {
   type Observation,
   type PairedItem,
 } from '../runner/stats/paired.ts';
-import { validateJudgeCalibrationReceipt } from './simplify-278121/runner.ts';
+import { selectCrossFamilyJudge } from './simplify-278121/model-client.ts';
+import { computeStratum6RubricSha256, STAGE0_MODELS } from './simplify-278121/runner.ts';
 import {
   assertDenominatorIntegrity,
   isEligibleReceipt,
@@ -701,6 +707,473 @@ function comparePair(
   };
 }
 
+const CALIBRATION_R78_TOTAL_MIN = 100;
+const CALIBRATION_PREREG_TOTAL_MIN = 102;
+const CALIBRATION_PREREG_PER_ARM_MIN = 34;
+const CALIBRATION_R78_PER_ARM_MIN = 20;
+const CALIBRATION_KAPPA_BAR = 0.6;
+const CALIBRATION_CANT_TELL_CAP = 0.15;
+const CALIBRATION_RATE_TOL = 0.001;
+const CALIBRATION_KAPPA_TOL = 0.0005;
+
+export interface CalibrationPerArmAudit {
+  presented: number;
+  decided: number;
+  cant_tell_count: number;
+  cant_tell_fraction: number;
+  derived_agreement: number;
+  derived_raw_kappa: number;
+  derived_ipw_kappa: number | null;
+  population_n: number | null;
+  fpr: number | null;
+  fnr: number | null;
+}
+
+export interface CalibrationAuditSummary {
+  sha256: string;
+  sampling: 'stratified' | 'unstratified';
+  passed: boolean;
+  status: 'passed' | 'under_floor_disclosed';
+  total_presented: number;
+  decided_outputs: number;
+  cant_tell_count: number;
+  cant_tell_fraction: number;
+  derived_agreement: number;
+  derived_raw_kappa: number;
+  derived_ipw_kappa: number | null;
+  derived_ipw_agreement: number | null;
+  total_population: number | null;
+  redaction_leaks: number;
+  max_fpr_gap: number | null;
+  max_fnr_gap: number | null;
+  per_arm: Record<SimplifyArm, CalibrationPerArmAudit>;
+  meets_all_floors: boolean;
+  unmet_floors: string[];
+  pre_run_runner_receipt_sha256: string | null;
+  panel_items_sha256: string | null;
+  stratum6_caveat: string | null;
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function sumConfusionObjects(mats: ReadonlyArray<Record<string, Record<string, number>>>): Record<string, Record<string, number>> {
+  const acc: Record<string, Record<string, number>> = {};
+  for (const mat of mats) {
+    for (const [pred, row] of Object.entries(mat)) {
+      if (!acc[pred]) acc[pred] = {};
+      for (const [actual, val] of Object.entries(row)) {
+        acc[pred]![actual] = (acc[pred]![actual] ?? 0) + val;
+      }
+    }
+  }
+  return acc;
+}
+
+function matricesEqual(a: Record<string, Record<string, number>>, b: Record<string, Record<string, number>>): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const r of keys) {
+    const ra = a[r] ?? {};
+    const rb = b[r] ?? {};
+    const cols = new Set([...Object.keys(ra), ...Object.keys(rb)]);
+    for (const c of cols) {
+      if ((ra[c] ?? 0) !== (rb[c] ?? 0)) return false;
+    }
+  }
+  return true;
+}
+
+function binaryRates(mat: Record<string, Record<string, number>>): { fpr: number | null; fnr: number | null } {
+  const tp = mat.yes?.yes ?? 0;
+  const fp = mat.yes?.no ?? 0;
+  const fn = mat.no?.yes ?? 0;
+  const tn = mat.no?.no ?? 0;
+  return {
+    fpr: fp + tn > 0 ? round(fp / (fp + tn), 4) : null,
+    fnr: fn + tp > 0 ? round(fn / (fn + tp), 4) : null,
+  };
+}
+
+/**
+ * Strictly audit a judge-check/1 calibration receipt from its committed binary
+ * confusion matrices and arm-tagged strata (R78 + R138). Never trusts scalar
+ * output counts or scalar kappa without recomputing from matrices and ipwKappa(),
+ * fails closed if passed=true with unmet sample floors or missing strata, and
+ * allows disclosed under-floor pre-run receipts (passed=false, status='under_floor_disclosed')
+ * only when all agreement, IPW kappa, cant-tell, and redaction bars pass.
+ */
+export function auditJudgeCalibrationReceipt(
+  calibrationPath: string,
+  opts?: { expectedPreregCommit?: string | null },
+): CalibrationAuditSummary {
+  if (!existsSync(calibrationPath)) {
+    throw new Error(`Counted Stratum-6 run requires a --calibration receipt file; not found at ${calibrationPath}`);
+  }
+  const rawText = readFileSync(calibrationPath, 'utf8');
+  const fileSha = createHash('sha256').update(rawText).digest('hex');
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch (err) {
+    throw new Error(`Judge calibration receipt at ${calibrationPath} is not valid JSON: ${String(err)}`);
+  }
+  if (!isPlainRecord(parsed)) {
+    throw new Error(`Judge calibration receipt at ${calibrationPath} must be a JSON object`);
+  }
+
+  const problems: string[] = [];
+  if (parsed.schema !== 'judge-check/1') {
+    problems.push(`schema must be "judge-check/1" (got ${String(parsed.schema)})`);
+  }
+  const requiredJudges = [...new Set(STAGE0_MODELS.map((m) => selectCrossFamilyJudge(m).id))].sort();
+  if (!Array.isArray(parsed.judge_models) || !requiredJudges.every((j) => (parsed.judge_models as unknown[]).includes(j))) {
+    problems.push(`judge_models must include [${requiredJudges.join(', ')}]`);
+  }
+  const expectedRubricSha = computeStratum6RubricSha256();
+  if (parsed.rubric_sha256 !== expectedRubricSha) {
+    problems.push(
+      `rubric_sha256 mismatch (expected ${expectedRubricSha.slice(0, 12)}, got ${String(parsed.rubric_sha256 ?? 'missing').slice(0, 12)})`,
+    );
+  }
+  if (opts?.expectedPreregCommit && parsed.preregistration_commit !== opts.expectedPreregCommit) {
+    problems.push(
+      `preregistration_commit mismatch (expected ${opts.expectedPreregCommit.slice(0, 12)}, got ${String(parsed.preregistration_commit ?? 'missing').slice(0, 12)})`,
+    );
+  }
+  if (parsed.panel_weighting !== 'family-weighted-majority') {
+    problems.push(`panel_weighting must be "family-weighted-majority" (got ${String(parsed.panel_weighting)})`);
+  }
+  const judgeFamilies = new Set(requiredJudges.map((j) => j.split(':')[0]!.toLowerCase()));
+  if (!Array.isArray(parsed.panel_families)) {
+    problems.push('panel_families must be an array of at least 3 independent provider families');
+  } else {
+    const fams = new Set(parsed.panel_families.map((f) => String(f).toLowerCase().trim()).filter(Boolean));
+    if (fams.size < 3) problems.push(`panel_families has ${fams.size} unique families (< 3)`);
+    for (const f of fams) {
+      if (judgeFamilies.has(f)) problems.push(`panel_families includes judge family "${f}"`);
+    }
+  }
+  if (typeof parsed.redaction_leaks !== 'number' || !Number.isInteger(parsed.redaction_leaks) || parsed.redaction_leaks !== 0) {
+    problems.push(`redaction_leaks must be 0 (got ${String(parsed.redaction_leaks)})`);
+  }
+  const sampling = parsed.sampling;
+  if (sampling !== 'stratified' && sampling !== 'unstratified') {
+    problems.push(`sampling must be "stratified" or "unstratified" (got ${String(sampling)})`);
+  }
+  if (typeof parsed.passed !== 'boolean') {
+    problems.push(`passed must be boolean (got ${String(parsed.passed)})`);
+  }
+
+  // Validate overall confusion matrix (excludes abstentions per R138)
+  const overallCk = confusionKappa(parsed.confusion, 'confusion');
+  if ('problem' in overallCk) {
+    problems.push(`overall ${overallCk.problem}`);
+  }
+  const decidedTotal = 'problem' in overallCk ? 0 : overallCk.total_sample;
+  const derivedRawKappa = 'problem' in overallCk ? 0 : round(overallCk.kappa, 4);
+  const derivedAgreement = 'problem' in overallCk ? 0 : round(overallCk.agreement, 4);
+
+  if (
+    typeof parsed.decided_outputs !== 'number' ||
+    !Number.isInteger(parsed.decided_outputs) ||
+    parsed.decided_outputs !== decidedTotal
+  ) {
+    problems.push(`decided_outputs (${String(parsed.decided_outputs)}) does not match confusion matrix sum (${decidedTotal})`);
+  }
+
+  // Validate total_presented & cant_tell_count / cant_tell_fraction reconciliation (R138)
+  const totalPresented = typeof parsed.total_presented === 'number' && Number.isInteger(parsed.total_presented) ? parsed.total_presented : -1;
+  const cantTellCount = typeof parsed.cant_tell_count === 'number' && Number.isInteger(parsed.cant_tell_count) ? parsed.cant_tell_count : -1;
+  if (totalPresented <= 0 || totalPresented < decidedTotal) {
+    problems.push(`total_presented (${String(parsed.total_presented)}) must be a positive integer >= decided_outputs (${decidedTotal})`);
+  }
+  if (cantTellCount < 0) {
+    problems.push(`cant_tell_count (${String(parsed.cant_tell_count)}) must be a non-negative integer`);
+  } else if (totalPresented > 0 && totalPresented - decidedTotal !== cantTellCount) {
+    problems.push(`total_presented (${totalPresented}) - decided_outputs (${decidedTotal}) != cant_tell_count (${cantTellCount}) (R138)`);
+  }
+  const derivedCantTellFraction = totalPresented > 0 && cantTellCount >= 0 ? round(cantTellCount / totalPresented, 4) : 1;
+  if (typeof parsed.cant_tell_fraction !== 'number' || !Number.isFinite(parsed.cant_tell_fraction)) {
+    problems.push(`cant_tell_fraction must be a finite number (got ${String(parsed.cant_tell_fraction)})`);
+  } else if (Math.abs(parsed.cant_tell_fraction - derivedCantTellFraction) > CALIBRATION_RATE_TOL) {
+    problems.push(`cant_tell_fraction (${parsed.cant_tell_fraction}) disagrees with cant_tell_count/total_presented (${derivedCantTellFraction})`);
+  }
+  if (derivedCantTellFraction > CALIBRATION_CANT_TELL_CAP + 1e-9) {
+    problems.push(`cant_tell_fraction (${derivedCantTellFraction}) exceeds ${CALIBRATION_CANT_TELL_CAP} cap (R138)`);
+  }
+
+  // Validate per_arm_confusion and reconcile cell-by-cell with overall confusion
+  const perArmConfRaw = parsed.per_arm_confusion;
+  const perArmMats = new Map<SimplifyArm, Record<string, Record<string, number>>>();
+  const perArmCk = new Map<SimplifyArm, { total_sample: number; agreement: number; kappa: number }>();
+  if (!isPlainRecord(perArmConfRaw)) {
+    problems.push('per_arm_confusion missing (R78)');
+  } else {
+    const unknownArms = Object.keys(perArmConfRaw).filter((k) => !VALID_SETUPS.has(k));
+    if (unknownArms.length > 0) problems.push(`per_arm_confusion has unknown arms: ${unknownArms.join(', ')}`);
+    for (const arm of SETUPS) {
+      const mat = perArmConfRaw[arm];
+      const ck = confusionKappa(mat, `per_arm_confusion.${arm}`);
+      if ('problem' in ck) {
+        problems.push(ck.problem);
+      } else {
+        perArmMats.set(arm, mat as Record<string, Record<string, number>>);
+        perArmCk.set(arm, ck);
+      }
+    }
+    if (perArmMats.size === SETUPS.length && !('problem' in overallCk)) {
+      const summed = sumConfusionObjects([...perArmMats.values()]);
+      if (!matricesEqual(summed, parsed.confusion as Record<string, Record<string, number>>)) {
+        problems.push('confusion matrix does not equal cell-by-cell sum of per_arm_confusion (R78)');
+      }
+    }
+  }
+
+  // Stratified sampling MUST supply arm-tagged strata and pass ipwKappa() overall and per arm (R78)
+  let derivedIpwKappa: number | null = null;
+  let derivedIpwAgreement: number | null = null;
+  let totalPopulation: number | null = null;
+  const perArmIpw = new Map<SimplifyArm, { ipw_kappa: number; total_population: number }>();
+
+  if (sampling === 'stratified' || parsed.strata !== undefined) {
+    if (!Array.isArray(parsed.strata) || parsed.strata.length === 0) {
+      problems.push('sampling="stratified" requires non-empty arm-tagged strata with population_n, sample_n, and confusion (R78)');
+    } else {
+      const strata = parsed.strata as StratifiedStratum[];
+      const overallIpw = ipwKappa(strata);
+      if ('problem' in overallIpw) {
+        problems.push(`strata invalid: ${overallIpw.problem} (R78)`);
+      } else {
+        derivedIpwKappa = round(overallIpw.ipw_kappa, 4);
+        derivedIpwAgreement = round(overallIpw.ipw_agreement, 4);
+        totalPopulation = overallIpw.total_population;
+        if (overallIpw.total_sample !== decidedTotal) {
+          problems.push(`strata total_sample (${overallIpw.total_sample}) != confusion total (${decidedTotal}) (R78)`);
+        }
+        if (Math.abs(overallIpw.raw_kappa - derivedRawKappa) > CALIBRATION_KAPPA_TOL) {
+          problems.push(`strata raw_kappa (${overallIpw.raw_kappa.toFixed(4)}) != confusion kappa (${derivedRawKappa}) (R78)`);
+        }
+        const summedStrata = sumConfusionObjects(strata.map((s) => s.confusion));
+        if (!('problem' in overallCk) && !matricesEqual(summedStrata, parsed.confusion as Record<string, Record<string, number>>)) {
+          problems.push('strata confusion sum does not match overall confusion cell-by-cell (R78)');
+        }
+      }
+      const untagged = strata.filter((s) => typeof s.arm !== 'string' || !VALID_SETUPS.has(s.arm));
+      if (untagged.length > 0) {
+        problems.push(`strata has ${untagged.length} entries with missing or unknown arm tag (R78)`);
+      } else {
+        for (const arm of SETUPS) {
+          const armStrata = strata.filter((s) => s.arm === arm);
+          if (armStrata.length === 0) {
+            problems.push(`arm-tagged strata missing arm "${arm}" (R78)`);
+            continue;
+          }
+          const aIpw = ipwKappa(armStrata);
+          if ('problem' in aIpw) {
+            problems.push(`strata for arm "${arm}" invalid: ${aIpw.problem} (R78)`);
+          } else {
+            perArmIpw.set(arm, { ipw_kappa: round(aIpw.ipw_kappa, 4), total_population: aIpw.total_population });
+            const armSum = sumConfusionObjects(armStrata.map((s) => s.confusion));
+            const armMat = perArmMats.get(arm);
+            if (armMat && !matricesEqual(armSum, armMat)) {
+              problems.push(`strata sum for arm "${arm}" does not match per_arm_confusion.${arm} cell-by-cell (R78)`);
+            }
+          }
+        }
+      }
+      if (typeof parsed.ipw_kappa !== 'number' || !Number.isFinite(parsed.ipw_kappa)) {
+        problems.push('stratified receipt must report numeric ipw_kappa (R78)');
+      } else if (derivedIpwKappa !== null && Math.abs(parsed.ipw_kappa - derivedIpwKappa) > CALIBRATION_KAPPA_TOL) {
+        problems.push(`claimed ipw_kappa (${parsed.ipw_kappa}) disagrees with derived ipwKappa(strata) (${derivedIpwKappa}) (R78)`);
+      }
+    }
+  }
+
+  if (typeof parsed.raw_kappa === 'number' && Math.abs(parsed.raw_kappa - derivedRawKappa) > CALIBRATION_KAPPA_TOL) {
+    problems.push(`claimed raw_kappa (${parsed.raw_kappa}) disagrees with derived confusion kappa (${derivedRawKappa})`);
+  }
+  if (typeof parsed.kappa === 'number' && Math.abs(parsed.kappa - derivedRawKappa) > CALIBRATION_KAPPA_TOL) {
+    problems.push(`claimed kappa (${parsed.kappa}) disagrees with derived confusion kappa (${derivedRawKappa})`);
+  }
+
+  // Reconcile per_judge.routed_counted_assignment if present so no internal section contradicts top-level matrices
+  if (isPlainRecord(parsed.per_judge) && isPlainRecord(parsed.per_judge.routed_counted_assignment)) {
+    const rj = parsed.per_judge.routed_counted_assignment;
+    const rjCk = confusionKappa(rj.confusion, 'per_judge.routed_counted_assignment.confusion');
+    if ('problem' in rjCk) {
+      problems.push(rjCk.problem);
+    } else if (!('problem' in overallCk) && !matricesEqual(rj.confusion as Record<string, Record<string, number>>, parsed.confusion as Record<string, Record<string, number>>)) {
+      problems.push('per_judge.routed_counted_assignment.confusion disagrees with top-level confusion (R138)');
+    }
+    if (rj.decided !== decidedTotal) {
+      problems.push(`per_judge.routed_counted_assignment.decided (${String(rj.decided)}) != decided_outputs (${decidedTotal})`);
+    }
+    if (rj.presented !== totalPresented) {
+      problems.push(`per_judge.routed_counted_assignment.presented (${String(rj.presented)}) != total_presented (${totalPresented})`);
+    }
+    if (rj.cant_tell_count !== cantTellCount) {
+      problems.push(`per_judge.routed_counted_assignment.cant_tell_count (${String(rj.cant_tell_count)}) != cant_tell_count (${cantTellCount})`);
+    }
+  }
+
+  // Reconcile per_arm summaries and derive FPR/FNR parity
+  const perArmOut = {} as Record<SimplifyArm, CalibrationPerArmAudit>;
+  const fprs: number[] = [];
+  const fnrs: number[] = [];
+  const perArmRaw = isPlainRecord(parsed.per_arm) ? parsed.per_arm : null;
+  let presentedSum = 0;
+  let cantTellArmSum = 0;
+
+  for (const arm of SETUPS) {
+    const ck = perArmCk.get(arm);
+    const mat = perArmMats.get(arm);
+    const armEntry = perArmRaw && isPlainRecord(perArmRaw[arm]) ? perArmRaw[arm] : null;
+    if (!armEntry) {
+      problems.push(`per_arm.${arm} missing`);
+      continue;
+    }
+    const armDecided = ck?.total_sample ?? 0;
+    const armPresented = typeof armEntry.presented === 'number' && Number.isInteger(armEntry.presented) ? armEntry.presented : -1;
+    const armCt = typeof armEntry.cant_tell_count === 'number' && Number.isInteger(armEntry.cant_tell_count) ? armEntry.cant_tell_count : -1;
+    if (armEntry.decided !== armDecided) {
+      problems.push(`per_arm.${arm}.decided (${String(armEntry.decided)}) != per_arm_confusion sum (${armDecided})`);
+    }
+    if (armPresented < armDecided || armPresented <= 0) {
+      problems.push(`per_arm.${arm}.presented (${String(armEntry.presented)}) must be an integer >= decided (${armDecided})`);
+    } else {
+      presentedSum += armPresented;
+    }
+    if (armCt < 0 || (armPresented > 0 && armPresented - armDecided !== armCt)) {
+      problems.push(`per_arm.${arm}.presented - decided != cant_tell_count (${String(armEntry.cant_tell_count)})`);
+    } else {
+      cantTellArmSum += armCt;
+    }
+    const armRawK = ck ? round(ck.kappa, 4) : 0;
+    if (typeof armEntry.raw_kappa === 'number' && Math.abs(armEntry.raw_kappa - armRawK) > CALIBRATION_KAPPA_TOL) {
+      problems.push(`per_arm.${arm}.raw_kappa (${armEntry.raw_kappa}) disagrees with derived (${armRawK})`);
+    }
+    const armIpwObj = perArmIpw.get(arm);
+    if (sampling === 'stratified' && armIpwObj) {
+      if (typeof armEntry.ipw_kappa !== 'number' || Math.abs(armEntry.ipw_kappa - armIpwObj.ipw_kappa) > CALIBRATION_KAPPA_TOL) {
+        problems.push(`per_arm.${arm}.ipw_kappa (${String(armEntry.ipw_kappa)}) disagrees with derived (${armIpwObj.ipw_kappa})`);
+      }
+    }
+    const rates = mat ? binaryRates(mat) : { fpr: null, fnr: null };
+    if (rates.fpr !== null) fprs.push(rates.fpr);
+    if (rates.fnr !== null) fnrs.push(rates.fnr);
+    perArmOut[arm] = {
+      presented: armPresented,
+      decided: armDecided,
+      cant_tell_count: armCt,
+      cant_tell_fraction: armPresented > 0 && armCt >= 0 ? round(armCt / armPresented, 4) : 1,
+      derived_agreement: ck ? round(ck.agreement, 4) : 0,
+      derived_raw_kappa: armRawK,
+      derived_ipw_kappa: armIpwObj?.ipw_kappa ?? null,
+      population_n: armIpwObj?.total_population ?? null,
+      fpr: rates.fpr,
+      fnr: rates.fnr,
+    };
+  }
+  if (perArmRaw && Object.keys(perArmOut).length === SETUPS.length) {
+    if (presentedSum !== totalPresented) {
+      problems.push(`sum(per_arm.presented)=${presentedSum} != total_presented=${totalPresented}`);
+    }
+    if (cantTellArmSum !== cantTellCount) {
+      problems.push(`sum(per_arm.cant_tell_count)=${cantTellArmSum} != cant_tell_count=${cantTellCount}`);
+    }
+  }
+
+  // Agreement and per-arm kappa hard bars (must always hold; never bypassable by disclosure)
+  if (derivedRawKappa < CALIBRATION_KAPPA_BAR - 1e-9) {
+    problems.push(`derived raw kappa ${derivedRawKappa} < ${CALIBRATION_KAPPA_BAR} (R78)`);
+  }
+  if (sampling === 'stratified' && derivedIpwKappa !== null && derivedIpwKappa < CALIBRATION_KAPPA_BAR - 1e-9) {
+    problems.push(`derived IPW population kappa ${derivedIpwKappa} < ${CALIBRATION_KAPPA_BAR} (R78)`);
+  }
+  for (const arm of SETUPS) {
+    const a = perArmOut[arm];
+    if (!a) continue;
+    if (a.decided < CALIBRATION_R78_PER_ARM_MIN) {
+      problems.push(`per_arm.${arm}.decided=${a.decided} < ${CALIBRATION_R78_PER_ARM_MIN} minimum (R78)`);
+    }
+    if (a.derived_raw_kappa < CALIBRATION_KAPPA_BAR - 1e-9) {
+      problems.push(`per_arm.${arm} derived raw kappa ${a.derived_raw_kappa} < ${CALIBRATION_KAPPA_BAR} (R78)`);
+    }
+    if (sampling === 'stratified' && a.derived_ipw_kappa !== null && a.derived_ipw_kappa < CALIBRATION_KAPPA_BAR - 1e-9) {
+      problems.push(`per_arm.${arm} derived IPW kappa ${a.derived_ipw_kappa} < ${CALIBRATION_KAPPA_BAR} (R78)`);
+    }
+  }
+
+  // Evaluate decided-output sample floors (R78 100-labelled minimum + preregistered 34-per-setup / 102 total)
+  const unmetFloors: string[] = [];
+  if (decidedTotal < CALIBRATION_R78_TOTAL_MIN) {
+    unmetFloors.push(`r78_total_min_100 (${decidedTotal} < ${CALIBRATION_R78_TOTAL_MIN})`);
+  }
+  if (decidedTotal < CALIBRATION_PREREG_TOTAL_MIN) {
+    unmetFloors.push(`prereg_total_min_102 (${decidedTotal} < ${CALIBRATION_PREREG_TOTAL_MIN})`);
+  }
+  const armsUnder34 = SETUPS.filter((a) => (perArmOut[a]?.decided ?? 0) < CALIBRATION_PREREG_PER_ARM_MIN).map(
+    (a) => `${a}=${perArmOut[a]?.decided ?? 0}`,
+  );
+  if (armsUnder34.length > 0) {
+    unmetFloors.push(`prereg_per_arm_min_34 (${armsUnder34.join(', ')})`);
+  }
+
+  const meetsAllFloors = unmetFloors.length === 0;
+  if (parsed.passed === true && !meetsAllFloors) {
+    problems.push(`receipt certifies passed=true despite unmet decided-output floors: ${unmetFloors.join('; ')} (R78/R138)`);
+  }
+  if (parsed.passed === false && meetsAllFloors) {
+    problems.push('receipt sets passed=false even though all calibration floors and kappa bars passed');
+  }
+  if (parsed.passed === false && parsed.status !== 'under_floor_disclosed') {
+    problems.push(`under-floor receipt must declare status="under_floor_disclosed" (got ${String(parsed.status)})`);
+  }
+  if (parsed.passed === true && parsed.status !== undefined && parsed.status !== 'passed') {
+    problems.push(`passing receipt must declare status="passed" (got ${String(parsed.status)})`);
+  }
+
+  if (problems.length > 0) {
+    throw new Error(`Judge calibration receipt at ${calibrationPath} failed audit: ${problems.join('; ')}`);
+  }
+
+  const maxFprGap = fprs.length === SETUPS.length ? round(Math.max(...fprs) - Math.min(...fprs), 4) : null;
+  const maxFnrGap = fnrs.length === SETUPS.length ? round(Math.max(...fnrs) - Math.min(...fnrs), 4) : null;
+  const floorCheckObj = isPlainRecord(parsed.floor_check) ? parsed.floor_check : null;
+  const stratum6Caveat = meetsAllFloors
+    ? null
+    : typeof floorCheckObj?.shortfall_note === 'string' && floorCheckObj.shortfall_note.trim().length > 0
+      ? floorCheckObj.shortfall_note
+      : `Calibration under sample floor (${unmetFloors.join('; ')}); Stratum-6 blind-judged outcomes are caveated.`;
+
+  return {
+    sha256: fileSha,
+    sampling: sampling as 'stratified' | 'unstratified',
+    passed: meetsAllFloors,
+    status: meetsAllFloors ? 'passed' : 'under_floor_disclosed',
+    total_presented: totalPresented,
+    decided_outputs: decidedTotal,
+    cant_tell_count: cantTellCount,
+    cant_tell_fraction: derivedCantTellFraction,
+    derived_agreement: derivedAgreement,
+    derived_raw_kappa: derivedRawKappa,
+    derived_ipw_kappa: derivedIpwKappa,
+    derived_ipw_agreement: derivedIpwAgreement,
+    total_population: totalPopulation,
+    redaction_leaks: 0,
+    max_fpr_gap: maxFprGap,
+    max_fnr_gap: maxFnrGap,
+    per_arm: perArmOut,
+    meets_all_floors: meetsAllFloors,
+    unmet_floors: unmetFloors,
+    pre_run_runner_receipt_sha256:
+      typeof parsed.pre_run_runner_receipt_sha256 === 'string' ? parsed.pre_run_runner_receipt_sha256 : null,
+    panel_items_sha256: typeof parsed.panel_items_sha256 === 'string' ? parsed.panel_items_sha256 : null,
+    stratum6_caveat: stratum6Caveat,
+  };
+}
+
 export interface AnalyzeOptions {
   expectedPreregCommit?: string | null;
   expectedTrialIds?: readonly string[];
@@ -757,8 +1230,8 @@ export function analyzeCountedStudy(
     throw new Error('Blind-judged Stratum-6 trials require a passing --calibration receipt path');
   }
 
-  const calibrationCheck = calibrationReceiptPath
-    ? validateJudgeCalibrationReceipt(calibrationReceiptPath, {
+  const calibrationAudit = calibrationReceiptPath
+    ? auditJudgeCalibrationReceipt(calibrationReceiptPath, {
         expectedPreregCommit: options.expectedPreregCommit ?? null,
       })
     : null;
@@ -997,9 +1470,11 @@ export function analyzeCountedStudy(
     bare_marker_leaks: bareMarkerLeaks,
     judge_redaction_leaks: judgeRedactionLeaks,
     max_receipt_drift_usd: round(maxDrift, 6),
-    calibration_receipt_valid: calibrationCheck ? calibrationCheck.passed : null,
-    calibration_receipt_sha256: calibrationCheck?.sha256 ?? null,
+    calibration_receipt_valid: calibrationAudit ? calibrationAudit.passed : null,
+    calibration_status: calibrationAudit ? calibrationAudit.status : null,
+    calibration_receipt_sha256: calibrationAudit?.sha256 ?? null,
   };
+  const calibrationCleared = !hasBlindJudged || calibrationAudit?.passed === true;
 
   return {
     schema: 'simplify-278121/analysis-v2',
@@ -1013,9 +1488,11 @@ export function analyzeCountedStudy(
       latency_horizon_s: LATENCY_HORIZON_S,
     },
     operational,
+    calibration: calibrationAudit,
     decision: {
-      verdict: allModelsCleared ? 'ADOPT' : 'KEEP',
+      verdict: allModelsCleared && calibrationCleared ? 'ADOPT' : 'KEEP',
       all_models_cleared: allModelsCleared,
+      calibration_cleared: calibrationCleared,
       models_cleared: perModelGates.filter((g) => g.all_gates_passed).map((g) => g.model),
       models_not_cleared: perModelGates
         .filter((g) => !g.all_gates_passed)

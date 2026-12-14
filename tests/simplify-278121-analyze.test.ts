@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import {
   analyzeCountedStudy,
+  auditJudgeCalibrationReceipt,
   computeHorizonKmLatency,
   holmAdjust,
   LATENCY_HORIZON_S,
@@ -212,7 +214,16 @@ describe('simplify-278121 deterministic analyzer', () => {
     expect(rebuilt.operational.total_trials).toBe(810);
     expect(rebuilt.operational.eligible_trials).toBe(810);
     expect(rebuilt.operational.infra_errors).toBe(0);
-    expect(rebuilt.operational.calibration_receipt_valid).toBe(true);
+    expect(rebuilt.operational.calibration_receipt_valid).toBe(false);
+    expect(rebuilt.operational.calibration_status).toBe('under_floor_disclosed');
+    expect(rebuilt.calibration?.total_presented).toBe(102);
+    expect(rebuilt.calibration?.decided_outputs).toBe(98);
+    expect(rebuilt.calibration?.cant_tell_count).toBe(4);
+    expect(rebuilt.calibration?.derived_raw_kappa).toBe(1);
+    expect(rebuilt.calibration?.derived_ipw_kappa).toBe(1);
+    expect(rebuilt.calibration?.total_population).toBe(135);
+    expect(rebuilt.calibration?.unmet_floors.length).toBe(3);
+    expect(rebuilt.decision.calibration_cleared).toBe(false);
     expect(rebuilt.decision.verdict).toBe('KEEP');
     expect(rebuilt.decision.models_cleared).toEqual([]);
     expect(rebuilt.headroom['google:gemini-4-neon']!.counts.can_tell_apart).toBe(2);
@@ -439,4 +450,105 @@ describe('simplify-278121 deterministic analyzer', () => {
     expect(opusMin.latency_s.km_p90).toBeNull();
     expect(opusMin.latency_s.cap_imputed_p90_s).toBe(LATENCY_HORIZON_S);
   });
+
+  test('auditJudgeCalibrationReceipt enforces R78 stratified IPW kappa, R138 abstention exclusion, and fail-closed floor checks', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplify-cal-audit-'));
+    try {
+      const committed = JSON.parse(readFileSync(resolve(COMMITTED_DIR, 'calibration-receipt.json'), 'utf8'));
+
+      // 1. Committed receipt audits cleanly as disclosed under-floor (98 decided / 102 presented, IPW kappa 1.0)
+      const audited = auditJudgeCalibrationReceipt(resolve(COMMITTED_DIR, 'calibration-receipt.json'), {
+        expectedPreregCommit: PINNED_PREREG_COMMIT,
+      });
+      expect(audited.passed).toBe(false);
+      expect(audited.status).toBe('under_floor_disclosed');
+      expect(audited.decided_outputs).toBe(98);
+      expect(audited.derived_ipw_kappa).toBe(1);
+
+      // 2. Claiming passed=true on 98 decided / 102 presented MUST fail closed
+      const falsePass = structuredClone(committed);
+      falsePass.passed = true;
+      falsePass.status = 'passed';
+      const falsePassPath = join(dir, 'false-pass.json');
+      writeFileSync(falsePassPath, JSON.stringify(falsePass));
+      expect(() => auditJudgeCalibrationReceipt(falsePassPath, { expectedPreregCommit: PINNED_PREREG_COMMIT })).toThrow(
+        /certifies passed=true despite unmet decided-output floors/,
+      );
+
+      // 3. sampling="stratified" without strata MUST fail closed
+      const noStrata = structuredClone(committed);
+      delete noStrata.strata;
+      const noStrataPath = join(dir, 'no-strata.json');
+      writeFileSync(noStrataPath, JSON.stringify(noStrata));
+      expect(() => auditJudgeCalibrationReceipt(noStrataPath, { expectedPreregCommit: PINNED_PREREG_COMMIT })).toThrow(
+        /requires non-empty arm-tagged strata/,
+      );
+
+      // 4. Coerced abstention inside confusion matrix (presented - decided != cant_tell_count) MUST fail closed
+      const badAbst = structuredClone(committed);
+      badAbst.confusion.yes.no = 1;
+      badAbst.per_arm_confusion.full_orchestration.yes.no = 1;
+      badAbst.decided_outputs = 99;
+      badAbst.per_arm.full_orchestration.decided = 33;
+      const badAbstPath = join(dir, 'bad-abst.json');
+      writeFileSync(badAbstPath, JSON.stringify(badAbst));
+      expect(() => auditJudgeCalibrationReceipt(badAbstPath, { expectedPreregCommit: PINNED_PREREG_COMMIT })).toThrow(
+        /total_presented .* != cant_tell_count|disagrees/,
+      );
+
+      // 5. Claimed ipw_kappa mismatching ipwKappa(strata) MUST fail closed
+      const badIpw = structuredClone(committed);
+      badIpw.ipw_kappa = 0.85;
+      const badIpwPath = join(dir, 'bad-ipw.json');
+      writeFileSync(badIpwPath, JSON.stringify(badIpw));
+      expect(() => auditJudgeCalibrationReceipt(badIpwPath, { expectedPreregCommit: PINNED_PREREG_COMMIT })).toThrow(
+        /claimed ipw_kappa .* disagrees/,
+      );
+
+      // 6. Fully passing stratified receipt (102 decided = 34/arm, 106 presented, 4 cant_tell = 3.77%, IPW kappa = 1.0) clears passed=true
+      const passing = structuredClone(committed);
+      passing.total_presented = 106;
+      passing.decided_outputs = 102;
+      passing.cant_tell_count = 4;
+      passing.cant_tell_fraction = Number((4 / 106).toFixed(4));
+      passing.passed = true;
+      passing.status = 'passed';
+      // Add +1 yes/yes to bare/SIM-30, +1 to minimal_enhanced/SIM-30, +2 to full_orchestration/SIM-30 (all <= population_n=9)
+      passing.confusion = { yes: { yes: 46, no: 0 }, no: { yes: 0, no: 56 } };
+      passing.per_arm_confusion = {
+        bare: { yes: { yes: 15, no: 0 }, no: { yes: 0, no: 19 } },
+        minimal_enhanced: { yes: { yes: 15, no: 0 }, no: { yes: 0, no: 19 } },
+        full_orchestration: { yes: { yes: 16, no: 0 }, no: { yes: 0, no: 18 } },
+      };
+      passing.per_arm.bare = { ...passing.per_arm.bare, presented: 35, decided: 34, cant_tell_count: 1 };
+      passing.per_arm.minimal_enhanced = { ...passing.per_arm.minimal_enhanced, presented: 35, decided: 34, cant_tell_count: 1 };
+      passing.per_arm.full_orchestration = { ...passing.per_arm.full_orchestration, presented: 36, decided: 34, cant_tell_count: 2 };
+      for (const s of passing.strata) {
+        if (s.name === 'SIM-30') {
+          const add = s.arm === 'full_orchestration' ? 2 : 1;
+          s.sample_n += add;
+          s.confusion.yes.yes += add;
+        }
+      }
+      passing.per_judge.routed_counted_assignment = {
+        ...passing.per_judge.routed_counted_assignment,
+        presented: 106,
+        decided: 102,
+        cant_tell_count: 4,
+        confusion: passing.confusion,
+      };
+      const passingPath = join(dir, 'passing.json');
+      writeFileSync(passingPath, JSON.stringify(passing));
+      const passRes = auditJudgeCalibrationReceipt(passingPath, { expectedPreregCommit: PINNED_PREREG_COMMIT });
+      expect(passRes.passed).toBe(true);
+      expect(passRes.status).toBe('passed');
+      expect(passRes.decided_outputs).toBe(102);
+      expect(passRes.derived_ipw_kappa).toBe(1);
+      expect(passRes.unmet_floors).toEqual([]);
+      expect(passRes.stratum6_caveat).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
 });
