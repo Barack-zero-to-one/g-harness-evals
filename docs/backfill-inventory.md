@@ -1,6 +1,6 @@
 # Research-First Backfill Inventory
 
-Complete git-verified audit of all 91 public benchmark run folders under [benchmarks/](benchmarks/) (65 indexed in [reports-index.md](reports-index.md), 26 unindexed) and all 15 standalone synthesis articles under [findings/](../findings/). Every commit SHA and public PR link below comes from `garrytan/g-harness-evals` `main` history; pre-cutover PR numbers from private history are omitted rather than linked to dead URLs.
+Complete git-verified audit of all 91 public benchmark run folders under [benchmarks/](benchmarks/) (66 indexed in [reports-index.md](reports-index.md), 25 unindexed) and all 15 standalone synthesis articles under [findings/](../findings/). Every commit SHA and public PR link below comes from `garrytan/g-harness-evals` `main` history; pre-cutover PR numbers from private history are omitted rather than linked to dead URLs.
 
 **Scope guard:** Backfilling older reports to the eight-part [report standard](report-standard.md) is staged and voluntary. Historical reports keep their original frozen numbers and receipts; this inventory never adds a blocking gate to routine engineering, tooling, or documentation PRs. Active in-flight studies and frozen receipt files are never edited during backfill.
 
@@ -8,15 +8,15 @@ Complete git-verified audit of all 91 public benchmark run folders under [benchm
 
 | Wave | Benchmark folders | Standalone findings | Priority & rule |
 |---|---:|---:|---|
-| Inaugural (R170) | 1 | 0 | Converted to the eight-part [Research-First Report Standard](report-standard.md) (`r170`; independent Section 8 verification complete), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria. |
+| Inaugural (R170) | 2 | 0 | Published under the eight-part [Research-First Report Standard](report-standard.md) (`r170`; independent Section 8 verification complete), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria. |
 | Wave 1 | 13 | 0 | Recent December 2026 frontier studies and post-cutover public flagships. Highest backfill priority for adding checked related work, three-tier replication, falsification tests, and independent non-author checks. |
 | Wave 2 | 40 | 10 | Earlier frontier studies (October and November 2026), unindexed frontier runs, and topic synthesis articles under `findings/`. Backfill after Wave 1. |
 | Wave 3 | 26 | 5 | Method pilots, calibration rounds, tooling checks, and archived Sonnet/Haiku appendix runs. Retain historical text and add standard headers only where actively cited. |
-| Prereg-only | 11 | 0 | Folders with preregistrations only (including active in-flight or cancelled studies). Do not backfill until counted results merge. |
+| Prereg-only | 10 | 0 | Folders with preregistrations only (including active in-flight or cancelled studies). Do not backfill until counted results merge. |
 
 ## Null, reversal, and non-adoption studies highlighted for researchers
 
-External researchers often learn more from fair tests where an intervention failed to clear its bar, produced a null result, required a method fix, or lost to a simpler baseline. Across the 91 benchmark folders, 39 folders record a `CUT-CANDIDATE`, `FIX-METHOD`, `INCONCLUSIVE`, null-effect, or non-adoption (`KEEP` baseline) outcome (excluding positive-adoption studies, tooling validations, and parity scoreboards):
+External researchers often learn more from fair tests where an intervention failed to clear its bar, produced a null result, required a method fix, or lost to a simpler baseline. Across the 91 benchmark folders, 40 folders record a `CUT-CANDIDATE`, `FIX-METHOD`, `INCONCLUSIVE`, null-effect, or non-adoption (`KEEP` baseline) outcome (excluding positive-adoption studies, tooling validations, and parity scoreboards):
 
 | Folder | Date | Permalink | Outcome | Wave | Indexed | Why highlighted |
 |---|---|---|---|---|---|---|
@@ -58,14 +58,16 @@ External researchers often learn more from fair tests where an intervention fail
 | [2026-12-ideal-harness-v2](benchmarks/2026-12-ideal-harness-v2/report.md) ([reproduce](benchmarks/2026-12-ideal-harness-v2/reproduce.md)) | 2026-12-13 | [`7f1175e`](https://github.com/garrytan/g-harness-evals/tree/7f1175e3b3c185799acdf590e65aab79a7fcb1f8/docs/benchmarks/2026-12-ideal-harness-v2) · [#74](https://github.com/garrytan/g-harness-evals/pull/74) | non-adoption | Wave 1 | yes | No layered Pi 1.5.0 stack beat plain Pi; full stack raised Opus cost 1.51x (keep plain baseline) |
 | [2026-12-return-to-project](benchmarks/2026-12-return-to-project/report.md) ([reproduce](benchmarks/2026-12-return-to-project/reproduce.md)) | 2026-12-03 | [`ab4aed9`](https://github.com/garrytan/g-harness-evals/tree/ab4aed90e333c7d3893d941ed6bb55ace9ec096b/docs/benchmarks/2026-12-return-to-project) · [#13](https://github.com/garrytan/g-harness-evals/pull/13) | **FIX-METHOD** | Wave 1 | yes | gbrain did not beat plain project notes on Claude Code and trailed on Codex |
 | [2026-12-review-proven-bugs](benchmarks/2026-12-review-proven-bugs/report.md) ([reproduce](benchmarks/2026-12-review-proven-bugs/reproduce.md)) | 2026-12-07 | [`9d426e8`](https://github.com/garrytan/g-harness-evals/tree/9d426e833c46933048bade7deec278f76990fad0/docs/benchmarks/2026-12-review-proven-bugs) · [#46](https://github.com/garrytan/g-harness-evals/pull/46) | **INCONCLUSIVE** | Wave 1 | no | Preregistered verdict INCONCLUSIVE on all 3 pairs because 25/48 clean controls held real bugs |
+| [2026-12-opus-stop-gate-52](benchmarks/2026-12-opus-stop-gate-52/report.md) ([reproduce](benchmarks/2026-12-opus-stop-gate-52/reproduce.md)) | 2026-12-14 | [`852a2a7`](https://github.com/garrytan/g-harness-evals/tree/852a2a722dc958dd06e4cf75dd4fa413e5d9893d/docs/benchmarks/2026-12-opus-stop-gate-52) · [#90](https://github.com/garrytan/g-harness-evals/pull/90) | **KEEP** (baseline) | Inaugural (R170) | yes | Reversed the 18-task Opus stop-gate hint: 77.9% vs 84.6% plain (-6.73 pp) at 1.26x cost/solve ($0.68 vs $0.54, p = 0.0303); keep plain Pi 1.5.0 |
 | [2026-12-simplify-278121](benchmarks/2026-12-simplify-278121/report.md) ([reproduce](benchmarks/2026-12-simplify-278121/reproduce.md)) | 2026-12-14 | [`0910a0b`](https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121) · [#84](https://github.com/garrytan/g-harness-evals/pull/84) | **KEEP** (baseline) | Inaugural (R170) | yes | 31.5% to 57.3% lower cost/solve, but 0 of 3 models cleared all adoption/safety criteria; keep current orchestration |
 
-## Inaugural (R170) (1 benchmark folder)
+## Inaugural (R170) (2 benchmark folders)
 
-Converted to the eight-part [Research-First Report Standard](report-standard.md) (`r170`; independent Section 8 verification complete), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria.
+Published under the eight-part [Research-First Report Standard](report-standard.md) (`r170`; independent Section 8 verification complete), with three-tier replication (`reproduce.md`), checked related work, and pre-specified falsification criteria.
 
 | Folder | Date | Permalink | Indexed | Grade | Verdict | Replication tier | Audited missing standard sections |
 |---|---|---|---|---|---|---|---|
+| [2026-12-opus-stop-gate-52](benchmarks/2026-12-opus-stop-gate-52/report.md) ([reproduce](benchmarks/2026-12-opus-stop-gate-52/reproduce.md)) | 2026-12-14 | [`852a2a7`](https://github.com/garrytan/g-harness-evals/tree/852a2a722dc958dd06e4cf75dd4fa413e5d9893d/docs/benchmarks/2026-12-opus-stop-gate-52) · [#90](https://github.com/garrytan/g-harness-evals/pull/90) | yes | frontier | **KEEP** (baseline) | offline / live / private | None (published under R170; Section 8 verified PASS) |
 | [2026-12-simplify-278121](benchmarks/2026-12-simplify-278121/report.md) ([reproduce](benchmarks/2026-12-simplify-278121/reproduce.md)) | 2026-12-14 | [`0910a0b`](https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121) · [#84](https://github.com/garrytan/g-harness-evals/pull/84) | yes | frontier | **KEEP** (baseline) | offline / live / private | None (converted; Section 8 verified PASS) |
 
 ## Wave 1 (13 benchmark folders)
@@ -168,7 +170,7 @@ Method pilots, calibration rounds, tooling checks, and archived Sonnet/Haiku app
 | [2026-11-01-replicate-validation](benchmarks/2026-11-01-replicate-validation/report.md) ([reproduce](benchmarks/2026-11-01-replicate-validation/reproduce.md)) | 2026-11-06 | [`8f6ce68`](https://github.com/garrytan/g-harness-evals/tree/8f6ce6876d4d34dd103ca67b4e8e9c064339f8de/docs/benchmarks/2026-11-01-replicate-validation) | yes | method | none | offline / live / private | Abstract, Related work, Results, Threats & disclosures, 3-way Replication, Falsification test, Non-author check |
 | [2026-11-02-v04-cal-r1](benchmarks/2026-11-02-v04-cal-r1/report.md) ([reproduce](benchmarks/2026-11-02-v04-cal-r1/reproduce.md)) | 2026-11-07 | [`9813b33`](https://github.com/garrytan/g-harness-evals/tree/9813b33e69359c703efa45d14df6ed4fcf4e0d55/docs/benchmarks/2026-11-02-v04-cal-r1) | yes | method | **FIX-METHOD** | offline / live / private | Abstract, Related work, Results, Threats & disclosures, 3-way Replication, Falsification test, Non-author check |
 
-## Prereg-only (11 benchmark folders)
+## Prereg-only (10 benchmark folders)
 
 Folders with preregistrations only (including active in-flight or cancelled studies). Do not backfill until counted results merge.
 
@@ -184,7 +186,6 @@ Folders with preregistrations only (including active in-flight or cancelled stud
 | [2026-11-02-v04-cal-r4](benchmarks/2026-11-02-v04-cal-r4/PREREGISTRATION.md) ([reproduce](benchmarks/2026-11-02-v04-cal-r4/reproduce.md)) | 2026-11-06 | [`745b20f`](https://github.com/garrytan/g-harness-evals/tree/745b20f3e6eb00d3ac6986cdcce3498b613ff778/docs/benchmarks/2026-11-02-v04-cal-r4) | yes | method | none | prereg-only | Preregistration only (no report yet) |
 | [2026-11-02-v04-frozen-dev](benchmarks/2026-11-02-v04-frozen-dev/PREREGISTRATION.md) ([reproduce](benchmarks/2026-11-02-v04-frozen-dev/reproduce.md)) | 2026-11-06 | [`745b20f`](https://github.com/garrytan/g-harness-evals/tree/745b20f3e6eb00d3ac6986cdcce3498b613ff778/docs/benchmarks/2026-11-02-v04-frozen-dev) | yes | method | none | prereg-only | Preregistration only (no report yet) |
 | [2026-11-02-v04-transfer](benchmarks/2026-11-02-v04-transfer/PREREGISTRATION.md) ([reproduce](benchmarks/2026-11-02-v04-transfer/reproduce.md)) | 2026-11-06 | [`37fc58d`](https://github.com/garrytan/g-harness-evals/tree/37fc58d1da815fa4fb169e811ec924be19b66345/docs/benchmarks/2026-11-02-v04-transfer) | yes | method | none | prereg-only | Preregistration only (no report yet) |
-| [2026-12-opus-stop-gate-52](benchmarks/2026-12-opus-stop-gate-52/PREREGISTRATION.md) | 2026-12-13 | [`4689091`](https://github.com/garrytan/g-harness-evals/tree/46890912987b29a8f0f8ba3ac7afe38872c8cbca/docs/benchmarks/2026-12-opus-stop-gate-52) · [#77](https://github.com/garrytan/g-harness-evals/pull/77) | no | prereg-only | none | prereg-only | Preregistration only (no report yet) |
 
 ## Standalone findings articles (15 files)
 

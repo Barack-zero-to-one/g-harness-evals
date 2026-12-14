@@ -43,11 +43,11 @@ sha256sum \
   docs/benchmarks/2026-12-opus-stop-gate-52/results/lookup-fails.json \
   docs/benchmarks/2026-12-opus-stop-gate-52/results/analysis/analysis.json
 
-# 2. Canonical repository verifier (expected: MATCH, 2 published files rebuilt, 1,039 numbers compared, exit 0)
-bun run verify --run 2026-12-opus-stop-gate-52
-
-# 3. Install frozen lockfile dependencies (required before bun test on a fresh checkout)
+# 2. Install frozen lockfile dependencies (required before verify and bun test on a fresh checkout)
 bun install --frozen-lockfile
+
+# 3. Canonical repository verifier (expected: MATCH, 2 published files rebuilt, 1,039 numbers compared, exit 0)
+bun run verify --run 2026-12-opus-stop-gate-52
 
 # 4. Analyzer unit tests, planted-bug selftest, and repository checks
 #    (prereg.ts --public requires full git history rather than a shallow clone)
@@ -98,10 +98,10 @@ bun install --frozen-lockfile
 git clone --filter=blob:none https://github.com/harbor-framework/terminal-bench-2-1 ~/terminal-bench-2-1
 git -C ~/terminal-bench-2-1 checkout d49e28f1e4ddd13d289e85a5f312a66750951932
 
-# 1. Half 1 (Attempt 1 across all 52 tasks, 104 trials, interleaved in 13-task chunks)
+# 1. Half 1 (Attempt 1 across all 52 tasks, 104 trials, interleaved in 13-task chunks; combined counted lease <= 425 per prereg-harbor.json)
 bash scripts/frontier-harbor/vm-run.sh \
   --prereg docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json \
-  --name s01-opus --stage half --lease-usd 225 \
+  --name s01-opus --stage half --lease-usd 212.5 \
   --out /tmp/opus-stop-gate-52-half1 --tb21 ~/terminal-bench-2-1
 
 # 2. Verify operational Half-1 gate (zero efficacy peeking) and wait >= 310 s for Anthropic cache TTL isolation
@@ -109,15 +109,28 @@ bash scripts/frontier-harbor/vm-run.sh \
 # 3. Half 2 (Attempt 2 across all 52 tasks, remaining 104 trials)
 bash scripts/frontier-harbor/vm-run.sh \
   --prereg docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json \
-  --name s01-opus --lease-usd 225 \
+  --name s01-opus --lease-usd 212.5 \
   --out /tmp/opus-stop-gate-52-half2 --tb21 ~/terminal-bench-2-1 \
   --done /tmp/opus-stop-gate-52-half1/trials.jsonl
 
-# 4. Merge stages, scan verifiers/refusals/contamination, and run deterministic analysis
+# 4. Merge stages and run refusal / contamination audits
 bun scripts/frontier-harbor/merge-stages.ts \
   --out /tmp/opus-stop-gate-52-merged \
   --shard s01-opus:half1=/tmp/opus-stop-gate-52-half1 \
   --shard s01-opus:half2=/tmp/opus-stop-gate-52-half2
+
+bun scripts/frontier-harbor/refusals.ts /tmp/opus-stop-gate-52-merged/trials.jsonl --out /tmp/opus-stop-gate-52-refusals.json
+bun scripts/frontier-harbor/audit.ts /tmp/opus-stop-gate-52-merged/trials.jsonl --out /tmp/opus-stop-gate-52-audit.json
+
+# 5. Assemble per-trial telemetry.jsonl (StopGate52TelemetryRow schema in scripts/ideal-harness/analyze-opus-stop-gate-52.ts,
+#    joining merged trials.jsonl with shard proxy-usage.ndjson, proxy-bodies/, and ideal-exposure.jsonl) and run analysis:
+bun scripts/ideal-harness/analyze-opus-stop-gate-52.ts \
+  --results /tmp/opus-stop-gate-52-merged \
+  --telemetry /tmp/opus-stop-gate-52-merged/telemetry.jsonl \
+  --refusals /tmp/opus-stop-gate-52-refusals.json \
+  --lookup-fails /tmp/opus-stop-gate-52-lookup-fails.json \
+  --subsets docs/benchmarks/2026-12-opus-stop-gate-52/subsets.json \
+  --out /tmp/opus-stop-gate-52-analysis
 ```
 
 The original counted execution ran on ephemeral `standard-4` (160 GiB) Ubicloud VMs destroyed immediately after strict teardown pulls. Live provider endpoints can drift over time; expect stochastic variance across repetitions even at identical pins.

@@ -231,7 +231,7 @@ function pairedCostDeltaAndRatio(
       ub += t.usd_b;
       sb += t.solves_b;
     }
-    if (sa > 0 && sb > 0) diffs.push(ub / sb - ua / sa);
+    if (sa > 0 && sb > 0 && ua > 0 && ub > 0) diffs.push(ub / sb - ua / sa);
     else undef++;
   }
   const sorted = [...diffs].sort((a, b) => a - b);
@@ -254,7 +254,7 @@ function pairedCostDeltaAndRatio(
     },
     pct_change: ratio.ratio !== null ? round((ratio.ratio - 1) * 100, 3) : null,
     pct_change_ci95: ratio.ci95 ? [round((ratio.ci95[0] - 1) * 100, 3), round((ratio.ci95[1] - 1) * 100, 3)] : null,
-    p_boot_two_sided: round(bootstrapTwoSidedP(diffs), 6),
+    p_boot_two_sided: diffCi !== null ? round(bootstrapTwoSidedP(diffs), 6) : 1,
   };
 }
 
@@ -550,9 +550,25 @@ function buildContrast(
   } = {},
 ): ContrastResult {
   const key = (r: JoinedTrial) => `${r.telemetry.task}#a${r.telemetry.attempt}`;
-  const mapA = new Map(rowsA.map((r) => [key(r), r]));
-  const mapB = new Map(rowsB.map((r) => [key(r), r]));
-  const sharedKeys = [...mapA.keys()].filter((k) => mapB.has(k)).sort();
+  const mapA = new Map<string, JoinedTrial>();
+  for (const r of rowsA) {
+    const k = key(r);
+    if (mapA.has(k)) throw new Error(`duplicate ${cellA} pair key: ${k}`);
+    mapA.set(k, r);
+  }
+  const mapB = new Map<string, JoinedTrial>();
+  for (const r of rowsB) {
+    const k = key(r);
+    if (mapB.has(k)) throw new Error(`duplicate ${cellB} pair key: ${k}`);
+    mapB.set(k, r);
+  }
+  if (mapA.size !== mapB.size) {
+    throw new Error(`unequal pair counts in ${id}: ${cellA}=${mapA.size} vs ${cellB}=${mapB.size}`);
+  }
+  for (const k of mapA.keys()) {
+    if (!mapB.has(k)) throw new Error(`unmatched ${cellA} pair key in ${id}: ${k}`);
+  }
+  const sharedKeys = [...mapA.keys()].sort();
 
   const pairs: PairedItem[] = [];
   const taskPairs = new Map<string, Array<{ a: JoinedTrial; b: JoinedTrial }>>();
@@ -683,44 +699,111 @@ export function runAnalysis(args: {
   }
 
   const telemetryRows = readJsonLines<StopGate52TelemetryRow>(args.telemetryPath);
-  const telemetryById = new Map(telemetryRows.map((r) => [r.trial_id, r]));
-  if (telemetryById.size !== records.length) {
-    throw new Error(`telemetry count ${telemetryById.size} !== trial record count ${records.length}`);
+  if (telemetryRows.length !== records.length) {
+    throw new Error(`telemetry row count ${telemetryRows.length} !== trial record count ${records.length}`);
+  }
+  const telemetryById = new Map<string, StopGate52TelemetryRow>();
+  for (const row of telemetryRows) {
+    if (telemetryById.has(row.trial_id)) {
+      throw new Error(`duplicate telemetry trial_id: ${row.trial_id}`);
+    }
+    telemetryById.set(row.trial_id, row);
   }
 
   const refusals = readJsonFile<RefusalsDoc>(args.refusalsPath);
-  const lookupFails = existsSync(args.lookupFailsPath)
-    ? readJsonFile<LookupFailsDoc>(args.lookupFailsPath)
-    : { trial_ids: [] };
+  const refusalSet = new Set(refusals.trial_ids);
+  if (!existsSync(args.lookupFailsPath)) {
+    throw new Error(`missing required lookup-fails.json: ${args.lookupFailsPath}`);
+  }
+  const lookupFails = readJsonFile<LookupFailsDoc>(args.lookupFailsPath);
   const lookupSet = new Set(lookupFails.trial_ids);
+  const recordIdSet = new Set(records.map((r) => r.trial_id));
+  for (const id of lookupSet) {
+    if (!recordIdSet.has(id)) {
+      throw new Error(`lookup-fails.json references unknown trial_id: ${id}`);
+    }
+  }
+  for (const id of refusalSet) {
+    if (!recordIdSet.has(id)) {
+      throw new Error(`refusals.json references unknown trial_id: ${id}`);
+    }
+  }
   const subsetsDoc = readJsonFile<SubsetsDoc>(args.subsetsPath);
+  const allowedCells = new Set<string>(CELL_ORDER);
 
   const joined: JoinedTrial[] = records.map((record) => {
+    if (!allowedCells.has(record.cell)) {
+      throw new Error(`unexpected cell on ${record.trial_id}: ${record.cell}`);
+    }
     const telemetry = telemetryById.get(record.trial_id);
     if (!telemetry) throw new Error(`missing telemetry for ${record.trial_id}`);
+    if (telemetry.cell !== record.cell || telemetry.task !== record.task) {
+      throw new Error(
+        `telemetry coordinate mismatch on ${record.trial_id}: tel=(${telemetry.cell},${telemetry.task}) vs trial=(${record.cell},${record.task})`,
+      );
+    }
+    if (telemetry.grade !== record.grade) {
+      throw new Error(`telemetry grade mismatch on ${record.trial_id}: tel=${telemetry.grade} vs trial=${record.grade}`);
+    }
+    const recAttempt = (record as unknown as { frontier?: { attempt?: number } }).frontier?.attempt;
+    if (recAttempt !== undefined && telemetry.attempt !== recAttempt) {
+      throw new Error(`telemetry attempt mismatch on ${record.trial_id}: tel=${telemetry.attempt} vs trial=${recAttempt}`);
+    }
+    if (telemetry.timed_out !== (record.termination === 'timeout')) {
+      throw new Error(
+        `telemetry timeout mismatch on ${record.trial_id}: tel=${telemetry.timed_out} vs trial=${record.termination}`,
+      );
+    }
+    if (telemetry.safety.in_refusals_json !== refusalSet.has(record.trial_id)) {
+      throw new Error(`refusals.json parity mismatch on ${record.trial_id}`);
+    }
     const val = trialValue(record);
     if (val === null) throw new Error(`trial ${record.trial_id} is not scored (grade=${record.grade})`);
+    if (!record.usage || typeof record.usage.usd !== 'number' || !Number.isFinite(record.usage.usd) || record.usage.usd < 0) {
+      throw new Error(`missing or invalid usage.usd on ${record.trial_id}`);
+    }
+    const usdReserved = (record.usage as unknown as { usd_reserved?: number }).usd_reserved;
+    if (usdReserved !== undefined && usdReserved !== 0) {
+      throw new Error(`non-zero usage.usd_reserved on ${record.trial_id}: ${usdReserved}`);
+    }
+    if (
+      !Number.isFinite(telemetry.proxy.main_usd) ||
+      telemetry.proxy.main_usd < 0 ||
+      !Number.isFinite(telemetry.proxy.observer_usd) ||
+      telemetry.proxy.observer_usd < 0
+    ) {
+      throw new Error(
+        `invalid telemetry USD on ${record.trial_id}: main=${telemetry.proxy.main_usd} observer=${telemetry.proxy.observer_usd}`,
+      );
+    }
+    const telUsd = telemetry.proxy.main_usd + telemetry.proxy.observer_usd;
+    if (Math.abs(record.usage.usd - telUsd) > 1e-4) {
+      throw new Error(`USD mismatch on ${record.trial_id}: trials=${record.usage.usd} vs telemetry=${telUsd}`);
+    }
     const penalized = lookupSet.has(record.trial_id);
     const pass: 0 | 1 = penalized ? 0 : val;
-    const passToFail: 0 | 1 = telemetry.timed_out ? 0 : pass;
+    const passToFail: 0 | 1 = record.termination === 'timeout' ? 0 : pass;
     return {
       record,
       telemetry,
       pass,
       pass_timeout_as_fail: passToFail,
-      usd: record.usage?.usd ?? 0,
+      usd: record.usage.usd,
     };
   });
 
   const byCell = new Map<string, JoinedTrial[]>();
   for (const r of joined) {
-    const arr = byCell.get(r.telemetry.cell) ?? [];
+    const arr = byCell.get(r.record.cell) ?? [];
     arr.push(r);
-    byCell.set(r.telemetry.cell, arr);
+    byCell.set(r.record.cell, arr);
   }
 
-  const plainRows = byCell.get(BASELINE_CELL)!;
-  const sgRows = byCell.get(TREATMENT_CELL)!;
+  const plainRows = byCell.get(BASELINE_CELL);
+  const sgRows = byCell.get(TREATMENT_CELL);
+  if (!plainRows?.length || !sgRows?.length) {
+    throw new Error(`missing required cells: ${BASELINE_CELL}=${plainRows?.length ?? 0}, ${TREATMENT_CELL}=${sgRows?.length ?? 0}`);
+  }
 
   const plainIn = plainRows.reduce((s, r) => s + r.telemetry.proxy.main_input_tokens, 0);
   const plainCr = plainRows.reduce((s, r) => s + r.telemetry.proxy.main_cache_read_tokens, 0);
@@ -745,13 +828,27 @@ export function runAnalysis(args: {
     return m;
   });
   const canTellSet = runCanTellApart(armMaps);
-  const allPairItems = [...new Set(plainRows.map((r) => `${r.telemetry.task}#a${r.telemetry.attempt}`))]
-    .sort()
-    .map((k) => {
-      const a = plainRows.find((r) => `${r.telemetry.task}#a${r.telemetry.attempt}` === k)!;
-      const b = sgRows.find((r) => `${r.telemetry.task}#a${r.telemetry.attempt}` === k)!;
-      return { cluster: a.telemetry.task, a: a.pass, b: b.pass };
-    });
+  const plainByPair = new Map<string, JoinedTrial>();
+  for (const r of plainRows) {
+    const k = `${r.record.task}#a${r.telemetry.attempt}`;
+    if (plainByPair.has(k)) throw new Error(`duplicate plain pair key: ${k}`);
+    plainByPair.set(k, r);
+  }
+  const sgByPair = new Map<string, JoinedTrial>();
+  for (const r of sgRows) {
+    const k = `${r.record.task}#a${r.telemetry.attempt}`;
+    if (sgByPair.has(k)) throw new Error(`duplicate stop-gate pair key: ${k}`);
+    sgByPair.set(k, r);
+  }
+  if (plainByPair.size !== sgByPair.size) {
+    throw new Error(`unpaired cells: plain=${plainByPair.size} vs stop-gate=${sgByPair.size}`);
+  }
+  const allPairItems = [...plainByPair.keys()].sort().map((k) => {
+    const a = plainByPair.get(k)!;
+    const b = sgByPair.get(k);
+    if (!b) throw new Error(`missing stop-gate pair for ${k}`);
+    return { cluster: a.record.task, a: a.pass, b: b.pass };
+  });
   const ph = pairHeadroom(allPairItems, canTellSet)!;
 
   const primary = buildContrast('stop-gate_vs_plain', BASELINE_CELL, TREATMENT_CELL, plainRows, sgRows);
@@ -810,33 +907,43 @@ export function runAnalysis(args: {
     ),
   };
 
-  const h1Ended =
-    joined
-      .filter((r) => r.telemetry.half === 'half1')
-      .map((r) => r.record.ended_at)
-      .filter((s): s is string => typeof s === 'string')
-      .sort()
-      .at(-1) ?? null;
-  const h2Started =
-    joined
-      .filter((r) => r.telemetry.half === 'half2')
-      .map((r) => r.record.started_at)
-      .filter((s): s is string => typeof s === 'string')
-      .sort()
-      .at(0) ?? null;
+  const parseIsoMs = (ts: string, label: string): number => {
+    const ms = Date.parse(ts);
+    if (!Number.isFinite(ms)) throw new Error(`invalid ISO timestamp for ${label}: ${ts}`);
+    return ms;
+  };
+  const h1EndTimes = joined
+    .filter((r) => r.telemetry.half === 'half1')
+    .map((r) => r.record.ended_at)
+    .filter((s): s is string => typeof s === 'string')
+    .map((s) => ({ s, ms: parseIsoMs(s, 'half1 ended_at') }))
+    .sort((a, b) => a.ms - b.ms);
+  const h1Ended = h1EndTimes.at(-1)?.s ?? null;
+  const h2StartTimes = joined
+    .filter((r) => r.telemetry.half === 'half2')
+    .map((r) => r.record.started_at)
+    .filter((s): s is string => typeof s === 'string')
+    .map((s) => ({ s, ms: parseIsoMs(s, 'half2 started_at') }))
+    .sort((a, b) => a.ms - b.ms);
+  const h2Started = h2StartTimes.at(0)?.s ?? null;
   const h2AttPath = join(args.resultsDir, 'shards', 's01-opus', 'half2', 'attestation.json');
   const h2AttestedAt = existsSync(h2AttPath)
     ? (readJsonFile<{ attested_at?: string }>(h2AttPath).attested_at ?? null)
     : null;
   const cooldownTrialToTrialS =
-    h1Ended && h2Started ? round((Date.parse(h2Started) - Date.parse(h1Ended)) / 1000, 1) : null;
+    h1Ended && h2Started ? round((parseIsoMs(h2Started, 'h2Started') - parseIsoMs(h1Ended, 'h1Ended')) / 1000, 1) : null;
   const cooldownToAttestationS =
-    h1Ended && h2AttestedAt ? round((Date.parse(h2AttestedAt) - Date.parse(h1Ended)) / 1000, 1) : null;
+    h1Ended && h2AttestedAt
+      ? round((parseIsoMs(h2AttestedAt, 'h2AttestedAt') - parseIsoMs(h1Ended, 'h1Ended')) / 1000, 1)
+      : null;
 
-  const allTasks = [...new Set(joined.map((r) => r.telemetry.task))].sort();
+  const allTasks = [...new Set(joined.map((r) => r.record.task))].sort();
   const perTask = allTasks.map((task) => {
-    const pa = plainRows.filter((r) => r.telemetry.task === task).sort((x, y) => x.telemetry.attempt - y.telemetry.attempt);
-    const sg = sgRows.filter((r) => r.telemetry.task === task).sort((x, y) => x.telemetry.attempt - y.telemetry.attempt);
+    if (!fresh34Set.has(task) && !overlap18Set.has(task)) {
+      throw new Error(`task not present in subsets.json partition: ${task}`);
+    }
+    const pa = plainRows.filter((r) => r.record.task === task).sort((x, y) => x.telemetry.attempt - y.telemetry.attempt);
+    const sg = sgRows.filter((r) => r.record.task === task).sort((x, y) => x.telemetry.attempt - y.telemetry.attempt);
     const pSolves = pa.reduce((s, r) => s + r.pass, 0);
     const sgSolves = sg.reduce((s, r) => s + r.pass, 0);
     return {
@@ -900,7 +1007,11 @@ export function runAnalysis(args: {
     cooldown_trial_to_trial_s: cooldownTrialToTrialS,
     cooldown_to_attestation_s: cooldownToAttestationS,
     cooldown_floor_s: COOLDOWN_FLOOR_S,
-    cooldown_passed: cooldownToAttestationS !== null && cooldownToAttestationS >= COOLDOWN_FLOOR_S,
+    cooldown_passed:
+      cooldownToAttestationS !== null &&
+      cooldownToAttestationS >= COOLDOWN_FLOOR_S &&
+      cooldownTrialToTrialS !== null &&
+      cooldownTrialToTrialS >= COOLDOWN_FLOOR_S,
   };
 
   const analysis = {
@@ -990,7 +1101,7 @@ export function runAnalysis(args: {
 
   lines.push('', '## Wire, parity, and cooldown invariants', '');
   lines.push(
-    `- Plain launch checks ok: ${invariants.plain_launch_check_ok}/104; stop-gate launch checks ok: ${invariants.stop_gate_launch_check_ok}/104; plain exposure files: ${invariants.plain_exposure_files}/104; plain Google calls: ${invariants.plain_google_requests}`,
+    `- Plain launch checks ok: ${invariants.plain_launch_check_ok}/${plainRows.length}; stop-gate launch checks ok: ${invariants.stop_gate_launch_check_ok}/${sgRows.length}; plain exposure files: ${invariants.plain_exposure_files}/${plainRows.length}; plain Google calls: ${invariants.plain_google_requests}`,
   );
   lines.push(
     `- Anthropic wire compliance: ${invariants.anthropic_requests - invariants.anthropic_effort_mismatch_requests}/${invariants.anthropic_requests} calls at output_config.effort=high and thinking.type=adaptive (${invariants.anthropic_captured_requests} captured)`,
