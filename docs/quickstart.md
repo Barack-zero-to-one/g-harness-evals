@@ -99,3 +99,9 @@ Local `quick-eval` stages lightweight stub fixtures to verify wiring, metering, 
 - **[docs/raw-archive.md](raw-archive.md):** manifest verification and archive layout for stripped raw trial data.
 - **[docs/recipes/README.md](recipes/README.md):** copy-paste setup playbooks grounded in merged benchmark reports.
 - **[CONTRIBUTING.md](../CONTRIBUTING.md):** contribution policy and pre-PR checks.
+
+## Changelog
+
+### 2026-12-14: separate practitioner quickstart from researcher-first README
+
+Moved the 5-minute keyless `quick-eval` walkthrough, custom adapter wrapper, and container replication entry points out of `README.md` into this standalone hub page so `README.md` stays focused on empirical research questions, verified findings, and 30-second offline receipt verification.

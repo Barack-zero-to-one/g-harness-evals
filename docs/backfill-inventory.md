@@ -221,3 +221,9 @@ Cross-study syntheses and claim files under [findings/](../findings/). Each link
 1. Never alter frozen `PREREGISTRATION.md`, `results/trials.jsonl`, `results/analysis.json`, calibration receipts, or historical verdicts.
 2. Follow the three-role separation in [report-standard.md](report-standard.md): draft researcher-facing prose strictly from frozen receipts and live-checked citations, disclose model assistance in frontmatter and Section 5, and complete Section 8 with an independent non-author verification check before merging.
 3. Update the folder row in `docs/scoreboard/reports.json` (`"report_standard": "r170"`), rerun `bun scripts/scoreboard/build.ts` and `bun scripts/scoreboard/build-site.ts`, and confirm `bun run verify --run <folder>` returns `MATCH`.
+
+## Changelog
+
+### 2026-12-14: initial repository-wide research backfill audit
+
+Published the complete git-verified audit of all 91 benchmark folders under `docs/benchmarks/` and all 15 standalone articles under `findings/` with immutable commit permalinks, post-cutover public PR links, null/reversal highlights, missing Report Standard sections, and staged Wave 0 through Wave 3 priorities.
