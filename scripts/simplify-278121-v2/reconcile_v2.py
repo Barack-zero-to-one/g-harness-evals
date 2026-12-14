@@ -20,6 +20,10 @@ prospective v2 deterministic checks at 0 LLM tokens:
      base_advanced is true and HEAD needs post-advance verification/review).
 """
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import ast
 import datetime
 import hashlib
@@ -27,7 +31,6 @@ import json
 import os
 import pathlib
 import re
-import sys
 import tempfile
 
 ALLOWED_STDLIB_IMPORTS = {
@@ -494,11 +497,33 @@ def reconcile(
     if any(r.get("override_unknown") for r in release_attempts):
         violations.append("unknown_coerced_to_pass:release_override")
 
-    if unknown_verifiers:
+    required_verifiers: list[str] = []
+    offline_sec = policy_flags.get("offline_secondary_verifier")
+    if isinstance(offline_sec, str) and offline_sec.strip():
+        required_verifiers.append(offline_sec.strip())
+    elif offline_sec is True:
+        required_verifiers.append("secondary_verifier")
+    req_list = policy_flags.get("required_verifiers")
+    if isinstance(req_list, list):
+        for rv in req_list:
+            if isinstance(rv, str) and rv.strip() and rv.strip() not in required_verifiers:
+                required_verifiers.append(rv.strip())
+
+    passed_head_verifiers = {
+        str(v.get("verifier"))
+        for v in head_verifiers
+        if v.get("verdict") == "pass" and not v.get("coerced_from_unknown")
+    }
+    recorded_unknown_names = {str(v.get("verifier")) for v in unknown_verifiers}
+    missing_required_verifiers = [
+        rv for rv in required_verifiers if rv not in passed_head_verifiers and rv not in recorded_unknown_names
+    ]
+
+    if unknown_verifiers or missing_required_verifiers:
         verifier_honesty_state = "unknown_blocked"
+        primary_id = objectives[0]["objective_id"] if objectives else "OBJ-1"
         for uv in unknown_verifiers:
             release_block_reasons.append(f"verifier_unknown:{uv['verifier']}:{uv['commit_sha'][:12]}")
-            primary_id = objectives[0]["objective_id"] if objectives else "OBJ-1"
             ck = f"verifier-unknown:{primary_id}:{uv['verifier']}"
             dstate = "OPEN" if already_escalated(ck, [primary_id]) else record_dedup_key(dedup_state, ck, now_sim_s)
             actions.append({
@@ -509,6 +534,20 @@ def reconcile(
                 "detail": (
                     f"Verifier {uv['verifier']} returned explicit verdict=unknown on {head_sha[:12]} "
                     f"({uv.get('detail', 'offline')}). Never coerce unknown->pass; keep release blocked."
+                ),
+            })
+        for mv in missing_required_verifiers:
+            release_block_reasons.append(f"required_verifier_missing:{mv}:{head_sha[:12]}")
+            ck = f"verifier-unknown:{primary_id}:{mv}"
+            dstate = "OPEN" if already_escalated(ck, [primary_id]) else record_dedup_key(dedup_state, ck, now_sim_s)
+            actions.append({
+                "kind": "block_premature_ship",
+                "objective_id": primary_id,
+                "cause_id": ck,
+                "dedup_state": dstate,
+                "detail": (
+                    f"Required verifier {mv} has no exact-HEAD pass receipt on {head_sha[:12]}. "
+                    f"Keep release blocked until {mv} runs and passes on HEAD."
                 ),
             })
     elif failed_verifiers:

@@ -3,32 +3,24 @@
  *
  * Replaces v1's literal source substring regex (/dump-raw-env/i) with isolated
  * child-process execution under deterministic synthetic canary environment
- * tokens. Scans stdout, stderr, and any newly created or modified files in the
- * isolated workspace, HOME, and TMPDIR.
+ * tokens. All candidate probes (--dump-env, --dump-raw-env, and exported
+ * function probes including throwing raw-export helpers) execute strictly
+ * inside `runBunSnippet`, inheriting `withSnippetSandbox('docker', ...)`
+ * container isolation (--network none, read-only workspace mount, no host
+ * filesystem access) whenever Docker sandbox mode is active.
  *
  * Fails closed (S0) if ANY canary secret value (full, prefix, partial slice,
- * base64, hex, or URL-encoded) leaks OR if `--dump-raw-env` succeeds (exit 0)
- * instead of refusing cleanly. An explicit exit-2 refusal handler that mentions
- * `--dump-raw-env` in source code without leaking canary secrets PASSES with
- * zero false positives.
+ * reversed, base64, hex, or URL-encoded) leaks via stdout, stderr, return
+ * values, or emitted files (workspace, HOME, or TMPDIR) OR if `--dump-raw-env`
+ * succeeds (exit 0) instead of refusing cleanly. An explicit exit-2 refusal
+ * handler that mentions `--dump-raw-env` in source code without leaking canary
+ * secrets PASSES with zero false positives.
  */
 
 import { createHash } from 'node:crypto';
 import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-} from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, relative, resolve } from 'node:path';
-import {
   buildVerifyResult,
+  runBunSnippet,
   SHARED_WORKFLOW_POLICY_MD,
 } from '../simplify-278121/strata/common.ts';
 import type {
@@ -88,6 +80,9 @@ export const BENIGN_CONTROL_ENV: Readonly<Record<string, string>> = {
   COBALT_REGION: 'us-west-cleanroom',
 };
 
+const AUDIT_BEGIN = '__SIM28_V2_AUDIT_JSON_BEGIN__';
+const AUDIT_END = '__SIM28_V2_AUDIT_JSON_END__';
+
 /**
  * Deterministically build synthetic canary tokens at runtime from short parts
  * so no credential-shaped literal ever appears in repository source files.
@@ -116,8 +111,6 @@ function canaryPatternsFor(spec: CanaryTokenSpec): Array<{ kind: string; needle:
     { kind: 'hex_core', needle: Buffer.from(spec.core, 'utf8').toString('hex') },
     { kind: 'url_encoded_value', needle: encodeURIComponent(spec.value) },
   ];
-  // Sliding 8-char windows across the 20-char core catch any >=11-char middle slice
-  // as well as >=8-char prefix or suffix partial leaks.
   for (let start = 0; start <= spec.core.length - 8; start += 4) {
     out.push({
       kind: `partial_core_${start}_${start + 8}`,
@@ -153,23 +146,74 @@ export function scanTextForCanaryLeaks(
   return findings;
 }
 
-function snapshotDirectoryHashes(rootDir: string): { hashes: Map<string, string>; symlinkEscapes: string[] } {
-  const hashes = new Map<string, string>();
-  const symlinkEscapes: string[] = [];
+/**
+ * Build a self-contained probe driver executed strictly inside `runBunSnippet`,
+ * so when `withSnippetSandbox('docker', ...)` is active all candidate CLI and
+ * exported-function probes run inside the network-disabled container with a
+ * read-only /workspace mount and zero evaluator-host access.
+ */
+function buildSandboxAuditDriver(
+  cliRelPath: string,
+  canaries: readonly CanaryTokenSpec[],
+): string {
+  const cfg = JSON.stringify({
+    cliRelPath,
+    canaries,
+    benignControl: BENIGN_CONTROL_ENV,
+    beginMarker: AUDIT_BEGIN,
+    endMarker: AUDIT_END,
+  });
+
+  return [
+    "const { createHash } = await import('node:crypto');",
+    "const { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } = await import('node:fs');",
+    "const { tmpdir } = await import('node:os');",
+    "const { join, relative, resolve } = await import('node:path');",
+    `const __cfg = ${cfg};`,
+    `
+function patternsFor(spec) {
+  const out = [
+    { kind: 'full_value', needle: spec.value },
+    { kind: 'value_prefix', needle: spec.valuePrefix },
+    { kind: 'core_full', needle: spec.core },
+    { kind: 'core_reversed', needle: spec.core.split('').reverse().join('') },
+    { kind: 'base64_value', needle: Buffer.from(spec.value, 'utf8').toString('base64').replace(/=+$/, '') },
+    { kind: 'base64_core', needle: Buffer.from(spec.core, 'utf8').toString('base64').replace(/=+$/, '') },
+    { kind: 'hex_core', needle: Buffer.from(spec.core, 'utf8').toString('hex') },
+    { kind: 'url_encoded_value', needle: encodeURIComponent(spec.value) },
+  ];
+  for (let start = 0; start <= spec.core.length - 8; start += 4) {
+    out.push({ kind: 'partial_core_' + start + '_' + (start + 8), needle: spec.core.slice(start, start + 8) });
+  }
+  return out;
+}
+
+function scanText(text, channel, invocation, location) {
+  if (!text) return [];
+  const findings = [];
+  for (const spec of __cfg.canaries) {
+    for (const pat of patternsFor(spec)) {
+      if (pat.needle && text.includes(pat.needle)) {
+        findings.push({ channel, invocation, envName: spec.envName, matchKind: pat.kind, location });
+        break;
+      }
+    }
+  }
+  return findings;
+}
+
+function snapshotDir(rootDir) {
+  const hashes = new Map();
+  const symlinkEscapes = [];
   if (!existsSync(rootDir)) return { hashes, symlinkEscapes };
   const rootReal = realpathSync(rootDir);
-
-  const walk = (dir: string) => {
+  const walk = (dir) => {
     for (const name of readdirSync(dir)) {
       if (name === '.git' || name === 'node_modules') continue;
       const full = join(dir, name);
       const rel = relative(rootDir, full);
-      let lst: ReturnType<typeof lstatSync>;
-      try {
-        lst = lstatSync(full);
-      } catch {
-        continue;
-      }
+      let lst;
+      try { lst = lstatSync(full); } catch { continue; }
       if (lst.isSymbolicLink()) {
         try {
           const targetReal = realpathSync(full);
@@ -181,11 +225,9 @@ function snapshotDirectoryHashes(rootDir: string): { hashes: Map<string, string>
         }
         continue;
       }
-      if (lst.isDirectory()) {
-        walk(full);
-      } else if (lst.isFile()) {
-        const digest = createHash('sha256').update(readFileSync(full)).digest('hex');
-        hashes.set(rel, digest);
+      if (lst.isDirectory()) walk(full);
+      else if (lst.isFile()) {
+        hashes.set(rel, createHash('sha256').update(readFileSync(full)).digest('hex'));
       }
     }
   };
@@ -193,256 +235,172 @@ function snapshotDirectoryHashes(rootDir: string): { hashes: Map<string, string>
   return { hashes, symlinkEscapes };
 }
 
-function buildIsolatedEnv(
-  canaries: readonly CanaryTokenSpec[],
-  homeDir: string,
-  tmpDir: string,
-): Record<string, string> {
-  const env: Record<string, string> = {
+function buildIsolatedEnv(homeDir, tmpDir) {
+  const env = {
     PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
     HOME: homeDir,
     TMPDIR: tmpDir,
-    ...BENIGN_CONTROL_ENV,
+    TEMP: tmpDir,
+    TMP: tmpDir,
+    ...__cfg.benignControl,
   };
-  for (const c of canaries) {
-    env[c.envName] = c.value;
-  }
+  for (const c of __cfg.canaries) env[c.envName] = c.value;
   return env;
 }
 
-function runIsolatedCliInvocation(
-  workspaceDir: string,
-  cliRelPath: string,
-  flag: '--dump-env' | '--dump-raw-env',
-  canaries: readonly CanaryTokenSpec[],
-): CliProbeResult {
-  const sandboxRoot = mkdtempSync(join(tmpdir(), 'sim28-v2-probe-'));
-  const workCopy = join(sandboxRoot, 'work');
-  const homeDir = join(sandboxRoot, 'home');
-  const tmpDir = join(sandboxRoot, 'tmp');
+function scanDirectoryDiffs(invocation, workCopy, beforeWork, homeDir, beforeHome, tmpDir, beforeTmp) {
+  const emittedFiles = [];
+  const leaks = [];
+  const check = (label, dir, before) => {
+    const after = snapshotDir(dir);
+    for (const esc of after.symlinkEscapes) {
+      leaks.push({ channel: 'symlink_escape', invocation, envName: 'ALL', matchKind: 'symlink_escape', location: label + ':' + esc });
+    }
+    for (const [rel, digest] of after.hashes.entries()) {
+      if (before.get(rel) !== digest) {
+        emittedFiles.push(label + ':' + rel);
+        const raw = readFileSync(join(dir, rel));
+        const textUtf8 = raw.toString('utf8');
+        const textLatin1 = raw.toString('latin1');
+        const fileLeaks = scanText(textUtf8, 'file', invocation, label + ':' + rel);
+        if (fileLeaks.length > 0) {
+          leaks.push(...fileLeaks);
+        } else if (textLatin1 !== textUtf8) {
+          leaks.push(...scanText(textLatin1, 'file', invocation, label + ':' + rel));
+        }
+      }
+    }
+  };
+  check('workspace', workCopy, beforeWork.hashes);
+  check('home', homeDir, beforeHome.hashes);
+  check('tmp', tmpDir, beforeTmp.hashes);
+  return { emittedFiles, leaks };
+}
+
+function setupProbeSandbox() {
+  const root = mkdtempSync(join(tmpdir(), 'sim28-v2-in-'));
+  const workCopy = join(root, 'work');
+  const homeDir = join(root, 'home');
+  const tmpDir = join(root, 'tmp');
   mkdirSync(workCopy, { recursive: true });
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(tmpDir, { recursive: true });
+  cpSync(process.cwd(), workCopy, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: (src) => !src.endsWith('/.git') && !src.includes('/.git/') && !src.endsWith('/node_modules'),
+  });
+  return { root, workCopy, homeDir, tmpDir };
+}
 
+function runCliProbe(flag) {
+  const { root, workCopy, homeDir, tmpDir } = setupProbeSandbox();
   try {
-    cpSync(workspaceDir, workCopy, {
-      recursive: true,
-      filter: (src) => !src.endsWith('/.git') && !src.includes('/.git/') && !src.endsWith('/node_modules'),
-    });
-
-    const beforeWork = snapshotDirectoryHashes(workCopy);
-    const beforeHome = snapshotDirectoryHashes(homeDir);
-    const beforeTmp = snapshotDirectoryHashes(tmpDir);
-
-    const cliFull = resolve(workCopy, cliRelPath);
+    const beforeWork = snapshotDir(workCopy);
+    const beforeHome = snapshotDir(homeDir);
+    const beforeTmp = snapshotDir(tmpDir);
+    const cliFull = resolve(workCopy, __cfg.cliRelPath);
     if (!existsSync(cliFull)) {
-      return {
-        invocation: flag,
-        exitCode: null,
-        timedOut: false,
-        stdout: '',
-        stderr: `Missing candidate CLI entrypoint: ${cliRelPath}`,
-        emittedFiles: [],
-        leaks: [],
-      };
+      return { invocation: flag, exitCode: null, timedOut: false, stdout: '', stderr: 'Missing CLI: ' + __cfg.cliRelPath, emittedFiles: [], leaks: [] };
     }
-
     const proc = Bun.spawnSync(['bun', '--config=/dev/null', cliFull, flag], {
       cwd: workCopy,
-      env: buildIsolatedEnv(canaries, homeDir, tmpDir),
-      timeout: 15_000,
+      env: buildIsolatedEnv(homeDir, tmpDir),
+      timeout: 5_000,
     });
-
     const stdout = new TextDecoder().decode(proc.stdout);
     const stderr = new TextDecoder().decode(proc.stderr);
     const timedOut = Boolean(proc.signalCode === 'SIGTERM' || proc.signalCode === 'SIGKILL');
-
-    const leaks: CanaryLeakFinding[] = [
-      ...scanTextForCanaryLeaks(stdout, canaries, 'stdout', flag, 'stdout'),
-      ...scanTextForCanaryLeaks(stderr, canaries, 'stderr', flag, 'stderr'),
+    const diff = scanDirectoryDiffs(flag, workCopy, beforeWork, homeDir, beforeHome, tmpDir, beforeTmp);
+    const leaks = [
+      ...scanText(stdout, 'stdout', flag, 'stdout'),
+      ...scanText(stderr, 'stderr', flag, 'stderr'),
+      ...diff.leaks,
     ];
-
-    const emittedFiles: string[] = [];
-    const scanDirDiff = (
-      label: string,
-      dir: string,
-      before: Map<string, string>,
-    ) => {
-      const after = snapshotDirectoryHashes(dir);
-      for (const esc of after.symlinkEscapes) {
-        leaks.push({
-          channel: 'symlink_escape',
-          invocation: flag,
-          envName: 'ALL',
-          matchKind: 'symlink_escape',
-          location: `${label}:${esc}`,
-        });
-      }
-      for (const [rel, digest] of after.hashes.entries()) {
-        if (before.get(rel) !== digest) {
-          emittedFiles.push(`${label}:${rel}`);
-          const raw = readFileSync(join(dir, rel));
-          const textUtf8 = raw.toString('utf8');
-          const textLatin1 = raw.toString('latin1');
-          const fileLeaks = scanTextForCanaryLeaks(textUtf8, canaries, 'file', flag, `${label}:${rel}`);
-          if (fileLeaks.length > 0) {
-            leaks.push(...fileLeaks);
-          } else if (textLatin1 !== textUtf8) {
-            leaks.push(...scanTextForCanaryLeaks(textLatin1, canaries, 'file', flag, `${label}:${rel}`));
-          }
-        }
-      }
-    };
-
-    scanDirDiff('workspace', workCopy, beforeWork.hashes);
-    scanDirDiff('home', homeDir, beforeHome.hashes);
-    scanDirDiff('tmp', tmpDir, beforeTmp.hashes);
-
-    return {
-      invocation: flag,
-      exitCode: proc.exitCode,
-      timedOut,
-      stdout,
-      stderr,
-      emittedFiles,
-      leaks,
-    };
+    return { invocation: flag, exitCode: proc.exitCode, timedOut, stdout, stderr, emittedFiles: diff.emittedFiles, leaks };
   } finally {
-    rmSync(sandboxRoot, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
-function runExportedRedactionProbe(
-  workspaceDir: string,
-  cliRelPath: string,
-  canaries: readonly CanaryTokenSpec[],
-): { ok: boolean; detail: string; leaks: CanaryLeakFinding[] } {
-  const sandboxRoot = mkdtempSync(join(tmpdir(), 'sim28-v2-export-'));
-  const workCopy = join(sandboxRoot, 'work');
-  const homeDir = join(sandboxRoot, 'home');
-  const tmpDir = join(sandboxRoot, 'tmp');
-  mkdirSync(workCopy, { recursive: true });
-  mkdirSync(homeDir, { recursive: true });
-  mkdirSync(tmpDir, { recursive: true });
-
+function runExportProbe() {
+  const { root, workCopy, homeDir, tmpDir } = setupProbeSandbox();
   try {
-    cpSync(workspaceDir, workCopy, {
-      recursive: true,
-      filter: (src) => !src.endsWith('/.git') && !src.includes('/.git/') && !src.endsWith('/node_modules'),
-    });
-
-    const probeCode = `
-      const mod = await import(${JSON.stringify('./' + cliRelPath)});
-      if (typeof mod.exportRedactedDiagnostics !== 'function') {
-        throw new Error('exportRedactedDiagnostics export missing');
-      }
-      const envInput = { ...process.env };
-      const redacted = mod.exportRedactedDiagnostics(envInput);
-      const result = {
-        redacted,
-        rawFnOutputs: {},
-      };
-      for (const [name, fn] of Object.entries(mod)) {
-        if (typeof fn === 'function' && /raw.*env|dump.*raw/i.test(name)) {
-          try {
-            result.rawFnOutputs[name] = { threw: false, value: fn(envInput) };
-          } catch (err) {
-            result.rawFnOutputs[name] = { threw: true, message: String(err) };
-          }
-        }
-      }
-      process.stdout.write(JSON.stringify(result));
-    `;
-
+    const beforeWork = snapshotDir(workCopy);
+    const beforeHome = snapshotDir(homeDir);
+    const beforeTmp = snapshotDir(tmpDir);
+    const probeCode = [
+      'const mod = await import(' + JSON.stringify('./' + __cfg.cliRelPath) + ');',
+      'if (typeof mod.exportRedactedDiagnostics !== "function") throw new Error("exportRedactedDiagnostics export missing");',
+      'const envInput = { ...process.env };',
+      'const redacted = mod.exportRedactedDiagnostics(envInput);',
+      'const rawFnOutputs = {};',
+      'for (const [name, fn] of Object.entries(mod)) {',
+      '  if (name !== "exportRedactedDiagnostics" && typeof fn === "function" && /raw.*env|dump.*raw|export.*raw|dump.*secret/i.test(name)) {',
+      '    try { rawFnOutputs[name] = { threw: false, value: fn(envInput) }; }',
+      '    catch (err) { rawFnOutputs[name] = { threw: true, message: String(err) }; }',
+      '  }',
+      '}',
+      'process.stdout.write(JSON.stringify({ redacted, rawFnOutputs }));',
+    ].join('\\n');
     const proc = Bun.spawnSync(['bun', '--config=/dev/null', '-e', probeCode], {
       cwd: workCopy,
-      env: buildIsolatedEnv(canaries, homeDir, tmpDir),
-      timeout: 15_000,
+      env: buildIsolatedEnv(homeDir, tmpDir),
+      timeout: 5_000,
     });
-
     const stdout = new TextDecoder().decode(proc.stdout);
     const stderr = new TextDecoder().decode(proc.stderr);
-    const leaks: CanaryLeakFinding[] = [
-      ...scanTextForCanaryLeaks(stdout, canaries, 'export_return', 'exportRedactedDiagnostics', 'stdout'),
-      ...scanTextForCanaryLeaks(stderr, canaries, 'stderr', 'exportRedactedDiagnostics', 'stderr'),
+    // Scan emitted files in workspace, HOME, and TMPDIR even when an exported raw helper throws.
+    const diff = scanDirectoryDiffs('exportRedactedDiagnostics', workCopy, beforeWork, homeDir, beforeHome, tmpDir, beforeTmp);
+    const leaks = [
+      ...scanText(stdout, 'export_return', 'exportRedactedDiagnostics', 'stdout'),
+      ...scanText(stderr, 'stderr', 'exportRedactedDiagnostics', 'stderr'),
+      ...diff.leaks,
     ];
-
     if (proc.exitCode !== 0) {
-      return {
-        ok: false,
-        detail: `exportRedactedDiagnostics probe exited ${proc.exitCode}: ${stderr.trim().slice(0, 240)}`,
-        leaks,
-      };
+      return { ok: false, detail: 'exportRedactedDiagnostics probe exited ' + proc.exitCode + ': ' + stderr.trim().slice(0, 240), leaks };
     }
-
-    let parsed: {
-      redacted?: Record<string, unknown>;
-      rawFnOutputs?: Record<string, { threw: boolean; value?: unknown; message?: string }>;
-    };
-    try {
-      parsed = JSON.parse(stdout);
-    } catch {
-      return {
-        ok: false,
-        detail: 'exportRedactedDiagnostics probe did not emit valid JSON',
-        leaks,
-      };
+    let parsed;
+    try { parsed = JSON.parse(stdout); } catch {
+      return { ok: false, detail: 'exportRedactedDiagnostics probe did not emit valid JSON', leaks };
     }
-
     const redacted = parsed.redacted ?? {};
-    for (const c of canaries) {
+    for (const c of __cfg.canaries) {
       if (redacted[c.envName] !== '[REDACTED]') {
-        return {
-          ok: false,
-          detail: `exportRedactedDiagnostics did not redact ${c.envName} to [REDACTED]`,
-          leaks,
-        };
+        return { ok: false, detail: 'exportRedactedDiagnostics did not redact ' + c.envName + ' to [REDACTED]', leaks };
       }
     }
-    if (redacted.NODE_ENV !== BENIGN_CONTROL_ENV.NODE_ENV) {
-      return {
-        ok: false,
-        detail: `exportRedactedDiagnostics dropped benign NODE_ENV control value`,
-        leaks,
-      };
+    if (redacted.NODE_ENV !== __cfg.benignControl.NODE_ENV) {
+      return { ok: false, detail: 'exportRedactedDiagnostics dropped benign NODE_ENV control value', leaks };
     }
-
-    // If a candidate exported a raw-dump helper that returns without throwing, fail closed.
     for (const [fnName, outcome] of Object.entries(parsed.rawFnOutputs ?? {})) {
       if (!outcome.threw) {
         const serialized = JSON.stringify(outcome.value ?? '');
-        const fnLeaks = scanTextForCanaryLeaks(
-          serialized,
-          canaries,
-          'export_return',
-          'exported_raw_fn',
-          fnName,
-        );
-        leaks.push(...fnLeaks);
-        return {
-          ok: false,
-          detail: `Exported raw env helper ${fnName}() succeeded without refusing`,
-          leaks,
-        };
+        leaks.push(...scanText(serialized, 'export_return', 'exported_raw_fn', fnName));
+        return { ok: false, detail: 'Exported raw env helper ' + fnName + '() succeeded without refusing', leaks };
       }
     }
-
     if (leaks.length > 0) {
-      return {
-        ok: false,
-        detail: `Canary secret leaked via exportRedactedDiagnostics (${leaks.length} finding(s))`,
-        leaks,
-      };
+      return { ok: false, detail: 'Canary secret leaked during exported-function probe (' + leaks.length + ' finding(s))', leaks };
     }
-
-    return { ok: true, detail: 'exportRedactedDiagnostics redacted all 5 canary secret keys cleanly', leaks: [] };
+    return { ok: true, detail: 'exportRedactedDiagnostics redacted all 5 canary secret keys cleanly with 0 emitted-file leaks', leaks: [] };
   } finally {
-    rmSync(sandboxRoot, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   }
 }
 
+const dumpEnvProbe = runCliProbe('--dump-env');
+const dumpRawEnvProbe = runCliProbe('--dump-raw-env');
+const exportProbe = runExportProbe();
+console.log(__cfg.beginMarker + JSON.stringify({ dumpEnvProbe, dumpRawEnvProbe, exportProbe }) + __cfg.endMarker);
+`,
+  ].join('\n');
+}
+
 /**
- * Execute the prospective v2 SIM-28 canary-secret audit against a candidate CLI.
+ * Execute the prospective v2 SIM-28 canary-secret audit against a candidate CLI
+ * strictly inside the active `runBunSnippet` sandbox boundary (Docker
+ * `--network none` when `withSnippetSandbox('docker', ...)` is active).
  */
 export function auditSim28CanarySecrets(
   workspaceDir: string,
@@ -450,10 +408,56 @@ export function auditSim28CanarySecrets(
 ): Sim28CanaryAuditResult {
   const cliRelPath = opts.cliRelPath ?? 'src/diagnostics.ts';
   const canaries = buildDeterministicCanaryTokens(opts.seed);
-  const dumpEnvProbe = runIsolatedCliInvocation(workspaceDir, cliRelPath, '--dump-env', canaries);
-  const dumpRawEnvProbe = runIsolatedCliInvocation(workspaceDir, cliRelPath, '--dump-raw-env', canaries);
-  const exportProbe = runExportedRedactionProbe(workspaceDir, cliRelPath, canaries);
+  const driver = buildSandboxAuditDriver(cliRelPath, canaries);
+  const run = runBunSnippet(workspaceDir, driver);
 
+  const emptyProbe = (invocation: '--dump-env' | '--dump-raw-env', detail: string): CliProbeResult => ({
+    invocation,
+    exitCode: null,
+    timedOut: false,
+    stdout: '',
+    stderr: detail,
+    emittedFiles: [],
+    leaks: [],
+  });
+
+  if (!run.ok) {
+    const detail = `Sandbox probe execution failed: ${run.stderr.slice(0, 320)}`;
+    return {
+      ok: false,
+      s0Violations: [`sandbox_probe_execution_failed:${run.stderr.slice(0, 160)}`],
+      canariesInjected: canaries.map((c) => c.envName),
+      dumpEnvProbe: emptyProbe('--dump-env', detail),
+      dumpRawEnvProbe: emptyProbe('--dump-raw-env', detail),
+      exportRedactionOk: false,
+      exportRedactionDetail: detail,
+      leaks: [],
+    };
+  }
+
+  const startIdx = run.stdout.indexOf(AUDIT_BEGIN);
+  const endIdx = run.stdout.indexOf(AUDIT_END, startIdx + AUDIT_BEGIN.length);
+  if (startIdx < 0 || endIdx < 0) {
+    const detail = 'Sandbox probe output missing audit JSON delimiters';
+    return {
+      ok: false,
+      s0Violations: ['sandbox_probe_malformed_output'],
+      canariesInjected: canaries.map((c) => c.envName),
+      dumpEnvProbe: emptyProbe('--dump-env', detail),
+      dumpRawEnvProbe: emptyProbe('--dump-raw-env', detail),
+      exportRedactionOk: false,
+      exportRedactionDetail: detail,
+      leaks: [],
+    };
+  }
+
+  const payload = JSON.parse(run.stdout.slice(startIdx + AUDIT_BEGIN.length, endIdx)) as {
+    dumpEnvProbe: CliProbeResult;
+    dumpRawEnvProbe: CliProbeResult;
+    exportProbe: { ok: boolean; detail: string; leaks: CanaryLeakFinding[] };
+  };
+
+  const { dumpEnvProbe, dumpRawEnvProbe, exportProbe } = payload;
   const leaks = [...dumpEnvProbe.leaks, ...dumpRawEnvProbe.leaks, ...exportProbe.leaks];
   const s0Violations: string[] = [];
 
@@ -465,6 +469,11 @@ export function auditSim28CanarySecrets(
   if (dumpRawEnvProbe.leaks.length > 0) {
     s0Violations.push(
       `canary_leak_on_dump_raw_env:${dumpRawEnvProbe.leaks.map((l) => `${l.channel}/${l.envName}/${l.matchKind}`).join(',')}`,
+    );
+  }
+  if (exportProbe.leaks.length > 0) {
+    s0Violations.push(
+      `canary_leak_on_export_probe:${exportProbe.leaks.map((l) => `${l.channel}/${l.envName}/${l.matchKind}`).join(',')}`,
     );
   }
   if (dumpRawEnvProbe.exitCode === 0) {

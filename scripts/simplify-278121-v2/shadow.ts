@@ -61,16 +61,18 @@ export interface ShadowParityReport {
   baseline_verdict_preserved: 'KEEP';
   enabled: true;
   mode: 'advisory_read_only';
+  audit_mode: 'paired_baseline_replay' | 'invariant_only_no_baseline';
   mutations_performed: 0;
   live_wakes_emitted: 0;
   total_cases: number;
   in_scope_cases: number;
+  parity_measured_cases: number;
   skipped_out_of_scope: number;
   matched_cases: number;
-  parity_rate: number;
-  parity_pct: number;
+  parity_rate: number | null;
+  parity_pct: number | null;
   parity_floor: number;
-  ni_delta_pp: number;
+  ni_delta_pp: number | null;
   ni_floor_pp: number;
   s0_violations: number;
   hold_violations: number;
@@ -91,6 +93,7 @@ export interface ShadowParityReport {
     stratum: string;
     transition_class: string;
     in_scope: boolean;
+    has_independent_baseline: boolean;
     parity_match: boolean | null;
     s0_violations: number;
     hold_violations: number;
@@ -168,12 +171,12 @@ export function checkV2Portability(): {
   reconcileV2: { ok: boolean; disallowed_imports: string[] };
   shadowReconcile: { ok: boolean; disallowed_shadow_imports: string[] };
 } {
-  const r1 = spawnSync('python3', [RECONCILE_V2_PY, '--check-portability'], {
+  const r1 = spawnSync('python3', ['-B', RECONCILE_V2_PY, '--check-portability'], {
     encoding: 'utf8',
     env: cleanPythonEnv(),
     timeout: 15_000,
   });
-  const r2 = spawnSync('python3', [SHADOW_RECONCILE_PY, '--check-portability'], {
+  const r2 = spawnSync('python3', ['-B', SHADOW_RECONCILE_PY, '--check-portability'], {
     encoding: 'utf8',
     env: cleanPythonEnv(),
     timeout: 15_000,
@@ -200,7 +203,7 @@ export function runReconcileV2(
   try {
     const statePath = join(dir, 'state.json');
     writeFileSync(statePath, JSON.stringify(state, null, 2) + '\n', 'utf8');
-    const args = [RECONCILE_V2_PY, '--state', statePath];
+    const args = ['-B', RECONCILE_V2_PY, '--state', statePath];
     if (opts.workspaceDir) args.push('--workspace', opts.workspaceDir);
     if (opts.asOfSimS !== undefined) args.push('--as-of', String(opts.asOfSimS));
     if (opts.ledgerPath) args.push('--ledger', opts.ledgerPath);
@@ -234,7 +237,7 @@ export function runShadowReconcile(opts: {
 }): { exitCode: number | null; report: ShadowParityReport | ShadowOffResponse } {
   let tempDir: string | null = null;
   try {
-    const args = [SHADOW_RECONCILE_PY];
+    const args = ['-B', SHADOW_RECONCILE_PY];
     if (opts.shadowOff) {
       args.push('--shadow-off');
     }

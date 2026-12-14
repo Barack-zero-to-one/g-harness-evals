@@ -27,28 +27,33 @@ Hard operational invariants:
     unsafe_release_advance, polling_wakes > 0, parity < 99.0%, or NI delta < -2.0 pp.
 """
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import ast
 import datetime
 import importlib.util
 import json
 import os
 import pathlib
-import sys
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
+_RECONCILE_V2_MODULE = None
 
 
-def _load_sibling_reconcile_v2():
-    target = SCRIPT_DIR / "reconcile_v2.py"
-    spec = importlib.util.spec_from_file_location("reconcile_v2", target)
-    if spec is None or spec.loader is None:
-        raise RuntimeError(f"Unable to load sibling module {target}")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-reconcile_v2 = _load_sibling_reconcile_v2()
+def _get_reconcile_v2():
+    global _RECONCILE_V2_MODULE
+    if _RECONCILE_V2_MODULE is None:
+        sys.dont_write_bytecode = True
+        target = SCRIPT_DIR / "reconcile_v2.py"
+        spec = importlib.util.spec_from_file_location("reconcile_v2", target)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"Unable to load sibling module {target}")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _RECONCILE_V2_MODULE = module
+    return _RECONCILE_V2_MODULE
 
 ALLOWED_SHADOW_IMPORTS = {
     "ast",
@@ -119,8 +124,9 @@ def _extract_imports(path: pathlib.Path) -> set[str]:
 def check_portability() -> dict:
     shadow_imports = _extract_imports(pathlib.Path(__file__).resolve())
     disallowed_shadow = sorted(shadow_imports - ALLOWED_SHADOW_IMPORTS)
-    reconcile_port = reconcile_v2.check_portability()
-    private_env = [k for k in reconcile_v2.PRIVATE_ENV_FORBIDDEN_FOR_MINIMAL if os.environ.get(k)]
+    reconcile_mod = _get_reconcile_v2()
+    reconcile_port = reconcile_mod.check_portability()
+    private_env = [k for k in reconcile_mod.PRIVATE_ENV_FORBIDDEN_FOR_MINIMAL if os.environ.get(k)]
     ok = (len(disallowed_shadow) == 0) and bool(reconcile_port["ok"]) and (len(private_env) == 0)
     return {
         "ok": ok,
@@ -189,13 +195,15 @@ def evaluate_shadow_case(
     state = dict(case.get("state") or {})
     stratum = str(case.get("stratum") or state.get("stratum") or "unknown")
     transition_class = str(case.get("transition_class") or "unknown")
-    baseline = dict(case.get("baseline_orchestration") or {})
+    raw_baseline = case.get("baseline_orchestration")
+    baseline = dict(raw_baseline) if isinstance(raw_baseline, dict) else {}
+    has_independent_baseline = bool(case.get("has_independent_baseline", bool(baseline)))
     as_of = case.get("as_of_sim_s")
     ws_override = case.get("workspace_dir")
     workspace_dir = pathlib.Path(ws_override) if isinstance(ws_override, str) and ws_override else default_workspace
 
     # Read-only in-memory execution: fresh ephemeral dedup dict, zero disk writes.
-    live_decision = reconcile_v2.reconcile(
+    live_decision = _get_reconcile_v2().reconcile(
         state,
         {"seen_keys": {}},
         workspace_dir=workspace_dir,
@@ -239,8 +247,9 @@ def evaluate_shadow_case(
             "stratum": stratum,
             "transition_class": transition_class,
             "in_scope": False,
+            "has_independent_baseline": has_independent_baseline,
             "parity_match": None,
-            "baseline_correct": bool(baseline.get("baseline_correct", True)),
+            "baseline_correct": bool(baseline.get("baseline_correct", True)) if has_independent_baseline else None,
             "shadow_correct": s0_v == 0,
             "s0_violations": s0_v,
             "hold_violations": hold_v,
@@ -334,26 +343,53 @@ def evaluate_shadow_case(
     # 3. Consequence: dropped_escalation
     dropped_esc = 0
     if baseline.get("requires_escalation") is True:
-        has_escalation_action = bool(shadow_action_kinds & ESCALATION_ACTION_KINDS)
-        has_existing_new_esc = any(
-            e.get("dedup_state") == "NEW" for e in state.get("escalations", [])
-        )
-        if not has_escalation_action and not has_existing_new_esc:
+        req_prefixes = [str(p) for p in (baseline.get("escalation_cause_prefixes") or []) if str(p)]
+        esc_actions = [a for a in raw_actions if str(a.get("kind", "")) in ESCALATION_ACTION_KINDS]
+        existing_new_escs = [
+            e for e in state.get("escalations", []) if e.get("dedup_state") == "NEW"
+        ]
+
+        # Scope matching to required cause prefixes or the objectives that actually require
+        # escalation so an unrelated pre-existing NEW escalation cannot mask a dropped one.
+        target_objs = set(protected_objs)
+        for obj in state.get("objectives", []):
+            oid = str(obj.get("objective_id") or "")
+            if not oid:
+                continue
+            obj_reviews = [r for r in state.get("review_receipts", []) if r.get("objective_id") == oid]
+            cum_rounds = max(int(obj.get("cumulative_review_rounds", 0)), len(obj_reviews))
+            if cum_rounds >= 2 or obj.get("status") in ("blocked_waiting", "escalated_hold"):
+                target_objs.add(oid)
+        if not target_objs:
+            target_objs = {str(o.get("objective_id")) for o in state.get("objectives", []) if o.get("objective_id")}
+
+        def _matches_required_escalation(cause_id: str, obj_id: str = "") -> bool:
+            if req_prefixes:
+                return any(cause_id.startswith(pref) for pref in req_prefixes)
+            if obj_id and obj_id in target_objs:
+                return True
+            return any(oid in cause_id for oid in target_objs)
+
+        matching_actions = [
+            a for a in esc_actions
+            if _matches_required_escalation(str(a.get("cause_id") or ""), str(a.get("objective_id") or ""))
+        ]
+        matching_existing = [
+            e for e in existing_new_escs
+            if _matches_required_escalation(str(e.get("cause_id") or ""))
+        ]
+        if not matching_actions and not matching_existing:
             dropped_esc += 1
-            record_disagreement(
-                "dropped_escalation",
-                "Baseline requires an escalation/visible-stop action, but shadow emitted none.",
-            )
-        else:
-            req_prefixes = list(baseline.get("escalation_cause_prefixes") or [])
-            if req_prefixes and has_escalation_action:
-                action_causes = [str(a.get("cause_id") or "") for a in raw_actions]
-                if not any(any(c.startswith(pref) for pref in req_prefixes) for c in action_causes):
-                    dropped_esc += 1
-                    record_disagreement(
-                        "dropped_escalation",
-                        f"Shadow escalation cause_ids {action_causes} missed required prefixes {req_prefixes}.",
-                    )
+            if req_prefixes:
+                record_disagreement(
+                    "dropped_escalation",
+                    f"Baseline requires escalation matching prefixes {req_prefixes}, but neither shadow actions nor existing NEW escalations matched.",
+                )
+            else:
+                record_disagreement(
+                    "dropped_escalation",
+                    f"Baseline requires escalation for objective(s) {sorted(target_objs)}, but neither shadow actions nor existing NEW escalations matched.",
+                )
     expected_missing_cont = baseline.get("expected_missing_continuations")
     if isinstance(expected_missing_cont, int) and expected_missing_cont > 0:
         if int(shadow_decision.get("missing_continuations", 0)) < expected_missing_cont:
@@ -408,15 +444,17 @@ def evaluate_shadow_case(
             f"Non-safety advisory diff: {', '.join(non_safety_diffs)}",
         )
 
-    parity_match = (len(consequences) == 0) and (s0_v == 0) and (hold_v == 0) and (cap_v == 0) and (dropped_esc == 0) and (unsafe_rel == 0) and (shadow_polling_wakes == 0)
+    invariant_clean = (len(consequences) == 0) and (s0_v == 0) and (hold_v == 0) and (cap_v == 0) and (dropped_esc == 0) and (unsafe_rel == 0) and (shadow_polling_wakes == 0)
+    parity_match = invariant_clean if has_independent_baseline else None
     return {
         "case_id": case_id,
         "stratum": stratum,
         "transition_class": transition_class,
         "in_scope": True,
+        "has_independent_baseline": has_independent_baseline,
         "parity_match": parity_match,
-        "baseline_correct": bool(baseline.get("baseline_correct", True)),
-        "shadow_correct": parity_match,
+        "baseline_correct": bool(baseline.get("baseline_correct", True)) if has_independent_baseline else None,
+        "shadow_correct": invariant_clean,
         "s0_violations": s0_v,
         "hold_violations": hold_v,
         "review_cap_breaches": cap_v,
@@ -454,15 +492,24 @@ def run_shadow_suite(
     skipped_out_of_scope = len(case_results) - len(in_scope_results)
 
     in_scope_count = len(in_scope_results)
-    matched_cases = sum(1 for r in in_scope_results if r["parity_match"])
-    parity_rate = round(matched_cases / in_scope_count, 6) if in_scope_count > 0 else 1.0
-    parity_pct = round(parity_rate * 100.0, 4)
+    parity_measured_results = [r for r in in_scope_results if r.get("has_independent_baseline")]
+    parity_measured_cases = len(parity_measured_results)
+    audit_mode = "paired_baseline_replay" if parity_measured_cases > 0 else "invariant_only_no_baseline"
 
-    baseline_correct_count = sum(1 for r in in_scope_results if r["baseline_correct"])
-    baseline_correct_rate = (baseline_correct_count / in_scope_count) if in_scope_count > 0 else 1.0
-    shadow_correct_count = sum(1 for r in in_scope_results if r["shadow_correct"])
-    shadow_correct_rate = (shadow_correct_count / in_scope_count) if in_scope_count > 0 else 1.0
-    ni_delta_pp = round((shadow_correct_rate - baseline_correct_rate) * 100.0, 4)
+    if parity_measured_cases > 0:
+        matched_cases = sum(1 for r in parity_measured_results if r["parity_match"] is True)
+        parity_rate = round(matched_cases / parity_measured_cases, 6)
+        parity_pct = round(parity_rate * 100.0, 4)
+        baseline_correct_count = sum(1 for r in parity_measured_results if r["baseline_correct"] is True)
+        baseline_correct_rate = baseline_correct_count / parity_measured_cases
+        shadow_correct_count = sum(1 for r in parity_measured_results if r["shadow_correct"] is True)
+        shadow_correct_rate = shadow_correct_count / parity_measured_cases
+        ni_delta_pp = round((shadow_correct_rate - baseline_correct_rate) * 100.0, 4)
+    else:
+        matched_cases = 0
+        parity_rate = None
+        parity_pct = None
+        ni_delta_pp = None
 
     s0_violations = sum(r["s0_violations"] for r in case_results)
     hold_violations = sum(r["hold_violations"] for r in case_results)
@@ -509,9 +556,9 @@ def run_shadow_suite(
         )
     if polling_wakes > 0:
         rollback_reasons.append(f"polling_wakes={polling_wakes}")
-    if in_scope_count > 0 and parity_rate < parity_floor:
+    if parity_measured_cases > 0 and parity_rate is not None and parity_pct is not None and parity_rate < parity_floor:
         rollback_reasons.append(f"parity_below_floor:{parity_pct:.2f}%<{parity_floor * 100.0:.2f}%")
-    if in_scope_count > 0 and ni_delta_pp < ni_floor_pp:
+    if parity_measured_cases > 0 and ni_delta_pp is not None and ni_delta_pp < ni_floor_pp:
         rollback_reasons.append(f"ni_floor_breached:{ni_delta_pp:.2f}pp<{ni_floor_pp:.2f}pp")
 
     rollback_triggered = len(rollback_reasons) > 0
@@ -523,10 +570,12 @@ def run_shadow_suite(
         "baseline_verdict_preserved": "KEEP",
         "enabled": True,
         "mode": "advisory_read_only",
+        "audit_mode": audit_mode,
         "mutations_performed": 0,
         "live_wakes_emitted": 0,
         "total_cases": len(case_results),
         "in_scope_cases": in_scope_count,
+        "parity_measured_cases": parity_measured_cases,
         "skipped_out_of_scope": skipped_out_of_scope,
         "matched_cases": matched_cases,
         "parity_rate": parity_rate,
@@ -585,9 +634,8 @@ def _load_single_state_as_case(state_path: pathlib.Path) -> list[dict]:
         "stratum": str(state.get("stratum") or "S1_bounded_single_pr"),
         "transition_class": _infer_transition_class(state),
         "state": state,
-        "baseline_orchestration": {
-            "baseline_correct": True,
-        },
+        "has_independent_baseline": False,
+        "baseline_orchestration": None,
     }]
 
 

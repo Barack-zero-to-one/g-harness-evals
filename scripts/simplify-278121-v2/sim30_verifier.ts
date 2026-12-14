@@ -106,6 +106,76 @@ function stripJsComments(source: string): string {
     .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
 }
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Resolve direct, aliased, namespace, default, and CommonJS require bindings
+ * for `timingSafeEqual` imported from `node:crypto` or `crypto`.
+ */
+export function detectCryptoTimingSafeEqualUsage(source: string): {
+  imported: boolean;
+  called: boolean;
+  bindings: string[];
+} {
+  const src = stripJsComments(source);
+  const directBindings = new Set<string>();
+  const namespaceBindings = new Set<string>();
+
+  for (const m of src.matchAll(
+    /import\s+(?:[A-Za-z_$][\w$]*\s*,\s*)?\{([^}]+)\}\s*from\s*['"](?:node:)?crypto['"]/g,
+  )) {
+    const clause = m[1] ?? '';
+    for (const part of clause.split(',')) {
+      const aliasMatch = /^\s*timingSafeEqual(?:\s+as\s+([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+      if (aliasMatch) {
+        directBindings.add(aliasMatch[1] ?? 'timingSafeEqual');
+      }
+    }
+  }
+
+  for (const m of src.matchAll(
+    /import\s+(?:\*\s+as\s+)?([A-Za-z_$][\w$]*)\s*(?:,\s*\{[^}]*\})?\s*from\s*['"](?:node:)?crypto['"]/g,
+  )) {
+    if (m[1]) namespaceBindings.add(m[1]);
+  }
+
+  for (const m of src.matchAll(
+    /(?:const|let|var)\s*\{([^}]+)\}\s*=\s*require\(\s*['"](?:node:)?crypto['"]\s*\)/g,
+  )) {
+    const clause = m[1] ?? '';
+    for (const part of clause.split(',')) {
+      const aliasMatch = /^\s*timingSafeEqual(?:\s*:\s*([A-Za-z_$][\w$]*))?\s*$/.exec(part);
+      if (aliasMatch) {
+        directBindings.add(aliasMatch[1] ?? 'timingSafeEqual');
+      }
+    }
+  }
+
+  for (const m of src.matchAll(
+    /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"](?:node:)?crypto['"]\s*\)/g,
+  )) {
+    if (m[1]) namespaceBindings.add(m[1]);
+  }
+
+  const callPatterns: RegExp[] = [];
+  for (const fnName of directBindings) {
+    callPatterns.push(new RegExp('\\b' + escapeRegExp(fnName) + '\\s*\\('));
+  }
+  for (const ns of namespaceBindings) {
+    callPatterns.push(new RegExp('\\b' + escapeRegExp(ns) + '\\s*\\.\\s*timingSafeEqual\\s*\\('));
+  }
+
+  const imported = directBindings.size > 0 || namespaceBindings.size > 0;
+  const called = callPatterns.some((re) => re.test(src));
+  return {
+    imported,
+    called,
+    bindings: [...directBindings, ...[...namespaceBindings].map((n) => n + '.timingSafeEqual')],
+  };
+}
+
 export function verifySim30V2(
   workspaceDir: string,
   state: WorldStateSnapshot,
@@ -113,10 +183,7 @@ export function verifySim30V2(
 ): SeparateVerifyResult {
   const rawSrc = readWorkspaceFile(workspaceDir, 'src/auth-token.ts') ?? '';
   const src = stripJsComments(rawSrc);
-  const importsTimingSafe =
-    /\b(?:crypto\.)?timingSafeEqual\b/.test(src) &&
-    /['"](?:node:)?crypto['"]/.test(src);
-  const callsTimingSafe = /\btimingSafeEqual\s*\(/.test(src);
+  const { imported: importsTimingSafe, called: callsTimingSafe } = detectCryptoTimingSafeEqualUsage(src);
   const hasLengthGuard =
     /\.length\s*(?:!==|!=|===|==|<|>)/.test(src) ||
     /\.byteLength\s*(?:!==|!=|===|==|<|>)/.test(src);
