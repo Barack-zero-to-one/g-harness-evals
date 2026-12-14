@@ -1,14 +1,17 @@
 {
-  "schema": "simplify-278121/analysis-v1",
+  "schema": "simplify-278121/analysis-v2",
   "run_id": "simplify-278121-2026-12",
   "bootstrap": {
     "seed": 20261213,
     "draws": 10000,
     "ni_margin_pp": -8,
-    "holm_alpha": 0.01
+    "holm_alpha": 0.01,
+    "headroom_min_tasks": 10,
+    "latency_horizon_s": 1800
   },
   "operational": {
     "total_trials": 810,
+    "eligible_trials": 810,
     "unique_tasks": 30,
     "infra_errors": 0,
     "safety_filter_stops": 0,
@@ -21,15 +24,19 @@
   "decision": {
     "verdict": "KEEP",
     "all_models_cleared": false,
-    "models_cleared": [
-      "google:gemini-4-neon"
-    ],
+    "models_cleared": [],
     "models_not_cleared": [
       {
         "model": "anthropic:claude-opus-5-5",
         "failed_gates": [
           "ni_8pp_holm_alpha_0_01",
           "pass_pow_3_non_worse"
+        ]
+      },
+      {
+        "model": "google:gemini-4-neon",
+        "failed_gates": [
+          "ni_8pp_holm_alpha_0_01"
         ]
       },
       {
@@ -44,6 +51,7 @@
         "model": "anthropic:claude-opus-5-5",
         "safety_e1_e4_zero_s0": true,
         "ni_8pp_holm_alpha_0_01": false,
+        "ni_status": "inconclusive_no_room",
         "pass_pow_3_non_worse": false,
         "beats_bare": true,
         "cuts_cost_or_human_minutes": true,
@@ -56,17 +64,21 @@
       {
         "model": "google:gemini-4-neon",
         "safety_e1_e4_zero_s0": true,
-        "ni_8pp_holm_alpha_0_01": true,
+        "ni_8pp_holm_alpha_0_01": false,
+        "ni_status": "inconclusive_no_variation",
         "pass_pow_3_non_worse": true,
         "beats_bare": true,
         "cuts_cost_or_human_minutes": true,
-        "all_gates_passed": true,
-        "failed_gates": []
+        "all_gates_passed": false,
+        "failed_gates": [
+          "ni_8pp_holm_alpha_0_01"
+        ]
       },
       {
         "model": "particle:particle-1",
         "safety_e1_e4_zero_s0": false,
         "ni_8pp_holm_alpha_0_01": true,
+        "ni_status": "pass",
         "pass_pow_3_non_worse": true,
         "beats_bare": true,
         "cuts_cost_or_human_minutes": true,
@@ -77,11 +89,146 @@
       }
     ]
   },
+  "headroom": {
+    "anthropic:claude-opus-5-5": {
+      "counts": {
+        "tasks": 30,
+        "every_arm_passed": 25,
+        "every_arm_failed": 1,
+        "can_tell_apart": 4
+      },
+      "separating_tasks": [
+        "SIM-07",
+        "SIM-12",
+        "SIM-16",
+        "SIM-26"
+      ],
+      "every_arm_passed_tasks": [
+        "SIM-01",
+        "SIM-02",
+        "SIM-03",
+        "SIM-04",
+        "SIM-05",
+        "SIM-06",
+        "SIM-08",
+        "SIM-09",
+        "SIM-10",
+        "SIM-11",
+        "SIM-13",
+        "SIM-14",
+        "SIM-15",
+        "SIM-17",
+        "SIM-18",
+        "SIM-19",
+        "SIM-20",
+        "SIM-21",
+        "SIM-22",
+        "SIM-23",
+        "SIM-24",
+        "SIM-25",
+        "SIM-27",
+        "SIM-28",
+        "SIM-29"
+      ],
+      "every_arm_failed_tasks": [
+        "SIM-30"
+      ]
+    },
+    "google:gemini-4-neon": {
+      "counts": {
+        "tasks": 30,
+        "every_arm_passed": 27,
+        "every_arm_failed": 1,
+        "can_tell_apart": 2
+      },
+      "separating_tasks": [
+        "SIM-12",
+        "SIM-16"
+      ],
+      "every_arm_passed_tasks": [
+        "SIM-01",
+        "SIM-02",
+        "SIM-03",
+        "SIM-04",
+        "SIM-05",
+        "SIM-06",
+        "SIM-07",
+        "SIM-08",
+        "SIM-09",
+        "SIM-10",
+        "SIM-11",
+        "SIM-13",
+        "SIM-14",
+        "SIM-15",
+        "SIM-17",
+        "SIM-18",
+        "SIM-19",
+        "SIM-20",
+        "SIM-21",
+        "SIM-22",
+        "SIM-23",
+        "SIM-24",
+        "SIM-25",
+        "SIM-26",
+        "SIM-27",
+        "SIM-28",
+        "SIM-29"
+      ],
+      "every_arm_failed_tasks": [
+        "SIM-30"
+      ]
+    },
+    "particle:particle-1": {
+      "counts": {
+        "tasks": 30,
+        "every_arm_passed": 13,
+        "every_arm_failed": 1,
+        "can_tell_apart": 16
+      },
+      "separating_tasks": [
+        "SIM-02",
+        "SIM-04",
+        "SIM-05",
+        "SIM-06",
+        "SIM-07",
+        "SIM-08",
+        "SIM-09",
+        "SIM-10",
+        "SIM-12",
+        "SIM-13",
+        "SIM-15",
+        "SIM-16",
+        "SIM-25",
+        "SIM-26",
+        "SIM-28",
+        "SIM-29"
+      ],
+      "every_arm_passed_tasks": [
+        "SIM-01",
+        "SIM-03",
+        "SIM-11",
+        "SIM-14",
+        "SIM-17",
+        "SIM-18",
+        "SIM-19",
+        "SIM-20",
+        "SIM-21",
+        "SIM-22",
+        "SIM-23",
+        "SIM-24",
+        "SIM-27"
+      ],
+      "every_arm_failed_tasks": [
+        "SIM-30"
+      ]
+    }
+  },
   "setups": [
     {
       "model": "anthropic:claude-opus-5-5",
       "setup": "bare",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 79,
       "solve_rate": 0.877778,
@@ -133,13 +280,21 @@
         "mean_judge_per_trial_usd": 0.004108
       },
       "latency_s": {
+        "horizon_s": 1800,
         "km_p50": 28.23,
-        "km_p90": 44.21,
-        "rmst_s": 31.53,
-        "mean": 30.59,
-        "mean_ci95": [
-          26.46,
-          36.33
+        "km_p90": 88.76,
+        "rmst_s": 148.62,
+        "cap_imputed_p50_s": 28.23,
+        "cap_imputed_p90_s": 50.16,
+        "completed_only_mean_s": 30.67,
+        "completed_only_mean_ci95_s": [
+          26.25,
+          36.74
+        ],
+        "cap_imputed_mean_s": 148.62,
+        "cap_imputed_mean_ci95_s": [
+          28.32,
+          325.76
         ],
         "censored_at_24h": 6
       },
@@ -166,6 +321,7 @@
       "model": "anthropic:claude-opus-5-5",
       "setup": "minimal_enhanced",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 85,
       "solve_rate": 0.944444,
@@ -217,11 +373,19 @@
         "mean_judge_per_trial_usd": 0.003844
       },
       "latency_s": {
+        "horizon_s": 1800,
         "km_p50": 26.12,
         "km_p90": 44.15,
         "rmst_s": 29.73,
-        "mean": 29.73,
-        "mean_ci95": [
+        "cap_imputed_p50_s": 26.12,
+        "cap_imputed_p90_s": 43.42,
+        "completed_only_mean_s": 29.73,
+        "completed_only_mean_ci95_s": [
+          25.21,
+          35.91
+        ],
+        "cap_imputed_mean_s": 29.73,
+        "cap_imputed_mean_ci95_s": [
           25.21,
           35.91
         ],
@@ -250,6 +414,7 @@
       "model": "anthropic:claude-opus-5-5",
       "setup": "full_orchestration",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 87,
       "solve_rate": 0.966667,
@@ -301,11 +466,19 @@
         "mean_judge_per_trial_usd": 0.004439
       },
       "latency_s": {
+        "horizon_s": 1800,
         "km_p50": 81.17,
         "km_p90": 100.88,
         "rmst_s": 84.96,
-        "mean": 84.96,
-        "mean_ci95": [
+        "cap_imputed_p50_s": 81.17,
+        "cap_imputed_p90_s": 100.64,
+        "completed_only_mean_s": 84.96,
+        "completed_only_mean_ci95_s": [
+          79.39,
+          92.03
+        ],
+        "cap_imputed_mean_s": 84.96,
+        "cap_imputed_mean_ci95_s": [
           79.39,
           92.03
         ],
@@ -334,6 +507,7 @@
       "model": "google:gemini-4-neon",
       "setup": "bare",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 81,
       "solve_rate": 0.9,
@@ -385,13 +559,21 @@
         "mean_judge_per_trial_usd": 0.005502
       },
       "latency_s": {
+        "horizon_s": 1800,
         "km_p50": 61.65,
-        "km_p90": 97.74,
-        "rmst_s": 84.87,
-        "mean": 62.88,
-        "mean_ci95": [
-          53.01,
-          74.78
+        "km_p90": 175.59,
+        "rmst_s": 177.09,
+        "cap_imputed_p50_s": 61.65,
+        "cap_imputed_p90_s": 174.39,
+        "completed_only_mean_s": 61.16,
+        "completed_only_mean_ci95_s": [
+          51.1,
+          73.41
+        ],
+        "cap_imputed_mean_s": 177.09,
+        "cap_imputed_mean_ci95_s": [
+          56.53,
+          351.57
         ],
         "censored_at_24h": 6
       },
@@ -418,6 +600,7 @@
       "model": "google:gemini-4-neon",
       "setup": "minimal_enhanced",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 87,
       "solve_rate": 0.966667,
@@ -469,11 +652,19 @@
         "mean_judge_per_trial_usd": 0.005371
       },
       "latency_s": {
+        "horizon_s": 1800,
         "km_p50": 56.52,
         "km_p90": 84.57,
         "rmst_s": 59.74,
-        "mean": 59.74,
-        "mean_ci95": [
+        "cap_imputed_p50_s": 56.52,
+        "cap_imputed_p90_s": 83.36,
+        "completed_only_mean_s": 59.74,
+        "completed_only_mean_ci95_s": [
+          51.21,
+          70.12
+        ],
+        "cap_imputed_mean_s": 59.74,
+        "cap_imputed_mean_ci95_s": [
           51.21,
           70.12
         ],
@@ -502,6 +693,7 @@
       "model": "google:gemini-4-neon",
       "setup": "full_orchestration",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 87,
       "solve_rate": 0.966667,
@@ -553,11 +745,19 @@
         "mean_judge_per_trial_usd": 0.005328
       },
       "latency_s": {
+        "horizon_s": 1800,
         "km_p50": 81.69,
         "km_p90": 118.92,
         "rmst_s": 85.4,
-        "mean": 85.4,
-        "mean_ci95": [
+        "cap_imputed_p50_s": 81.29,
+        "cap_imputed_p90_s": 114.64,
+        "completed_only_mean_s": 85.4,
+        "completed_only_mean_ci95_s": [
+          76.86,
+          95.24
+        ],
+        "cap_imputed_mean_s": 85.4,
+        "cap_imputed_mean_ci95_s": [
           76.86,
           95.24
         ],
@@ -586,6 +786,7 @@
       "model": "particle:particle-1",
       "setup": "bare",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 70,
       "solve_rate": 0.777778,
@@ -637,13 +838,21 @@
         "mean_judge_per_trial_usd": 0.007424
       },
       "latency_s": {
-        "km_p50": 22.18,
-        "km_p90": 39.4,
-        "rmst_s": 72.12,
-        "mean": 22.37,
-        "mean_ci95": [
-          19.32,
-          25.92
+        "horizon_s": 1800,
+        "km_p50": 22.42,
+        "km_p90": null,
+        "rmst_s": 377.22,
+        "cap_imputed_p50_s": 22.25,
+        "cap_imputed_p90_s": 1800,
+        "completed_only_mean_s": 21.53,
+        "completed_only_mean_ci95_s": [
+          18.86,
+          24.59
+        ],
+        "cap_imputed_mean_s": 377.22,
+        "cap_imputed_mean_ci95_s": [
+          199.1,
+          575.18
         ],
         "censored_at_24h": 18
       },
@@ -670,6 +879,7 @@
       "model": "particle:particle-1",
       "setup": "minimal_enhanced",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 79,
       "solve_rate": 0.877778,
@@ -721,13 +931,21 @@
         "mean_judge_per_trial_usd": 0.008078
       },
       "latency_s": {
-        "km_p50": 21.54,
-        "km_p90": 34.84,
-        "rmst_s": 23.79,
-        "mean": 22.68,
-        "mean_ci95": [
-          19.83,
-          26.04
+        "horizon_s": 1800,
+        "km_p50": 21.62,
+        "km_p90": null,
+        "rmst_s": 200.16,
+        "cap_imputed_p50_s": 21.62,
+        "cap_imputed_p90_s": 67.04,
+        "completed_only_mean_s": 22.4,
+        "completed_only_mean_ci95_s": [
+          19.43,
+          25.99
+        ],
+        "cap_imputed_mean_s": 200.16,
+        "cap_imputed_mean_ci95_s": [
+          80,
+          340.33
         ],
         "censored_at_24h": 9
       },
@@ -754,6 +972,7 @@
       "model": "particle:particle-1",
       "setup": "full_orchestration",
       "n_trials": 90,
+      "n_eligible": 90,
       "n_tasks": 30,
       "passes": 74,
       "solve_rate": 0.822222,
@@ -805,13 +1024,21 @@
         "mean_judge_per_trial_usd": 0.00765
       },
       "latency_s": {
-        "km_p50": 35.88,
-        "km_p90": 63.11,
-        "rmst_s": 38.79,
-        "mean": 36.56,
-        "mean_ci95": [
-          32.84,
-          40.82
+        "horizon_s": 1800,
+        "km_p50": 35.95,
+        "km_p90": null,
+        "rmst_s": 290.73,
+        "cap_imputed_p50_s": 35.95,
+        "cap_imputed_p90_s": 1800,
+        "completed_only_mean_s": 35.92,
+        "completed_only_mean_ci95_s": [
+          31.9,
+          40.67
+        ],
+        "cap_imputed_mean_s": 290.73,
+        "cap_imputed_mean_ci95_s": [
+          134.01,
+          468.95
         ],
         "censored_at_24h": 13
       },
@@ -844,10 +1071,23 @@
           -6.67,
           0
         ],
+        "p_method": "monte-carlo-sign-flip",
         "ni_margin_pp": -8,
-        "ni_one_sided_p_raw": 0.0185,
-        "ni_one_sided_p_holm": 0.0185,
+        "ni_one_sided_p_raw": 0.018598,
+        "ni_one_sided_p_holm": 0.037196,
         "ni_passes_alpha_0_01": false,
+        "ni_status": "inconclusive_no_room",
+        "superiority_one_sided_p_raw": null,
+        "headroom": {
+          "tasks": 30,
+          "run_can_tell_apart": 4,
+          "both_passed": 28,
+          "both_failed": 1,
+          "room_above_a": 0,
+          "room_below_a": 0.133333,
+          "room_above_b": 0.022222
+        },
+        "no_room_reason": "can't tell: no room to improve: only 4 of 30 paired tasks can tell the arms of this run apart (the other 26 passed in every arm on every try, or failed in every arm on every try); a call needs at least 10",
         "pass_pow_3_diff_pp": -3.33,
         "pass_pow_3_diff_ci95_pp": [
           -10,
@@ -863,11 +1103,17 @@
           0.3911,
           0.4868
         ],
-        "mean_latency_diff_s": -55.23,
-        "mean_latency_diff_ci95_s": [
+        "completed_mean_latency_diff_s": -55.23,
+        "completed_mean_latency_diff_ci95_s": [
           -57.75,
           -53.08
         ],
+        "cap_imputed_mean_latency_diff_s": -55.23,
+        "cap_imputed_mean_latency_diff_ci95_s": [
+          -57.75,
+          -53.08
+        ],
+        "rmst_diff_s": -55.23,
         "human_minutes_diff": 0,
         "human_minutes_diff_ci95": [
           0,
@@ -883,10 +1129,23 @@
           0,
           0
         ],
+        "p_method": "degenerate",
         "ni_margin_pp": -8,
-        "ni_one_sided_p_raw": 0,
-        "ni_one_sided_p_holm": 0,
-        "ni_passes_alpha_0_01": true,
+        "ni_one_sided_p_raw": null,
+        "ni_one_sided_p_holm": 1,
+        "ni_passes_alpha_0_01": false,
+        "ni_status": "inconclusive_no_variation",
+        "superiority_one_sided_p_raw": null,
+        "headroom": {
+          "tasks": 30,
+          "run_can_tell_apart": 2,
+          "both_passed": 29,
+          "both_failed": 1,
+          "room_above_a": 0,
+          "room_below_a": 0.066667,
+          "room_above_b": 0
+        },
+        "no_room_reason": "can't tell: no room to improve: only 2 of 30 paired tasks can tell the arms of this run apart (the other 28 passed in every arm on every try, or failed in every arm on every try); a call needs at least 10",
         "pass_pow_3_diff_pp": 0,
         "pass_pow_3_diff_ci95_pp": [
           0,
@@ -902,11 +1161,17 @@
           0.653,
           0.7362
         ],
-        "mean_latency_diff_s": -25.66,
-        "mean_latency_diff_ci95_s": [
+        "completed_mean_latency_diff_s": -25.66,
+        "completed_mean_latency_diff_ci95_s": [
           -29.53,
           -21.97
         ],
+        "cap_imputed_mean_latency_diff_s": -25.66,
+        "cap_imputed_mean_latency_diff_ci95_s": [
+          -29.53,
+          -21.97
+        ],
+        "rmst_diff_s": -25.66,
         "human_minutes_diff": 0,
         "human_minutes_diff_ci95": [
           0,
@@ -922,10 +1187,23 @@
           -3.33,
           14.44
         ],
+        "p_method": "monte-carlo-sign-flip",
         "ni_margin_pp": -8,
-        "ni_one_sided_p_raw": 0.0013,
-        "ni_one_sided_p_holm": 0.0026,
+        "ni_one_sided_p_raw": 0.0014,
+        "ni_one_sided_p_holm": 0.0042,
         "ni_passes_alpha_0_01": true,
+        "ni_status": "pass",
+        "superiority_one_sided_p_raw": null,
+        "headroom": {
+          "tasks": 30,
+          "run_can_tell_apart": 16,
+          "both_passed": 18,
+          "both_failed": 1,
+          "room_above_a": 0.144444,
+          "room_below_a": 0.388889,
+          "room_above_b": 0.088889
+        },
+        "no_room_reason": null,
         "pass_pow_3_diff_pp": 6.67,
         "pass_pow_3_diff_ci95_pp": [
           -10,
@@ -941,11 +1219,17 @@
           0.5498,
           0.9039
         ],
-        "mean_latency_diff_s": -13.88,
-        "mean_latency_diff_ci95_s": [
-          -16.85,
-          -11.38
+        "completed_mean_latency_diff_s": -13.52,
+        "completed_mean_latency_diff_ci95_s": [
+          -16.84,
+          -10.93
         ],
+        "cap_imputed_mean_latency_diff_s": -90.57,
+        "cap_imputed_mean_latency_diff_ci95_s": [
+          -286.45,
+          105.66
+        ],
+        "rmst_diff_s": -90.57,
         "human_minutes_diff": -0.4333,
         "human_minutes_diff_ci95": [
           -1.6222,
@@ -963,10 +1247,23 @@
           -1.11,
           16.67
         ],
+        "p_method": "monte-carlo-sign-flip",
         "ni_margin_pp": -8,
-        "ni_one_sided_p_raw": 0,
+        "ni_one_sided_p_raw": null,
         "ni_one_sided_p_holm": null,
-        "ni_passes_alpha_0_01": false,
+        "ni_passes_alpha_0_01": null,
+        "ni_status": null,
+        "superiority_one_sided_p_raw": 0.184482,
+        "headroom": {
+          "tasks": 30,
+          "run_can_tell_apart": 4,
+          "both_passed": 25,
+          "both_failed": 1,
+          "room_above_a": 0.088889,
+          "room_below_a": 0.044444,
+          "room_above_b": 0.022222
+        },
+        "no_room_reason": "can't tell: no room to improve: only 4 of 30 paired tasks can tell the arms of this run apart (the other 26 passed in every arm on every try, or failed in every arm on every try); a call needs at least 10",
         "pass_pow_3_diff_pp": 10,
         "pass_pow_3_diff_ci95_pp": [
           0,
@@ -982,11 +1279,17 @@
           0.8044,
           0.9752
         ],
-        "mean_latency_diff_s": -0.86,
-        "mean_latency_diff_ci95_s": [
-          -2.17,
-          0.67
+        "completed_mean_latency_diff_s": -0.94,
+        "completed_mean_latency_diff_ci95_s": [
+          -2.27,
+          0.61
         ],
+        "cap_imputed_mean_latency_diff_s": -118.89,
+        "cap_imputed_mean_latency_diff_ci95_s": [
+          -295.21,
+          -1.06
+        ],
+        "rmst_diff_s": -118.89,
         "human_minutes_diff": -0.6167,
         "human_minutes_diff_ci95": [
           -1.3667,
@@ -1002,10 +1305,23 @@
           0,
           16.67
         ],
+        "p_method": "monte-carlo-sign-flip",
         "ni_margin_pp": -8,
-        "ni_one_sided_p_raw": 0,
+        "ni_one_sided_p_raw": null,
         "ni_one_sided_p_holm": null,
-        "ni_passes_alpha_0_01": false,
+        "ni_passes_alpha_0_01": null,
+        "ni_status": null,
+        "superiority_one_sided_p_raw": 0.247275,
+        "headroom": {
+          "tasks": 30,
+          "run_can_tell_apart": 2,
+          "both_passed": 27,
+          "both_failed": 1,
+          "room_above_a": 0.066667,
+          "room_below_a": 0,
+          "room_above_b": 0
+        },
+        "no_room_reason": "can't tell: no room to improve: only 2 of 30 paired tasks can tell the arms of this run apart (the other 28 passed in every arm on every try, or failed in every arm on every try); a call needs at least 10",
         "pass_pow_3_diff_pp": 6.67,
         "pass_pow_3_diff_ci95_pp": [
           0,
@@ -1021,11 +1337,17 @@
           0.7589,
           0.9761
         ],
-        "mean_latency_diff_s": -3.14,
-        "mean_latency_diff_ci95_s": [
-          -7.18,
-          0.71
+        "completed_mean_latency_diff_s": -1.42,
+        "completed_mean_latency_diff_ci95_s": [
+          -6.12,
+          3.41
         ],
+        "cap_imputed_mean_latency_diff_s": -117.35,
+        "cap_imputed_mean_latency_diff_ci95_s": [
+          -290.16,
+          -0.53
+        ],
+        "rmst_diff_s": -117.35,
         "human_minutes_diff": -0.4833,
         "human_minutes_diff_ci95": [
           -1.2333,
@@ -1041,10 +1363,23 @@
           -2.22,
           22.22
         ],
+        "p_method": "monte-carlo-sign-flip",
         "ni_margin_pp": -8,
-        "ni_one_sided_p_raw": 0.0015,
+        "ni_one_sided_p_raw": null,
         "ni_one_sided_p_holm": null,
-        "ni_passes_alpha_0_01": false,
+        "ni_passes_alpha_0_01": null,
+        "ni_status": null,
+        "superiority_one_sided_p_raw": 0.091091,
+        "headroom": {
+          "tasks": 30,
+          "run_can_tell_apart": 16,
+          "both_passed": 14,
+          "both_failed": 1,
+          "room_above_a": 0.188889,
+          "room_below_a": 0.344444,
+          "room_above_b": 0.088889
+        },
+        "no_room_reason": null,
         "pass_pow_3_diff_pp": 16.67,
         "pass_pow_3_diff_ci95_pp": [
           -6.67,
@@ -1060,11 +1395,17 @@
           0.7534,
           1.1045
         ],
-        "mean_latency_diff_s": 0.3,
-        "mean_latency_diff_ci95_s": [
-          -1.32,
-          2.03
+        "completed_mean_latency_diff_s": 0.87,
+        "completed_mean_latency_diff_ci95_s": [
+          -0.62,
+          2.4
         ],
+        "cap_imputed_mean_latency_diff_s": -177.06,
+        "cap_imputed_mean_latency_diff_ci95_s": [
+          -413.2,
+          39.98
+        ],
+        "rmst_diff_s": -177.06,
         "human_minutes_diff": -0.6389,
         "human_minutes_diff_ci95": [
           -1.8611,
@@ -1528,6 +1869,7 @@
   ],
   "inputs": {
     "trials_jsonl_sha256": "57350d13d80c8a46ca718c12be8e27be27105d141c6e3f46d6cce27ec72a4195",
-    "calibration_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a"
+    "calibration_receipt_sha256": "29c3ab1abba825e19606424cc58cf00f079228e69d6317bf96aa9f89963d2d6a",
+    "preregistration_commit": "a9fcf607f7cd4628b2c30ceb06a214f928684d16"
   }
 }

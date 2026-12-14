@@ -11,6 +11,7 @@ bun scripts/simplify-278121-analyze.ts --check
 bun scripts/simplify-278121-analyze.ts \
   --trials docs/benchmarks/2026-12-simplify-278121/results/trials.jsonl \
   --calibration docs/benchmarks/2026-12-simplify-278121/results/calibration-receipt.json \
+  --prereg-commit a9fcf607f7cd4628b2c30ceb06a214f928684d16 \
   --out /tmp/simplify-278121-analysis.json
 ```
 
