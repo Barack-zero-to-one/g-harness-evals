@@ -61,6 +61,7 @@ export interface ModelTurnResult {
   safetyRefusal: boolean;
   modelError: boolean;
   infraError?: boolean;
+  timedOut?: boolean;
   errorDetail: string | null;
 }
 
@@ -80,6 +81,7 @@ export interface ChatTurnRequest {
   effort?: 'low' | 'medium' | 'high';
   maxOutputTokens?: number;
   cacheKey?: string;
+  deadlineMs?: number;
 }
 
 const GEMINI_FILTER_REASONS = new Set(['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'RECITATION', 'IMAGE_SAFETY']);
@@ -272,7 +274,7 @@ function buildRequestBody(req: ChatTurnRequest): Record<string, unknown> {
   };
 }
 
-function parseProviderResponse(model: ParsedModelId, status: number, rawText: string): ModelTurnResult {
+export function parseProviderResponse(model: ParsedModelId, status: number, rawText: string): ModelTurnResult {
   const emptyUsage: TurnUsage = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
   if (status !== 200) {
     const isRefusal = /cyber_policy|content_policy/i.test(rawText);
@@ -520,23 +522,51 @@ export function formatUserNudge(model: ParsedModelId, text: string): unknown {
 export async function sendModelTurn(req: ChatTurnRequest): Promise<ModelTurnResult> {
   const { url, headers } = endpointAndHeaders(req.model, req.target);
   const body = buildRequestBody(req);
+  const emptyUsage: TurnUsage = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+  const deadlineExceeded = (): ModelTurnResult => ({
+    ok: false,
+    status: 0,
+    calls: [],
+    text: '',
+    assistantPayload: [],
+    usage: emptyUsage,
+    safetyRefusal: false,
+    modelError: false,
+    infraError: false,
+    timedOut: true,
+    errorDetail: 'trial wall-clock deadline (1800s) exceeded',
+  });
   let lastStatus = 0;
   let lastText = '';
 
   for (const backoffMs of [0, 8_000, 20_000]) {
+    if (req.deadlineMs !== undefined) {
+      const remBeforeSleep = req.deadlineMs - Date.now();
+      if (remBeforeSleep <= 0 || (backoffMs > 0 && backoffMs >= remBeforeSleep)) {
+        return deadlineExceeded();
+      }
+    }
     if (backoffMs > 0) await new Promise((r) => setTimeout(r, backoffMs));
+    const remMs = req.deadlineMs !== undefined ? req.deadlineMs - Date.now() : 420_000;
+    if (req.deadlineMs !== undefined && remMs <= 0) {
+      return deadlineExceeded();
+    }
+    const timeoutMs = Math.min(420_000, Math.max(1_000, remMs));
     try {
       const res = await fetch(url, {
         method: 'POST',
         headers,
         body: JSON.stringify(body),
-        // Avoid Bun's default 300s timeout on slow reasoning models
-        signal: AbortSignal.timeout(420_000),
+        // Avoid Bun's default 300s timeout on slow reasoning models, while respecting any shared trial deadline
+        signal: AbortSignal.timeout(timeoutMs),
       });
       lastStatus = res.status;
       lastText = await res.text();
       if (lastStatus !== 429 && lastStatus < 500) break;
     } catch (err) {
+      if (req.deadlineMs !== undefined && Date.now() >= req.deadlineMs) {
+        return deadlineExceeded();
+      }
       lastStatus = 0;
       lastText = (err as Error).message;
     }

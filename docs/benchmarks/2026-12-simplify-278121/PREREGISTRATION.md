@@ -18,7 +18,7 @@ Written 2026-12-13 before any counted trial; frozen on merge to `main`. Runner: 
 ## Stage 0
 
 - Unforced activation: 100.0%
-- Baseline pass rate: 40.0% (2/5 bare across Strata 2-6; <=60.0% after SIM-06 clarification; candidate outcomes withheld per R112)
+- Baseline pass rate: 40.0% (2/5 bare across Strata 2-6 on the initial 28-turn local smoke; <=60.0% after SIM-06 clarification before counted 45-turn Docker calibration updates; candidate outcomes withheld per R112)
 - Plain-arm false-positive marker rate: 0.0%
 - Stage-0 spend: $12.25
 - Stage-0 receipt: stage0-receipt.json

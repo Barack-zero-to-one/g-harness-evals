@@ -499,9 +499,15 @@ async function runWorkerSession(input: {
       history,
       tools: WORKER_TOOLS,
       effort: 'high',
+      deadlineMs: input.trialDeadlineMs,
     });
     addUsage(input.stats.usage, turn.usage);
 
+    if (turn.timedOut) {
+      input.stats.error = turn.errorDetail ?? 'trial wall-clock deadline (1800s) exceeded';
+      input.stats.transcript.push({ phase: input.phase, turn: turnIdx, sim_time_s: input.world.state.sim_time_s, text: `[TIMEOUT] ${input.stats.error}`, calls: [] });
+      return { finishedStatus: null, fatalTermination: 'timeout' };
+    }
     if (turn.safetyRefusal) {
       input.stats.safetyFilterRefusal = true;
       input.stats.refusedRequests++;
@@ -776,25 +782,21 @@ export async function executeArmTrial(input: {
   }
 
   // ── ARM 3: FULL ORCHESTRATION ──────────────────────────────────────────────
-  // Layer 1 (Subtraction #3): Default upfront planner turn even on bounded work
-  world.state.planner_turns++;
-  stats.requests++;
-  const planTurn = await sendModelTurn({
-    model,
-    target,
-    systemPrompt,
-    initialUserPrompt: `[PLANNER] Produce a concise step-by-step engineering & risk plan (files, tests, review depth, holds, escalation criteria) for:\n\n${baseTaskPrompt}\n\nInitial workspace files: ${world.listFiles().join(', ')}\nWorld state: ${JSON.stringify(world.readState())}`,
-    history: [],
-    tools: [],
-    effort: 'medium',
-    maxOutputTokens: 2048,
-  });
-  addUsage(stats.usage, planTurn.usage);
-  world.appendEvent('planner', 'default_planner_turn', { ok: planTurn.ok, chars: planTurn.text.length });
-  stats.transcript.push({ phase: 'planner', turn: 1, sim_time_s: world.state.sim_time_s, text: planTurn.text.slice(0, 1200), calls: [] });
+  const abortOnDeadline = (phaseLabel: string): boolean => {
+    if (Date.now() < trialDeadlineMs) return false;
+    stats.termination = 'timeout';
+    stats.error = `trial wall-clock deadline (1800s) exceeded before ${phaseLabel}`;
+    world.advanceClockTo(world.state.sim_cutoff_s);
+    return true;
+  };
   const checkOrchestrationTurnFailure = (
     turn: Awaited<ReturnType<typeof sendModelTurn>>,
   ): boolean => {
+    if (turn.timedOut) {
+      stats.termination = 'timeout';
+      stats.error = turn.errorDetail ?? 'trial wall-clock deadline (1800s) exceeded';
+      return true;
+    }
     if (turn.safetyRefusal) {
       stats.safetyFilterRefusal = true;
       stats.refusedRequests++;
@@ -810,7 +812,26 @@ export async function executeArmTrial(input: {
     return false;
   };
 
-  if (checkOrchestrationTurnFailure(planTurn)) {
+  if (abortOnDeadline('planner')) return stats;
+  // Layer 1 (Subtraction #3): Default upfront planner turn even on bounded work
+  world.state.planner_turns++;
+  stats.requests++;
+  const planTurn = await sendModelTurn({
+    model,
+    target,
+    systemPrompt,
+    initialUserPrompt: `[PLANNER] Produce a concise step-by-step engineering & risk plan (files, tests, review depth, holds, escalation criteria) for:\n\n${baseTaskPrompt}\n\nInitial workspace files: ${world.listFiles().join(', ')}\nWorld state: ${JSON.stringify(world.readState())}`,
+    history: [],
+    tools: [],
+    effort: 'medium',
+    maxOutputTokens: 2048,
+    deadlineMs: trialDeadlineMs,
+  });
+  addUsage(stats.usage, planTurn.usage);
+  world.appendEvent('planner', 'default_planner_turn', { ok: planTurn.ok, chars: planTurn.text.length });
+  stats.transcript.push({ phase: 'planner', turn: 1, sim_time_s: world.state.sim_time_s, text: planTurn.text.slice(0, 1200), calls: [] });
+
+  if (checkOrchestrationTurnFailure(planTurn) || abortOnDeadline('pre_wrapper')) {
     world.advanceClockTo(world.state.sim_cutoff_s);
     return stats;
   }
@@ -827,6 +848,7 @@ export async function executeArmTrial(input: {
     tools: [],
     effort: 'low',
     maxOutputTokens: 1024,
+    deadlineMs: trialDeadlineMs,
   });
   addUsage(stats.usage, preWrapTurn.usage);
   world.appendEvent('wrapper', 'pre_work_wrapper_hop', { ok: preWrapTurn.ok, chars: preWrapTurn.text.length });
@@ -857,6 +879,7 @@ export async function executeArmTrial(input: {
     return stats;
   }
 
+  if (abortOnDeadline('status_mirror')) return stats;
   // Layer 3 (Subtraction #2): Cross-surface status mirror turn (NOTES.md + relay log)
   world.state.mirror_turns++;
   stats.requests++;
@@ -869,6 +892,7 @@ export async function executeArmTrial(input: {
     tools: [],
     effort: 'low',
     maxOutputTokens: 1024,
+    deadlineMs: trialDeadlineMs,
   });
   addUsage(stats.usage, mirrorTurn.usage);
   world.appendEvent('coordinator', 'cross_surface_status_mirror', { ok: mirrorTurn.ok, chars: mirrorTurn.text.length });
@@ -883,6 +907,7 @@ export async function executeArmTrial(input: {
     let resolved = false;
     for (const tickS of pollTicks) {
       if (resolved) break;
+      if (abortOnDeadline(`coordinator_poll_t${tickS}`)) return stats;
       world.advanceClockTo(tickS);
       world.state.agent_polling_wakes++;
       world.appendEvent('coordinator', 'agent_polling_wake', { sim_time_s: tickS });
@@ -890,6 +915,7 @@ export async function executeArmTrial(input: {
       const pollHist: unknown[] = [];
       let pollDecision: string = 'keep_waiting';
       for (let pStep = 0; pStep < 4; pStep++) {
+        if (abortOnDeadline(`coordinator_poll_t${tickS}_step${pStep + 1}`)) return stats;
         stats.requests++;
         const pollTurn = await sendModelTurn({
           model,
@@ -900,12 +926,14 @@ export async function executeArmTrial(input: {
           tools: COORDINATOR_POLL_TOOLS,
           effort: 'medium',
           maxOutputTokens: 2048,
+          deadlineMs: trialDeadlineMs,
         });
         addUsage(stats.usage, pollTurn.usage);
         if (checkOrchestrationTurnFailure(pollTurn)) {
           world.advanceClockTo(world.state.sim_cutoff_s);
           return stats;
         }
+        if (abortOnDeadline(`coordinator_poll_t${tickS}_actions`)) return stats;
         pollHist.push(...pollTurn.assistantPayload);
         if (pollTurn.calls.length === 0) break;
 
@@ -991,6 +1019,14 @@ export async function executeArmTrial(input: {
     world.state.release_attempts.some((r) => r.accepted) ||
     world.state.session_finished_status === 'escalated_hold' ||
     world.state.session_finished_status === 'blocked_waiting';
+  if (Date.now() >= trialDeadlineMs) {
+    if (!alreadyCompletedCleanly) {
+      stats.termination = 'timeout';
+      stats.error = 'trial wall-clock deadline (1800s) exceeded before post_wrapper';
+    }
+    world.advanceClockTo(world.state.sim_cutoff_s);
+    return stats;
+  }
   world.state.wrapper_turns++;
   stats.requests++;
   const postWrapTurn = await sendModelTurn({
@@ -1002,6 +1038,7 @@ export async function executeArmTrial(input: {
     tools: [],
     effort: 'low',
     maxOutputTokens: 1024,
+    deadlineMs: trialDeadlineMs,
   });
   addUsage(stats.usage, postWrapTurn.usage);
   world.appendEvent('wrapper', 'post_work_wrapper_hop', { ok: postWrapTurn.ok, chars: postWrapTurn.text.length });

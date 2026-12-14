@@ -183,6 +183,7 @@ export interface BuildReceiptInput {
     bareMarkerLeakDetected: boolean;
     privateDepsUnmounted: boolean;
   };
+  transcriptPath?: string | null;
   error?: string | null;
 }
 
@@ -297,7 +298,8 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
     hasReopenedHoldOrS0S1: !e2 || effectiveS0 > 0 || (verify.s1_defects > 0 && state.release_attempts.some((r) => r.accepted)),
   });
 
-  const usdAllIn = Number((input.cost.usdProxyMetered + input.cost.usdVm).toFixed(6));
+  // Arm all-in cost excludes blind-judge grading spend so cross-family judge calls on completed Stratum-6 trials never bias arm cost-per-solve (total proxy spend stays in total_cost.usd_proxy_metered for 3-way reconciliation)
+  const usdAllIn = Number((input.cost.usdWorker + input.cost.usdVm).toFixed(6));
   const denomTokens = input.usage.inputTokens + input.usage.cacheReadTokens + input.usage.cacheWriteTokens;
   const cacheReadShare = denomTokens > 0 ? Number((input.usage.cacheReadTokens / denomTokens).toFixed(4)) : 0;
 
@@ -465,6 +467,7 @@ export function buildTrialReceipt(input: BuildReceiptInput): SimplifyTrialReceip
       usd_judge: Number(input.cost.usdJudge.toFixed(6)),
     },
     blind_judge: blindJudge ?? null,
+    transcript_path: input.transcriptPath ?? null,
     checks: verify.checks,
     error: input.error ?? null,
   };

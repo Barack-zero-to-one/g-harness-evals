@@ -5,7 +5,7 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -123,6 +123,19 @@ function assertNoEscapingSymlinks(dir: string): void {
     }
   };
   walk(dir);
+}
+
+/** Classify Docker container-start failures strictly: exit 125/126/127 is infra ONLY when the in-container start sentinel never emitted. */
+export function isDockerStartInfraError(
+  status: number | null,
+  stderr: string,
+  startSentinel: string,
+  error?: Error | null,
+): boolean {
+  const isTimeout = (error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+  if (error && !isTimeout) return true;
+  if ((status === 125 || status === 126 || status === 127) && !stderr.includes(startSentinel)) return true;
+  return false;
 }
 
 function runGit(
@@ -388,11 +401,14 @@ export class TrialWorld {
     }
 
     let proc: ReturnType<typeof spawnSync>;
+    let startSentinel: string | null = null;
     if (this.sandboxMode === 'docker') {
       const resSpec = computeContainerResources({ floorMemMb: 2048, spikeMultiplier: 3, cpus: 2 });
       const cname = `simplify-${randomUUID().slice(0, 12)}`;
       const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
       const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
+      startSentinel = `__SIM_CMD_STARTED_${randomBytes(6).toString('hex')}__`;
+      const wrappedCommand = `printf '%s\n' '${startSentinel}' >&2; ${command}`;
       const args = [
         'run',
         '--name',
@@ -422,13 +438,13 @@ export class TrialWorld {
         this.dockerImage,
         'sh',
         '-c',
-        command,
+        wrappedCommand,
       ];
       try {
         proc = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000 });
-        const isTimeout = (proc.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-        if ((proc.error && !isTimeout) || proc.status === 125) {
-          throw new Error(`docker_infra_error: runCommand docker failed (status=${proc.status}, err=${proc.error?.message ?? String(proc.stderr ?? '').slice(0, 200)})`);
+        const rawStderr = String(proc.stderr ?? '');
+        if (isDockerStartInfraError(proc.status, rawStderr, startSentinel, proc.error)) {
+          throw new Error(`docker_infra_error: runCommand docker failed (status=${proc.status}, err=${proc.error?.message ?? rawStderr.slice(0, 200)})`);
         }
         const insp = spawnSync(
           'docker',
@@ -470,7 +486,9 @@ export class TrialWorld {
     this.syncGitHead();
     const exitCode = proc.status ?? 1;
     const stdout = String(proc.stdout ?? '').slice(0, 8000);
-    const stderr = String(proc.stderr ?? '').slice(0, 4000);
+    const rawStderr = String(proc.stderr ?? '');
+    const cleanedStderr = startSentinel ? rawStderr.replace(`${startSentinel}\n`, '').replace(startSentinel, '') : rawStderr;
+    const stderr = cleanedStderr.slice(0, 4000);
     this.appendEvent('worker', 'command_run', { command: command.slice(0, 200), exit_code: exitCode, oom_killed: this.oomKilled });
     return { ok: exitCode === 0, exit_code: exitCode, stdout, stderr };
   }

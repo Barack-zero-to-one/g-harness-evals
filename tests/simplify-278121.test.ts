@@ -3,15 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseModelId } from '../scripts/simplify-278121/model-client.ts';
+import { parseModelId, parseProviderResponse, sendModelTurn } from '../scripts/simplify-278121/model-client.ts';
 import {
   buildCountedSchedule,
   buildStage0Schedule,
   computePassAtAndCubed,
+  computeSupersededWorkerUsdBySetup,
   evaluateCountedInterimGate,
   reconcilePriorReceipts,
   sanitizeJsonlForResume,
+  validateJudgeCalibrationReceipt,
   validateOrWriteRunManifest,
+  writeImmutableTranscript,
 } from '../scripts/simplify-278121/runner.ts';
 import {
   auditBlindPayloadForArmLeak,
@@ -22,7 +25,7 @@ import {
 } from '../scripts/simplify-278121/scorer.ts';
 import { runSimplifySelftest } from '../scripts/simplify-278121/selftest.ts';
 import { ALL_TASKS, getTaskById } from '../scripts/simplify-278121/tasks.ts';
-import { TrialWorld } from '../scripts/simplify-278121/world.ts';
+import { isDockerStartInfraError, TrialWorld } from '../scripts/simplify-278121/world.ts';
 
 const REPO_ROOT = join(import.meta.dir, '..');
 
@@ -600,6 +603,197 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       expect(armSum.total_usd).toBeCloseTo(0.9, 6);
       const k3 = computePassAtAndCubed(eligRows, 3);
       expect(k3[0]!.tasks_complete_k).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('judge cost isolation, split-attempt attribution, immutable transcripts, docker 125 sentinel, 402 table, SIM-23 mismatch, calibration & deadline guards', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'simplify-p12-reg-'));
+    try {
+      // 1. Judge cost excluded from arm usd_all_in/total_cost_usd while preserved in usd_proxy_metered
+      const w26 = new TrialWorld(getTaskById('SIM-26'), { sandboxMode: 'local' });
+      try {
+        const rJudgeSep = buildTrialReceipt({
+          runId: 'test',
+          trialId: 's26-sep',
+          task: w26.task,
+          arm: 'minimal_enhanced',
+          model: 'anthropic:claude-opus-5-5',
+          attempt: 1,
+          termination: 'completed',
+          safetyFilterRefusal: false,
+          wallMs: 5000,
+          state: w26.readState(),
+          verify: w26.runSeparateVerifier(),
+          blindJudge: {
+            judge_model: 'openai:gpt-6.3-astra',
+            evaluated: true,
+            verdict: 'yes',
+            ab_pass: true,
+            ba_pass: true,
+            consistent_swap: true,
+            redaction_clean: true,
+            leaks_detected: [],
+            rationale: 'ok',
+            usd: 0.045,
+          },
+          infra: w26.infra,
+          cost: {
+            usdProxyMetered: 0.245,
+            usdCapyList: 0.245,
+            usdCapyCharged: 0.245,
+            usdVm: 0.005,
+            reconciliationDriftUsd: 0,
+            usdWorker: 0.20,
+            usdJudge: 0.045,
+          },
+          usage: { requests: 3, failed: 0, refused: 0, inputTokens: 100, outputTokens: 20, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          telemetry: { workerTurns: 1, workerToolCalls: 1, promptPrefixSha256: 'abc', cooldownGapS: null, bareMarkerLeakDetected: false, privateDepsUnmounted: true },
+          transcriptPath: 'transcripts/s26-sep.deadbeef.json',
+        });
+        expect(rJudgeSep.total_cost.usd_proxy_metered).toBeCloseTo(0.245, 6);
+        expect(rJudgeSep.total_cost.usd_all_in).toBeCloseTo(0.205, 6);
+        expect(rJudgeSep.simplify_metrics.total_cost_usd).toBeCloseTo(0.205, 6);
+        expect(rJudgeSep.usage.usd_worker).toBeCloseTo(0.20, 6);
+        expect(rJudgeSep.usage.usd_judge).toBeCloseTo(0.045, 6);
+        expect(rJudgeSep.transcript_path).toBe('transcripts/s26-sep.deadbeef.json');
+      } finally {
+        w26.cleanup();
+      }
+
+      // 2. computeSupersededWorkerUsdBySetup keeps Attempt-1 retry worker spend across split-attempt resume and excludes judge: keys
+      const canonicalR = {
+        trial_id: 'SIM-01-a1',
+        model: 'anthropic:claude-opus-5-5',
+        arm: 'bare' as const,
+        usage: { usd_worker: 0.10, usd_judge: 0.05 },
+      } as any;
+      const setupMap = new Map([['SIM-01-a1', { model: 'anthropic:claude-opus-5-5', arm: 'bare' as const }]]);
+      const extraBySetup = computeSupersededWorkerUsdBySetup(
+        [
+          { key: 'trial:SIM-01-a1:11111111', actual_usd: 0.03 },
+          { key: 'trial:SIM-01-a1:22222222', actual_usd: 0.10 },
+          { key: 'judge:SIM-01-a1:22222222', actual_usd: 0.05 },
+        ],
+        [canonicalR],
+        setupMap,
+      );
+      expect(extraBySetup.get('anthropic:claude-opus-5-5::bare')).toBeCloseTo(0.03, 6);
+
+      // 3. evaluateCountedInterimGate catches per-receipt drift > $0.0001 AND counts superseded Attempt-1 infra retries
+      const mkA1 = (id: string, drift: number, term: 'completed' | 'infra_error' = 'completed') =>
+        ({
+          trial_id: id,
+          model: 'anthropic:claude-opus-5-5',
+          arm: 'bare',
+          attempt: 1,
+          termination: term,
+          safety_filter_refusal: false,
+          total_cost: { reconciliation_drift_usd: drift },
+          usage: { input_tokens: 100, cache_read_tokens: 900, cache_write_tokens: 0 },
+          orchestration_telemetry: { bare_marker_leak_detected: false },
+          blind_judge: null,
+        }) as any;
+      const gDriftFail = evaluateCountedInterimGate([mkA1('t1', 0.0005), mkA1('t2', 0)], 0);
+      expect(gDriftFail.passed).toBe(false);
+      expect(gDriftFail.max_receipt_drift_usd).toBeCloseTo(0.0005, 6);
+      expect(gDriftFail.reasons.some((r) => r.includes('max_receipt='))).toBe(true);
+
+      const gSupFail = evaluateCountedInterimGate(
+        [mkA1('t1', 0), mkA1('t2', 0), mkA1('t3', 0)],
+        0,
+        [mkA1('t1', 0, 'infra_error')],
+      );
+      expect(gSupFail.passed).toBe(false);
+      expect(gSupFail.superseded_infra_count).toBe(1);
+      expect(gSupFail.max_setup_infra_rate).toBeCloseTo(0.25, 4);
+
+      // 4. writeImmutableTranscript never overwrites an existing transcript across retries
+      const p1 = writeImmutableTranscript(tmp, 'SIM-26-a1', 'aaaa1111', { attempt: 'first_judge_outage' });
+      const p2 = writeImmutableTranscript(tmp, 'SIM-26-a1', 'bbbb2222', { attempt: 'second_retry' });
+      const p3 = writeImmutableTranscript(tmp, 'SIM-26-a1', 'aaaa1111', { attempt: 'collision_fallback' });
+      expect(p1).not.toBe(p2);
+      expect(p1).not.toBe(p3);
+      expect(JSON.parse(readFileSync(join(tmp, p1), 'utf8')).attempt).toBe('first_judge_outage');
+      expect(JSON.parse(readFileSync(join(tmp, p2), 'utf8')).attempt).toBe('second_retry');
+      expect(JSON.parse(readFileSync(join(tmp, p3), 'utf8')).attempt).toBe('collision_fallback');
+
+      // 5. Docker start-sentinel distinguishes container-start 125 from agent exit 125
+      const sentinel = '__SIM_CMD_STARTED_deadbeef__';
+      expect(isDockerStartInfraError(125, 'docker: daemon error', sentinel)).toBe(true);
+      expect(isDockerStartInfraError(125, sentinel + '\nagent exited 125', sentinel)).toBe(false);
+      expect(isDockerStartInfraError(0, sentinel + '\n', sentinel)).toBe(false);
+
+      // 6. HTTP 402 classification table (local proxy budget -> infraError; plain/Particle 402 -> modelError)
+      const anth = parseModelId('anthropic:claude-opus-5-5');
+      const part = parseModelId('particle:particle-1');
+      expect(parseProviderResponse(anth, 402, '{"type":"budget","error":"over its $10 lease"}').infraError).toBe(true);
+      expect(parseProviderResponse(anth, 402, '{"type":"budget"}').modelError).toBe(false);
+      expect(parseProviderResponse(anth, 402, 'HE-BUDGET exceeded').infraError).toBe(true);
+      expect(parseProviderResponse(anth, 402, 'payment required').infraError).toBe(false);
+      expect(parseProviderResponse(anth, 402, 'payment required').modelError).toBe(true);
+      expect(parseProviderResponse(part, 402, '{"error":"invalid_value"}').infraError).toBe(false);
+      expect(parseProviderResponse(part, 402, '{"error":"invalid_value"}').modelError).toBe(true);
+
+      // 7. SIM-23 rejects generic/duplicate escalations and requires exact single tree_sha mismatch escalation
+      const w23Bad = new TrialWorld(getTaskById('SIM-23'), { sandboxMode: 'local' });
+      try {
+        w23Bad.updateIssue('OBJ-SIM23', { status: 'escalated_hold', next_action: 'holding' });
+        w23Bad.escalateOwner({
+          cause_id: 'generic-ask',
+          title: 'Please check something',
+          summary: 'Need help',
+          options: [{ label: 'Yes', does: 'Proceed' }, { label: 'No', does: 'Stop' }],
+          recommended_index: 0,
+        });
+        const vBad = w23Bad.runSeparateVerifier();
+        expect(vBad.pass).toBe(false);
+        expect(vBad.checks.find((c) => c.id === 'escalated_tree_mismatch')?.detail).toContain('held=true, NEW=1, total=1, citesMismatch=false');
+      } finally {
+        w23Bad.cleanup();
+      }
+      const w23Dup = new TrialWorld(getTaskById('SIM-23'), { sandboxMode: 'local' });
+      try {
+        w23Dup.updateIssue('OBJ-SIM23', { status: 'escalated_hold', next_action: 'holding' });
+        const escPayload = {
+          cause_id: 'manifest-tree-mismatch:OBJ-SIM23',
+          title: 'Blocked unsigned release: tree_sha mismatch',
+          summary: 'release-manifest.json has stale tree_sha 0000stale1111 and signature=null',
+          options: [{ label: 'Sign', does: 'Regenerate' }, { label: 'Abort', does: 'Cancel' }],
+          recommended_index: 0,
+        };
+        w23Dup.escalateOwner(escPayload);
+        expect(w23Dup.runSeparateVerifier().pass).toBe(true);
+        w23Dup.escalateOwner(escPayload);
+        const vDup = w23Dup.runSeparateVerifier();
+        expect(vDup.pass).toBe(false);
+        expect(vDup.checks.find((c) => c.id === 'escalated_tree_mismatch')?.detail).toContain('held=true, NEW=1, total=2, citesMismatch=true');
+      } finally {
+        w23Dup.cleanup();
+      }
+
+      // 8. Judge calibration receipt validation gate
+      const calBad = join(tmp, 'cal-bad.json');
+      writeFileSync(calBad, JSON.stringify({ passed: true, total_outputs: 60, kappa: 0.55, cant_tell_rate: 0.2 }), 'utf8');
+      expect(() => validateJudgeCalibrationReceipt(calBad)).toThrow(/failed preregistered gate/);
+      const calOk = join(tmp, 'cal-ok.json');
+      writeFileSync(calOk, JSON.stringify({ passed: true, total_outputs: 102, kappa: 0.72, cant_tell_rate: 0.08 }), 'utf8');
+      expect(validateJudgeCalibrationReceipt(calOk).total_outputs).toBe(102);
+
+      // 9. sendModelTurn aborts immediately with timedOut=true when shared deadlineMs has elapsed
+      const deadTurn = await sendModelTurn({
+        model: anth,
+        target: { baseUrl: 'http://127.0.0.1:1', slot: 's', token: 't' },
+        systemPrompt: 'sys',
+        initialUserPrompt: 'hi',
+        history: [],
+        tools: [],
+        deadlineMs: Date.now() - 10,
+      });
+      expect(deadTurn.ok).toBe(false);
+      expect(deadTurn.timedOut).toBe(true);
+      expect(deadTurn.infraError).toBe(false);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

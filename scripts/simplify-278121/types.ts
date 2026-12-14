@@ -414,6 +414,7 @@ export interface SimplifyTrialReceipt {
     usd_judge: number;
   };
   blind_judge?: BlindJudgeResult | null;
+  transcript_path?: string | null;
   checks: SeparateVerifyCheck[];
   error?: string | null;
 }
