@@ -1,0 +1,1 @@
+- Allow root `CITATION.cff` in `scripts/public-safety/classes.json` (docs class) and `.gstack/pregate.json` (`strays.allow`) so Citation File Format 1.2.0 metadata passes base-pinned CI and pregate checks.

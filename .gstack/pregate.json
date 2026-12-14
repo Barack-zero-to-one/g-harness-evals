@@ -436,7 +436,8 @@
     "allow": [
       ".gstack",
       "docs/loops/TEMPLATE.md",
-      "tasks/skill-resolver/T/tasks/t34-billing-refactor-pause/start/SCRATCH.md"
+      "tasks/skill-resolver/T/tasks/t34-billing-refactor-pause/start/SCRATCH.md",
+      "CITATION.cff"
     ]
   },
   "allowlist": [
