@@ -132,8 +132,10 @@ export function isDockerStartInfraError(
   startSentinel: string,
   error?: Error | null,
 ): boolean {
-  const isTimeout = (error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
-  if (error && !isTimeout) return true;
+  const errCode = (error as NodeJS.ErrnoException | undefined)?.code;
+  const isAgentBoundErrno = errCode === 'ETIMEDOUT' || errCode === 'ENOBUFS';
+  if (error && !isAgentBoundErrno) return true;
+  if (errCode === 'ENOBUFS' && !stderr.includes(startSentinel)) return true;
   if ((status === 125 || status === 126 || status === 127) && !stderr.includes(startSentinel)) return true;
   return false;
 }
@@ -441,7 +443,7 @@ export class TrialWorld {
         wrappedCommand,
       ];
       try {
-        proc = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000 });
+        proc = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
         const rawStderr = String(proc.stderr ?? '');
         if (isDockerStartInfraError(proc.status, rawStderr, startSentinel, proc.error)) {
           throw new Error(`docker_infra_error: runCommand docker failed (status=${proc.status}, err=${proc.error?.message ?? rawStderr.slice(0, 200)})`);
@@ -480,6 +482,7 @@ export class TrialWorld {
           TMPDIR: '/tmp',
         },
         timeout: 60_000,
+        maxBuffer: 8 * 1024 * 1024,
       });
     }
 

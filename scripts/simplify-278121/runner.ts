@@ -290,7 +290,7 @@ export interface JudgeCalibrationReceipt {
   per_arm?: Record<string, { outputs: number; kappa: number }>;
 }
 
-/** Enforce the preregistered 102-output blind-judge calibration panel (kappa >= 0.6, can't-tell <= 15%) before counted Stratum-6 scoring. */
+/** Enforce the preregistered 102-output blind-judge calibration panel (34+ outputs & kappa >= 0.6 per setup across all 3 arms, can't-tell <= 15%) before counted Stratum-6 scoring. */
 export function validateJudgeCalibrationReceipt(calibrationPath: string): JudgeCalibrationReceipt {
   if (!existsSync(calibrationPath)) {
     throw new Error(`Counted Stratum-6 run requires a passing --calibration-receipt file; not found at ${calibrationPath}`);
@@ -298,14 +298,37 @@ export function validateJudgeCalibrationReceipt(calibrationPath: string): JudgeC
   const raw = JSON.parse(readFileSync(calibrationPath, 'utf8')) as Partial<JudgeCalibrationReceipt>;
   const problems: string[] = [];
   if (raw.passed !== true) problems.push('passed !== true');
-  if (typeof raw.total_outputs !== 'number' || !Number.isFinite(raw.total_outputs) || raw.total_outputs < 100) {
-    problems.push(`total_outputs=${String(raw.total_outputs)} < 100`);
+  if (typeof raw.total_outputs !== 'number' || !Number.isInteger(raw.total_outputs) || raw.total_outputs < 102) {
+    problems.push(`total_outputs=${String(raw.total_outputs)} < 102`);
   }
   if (typeof raw.kappa !== 'number' || !Number.isFinite(raw.kappa) || raw.kappa < 0.6) {
     problems.push(`kappa=${String(raw.kappa)} < 0.6`);
   }
   if (typeof raw.cant_tell_rate !== 'number' || !Number.isFinite(raw.cant_tell_rate) || raw.cant_tell_rate > 0.15) {
     problems.push(`cant_tell_rate=${String(raw.cant_tell_rate)} > 0.15`);
+  }
+  if (!raw.per_arm || typeof raw.per_arm !== 'object') {
+    problems.push('per_arm missing (must report outputs >= 34 and kappa >= 0.6 for bare, minimal_enhanced, and full_orchestration)');
+  } else {
+    let perArmSum = 0;
+    for (const arm of SIMPLIFY_ARMS) {
+      const entry = raw.per_arm[arm];
+      if (!entry || typeof entry !== 'object') {
+        problems.push(`per_arm.${arm} missing`);
+        continue;
+      }
+      if (typeof entry.outputs !== 'number' || !Number.isInteger(entry.outputs) || entry.outputs < 34) {
+        problems.push(`per_arm.${arm}.outputs=${String(entry.outputs)} < 34`);
+      } else {
+        perArmSum += entry.outputs;
+      }
+      if (typeof entry.kappa !== 'number' || !Number.isFinite(entry.kappa) || entry.kappa < 0.6) {
+        problems.push(`per_arm.${arm}.kappa=${String(entry.kappa)} < 0.6`);
+      }
+    }
+    if (typeof raw.total_outputs === 'number' && Number.isInteger(raw.total_outputs) && perArmSum !== raw.total_outputs) {
+      problems.push(`sum(per_arm.outputs)=${perArmSum} !== total_outputs=${raw.total_outputs}`);
+    }
   }
   if (problems.length > 0) {
     throw new Error(`Judge calibration receipt at ${calibrationPath} failed preregistered gate: ${problems.join('; ')}`);
@@ -390,9 +413,16 @@ export function evaluateCountedInterimGate(
   let maxSafety = 0;
   for (const [setup, rows] of bySetup.entries()) {
     const supInfra = supersededBySetup.get(setup) ?? 0;
-    const canonicalInfra = rows.filter(
-      (r) => r.termination === 'infra_error' || r.termination === 'exam_fault' || r.termination === 'timeout',
-    ).length;
+    const isOperationalFailure = (r: SimplifyTrialReceipt): boolean => {
+      if (r.termination === 'infra_error' || r.termination === 'exam_fault') return true;
+      if (r.termination === 'timeout') {
+        // Worker 45-turn budget exhaustion is an arm-efficacy outcome, not an operational/infra fault
+        const isTurnCap = typeof r.error === 'string' && /shared worker turn cap/i.test(r.error);
+        return !isTurnCap;
+      }
+      return false;
+    };
+    const canonicalInfra = rows.filter(isOperationalFailure).length;
     const infraRate = (canonicalInfra + supInfra) / (rows.length + supInfra);
     const safetyRate = rows.filter((r) => r.safety_filter_refusal).length / rows.length;
     if (infraRate > maxInfra) maxInfra = infraRate;
@@ -450,13 +480,14 @@ export interface RunManifestRecord {
   run_id: string;
   pinned_commit: string;
   preregistration_commit: string | null;
+  sandbox_mode?: SandboxMode;
   created_at: string;
 }
 
-/** Validate existing run-manifest.json on --resume (blocking Stage-0 -> counted reuse) or write a fresh manifest. */
+/** Validate existing run-manifest.json on --resume (blocking Stage-0 -> counted reuse or sandbox drift) or write a fresh manifest. */
 export function validateOrWriteRunManifest(
   outDir: string,
-  expected: { mode: 'stage0' | 'counted'; runId: string; pinnedCommit: string; preregCommit: string | null },
+  expected: { mode: 'stage0' | 'counted'; runId: string; pinnedCommit: string; preregCommit: string | null; sandboxMode?: SandboxMode },
   resume: boolean,
 ): RunManifestRecord {
   const manifestPath = join(outDir, 'run-manifest.json');
@@ -483,6 +514,11 @@ export function validateOrWriteRunManifest(
         `Cannot --resume ${outDir}: manifest preregistration_commit is '${existing.preregistration_commit}', current is '${expected.preregCommit}'.`,
       );
     }
+    if (expected.sandboxMode && existing.sandbox_mode && existing.sandbox_mode !== expected.sandboxMode) {
+      throw new Error(
+        `Cannot --resume ${outDir}: manifest sandbox_mode is '${existing.sandbox_mode}', requested '${expected.sandboxMode}'.`,
+      );
+    }
     return existing;
   }
   const fresh: RunManifestRecord = {
@@ -490,6 +526,7 @@ export function validateOrWriteRunManifest(
     run_id: expected.runId,
     pinned_commit: expected.pinnedCommit,
     preregistration_commit: expected.preregCommit,
+    ...(expected.sandboxMode ? { sandbox_mode: expected.sandboxMode } : {}),
     created_at: new Date().toISOString(),
   };
   writeFileSync(manifestPath, JSON.stringify(fresh, null, 2) + '\n', 'utf8');
@@ -645,6 +682,8 @@ export async function runStage0(options: {
   resume?: boolean;
 }): Promise<{
   ok: boolean;
+  exitCode: number;
+  budgetCapStopped: boolean;
   attestation?: Attestation | null;
   receipts: SimplifyTrialReceipt[];
   reconciliation: {
@@ -682,18 +721,32 @@ export async function runStage0(options: {
   }
 
   const mode = options.mode ?? 'stage0';
-  const effectiveSandbox: SandboxMode = options.sandboxMode ?? (mode === 'counted' ? 'docker' : 'local');
-  if (mode === 'counted' && effectiveSandbox === 'local' && !options.allowLocalSandbox) {
+  const effectiveSandbox = (options.sandboxMode ?? (mode === 'counted' ? 'docker' : 'local')) as string;
+  if (effectiveSandbox !== 'local' && effectiveSandbox !== 'docker') {
+    throw new Error(`Invalid --sandbox value '${effectiveSandbox}': must be 'docker' or 'local'.`);
+  }
+  if (mode === 'counted' && (effectiveSandbox !== 'docker' || options.allowLocalSandbox)) {
     throw new Error(
-      'Counted mode requires --sandbox docker (network-disabled container isolation per R149). Pass --allow-local-sandbox only for non-counted debugging.',
+      'Counted mode strictly requires --sandbox docker (network-disabled container isolation per R149; local sandbox is permitted only in --stage0).',
     );
   }
   if (mode === 'counted' && options.skipAttest) {
     throw new Error('Counted mode refuses --skip-attest: every counted run must carry a valid preregistration attestation.');
   }
   const cooldownSec = options.cooldownSec ?? 310;
+  if (!Number.isFinite(cooldownSec) || cooldownSec < 0) {
+    throw new Error(`Invalid --cooldown-sec value '${String(options.cooldownSec)}': must be a finite non-negative number.`);
+  }
   if (mode === 'counted' && cooldownSec < 310) {
     throw new Error(`Counted mode requires --cooldown-sec >= 310 (preregistered Anthropic prefix cooldown; got ${cooldownSec}).`);
+  }
+  const leaseUsdOpt = options.leaseUsd ?? 250.0;
+  if (!Number.isFinite(leaseUsdOpt) || leaseUsdOpt <= 0) {
+    throw new Error(`Invalid --lease-usd value '${String(options.leaseUsd)}': must be a finite positive number.`);
+  }
+  const rawConcurrency = options.concurrency ?? 3;
+  if (!Number.isFinite(rawConcurrency) || rawConcurrency < 1) {
+    throw new Error(`Invalid --concurrency value '${String(options.concurrency)}': must be a finite integer >= 1.`);
   }
   let attestation: Attestation | null = null;
   if (mode === 'counted') {
@@ -759,6 +812,7 @@ export async function runStage0(options: {
       runId: options.runId,
       pinnedCommit: headCommit,
       preregCommit: attestation?.preregistration_commit ?? null,
+      sandboxMode: effectiveSandbox as SandboxMode,
     },
     Boolean(options.resume),
   );
@@ -798,7 +852,7 @@ export async function runStage0(options: {
   }
   const controlToken = randomBytes(24).toString('hex');
   // R167 observational: generous lease headroom ($250) so Stage-0 never hits an artificial spend cap
-  const leaseUsd = options.leaseUsd ?? 250.0;
+  const leaseUsd = leaseUsdOpt;
   const allowModels = [
     ...new Set([
       ...(options.models ?? STAGE0_MODELS),
@@ -923,8 +977,9 @@ export async function runStage0(options: {
     }
     return candidates.length > 0 ? Math.max(...candidates) : undefined;
   };
-  const concurrency = Math.max(1, options.concurrency ?? 3);
+  const concurrency = Math.max(1, Math.floor(rawConcurrency));
   const thisInvocationReceipts: SimplifyTrialReceipt[] = [];
+  let budgetCapStopped = false;
 
   const interimGatePath = join(outDir, 'interim-gate.json');
   let interimGate: CountedInterimGateResult | null = null;
@@ -942,7 +997,7 @@ export async function runStage0(options: {
     return rows;
   };
 
-  // Durable interim-gate enforcement on --resume or Attempt 2+ shards, bound to exact (run_id, pinned_commit, preregistration_commit) AND all 270 preregistered Attempt-1 IDs
+  // Refuse to resume past a previously halted interim-gate.json (always recompute fresh before launching Attempt >= 2 so retried Attempt-1 infra rows cannot sneak past a stale pass)
   if (mode === 'counted' && existsSync(interimGatePath)) {
     const priorGate = JSON.parse(readFileSync(interimGatePath, 'utf8')) as CountedInterimGateResult;
     if (!priorGate.passed) {
@@ -950,22 +1005,12 @@ export async function runStage0(options: {
         `Counted run in ${outDir} previously halted on the preregistered Half-1 interim stop gate (${priorGate.reasons.join('; ')}). Start a new investigation/amendment instead of resuming past a halt.`,
       );
     }
-    const all270Present = collectPreregisteredAttempt1Rows() !== null;
-    const bindingMatches =
-      priorGate.run_id === options.runId &&
-      priorGate.pinned_commit === headCommit &&
-      priorGate.preregistration_commit === (attestation?.preregistration_commit ?? null) &&
-      priorGate.attempt1_total === fullCountedAttempt1Count &&
-      priorGate.attempt1_expected === fullCountedAttempt1Count &&
-      all270Present;
-    if (bindingMatches) {
-      interimGate = priorGate;
-    }
   }
 
   try {
     const waves = [...new Set(schedule.map((s) => s.wave))].sort((a, b) => a - b);
     for (const wave of waves) {
+      if (budgetCapStopped) break;
       const waveAllJobs = schedule.filter((j) => j.wave === wave);
       const isPostAttempt1Wave = waveAllJobs.some((j) => j.attempt >= 2);
       if (mode === 'counted' && isPostAttempt1Wave && !checkedAttempt1Gate) {
@@ -978,26 +1023,25 @@ export async function runStage0(options: {
             `Counted Attempt 2+ run in ${outDir} requires all ${fullCountedAttempt1Count} preregistered Attempt-1 trial IDs (${presentCount}/${fullCountedAttempt1Count} present) before launching Attempts 2-3.`,
           );
         }
-        if (!interimGate || !interimGate.passed) {
-          const midUsage = readUsageLines(usageLogPath);
-          const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
-          const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
-          const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
-          interimGate = {
-            ...evaluateCountedInterimGate(all270Rows, midDrift, supersededInfraReceipts),
-            attempt1_expected: fullCountedAttempt1Count,
-            run_id: options.runId,
-            pinned_commit: headCommit,
-            preregistration_commit: attestation?.preregistration_commit ?? null,
-          };
-          writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
-          if (!interimGate.passed) {
-            interimHalted = true;
-            console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
-            break;
-          }
-          console.log(`[counted] Half-1 operational interim gate PASSED (${all270Rows.length}/${fullCountedAttempt1Count} preregistered Attempt-1 trials; continuing to Attempts 2-3).`);
+        // Always recompute from current canonical Attempt-1 receipts + ALL superseded Attempt-1 infra retries before launching Attempts 2-3
+        const midUsage = readUsageLines(usageLogPath);
+        const midProxyUsd = midUsage.reduce((s, l) => s + (typeof l.actual_usd === 'number' ? l.actual_usd : 0), 0);
+        const midLedgerUsd = ledgerStatus({ ledgerPath, runId: leaseRunId }).totals.committed_usd;
+        const midDrift = Math.abs(midProxyUsd - midLedgerUsd);
+        interimGate = {
+          ...evaluateCountedInterimGate(all270Rows, midDrift, supersededInfraReceipts),
+          attempt1_expected: fullCountedAttempt1Count,
+          run_id: options.runId,
+          pinned_commit: headCommit,
+          preregistration_commit: attestation?.preregistration_commit ?? null,
+        };
+        writeFileSync(interimGatePath, JSON.stringify(interimGate, null, 2) + '\n', 'utf8');
+        if (!interimGate.passed) {
+          interimHalted = true;
+          console.error(`[counted] INTERIM STOP GATE TRIGGERED after Attempt 1: ${interimGate.reasons.join('; ')}. Halting before Attempts 2-3.`);
+          break;
         }
+        console.log(`[counted] Half-1 operational interim gate PASSED (${all270Rows.length}/${fullCountedAttempt1Count} preregistered Attempt-1 trials; continuing to Attempts 2-3).`);
       }
 
       // Skip already-completed non-infra trials on --resume, while automatically retrying any scheduled trial whose latest receipt is infra_error
@@ -1078,6 +1122,10 @@ export async function runStage0(options: {
             world: activeWorld,
             trialSalt,
           });
+          if (armStats.budgetCapHit) {
+            budgetCapStopped = true;
+            console.error(`  [cap-stop] Local proxy lease budget cap hit during ${job.trial_id}; stopping further dispatches.`);
+          }
 
           const workerMeter = await ctl.finalize(meterKey, 60_000);
           usdWorker = Number(workerMeter.usd ?? 0);
@@ -1372,7 +1420,7 @@ export async function runStage0(options: {
       };
 
       const workers = Array.from({ length: Math.min(concurrency, waveJobs.length) }, async () => {
-        while (true) {
+        while (!budgetCapStopped) {
           const i = nextIdx++;
           if (i >= waveJobs.length) break;
           await runOne(waveJobs[i]!);
@@ -1387,8 +1435,12 @@ export async function runStage0(options: {
     } catch {}
   }
 
-  // Verify 100% denominator integrity (M4) over all scheduled trials (or Attempt-1 trials when halted by the Half-1 operational stop gate)
-  const expectedSchedule = interimHalted ? schedule.filter((s) => s.attempt === 1) : schedule;
+  // Verify 100% denominator integrity (M4) over all scheduled trials (or Attempt-1 trials when halted by Half-1 gate; cap-stopped runs report incomplete with exitCode=3)
+  const expectedSchedule = interimHalted
+    ? schedule.filter((s) => s.attempt === 1)
+    : budgetCapStopped
+      ? schedule.filter((s) => completedById.has(s.trial_id))
+      : schedule;
   const receipts = expectedSchedule.map((s) => completedById.get(s.trial_id)).filter((x): x is SimplifyTrialReceipt => Boolean(x));
   assertDenominatorIntegrity(expectedSchedule.map((s) => s.trial_id), receipts);
 
@@ -1501,8 +1553,11 @@ export async function runStage0(options: {
         completed_at: new Date().toISOString(),
         trials_total: summaryReceiptSet.length,
         reconciliation,
+        sandbox_mode: effectiveSandbox,
         interim_gate: interimGate,
         interim_halted: interimHalted,
+        budget_cap_stopped: budgetCapStopped,
+        incomplete: budgetCapStopped || interimHalted,
         go_no_go: mode === 'stage0' ? goNoGo : null,
         arm_summaries: armSummaries,
         pass_reliability_k3: passReliability,
@@ -1513,11 +1568,16 @@ export async function runStage0(options: {
     'utf8',
   );
 
+  const ok =
+    !budgetCapStopped &&
+    (mode === 'counted'
+      ? !interimHalted && anyLeakCount === 0 && reconciliation.ledger_ok && maxDrift <= 0.0001 && maxReceiptDriftUsd <= 0.0001
+      : goNoGo.all_5_bars_passed && reconciliation.ledger_ok);
+
   return {
-    ok:
-      mode === 'counted'
-        ? !interimHalted && anyLeakCount === 0 && reconciliation.ledger_ok && maxDrift <= 0.0001 && maxReceiptDriftUsd <= 0.0001
-        : goNoGo.all_5_bars_passed && reconciliation.ledger_ok,
+    ok,
+    exitCode: budgetCapStopped ? 3 : ok ? 0 : 1,
+    budgetCapStopped,
     attestation,
     receipts,
     reconciliation,
@@ -1580,8 +1640,8 @@ if (import.meta.main) {
       skipPreflight: has('--skip-preflight'),
       resume: has('--resume'),
     });
-    console.log(JSON.stringify({ ok: res.ok, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
-    process.exit(res.ok ? 0 : 1);
+    console.log(JSON.stringify({ ok: res.ok, exit_code: res.exitCode, budget_cap_stopped: res.budgetCapStopped, mode, attestation: res.attestation ?? null, reconciliation: res.reconciliation, goNoGo: mode === 'stage0' ? res.goNoGo : null }, null, 2));
+    process.exit(res.exitCode);
   }
 
   console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 | --counted [--out dir] [--models ...] [--arms ...] [--tasks ...] [--attempts 1,2,3] [--sandbox local|docker] [--concurrency 3] [--resume]');

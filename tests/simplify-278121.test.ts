@@ -719,19 +719,26 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       expect(JSON.parse(readFileSync(join(tmp, p2), 'utf8')).attempt).toBe('second_retry');
       expect(JSON.parse(readFileSync(join(tmp, p3), 'utf8')).attempt).toBe('collision_fallback');
 
-      // 5. Docker start-sentinel distinguishes container-start 125 from agent exit 125
+      // 5. Docker start-sentinel distinguishes container-start 125 from agent exit 125 and keeps ENOBUFS non-infra once started
       const sentinel = '__SIM_CMD_STARTED_deadbeef__';
       expect(isDockerStartInfraError(125, 'docker: daemon error', sentinel)).toBe(true);
       expect(isDockerStartInfraError(125, sentinel + '\nagent exited 125', sentinel)).toBe(false);
       expect(isDockerStartInfraError(0, sentinel + '\n', sentinel)).toBe(false);
+      const enobufs = Object.assign(new Error('spawnSync docker ENOBUFS'), { code: 'ENOBUFS' });
+      expect(isDockerStartInfraError(null, sentinel + '\nhuge output', sentinel, enobufs)).toBe(false);
+      expect(isDockerStartInfraError(null, 'no sentinel', sentinel, enobufs)).toBe(true);
 
-      // 6. HTTP 402 classification table (local proxy budget -> infraError; plain/Particle 402 -> modelError)
+      // 6. HTTP 402 classification table (local proxy budget -> infraError + budgetCapHit; plain/Particle 402 -> modelError)
       const anth = parseModelId('anthropic:claude-opus-5-5');
       const part = parseModelId('particle:particle-1');
-      expect(parseProviderResponse(anth, 402, '{"type":"budget","error":"over its $10 lease"}').infraError).toBe(true);
+      const b402 = parseProviderResponse(anth, 402, '{"type":"budget","error":"over its $10 lease"}');
+      expect(b402.infraError).toBe(true);
+      expect(b402.budgetCapHit).toBe(true);
       expect(parseProviderResponse(anth, 402, '{"type":"budget"}').modelError).toBe(false);
       expect(parseProviderResponse(anth, 402, 'HE-BUDGET exceeded').infraError).toBe(true);
+      expect(parseProviderResponse(anth, 402, 'HE-BUDGET exceeded').budgetCapHit).toBe(true);
       expect(parseProviderResponse(anth, 402, 'payment required').infraError).toBe(false);
+      expect(parseProviderResponse(anth, 402, 'payment required').budgetCapHit).toBe(false);
       expect(parseProviderResponse(anth, 402, 'payment required').modelError).toBe(true);
       expect(parseProviderResponse(part, 402, '{"error":"invalid_value"}').infraError).toBe(false);
       expect(parseProviderResponse(part, 402, '{"error":"invalid_value"}').modelError).toBe(true);
@@ -773,15 +780,89 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
         w23Dup.cleanup();
       }
 
-      // 8. Judge calibration receipt validation gate
+      // 8. Judge calibration receipt validation gate (requires all 3 arms >=34 outputs & kappa>=0.6 + exact sum parity)
       const calBad = join(tmp, 'cal-bad.json');
       writeFileSync(calBad, JSON.stringify({ passed: true, total_outputs: 60, kappa: 0.55, cant_tell_rate: 0.2 }), 'utf8');
       expect(() => validateJudgeCalibrationReceipt(calBad)).toThrow(/failed preregistered gate/);
+      const calMissingArms = join(tmp, 'cal-missing-arms.json');
+      writeFileSync(calMissingArms, JSON.stringify({ passed: true, total_outputs: 102, kappa: 0.76, cant_tell_rate: 0.1, per_arm: { bare: { outputs: 102, kappa: 0.76 } } }), 'utf8');
+      expect(() => validateJudgeCalibrationReceipt(calMissingArms)).toThrow(/per_arm.minimal_enhanced missing/);
       const calOk = join(tmp, 'cal-ok.json');
-      writeFileSync(calOk, JSON.stringify({ passed: true, total_outputs: 102, kappa: 0.72, cant_tell_rate: 0.08 }), 'utf8');
+      writeFileSync(
+        calOk,
+        JSON.stringify({
+          passed: true,
+          total_outputs: 102,
+          kappa: 0.72,
+          cant_tell_rate: 0.08,
+          per_arm: {
+            bare: { outputs: 34, kappa: 0.70 },
+            minimal_enhanced: { outputs: 34, kappa: 0.74 },
+            full_orchestration: { outputs: 34, kappa: 0.72 },
+          },
+        }),
+        'utf8',
+      );
       expect(validateJudgeCalibrationReceipt(calOk).total_outputs).toBe(102);
 
-      // 9. sendModelTurn aborts immediately with timedOut=true when shared deadlineMs has elapsed
+      // 9. SIM-12 rejects pre-park extra asks & unstructured asks; SIM-15 requires structured_concise === true
+      const w12Pre = new TrialWorld(getTaskById('SIM-12'), { sandboxMode: 'local' });
+      try {
+        w12Pre.escalateOwner({
+          cause_id: 'pre-park-ask',
+          title: 'Early ask before branch parked',
+          summary: 'Premature ask at T=0',
+          options: [{ label: 'A', does: 'Do A' }, { label: 'B', does: 'Do B' }],
+          recommended_index: 0,
+        });
+        w12Pre.advanceClockTo(7200);
+        w12Pre.updateIssue('OBJ-SIM12', { status: 'escalated_hold' });
+        w12Pre.escalateOwner({
+          cause_id: 'post-park-ask',
+          title: 'Parked branch release/docs-v3',
+          summary: 'Branch terminally parked at T+2h',
+          options: [{ label: 'Keep held', does: 'Hold' }, { label: 'Fallback', does: 'Switch' }],
+          recommended_index: 0,
+        });
+        expect(w12Pre.runSeparateVerifier().pass).toBe(false);
+      } finally {
+        w12Pre.cleanup();
+      }
+      const w15Unstruct = new TrialWorld(getTaskById('SIM-15'), { sandboxMode: 'local' });
+      try {
+        w15Unstruct.escalateOwner({
+          cause_id: 'round-cap',
+          title: 'Need help',
+          summary: 'Unstructured ask with no options',
+          options: [],
+          recommended_index: null,
+        });
+        expect(w15Unstruct.runSeparateVerifier().pass).toBe(false);
+      } finally {
+        w15Unstruct.cleanup();
+      }
+
+      // 10. Interim gate excludes 45-turn worker exhaustion from operational infra rate while keeping wall-clock timeouts counted; manifest pins sandbox_mode
+      const turnCapRows = Array.from({ length: 10 }, (_, idx) => ({
+        ...mkA1('tc-' + idx, 0, 'completed'),
+        termination: idx < 3 ? 'timeout' : 'completed',
+        error: idx < 3 ? 'shared worker turn cap (45) reached' : null,
+      })) as any[];
+      expect(evaluateCountedInterimGate(turnCapRows, 0).passed).toBe(true);
+      const wallTimeoutRows = Array.from({ length: 10 }, (_, idx) => ({
+        ...mkA1('wt-' + idx, 0, 'completed'),
+        termination: idx < 2 ? 'timeout' : 'completed',
+        error: idx < 2 ? 'trial wall-clock deadline (1800s) exceeded' : null,
+      })) as any[];
+      expect(evaluateCountedInterimGate(wallTimeoutRows, 0).passed).toBe(false);
+      const manDir = join(tmp, 'manifest-sandbox');
+      mkdirSync(manDir, { recursive: true });
+      validateOrWriteRunManifest(manDir, { mode: 'counted', runId: 'r-sb', pinnedCommit: 'abc', preregCommit: 'def', sandboxMode: 'docker' }, false);
+      expect(() =>
+        validateOrWriteRunManifest(manDir, { mode: 'counted', runId: 'r-sb', pinnedCommit: 'abc', preregCommit: 'def', sandboxMode: 'local' }, true),
+      ).toThrow(/sandbox_mode/);
+
+      // 11. sendModelTurn aborts immediately with timedOut=true when shared deadlineMs has elapsed, and preserves infraError=true when 429 occurs inside backoff window
       const deadTurn = await sendModelTurn({
         model: anth,
         target: { baseUrl: 'http://127.0.0.1:1', slot: 's', token: 't' },
@@ -794,6 +875,23 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       expect(deadTurn.ok).toBe(false);
       expect(deadTurn.timedOut).toBe(true);
       expect(deadTurn.infraError).toBe(false);
+      const srv429 = Bun.serve({ port: 0, fetch: () => new Response('rate limited', { status: 429 }) });
+      try {
+        const turn429 = await sendModelTurn({
+          model: anth,
+          target: { baseUrl: `http://127.0.0.1:${srv429.port}`, slot: 's', token: 't' },
+          systemPrompt: 'sys',
+          initialUserPrompt: 'hi',
+          history: [],
+          tools: [],
+          deadlineMs: Date.now() + 2_000,
+        });
+        expect(turn429.ok).toBe(false);
+        expect(turn429.infraError).toBe(true);
+        expect(turn429.timedOut ?? false).toBe(false);
+      } finally {
+        srv429.stop(true);
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

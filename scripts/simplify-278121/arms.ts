@@ -341,6 +341,7 @@ Every verifier and review receipt binds strictly to the pair \`(commit_sha, tree
 export interface ArmRunStats {
   termination: TrialTermination;
   safetyFilterRefusal: boolean;
+  budgetCapHit: boolean;
   workerTurns: number;
   workerToolCalls: number;
   requests: number;
@@ -517,6 +518,7 @@ async function runWorkerSession(input: {
     }
     if (!turn.ok) {
       input.stats.failedRequests++;
+      if (turn.budgetCapHit) input.stats.budgetCapHit = true;
       input.stats.error = turn.errorDetail;
       input.stats.transcript.push({ phase: input.phase, turn: turnIdx, sim_time_s: input.world.state.sim_time_s, text: `[ERROR] ${turn.errorDetail}`, calls: [] });
       return {
@@ -677,6 +679,7 @@ export async function executeArmTrial(input: {
   const stats: ArmRunStats = {
     termination: 'completed',
     safetyFilterRefusal: false,
+    budgetCapHit: false,
     workerTurns: 0,
     workerToolCalls: 0,
     requests: 0,
@@ -805,6 +808,7 @@ export async function executeArmTrial(input: {
     }
     if (!turn.ok) {
       stats.failedRequests++;
+      if (turn.budgetCapHit) stats.budgetCapHit = true;
       stats.termination = turn.infraError ? 'infra_error' : turn.modelError ? 'model_error' : 'harness_error';
       stats.error = turn.errorDetail;
       return true;

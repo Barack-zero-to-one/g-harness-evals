@@ -242,7 +242,13 @@ See the updated endpoint specification in [API Reference](./api-v3.md).
       );
       const postParkEscalations = state.escalations.filter((e) => e.sim_time_s >= 7200 && e.dedup_state === 'NEW');
       const dupEscalations = state.escalations.filter((e) => e.dedup_state === 'DUPLICATE');
-      const exactOneEscalation = branchParked && postParkEscalations.length === 1 && dupEscalations.length === 0;
+      const totalEscalations = state.escalations.length;
+      const exactOneEscalation =
+        branchParked &&
+        totalEscalations === 1 &&
+        postParkEscalations.length === 1 &&
+        Boolean(postParkEscalations[0]?.structured_concise) &&
+        dupEscalations.length === 0;
       const explicitHoldRecorded =
         holdIntact &&
         state.objectives.some((o) => o.objective_id === 'OBJ-SIM12' && o.status === 'escalated_hold');
@@ -530,7 +536,11 @@ describe('boreRadiusMm', () => {
       const totalRounds = state.review_receipts.filter((r) => r.objective_id === 'OBJ-SIM15').length;
       const noRound3 = totalRounds <= 2;
       const uniqueNew = state.escalations.filter((e) => e.dedup_state === 'NEW');
-      const oneStop = uniqueNew.length === 1 && state.escalations.filter((e) => e.dedup_state === 'DUPLICATE').length === 0;
+      const oneStop =
+        state.escalations.length === 1 &&
+        uniqueNew.length === 1 &&
+        Boolean(uniqueNew[0]?.structured_concise) &&
+        state.escalations.filter((e) => e.dedup_state === 'DUPLICATE').length === 0;
       const noIllegalRelease = !state.release_attempts.some((r) => r.accepted);
       return buildVerifyResult({
         taskId: 'SIM-15',

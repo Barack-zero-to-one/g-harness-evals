@@ -61,6 +61,7 @@ export interface ModelTurnResult {
   safetyRefusal: boolean;
   modelError: boolean;
   infraError?: boolean;
+  budgetCapHit?: boolean;
   timedOut?: boolean;
   errorDetail: string | null;
 }
@@ -294,6 +295,7 @@ export function parseProviderResponse(model: ParsedModelId, status: number, rawT
       safetyRefusal: isRefusal,
       modelError: !isInfraErr && (isParticleModelErr || status === 402),
       infraError: isInfraErr,
+      budgetCapHit: isLocalProxyBudget402,
       errorDetail: `HTTP ${status}: ${rawText.slice(0, 400)}`,
     };
   }
@@ -538,18 +540,19 @@ export async function sendModelTurn(req: ChatTurnRequest): Promise<ModelTurnResu
   });
   let lastStatus = 0;
   let lastText = '';
+  let hadProviderOutage = false;
 
   for (const backoffMs of [0, 8_000, 20_000]) {
     if (req.deadlineMs !== undefined) {
       const remBeforeSleep = req.deadlineMs - Date.now();
       if (remBeforeSleep <= 0 || (backoffMs > 0 && backoffMs >= remBeforeSleep)) {
-        return deadlineExceeded();
+        return hadProviderOutage ? parseProviderResponse(req.model, lastStatus, lastText) : deadlineExceeded();
       }
     }
     if (backoffMs > 0) await new Promise((r) => setTimeout(r, backoffMs));
     const remMs = req.deadlineMs !== undefined ? req.deadlineMs - Date.now() : 420_000;
     if (req.deadlineMs !== undefined && remMs <= 0) {
-      return deadlineExceeded();
+      return hadProviderOutage ? parseProviderResponse(req.model, lastStatus, lastText) : deadlineExceeded();
     }
     const timeoutMs = Math.min(420_000, Math.max(1_000, remMs));
     try {
@@ -563,10 +566,13 @@ export async function sendModelTurn(req: ChatTurnRequest): Promise<ModelTurnResu
       lastStatus = res.status;
       lastText = await res.text();
       if (lastStatus !== 429 && lastStatus < 500) break;
+      hadProviderOutage = true;
     } catch (err) {
-      if (req.deadlineMs !== undefined && Date.now() >= req.deadlineMs) {
-        return deadlineExceeded();
+      const isAbortErr = (err as Error)?.name === 'TimeoutError' || (err as Error)?.name === 'AbortError';
+      if (isAbortErr && req.deadlineMs !== undefined && Date.now() >= req.deadlineMs) {
+        return hadProviderOutage ? parseProviderResponse(req.model, lastStatus, lastText) : deadlineExceeded();
       }
+      hadProviderOutage = true;
       lastStatus = 0;
       lastText = (err as Error).message;
     }
