@@ -249,7 +249,8 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
     /import\s+\{([^}]+)\}\s+from\s+(['"][^'"]+['"]);?/g,
     'const {$1} = await import($2);',
   );
-  const wrappedCode = `const __n = (await Bun.stdin.text()).trim();\n${dynamicBody}\nconsole.log(__n);`;
+  const startSentinel = '__SIMPLIFY_SNIPPET_STARTED__';
+  const wrappedCode = `process.stderr.write(${JSON.stringify(startSentinel + '\n')});\nconst __n = (await Bun.stdin.text()).trim();\n${dynamicBody}\nconsole.log(__n);`;
   const nonceBytes = new TextEncoder().encode(nonce + '\n');
   const ctx = snippetSandboxStack[snippetSandboxStack.length - 1];
   if (ctx && ctx.mode === 'docker') {
@@ -293,7 +294,7 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
       );
       const stdout = new TextDecoder().decode(proc.stdout).trim();
       const stderr = new TextDecoder().decode(proc.stderr).trim();
-      if (proc.exitCode === 125 || proc.exitCode === 126 || proc.exitCode === 127) {
+      if ((proc.exitCode === 125 || proc.exitCode === 126 || proc.exitCode === 127) && !stderr.includes(startSentinel)) {
         throw new Error(`docker_infra_error: runBunSnippet docker exit=${proc.exitCode}: ${stderr.slice(0, 300)}`);
       }
       return {

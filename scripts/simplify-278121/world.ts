@@ -426,7 +426,8 @@ export class TrialWorld {
       ];
       try {
         proc = spawnSync('docker', args, { encoding: 'utf8', timeout: 60_000 });
-        if (proc.error || proc.status === 125) {
+        const isTimeout = (proc.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+        if ((proc.error && !isTimeout) || proc.status === 125) {
           throw new Error(`docker_infra_error: runCommand docker failed (status=${proc.status}, err=${proc.error?.message ?? String(proc.stderr ?? '').slice(0, 200)})`);
         }
         const insp = spawnSync(
