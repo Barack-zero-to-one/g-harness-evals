@@ -428,7 +428,8 @@
   "empty_lanes": [
     "docs/**/*.md",
     "scripts/check-links-allow.txt",
-    "scripts/ubicloud/README.md"
+    "scripts/ubicloud/README.md",
+    "CITATION.cff"
   ],
   "selection": {},
   "warn": [],

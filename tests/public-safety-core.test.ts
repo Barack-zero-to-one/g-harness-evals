@@ -233,6 +233,11 @@ test('only refs/heads/* passes the ref check: tags, notes, pull refs and malform
 test('classes refuse by default: unclassified and denied paths, formats a class does not allow, and over-budget sizes', () => {
   const classes = JSON.parse(readFileSync(join(GATE, 'classes.json'), 'utf8'));
   expect(classify('docs/methods.md')).toEqual({ kind: 'class', name: 'docs', content_class: 'docs' });
+  expect(classify('CITATION.cff')).toEqual({ kind: 'class', name: 'docs', content_class: 'docs' });
+  for (const p of ['sub/CITATION.cff', 'CITATION.cff/extra.txt']) expect(classify(p)).toEqual({ kind: 'unclassified' });
+  expect(nameKind('CITATION.cff', '')).toBe('prose');
+  const spendRule = RULES.rules.find((r) => r.id === 'eval-spend-total')!;
+  expect(ruleApplies(spendRule, nameKind('CITATION.cff', ''), 'docs')).toBe(true);
   expect(classify('changelog.d/x.md').kind).toBe('class');
   for (const p of ['.githooks/pre-push', '.githooks/lib/run.sh']) expect(classify(p)).toEqual({ kind: 'class', name: 'git-hooks', content_class: 'code' });
   expect(classify('docs/benchmarks/r1/results/trials.jsonl')).toMatchObject({ content_class: 'receipts' });
