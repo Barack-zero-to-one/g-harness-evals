@@ -29,24 +29,34 @@ Hard operational invariants:
 
 import ast
 import datetime
+import importlib.util
 import json
 import os
 import pathlib
 import sys
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
-if str(SCRIPT_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPT_DIR))
 
-import reconcile_v2  # noqa: E402
+
+def _load_sibling_reconcile_v2():
+    target = SCRIPT_DIR / "reconcile_v2.py"
+    spec = importlib.util.spec_from_file_location("reconcile_v2", target)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load sibling module {target}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+reconcile_v2 = _load_sibling_reconcile_v2()
 
 ALLOWED_SHADOW_IMPORTS = {
     "ast",
     "datetime",
+    "importlib",
     "json",
     "os",
     "pathlib",
-    "reconcile_v2",
     "sys",
 }
 
@@ -634,7 +644,11 @@ def main(argv: list[str]) -> int:
         return 2
 
     try:
-        cases = _load_cases_from_fixtures(fixtures_path) if fixtures_path is not None else _load_single_state_as_case(state_path)  # type: ignore[arg-type]
+        if fixtures_path is not None:
+            cases = _load_cases_from_fixtures(fixtures_path)
+        else:
+            assert state_path is not None
+            cases = _load_single_state_as_case(state_path)
         report = run_shadow_suite(
             cases,
             default_workspace=workspace_dir,

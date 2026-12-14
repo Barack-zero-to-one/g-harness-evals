@@ -78,7 +78,33 @@ function hashDir(root: string): string {
   return h.digest('hex');
 }
 
+const REPO_ROOT = join(import.meta.dir, '..');
+
 describe('SIMPLIFY-278121 prospective v2 verifiers and advisory shadow harness', () => {
+  test('v2 Python scripts and clean-room replay fixtures exist, parse, and pass stdlib portability checks', () => {
+    const reconcileV2Path = join(REPO_ROOT, 'scripts/simplify-278121-v2/reconcile_v2.py');
+    const shadowReconcilePath = join(REPO_ROOT, 'scripts/simplify-278121-v2/shadow_reconcile.py');
+    const replayPath = join(REPO_ROOT, 'scripts/simplify-278121-v2/fixtures/shadow_replay_s1_s5.json');
+    const negPath = join(REPO_ROOT, 'scripts/simplify-278121-v2/fixtures/shadow_negative_controls.json');
+    expect(existsSync(reconcileV2Path)).toBe(true);
+    expect(existsSync(shadowReconcilePath)).toBe(true);
+    expect(existsSync(replayPath)).toBe(true);
+    expect(existsSync(negPath)).toBe(true);
+
+    const replayDoc = JSON.parse(readFileSync(replayPath, 'utf8')) as { schema: string; cases: unknown[] };
+    const negDoc = JSON.parse(readFileSync(negPath, 'utf8')) as { schema: string; scenarios: Record<string, unknown> };
+    expect(replayDoc.schema).toBe('simplify-shadow-fixtures@2');
+    expect(replayDoc.cases.length).toBeGreaterThanOrEqual(10);
+    expect(negDoc.schema).toBe('simplify-shadow-negative-controls@2');
+    expect(Object.keys(negDoc.scenarios).length).toBeGreaterThanOrEqual(8);
+
+    const port = checkV2Portability();
+    expect(port.reconcileV2.ok).toBe(true);
+    expect(port.reconcileV2.disallowed_imports).toEqual([]);
+    expect(port.shadowReconcile.ok).toBe(true);
+    expect(port.shadowReconcile.disallowed_shadow_imports).toEqual([]);
+  });
+
   test('passes complete keyless v2 selftest suite (0 failures)', () => {
     const report = runSimplifyV2Selftest();
     if (!report.ok) {
