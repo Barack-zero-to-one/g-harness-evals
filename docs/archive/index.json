@@ -3696,6 +3696,21 @@
         }
       ]
     },
+    "2026-12-execution-memory": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-execution-memory-2026-12/execution-memory-2026-12.manifest.json",
+          "manifest_sha256": "e890bedb27087db0af69b1badfdb9187b2feba58f772c2198293cc83b8bb55db",
+          "bytes": 2411962,
+          "files": 166,
+          "parts": 1,
+          "why_private": "raw shard logs, API call logs, and SQLite billing ledgers carry shard operational metadata and internal spend totals that stay out of the public repository, while held-out task prompts and curated lessons text remain sealed under procedural custody",
+          "covers": "all 15 counted Wave 1 shards (2,700 opaque trial records across 30 sealed clusters, 5 setups, 3 frontier models, 2 replay checkpoints, and 3 repetitions on pinned garrytan/gbrain#11746@7da23de9c1c3), 13,312 metered API call receipts, all 15 SQLite BudgetRun ledgers with zero billing drift, Anthropic cooldown logs, the Half-N operational check at 1,350 trials, live P1 consolidation-drift rebuild receipts across all 3 models, curation SHA-256 metadata, preflight receipts, and the excluded halted 8-turn canary"
+        }
+      ]
+    },
     "2026-12-simplify-278121": {
       "status": "archived",
       "raw": [

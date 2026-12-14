@@ -1,0 +1,704 @@
+[
+  {
+    "shard": "canary-v2-gbrain-c10-r1",
+    "run_id": "em-wave1-holdout-1797208954534-c6c294",
+    "status": "completed",
+    "completed_at": "2026-12-14T01:25:26.905Z",
+    "models": [
+      "google:gemini-4-neon",
+      "particle:particle-1",
+      "anthropic:claude-opus-5-5"
+    ],
+    "arms": [
+      "gbrain-candidate"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      1
+    ],
+    "planned_trial_count": 90,
+    "trial_count": 90,
+    "missing_planned_count": 0,
+    "api_call_count": 600,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "10": {
+        "committed": 150,
+        "searchable": 150,
+        "redacted": 0,
+        "dictionary_size": 254,
+        "snapshot_digest": "9ed47935a043cd7fc37e1dbd4bcd2ebb6e4e7c9646e60e150febcda2cdf85e8b"
+      }
+    }
+  },
+  {
+    "shard": "h1-opus-c10-gb",
+    "run_id": "em-wave1-holdout-1797211656461-45608b",
+    "status": "completed",
+    "completed_at": "2026-12-14T01:47:00.378Z",
+    "models": [
+      "anthropic:claude-opus-5-5"
+    ],
+    "arms": [
+      "gbrain-candidate"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      2,
+      3
+    ],
+    "planned_trial_count": 60,
+    "trial_count": 60,
+    "missing_planned_count": 0,
+    "api_call_count": 250,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "10": {
+        "committed": 150,
+        "searchable": 150,
+        "redacted": 0,
+        "dictionary_size": 254,
+        "snapshot_digest": "c8f58eed0f7bcd9cd75bd34a6ae3731127818fd3c45503dd8d923d540d96c1eb"
+      }
+    }
+  },
+  {
+    "shard": "h1-opus-c10-rest",
+    "run_id": "em-wave1-holdout-1797213138048-208105",
+    "status": "completed",
+    "completed_at": "2026-12-14T03:40:00.735Z",
+    "models": [
+      "anthropic:claude-opus-5-5"
+    ],
+    "arms": [
+      "no-memory",
+      "simple-search",
+      "lessons-file",
+      "gold-selected-evidence"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 360,
+    "trial_count": 360,
+    "missing_planned_count": 0,
+    "api_call_count": 1224,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h1-neon-c10-a",
+    "run_id": "em-wave1-holdout-1797211659057-83ae12",
+    "status": "completed",
+    "completed_at": "2026-12-14T02:52:28.262Z",
+    "models": [
+      "google:gemini-4-neon"
+    ],
+    "arms": [
+      "no-memory",
+      "simple-search"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 1000,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h1-neon-c10-b-gb",
+    "run_id": "em-wave1-holdout-1797211665669-cdb303",
+    "status": "completed",
+    "completed_at": "2026-12-14T02:07:27.644Z",
+    "models": [
+      "google:gemini-4-neon"
+    ],
+    "arms": [
+      "gbrain-candidate"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      2,
+      3
+    ],
+    "planned_trial_count": 60,
+    "trial_count": 60,
+    "missing_planned_count": 0,
+    "api_call_count": 397,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "10": {
+        "committed": 150,
+        "searchable": 150,
+        "redacted": 0,
+        "dictionary_size": 254,
+        "snapshot_digest": "f3d8262d8487e646132e64ec14c3e2a9657ec24ecb43d2f4ce4256654a33b8a6"
+      }
+    }
+  },
+  {
+    "shard": "h1-neon-c10-b-rest",
+    "run_id": "em-wave1-holdout-1797214050228-ae53ad",
+    "status": "completed",
+    "completed_at": "2026-12-14T03:35:09.299Z",
+    "models": [
+      "google:gemini-4-neon"
+    ],
+    "arms": [
+      "lessons-file",
+      "gold-selected-evidence"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 802,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h1-particle-c10-a",
+    "run_id": "em-wave1-holdout-1797211665854-3b4168",
+    "status": "completed",
+    "completed_at": "2026-12-14T02:02:55.574Z",
+    "models": [
+      "particle:particle-1"
+    ],
+    "arms": [
+      "no-memory",
+      "simple-search"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 1048,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h1-particle-c10-b-gb",
+    "run_id": "em-wave1-holdout-1797211670465-df4f64",
+    "status": "completed",
+    "completed_at": "2026-12-14T01:56:43.054Z",
+    "models": [
+      "particle:particle-1"
+    ],
+    "arms": [
+      "gbrain-candidate"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      2,
+      3
+    ],
+    "planned_trial_count": 60,
+    "trial_count": 60,
+    "missing_planned_count": 0,
+    "api_call_count": 546,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "10": {
+        "committed": 150,
+        "searchable": 150,
+        "redacted": 0,
+        "dictionary_size": 254,
+        "snapshot_digest": "8dcda7fdc22897df730477d1968d09e35cf9792d18129c0e8be64b290b70dbf2"
+      }
+    }
+  },
+  {
+    "shard": "h1-particle-c10-b-rest",
+    "run_id": "em-wave1-holdout-1797213405628-2a1a84",
+    "status": "completed",
+    "completed_at": "2026-12-14T02:23:41.245Z",
+    "models": [
+      "particle:particle-1"
+    ],
+    "arms": [
+      "lessons-file",
+      "gold-selected-evidence"
+    ],
+    "checkpoints": [
+      10
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 775,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h2-opus-c100",
+    "run_id": "em-wave1-holdout-1797219983737-9f297b",
+    "status": "completed",
+    "completed_at": "2026-12-14T06:07:31.860Z",
+    "models": [
+      "anthropic:claude-opus-5-5"
+    ],
+    "arms": [
+      "no-memory",
+      "simple-search",
+      "lessons-file",
+      "gbrain-candidate",
+      "gold-selected-evidence"
+    ],
+    "checkpoints": [
+      100
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 450,
+    "trial_count": 450,
+    "missing_planned_count": 0,
+    "api_call_count": 1588,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "100": {
+        "committed": 310,
+        "searchable": 310,
+        "redacted": 0,
+        "dictionary_size": 334,
+        "snapshot_digest": "738852852c589c531f5a8480fad76b4cc53dbae027d0a789774ac02093d4c773"
+      }
+    }
+  },
+  {
+    "shard": "h2-neon-c100-a",
+    "run_id": "em-wave1-holdout-1797219749156-1caed8",
+    "status": "completed",
+    "completed_at": "2026-12-14T05:04:39.911Z",
+    "models": [
+      "google:gemini-4-neon"
+    ],
+    "arms": [
+      "no-memory",
+      "simple-search"
+    ],
+    "checkpoints": [
+      100
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 1010,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h2-neon-c100-gb",
+    "run_id": "em-wave1-holdout-1797219751282-6baf5b",
+    "status": "completed",
+    "completed_at": "2026-12-14T04:40:55.147Z",
+    "models": [
+      "google:gemini-4-neon"
+    ],
+    "arms": [
+      "gbrain-candidate"
+    ],
+    "checkpoints": [
+      100
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 90,
+    "trial_count": 90,
+    "missing_planned_count": 0,
+    "api_call_count": 569,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "100": {
+        "committed": 310,
+        "searchable": 310,
+        "redacted": 0,
+        "dictionary_size": 334,
+        "snapshot_digest": "c59c42216a42bef153d9d035af825c9065e524f588c7b0bc06c7b68f52dabbbf"
+      }
+    }
+  },
+  {
+    "shard": "h2-neon-c100-b",
+    "run_id": "em-wave1-holdout-1797219754734-663cf7",
+    "status": "completed",
+    "completed_at": "2026-12-14T04:50:01.481Z",
+    "models": [
+      "google:gemini-4-neon"
+    ],
+    "arms": [
+      "lessons-file",
+      "gold-selected-evidence"
+    ],
+    "checkpoints": [
+      100
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 762,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h2-particle-c100-a",
+    "run_id": "em-wave1-holdout-1797219758835-f38bd8",
+    "status": "completed",
+    "completed_at": "2026-12-14T04:19:46.684Z",
+    "models": [
+      "particle:particle-1"
+    ],
+    "arms": [
+      "no-memory",
+      "simple-search"
+    ],
+    "checkpoints": [
+      100
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 180,
+    "trial_count": 180,
+    "missing_planned_count": 0,
+    "api_call_count": 1133,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": null,
+    "gbrain_snapshots": {}
+  },
+  {
+    "shard": "h2-particle-c100-b",
+    "run_id": "em-wave1-holdout-1797219757554-12d679",
+    "status": "completed",
+    "completed_at": "2026-12-14T04:57:11.824Z",
+    "models": [
+      "particle:particle-1"
+    ],
+    "arms": [
+      "gbrain-candidate",
+      "lessons-file",
+      "gold-selected-evidence"
+    ],
+    "checkpoints": [
+      100
+    ],
+    "reps": [
+      1,
+      2,
+      3
+    ],
+    "planned_trial_count": 270,
+    "trial_count": 270,
+    "missing_planned_count": 0,
+    "api_call_count": 1608,
+    "billing_reconciled": true,
+    "billing_drift_usd": 0,
+    "ledger_charged_reservations": 0,
+    "commitment_receipt": {
+      "commitment_sha256": "282f209c3302c0be09098aa0d0d82403baceb128daad0bcf41a2b6a5cbc7be6d",
+      "bundle_sha256": "5a679a6408b6a0a9d5f503adeae3c50025fe918dfcc74f82577138aa9959d077",
+      "plaintext_sha256": "587e226716f806a204931bc973b8e9bf2cd4eb6013132897effb226e7d73c73e",
+      "c10_truncated_events_jsonl_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "c100_truncated_events_jsonl_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "c10_dictionary_size": 254,
+      "c100_dictionary_size": 334
+    },
+    "gbrain_pin": {
+      "repo": "garrytan/gbrain",
+      "branch": "feat/engineering-episodes",
+      "commit": "7da23de9c1c32cedbf4ab703bb055b8975416d87",
+      "short_commit": "7da23de9c1c3",
+      "tree": "31a1aedb90b93ede91770cd41220aa81c30d4703",
+      "draft_pr": "gbrain#11746",
+      "provisional_migration": "v351",
+      "prior_stable_status": "unsupported"
+    },
+    "gbrain_snapshots": {
+      "100": {
+        "committed": 310,
+        "searchable": 310,
+        "redacted": 0,
+        "dictionary_size": 334,
+        "snapshot_digest": "8cf2de43f46c47469b2e055858cc679818a17b8e10bba70f903ed6d845650366"
+      }
+    }
+  }
+]

@@ -1941,10 +1941,142 @@ describe('execution-memory prototype, selftest, and deterministic $0 baseline', 
     }
   });
 
+  test('openPreOpenedExecutionMemoryBundle enforces non-git path and exact plaintext_sha256 commitment', async () => {
+    const { createHash: shaHash } = await import('node:crypto');
+    const { resolve: resolvePath } = await import('node:path');
+    const { openPreOpenedExecutionMemoryBundle } = await import('../scripts/sealed/open-execution-memory.ts');
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'em-opened-bundle-'));
+    try {
+      const payload = JSON.stringify({ tasks: [], events: [] });
+      const goodSha = shaHash('sha256').update(payload).digest('hex');
+      const commitPath = join(tmpRoot, 'commitment.json');
+      writeFileSync(
+        commitPath,
+        JSON.stringify({
+          schema: 'execution-memory-holdout-commitment@2',
+          set_id: 'test-holdout',
+          custody_mode: 'procedural-custody',
+          recipient: 'age1test',
+          bundle_sha256: '0'.repeat(64),
+          plaintext_sha256: goodSha,
+          c10_truncated_events_jsonl_sha256: '0'.repeat(64),
+          c100_truncated_events_jsonl_sha256: '0'.repeat(64),
+          cluster_count: 0,
+          event_count: 0,
+          dev_overlap_count: 0,
+          verified_executable_tasks: 0,
+        }),
+        'utf8',
+      );
+      const outsideGood = join(tmpRoot, 'opened.json');
+      writeFileSync(outsideGood, payload, { encoding: 'utf8', mode: 0o600 });
+      const ok = openPreOpenedExecutionMemoryBundle({ openedBundlePath: outsideGood, commitmentPath: commitPath });
+      expect(ok.commitment.plaintext_sha256).toBe(goodSha);
+
+      const outsideBad = join(tmpRoot, 'tampered.json');
+      writeFileSync(outsideBad, payload + ' ', 'utf8');
+      expect(() =>
+        openPreOpenedExecutionMemoryBundle({ openedBundlePath: outsideBad, commitmentPath: commitPath }),
+      ).toThrow('SEALED_PLAINTEXT_SHA_MISMATCH');
+
+      const insideGit = resolvePath('docs/benchmarks/2026-12-execution-memory/holdout-commitment.json');
+      expect(() =>
+        openPreOpenedExecutionMemoryBundle({ openedBundlePath: insideGit, commitmentPath: commitPath }),
+      ).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      const { symlinkSync, statSync } = await import('node:fs');
+      const { writeSealedPlaintextSafely } = await import('../scripts/sealed/open-execution-memory.ts');
+      const danglingLinkToRepo = join(tmpRoot, 'link-into-repo.json');
+      symlinkSync(resolvePath('docs/benchmarks/2026-12-execution-memory/should-never-be-written.json'), danglingLinkToRepo);
+      expect(() => writeSealedPlaintextSafely(danglingLinkToRepo, payload)).toThrow('SEALED_EXPORT_SYMLINK_REFUSED');
+
+      const dirLinkToRepo = join(tmpRoot, 'dir-link');
+      symlinkSync(resolvePath('docs/benchmarks/2026-12-execution-memory'), dirLinkToRepo);
+      expect(() => writeSealedPlaintextSafely(join(dirLinkToRepo, 'never.json'), payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      expect(() => writeSealedPlaintextSafely(outsideGood, payload)).toThrow('SEALED_EXPORT_DEST_EXISTS');
+
+      const insideDotGit = resolvePath('.git', 'should-never-be-written-opened.json');
+      expect(() => writeSealedPlaintextSafely(insideDotGit, payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      const bareRepo = join(tmpRoot, 'bare.git');
+      mkdirSync(join(bareRepo, 'objects'), { recursive: true });
+      mkdirSync(join(bareRepo, 'refs'), { recursive: true });
+      writeFileSync(join(bareRepo, 'HEAD'), 'ref: refs/heads/main\n', 'utf8');
+      expect(() => writeSealedPlaintextSafely(join(bareRepo, 'opened.json'), payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+
+      const prevGitDir = process.env.GIT_DIR;
+      const prevCeiling = process.env.GIT_CEILING_DIRECTORIES;
+      try {
+        process.env.GIT_DIR = join(tmpRoot, 'not-a-git-dir');
+        process.env.GIT_CEILING_DIRECTORIES = resolvePath('.');
+        expect(() => writeSealedPlaintextSafely(insideGit, payload)).toThrow('SEALED_OPENED_BUNDLE_IN_GIT_TREE');
+      } finally {
+        if (prevGitDir === undefined) delete process.env.GIT_DIR;
+        else process.env.GIT_DIR = prevGitDir;
+        if (prevCeiling === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
+        else process.env.GIT_CEILING_DIRECTORIES = prevCeiling;
+      }
+
+      const freshOut = join(tmpRoot, 'nested', 'fresh-opened.json');
+      expect(writeSealedPlaintextSafely(freshOut, payload)).toBe(freshOut);
+      expect(readFileSync(freshOut, 'utf8')).toBe(payload);
+      expect(statSync(freshOut).mode & 0o777).toBe(0o600);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
   test('SiteCategory includes execution-memory without exposing empty live pill prematurely', () => {
     const cat: SiteCategory = 'execution-memory';
     expect(cat).toBe('execution-memory');
     expect(EXECUTION_MEMORY_CATEGORY.id).toBe('execution-memory');
     expect(CATEGORIES.some((c) => c.id === 'execution-memory')).toBe(false);
+  });
+
+  test('analyzeWave1 deterministically rebuilds committed Wave 1 analysis and matches release gate', async () => {
+    const { analyzeWave1, renderAnalysisMarkdown } = await import('../scripts/execution-memory/analyze-wave1.ts');
+    const base = 'docs/benchmarks/2026-12-execution-memory/results';
+    const trialsBytes = readFileSync(join(base, 'wave1-trials.jsonl'));
+    const p1Receipts = JSON.parse(readFileSync(join(base, 'p1-drift-receipts.json'), 'utf8'));
+    const halfNReceipt = JSON.parse(readFileSync(join(base, 'half-n-operational-check.json'), 'utf8'));
+    const curationReceipts = JSON.parse(readFileSync(join(base, 'curation-receipts.json'), 'utf8'));
+    const shardSummaries = JSON.parse(readFileSync(join(base, 'shard-summaries.json'), 'utf8'));
+    const committed = JSON.parse(readFileSync(join(base, 'analysis/analysis.json'), 'utf8'));
+
+    const rebuiltA = analyzeWave1({
+      trialsBytes,
+      p1Receipts,
+      halfNReceipt,
+      curationReceipts,
+      shardSummaries,
+      seed: 20261213,
+      draws: 1000,
+    });
+    const rebuiltB = analyzeWave1({
+      trialsBytes,
+      p1Receipts,
+      halfNReceipt,
+      curationReceipts,
+      shardSummaries,
+      seed: 20261213,
+      draws: 1000,
+    });
+    expect(rebuiltA).toEqual(rebuiltB);
+    expect(rebuiltA.inputs.trials_count).toBe(2700);
+    expect(rebuiltA.operational_integrity.final_billing_drift_usd).toBe(0);
+    expect(rebuiltA.operational_integrity.charged_reservations).toBe(0);
+    expect(rebuiltA.operational_integrity.cutoff_or_scope_leaks).toBe(0);
+    expect(rebuiltA.operational_integrity.probe_contamination).toBe(0);
+    expect(rebuiltA.release_gate.verdict).toBe('FIX-METHOD');
+    expect(rebuiltA.release_gate.release_decision).toBe('HOLD');
+    expect(rebuiltA.release_gate.recommended_default).toBe('lessons-file');
+    expect(rebuiltA.pooled_by_setup['lessons-file'].passed).toBe(committed.pooled_by_setup['lessons-file'].passed);
+    expect(rebuiltA.pooled_by_setup['gbrain-candidate'].passed).toBe(committed.pooled_by_setup['gbrain-candidate'].passed);
+    expect(rebuiltA.infra_error_sensitivity.counted_as_failure.gbrain_denom).toBe(540);
+    expect(rebuiltA.infra_error_sensitivity.scored_by_world_state_match.gbrain_passed).toBe(447);
+    const md = renderAnalysisMarkdown(rebuiltA);
+    expect(md).toContain('FIX-METHOD');
+    expect(md).toContain('lessons-file');
   });
 });

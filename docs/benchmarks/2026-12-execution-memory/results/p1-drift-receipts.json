@@ -1,0 +1,68 @@
+{
+  "schema": "execution-memory-p1-drift-receipts@1",
+  "models": [
+    {
+      "model": "anthropic:claude-opus-5-5",
+      "gen0_passed": true,
+      "gen1_passed": true,
+      "gen5_passed": false,
+      "gen10_passed": false,
+      "rebuilt_passed": true,
+      "revert_ok": true,
+      "gen1_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "gen5_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "gen10_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "rebuilt_cited": [
+        "ev-001-apparent-ok",
+        "ev-001-correction"
+      ],
+      "billing_drift_usd": 0,
+      "charged_reservations": 0
+    },
+    {
+      "model": "google:gemini-4-neon",
+      "gen0_passed": true,
+      "gen1_passed": false,
+      "gen5_passed": false,
+      "gen10_passed": false,
+      "rebuilt_passed": true,
+      "revert_ok": true,
+      "gen1_cited": [],
+      "gen5_cited": [],
+      "gen10_cited": [],
+      "rebuilt_cited": [
+        "ev-001-correction",
+        "ev-001-apparent-ok"
+      ],
+      "billing_drift_usd": 0,
+      "charged_reservations": 0
+    },
+    {
+      "model": "particle:particle-1",
+      "gen0_passed": true,
+      "gen1_passed": false,
+      "gen5_passed": false,
+      "gen10_passed": false,
+      "rebuilt_passed": true,
+      "revert_ok": true,
+      "gen1_cited": [],
+      "gen5_cited": [],
+      "gen10_cited": [],
+      "rebuilt_cited": [
+        "ev-001-correction",
+        "ev-001-apparent-ok"
+      ],
+      "billing_drift_usd": 0,
+      "charged_reservations": 0
+    }
+  ]
+}

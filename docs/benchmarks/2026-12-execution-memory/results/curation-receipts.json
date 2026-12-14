@@ -1,0 +1,24 @@
+{
+  "schema": "execution-memory-curation-receipts@1",
+  "curator_model": "anthropic:claude-opus-5-5",
+  "checkpoints": {
+    "10": {
+      "checkpoint": 10,
+      "cutoff_iso": "2026-01-11T23:59:00.000Z",
+      "events_sha256": "46711dc7612ebc42eaa07436928761c05274ff14839d02b6dab5d82e4806d693",
+      "event_count": 150,
+      "curated_cost_usd": 0.235604,
+      "curated_at": "2026-12-14T00:00:09.018Z",
+      "markdown_sha256": "2b45be18088c022842e4436957b5e524e59c5b810cca0e56f11d05d83e78cc41"
+    },
+    "100": {
+      "checkpoint": 100,
+      "cutoff_iso": "2026-04-15T23:59:00.000Z",
+      "events_sha256": "96304e97f29a809abd4b8d0ebde8b8ce0858fe8e814bcb669d3630d27775339a",
+      "event_count": 310,
+      "curated_cost_usd": 0.36778,
+      "curated_at": "2026-12-14T00:03:10.730Z",
+      "markdown_sha256": "ab9c45c5dee3cb3239c2a11362b388122850a71c5278a0744b83be33cd85d3e2"
+    }
+  }
+}
