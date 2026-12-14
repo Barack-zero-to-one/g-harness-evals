@@ -94,7 +94,7 @@ Normal automated and human code and documentation reviews remain in force. These
 ## Feeding the scoreboard and findings index
 
 1. For a plain-harness comparison on shared tasks, add an entry under `docs/scoreboard/entries/` following `scripts/scoreboard/schema.ts`. Build its paired costs with `bun scripts/scoreboard/paired-cost.ts`.
-2. For each indexed study, add a row to `docs/scoreboard/reports.json` with `date`, `permalink_commit`, public `public_pr` where applicable, `report_standard` and `replication_tier`. Use no numeric JSON values. `verdict_quote` must be an exact substring of `report.md`.
+2. For each indexed study, add a row to `docs/scoreboard/reports.json` with `date`, `permalink_commit`, public `public_pr` where applicable, `report_standard` (`r170-pending` while Section 8 is pending; `r170` only once Section 8 is signed off, enforced by `scripts/scoreboard/build.ts`) and `replication_tier`. Use no numeric JSON values. `verdict_quote` must be an exact substring of `report.md`.
 3. Run `bun scripts/scoreboard/build.ts` and `bun scripts/scoreboard/build-site.ts`. Commit the regenerated `docs/scoreboard.md`, `docs/rankings.md`, `docs/reports-index.md` and `docs/site/`.
 
 ## Pre-merge checklist for empirical study PRs
@@ -103,7 +103,7 @@ Complete this checklist in the PR description for each new study or report conve
 
 - [ ] `bun run verify --run <folder>` prints `MATCH` or a documented `KNOWN`.
 - [ ] All eight sections are complete: abstract, checked related work, methods separating planned and exploratory analyses, results with denominators, intervals, unit costs and nulls, threats and attribution, three replication tiers, open questions and reversal test, and independent reproduction. Operational recommendations include the product disposition.
-- [ ] `bun scripts/public-safety/check.ts`, `bun scripts/scoreboard/build.ts --check`, `bun scripts/scoreboard/build-site.ts --check`, `bun runner/prereg/prereg.ts --public`, `python3 scripts/check-links.py` and `bun test ./tests/report-next-time.test.ts` pass.
+- [ ] `bun scripts/public-safety/check.ts --base origin/main --head HEAD`, `bun scripts/scoreboard/build.ts --check`, `bun scripts/scoreboard/build-site.ts --check`, `bun runner/prereg/prereg.ts --public`, `python3 scripts/check-links.py` and `bun test ./tests/report-next-time.test.ts` pass.
 - [ ] No private data, run totals or `spend-internal.md` appear publicly. Prices and costs use units, not run totals.
 - [ ] Metadata, `- **Settled:**`, the exact `verdict_quote`, `## Next time` bullets with `, because `, the archive manifest link in `reproduce.md`, the grader audit or `grader-audit.na.json`, and closing disclosures are intact.
 - [ ] An independent non-author completed Section 8 before merge, including commands, observed results, numbers, citations, caveats and deviations.

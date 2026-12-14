@@ -12,7 +12,7 @@
 // Usage: bun scripts/scoreboard/build.ts            (write)
 //        bun scripts/scoreboard/build.ts --check    (exit 1 when a committed page or a README ranking table differs)
 // --check skips the reports index's "Not yet indexed" list, so a new run folder with no row never fails it.
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { costPerSolve, pairedCostRatio, sharedAttempts, type CostPerSolve } from '../../runner/stats/frontier.ts';
@@ -689,7 +689,7 @@ export function benchmarkFolders(root: string): string[] {
 const REPO_URL = 'https://github.com/garrytan/g-harness-evals';
 
 export function renderReportsIndex(rows: ReportRow[], folders: string[], findings: FindingRow[] = []): string {
-  const cell = (s: string) => s.replaceAll('|', '\\|');
+  const cell = (s: string) => s.replace(/\r?\n/g, ' ').replaceAll('|', '\\|');
   const folderLink = (f: string) => `[${f}](benchmarks/${f}/)`;
   const permalinkCell = (r: ReportRow) => {
     const parts: string[] = [];
@@ -699,6 +699,7 @@ export function renderReportsIndex(rows: ReportRow[], folders: string[], finding
   };
   const standardCell = (r: ReportRow) => (
     r.report_standard === 'r170' ? '[8-part standard](report-standard.md)'
+      : r.report_standard === 'r170-pending' ? '[8-part standard (pending check)](report-standard.md)'
       : r.report_standard === 'legacy' ? '[legacy](backfill-inventory.md)'
       : r.report_standard === 'prereg-only' ? 'prereg-only'
       : ''
@@ -722,7 +723,7 @@ export function renderReportsIndex(rows: ReportRow[], folders: string[], finding
     out.push('## Standalone findings articles', '', 'Cross-study synthesis and standalone findings under [findings/](../findings/). Historical claim files and topic essays track their backfill wave in [backfill-inventory.md](backfill-inventory.md).', '', '| Finding | Date | Permalink | Kind | Backfill wave | Topic |', '|---|---|---|---|---|---|');
     for (const f of findings) {
       const link = [`[\`${f.permalink_commit.slice(0, 7)}\`](${REPO_URL}/blob/${f.permalink_commit}/${f.path})`, ...(f.public_pr ? [`[${f.public_pr}](${REPO_URL}/pull/${f.public_pr.slice(1)})`] : [])].join(' · ');
-      out.push(`| [${f.path}](../${f.path}) | ${f.date} | ${link} | ${f.kind} | ${f.wave} | ${cell(f.title)} |`);
+      out.push(`| [${f.path}](../${f.path}) | ${f.date} | ${link} | ${f.kind} | ${cell(f.wave)} | ${cell(f.title)} |`);
     }
     out.push('');
   }
@@ -735,6 +736,14 @@ export function renderReportsIndex(rows: ReportRow[], folders: string[], finding
 
 export const withoutUnindexed = (page: string) => page.slice(0, page.indexOf(UNINDEXED_HEADING) < 0 ? undefined : page.indexOf(UNINDEXED_HEADING));
 
+function isRegularFile(p: string): boolean {
+  try { return statSync(p).isFile(); } catch { return false; }
+}
+
+const PENDING_VERIFIER_RE = /^non_author_verifier:\s*["']?pending["']?\s*$/im;
+const PENDING_STATUS_RE = /^status:\s*["']?pending-non-author-verification["']?\s*$/im;
+const PENDING_SECTION8_RE = /^##\s*8\.[^\n]*\n[\s\S]*?(?:\*\*Status:\*\*\s*PENDING\b|pending independent non-author)/im;
+
 export function loadFindings(root: string): FindingRow[] {
   const rows = validateFindings(JSON.parse(readFileSync(join(root, 'docs/scoreboard/reports.json'), 'utf8')), 'docs/scoreboard/reports.json');
   const errors: string[] = [];
@@ -742,7 +751,7 @@ export function loadFindings(root: string): FindingRow[] {
   for (const f of rows) {
     if (seen.has(f.path)) errors.push(`reports.json: findings entry ${f.path} appears more than once`);
     seen.add(f.path);
-    if (!existsSync(join(root, f.path))) errors.push(`reports.json: finding ${f.path} is missing`);
+    if (!isRegularFile(join(root, f.path))) errors.push(`reports.json: finding ${f.path} is missing or not a file`);
   }
   if (errors.length) throw new Error(errors.join('\n'));
   return rows;
@@ -758,6 +767,12 @@ export function loadReports(root: string, folders: string[]): ReportRow[] {
     if (!folders.includes(r.folder)) { errors.push(`reports.json: no folder docs/benchmarks/${r.folder}`); continue; }
     const target = join(root, 'docs/benchmarks', r.folder, r.report ?? 'PREREGISTRATION.md');
     if (!existsSync(target)) errors.push(`reports.json: ${relative(root, target)} is missing`);
+    else if (r.report_standard === 'r170') {
+      const text = readFileSync(target, 'utf8');
+      if (PENDING_VERIFIER_RE.test(text) || PENDING_STATUS_RE.test(text) || PENDING_SECTION8_RE.test(text)) {
+        errors.push(`reports.json: ${r.folder} claims report_standard "r170" while independent Section 8 verification is still pending (use "r170-pending" until verified)`);
+      }
+    }
     for (const a of r.also ?? []) if (!existsSync(join(root, 'docs/benchmarks', r.folder, a))) errors.push(`reports.json: docs/benchmarks/${r.folder}/${a} is missing`);
     if (r.reproduce && !existsSync(join(root, 'docs/benchmarks', r.folder, r.reproduce))) errors.push(`reports.json: docs/benchmarks/${r.folder}/${r.reproduce} is missing`);
     if (r.next_time && !existsSync(join(root, 'docs/benchmarks', r.folder, r.next_time.split('#')[0]!))) errors.push(`reports.json: ${r.folder}: next_time ${r.next_time} is missing`);

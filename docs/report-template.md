@@ -12,7 +12,7 @@ date: "<YYYY-MM-DD>"
 
 <!-- Copy to docs/benchmarks/<folder>/report.md for an empirical study only. This is not a requirement for routine engineering PRs. -->
 <!-- Replace placeholders and remove instructions before publication. Keep affiliation statements only in the closing Disclosures section. -->
-<!-- Use offline-verified, live-rerun-verified or private-evidence-noted only for evidence actually checked. Keep independent verification pending until Section 8 is complete. -->
+<!-- Use offline-verified, live-rerun-verified or private-evidence-noted only for evidence actually checked. Keep status "pending-non-author-verification" and reports.json report_standard "r170-pending" until an independent non-author completes Section 8. -->
 <!-- openai/gpt-6.3-astra assisted in drafting this template. Report the assistance actually used for this study, not the template's provenance. -->
 
 # <Plain, specific study title> (<run-id>)

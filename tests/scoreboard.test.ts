@@ -1,12 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import {
-  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
+  assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, loadFindings, loadReports, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, withoutUnindexed,
   RANKING_END, type Comparison, type PairPassDelta, type PairRatio, type Row,
 } from '../scripts/scoreboard/build.ts';
 import { NO_RESULTS } from '../scripts/scoreboard/build.ts';
-import { USE_CASES, validateEntry, validateReports, type ReportRow } from '../scripts/scoreboard/schema.ts';
+import { USE_CASES, validateEntry, validateFindings, validateReports, type FindingRow, type ReportRow } from '../scripts/scoreboard/schema.ts';
 import type { TrialRecord } from '../runner/contracts.ts';
 
 const root = join(import.meta.dir, '..');
@@ -707,16 +708,84 @@ describe('reports index', () => {
 
   test('versioned metadata fields and standalone findings validate cleanly and render permalinks', () => {
     const simplify = doc.reports.find((r) => r.folder === '2026-12-simplify-278121')!;
-    expect(simplify.report_standard).toBe('r170');
+    expect(simplify.report_standard).toBe('r170-pending');
     expect(simplify.permalink_commit).toMatch(/^[0-9a-f]{40}$/);
     expect(simplify.public_pr).toBe('#84');
     expect(() => validateReports({ ...doc, reports: [{ ...simplify, permalink_commit: 'not-a-sha' }] }, 'fixture')).toThrow(/40-char hex SHA/);
     expect(() => validateReports({ ...doc, reports: [{ ...simplify, date: '2026-12' }] }, 'fixture')).toThrow(/YYYY-MM-DD/);
     expect(() => validateReports({ ...doc, reports: [{ ...simplify, public_pr: '84' }] }, 'fixture')).toThrow(/public_pr must be/);
-    expect(() => validateReports({ ...doc, findings: [{ path: '../escape.md', title: 'bad', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateReports({ ...doc, reports: [{ ...simplify, report_standard: 'bogus' as ReportRow['report_standard'] }] }, 'fixture')).toThrow(/report_standard must be/);
+    const validFinding: FindingRow = { path: 'findings/example.md', title: 'Example finding', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' };
+    expect(() => validateFindings({ findings: [{ ...validFinding, path: '../escape.md' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, path: 'findings/a//b.md' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, path: 'findings/bad path.md' }] }, 'fixture')).toThrow(/under findings/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, wave: '' }] }, 'fixture')).toThrow(/single-line wave/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, wave: 'Wave 2\nInjected' }] }, 'fixture')).toThrow(/single-line wave/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, title: 'Line1\nLine2' }] }, 'fixture')).toThrow(/single-line title/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, kind: 'bogus' as FindingRow['kind'] }] }, 'fixture')).toThrow(/invalid kind/);
+    expect(() => validateFindings({ findings: [{ ...validFinding, extra: 42 }] }, 'fixture')).toThrow(/holds no numbers/);
     const idx = readFileSync(join(root, 'docs/reports-index.md'), 'utf8');
     expect(idx).toContain('https://github.com/garrytan/g-harness-evals/tree/0910a0b68135bac10182e788b6f0944cdec0be60/docs/benchmarks/2026-12-simplify-278121');
+    expect(idx).toContain('[8-part standard (pending check)](report-standard.md)');
     expect(idx).toContain('## Standalone findings articles');
+    const escaped = renderReportsIndex(
+      [{ ...simplify, report_standard: 'r170', question: 'Q | A\nB' }],
+      [simplify.folder],
+      [{ ...validFinding, public_pr: '#84', wave: 'Wave | 2', title: 'Topic | Title' }],
+    );
+    expect(escaped).toContain('[8-part standard](report-standard.md)');
+    expect(escaped).toContain('Q \\| A B');
+    expect(escaped).toContain('[#84](https://github.com/garrytan/g-harness-evals/pull/84)');
+    expect(escaped).toContain('| Wave \\| 2 | Topic \\| Title |');
+  });
+
+  test('loadFindings rejects missing or non-file entries and loadReports refuses r170 while Section 8 is pending', () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'he-reports-'));
+    try {
+      mkdirSync(join(tmp, 'docs/scoreboard'), { recursive: true });
+      mkdirSync(join(tmp, 'docs/benchmarks/2026-12-sample'), { recursive: true });
+      mkdirSync(join(tmp, 'findings/dir.md'), { recursive: true });
+      const baseRow: ReportRow = {
+        folder: '2026-12-sample',
+        report: 'report.md',
+        question: 'Sample question',
+        grade: 'frontier',
+        status: 'results',
+        claim_check: null,
+        superseded_by: null,
+        verdict: null,
+        verdict_quote: null,
+        report_standard: 'r170',
+      };
+      const pendingReport = '---\nstatus: "pending-non-author-verification"\nnon_author_verifier: "pending"\n---\n# Sample\n## 8. Independent Reproduction\n**Status:** PENDING\n';
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/report.md'), pendingReport);
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [baseRow],
+        findings: [{ path: 'findings/missing.md', title: 'Missing', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' }],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).toThrow(/still pending/);
+      expect(() => loadFindings(tmp)).toThrow(/missing or not a file/);
+
+      // Directory masquerading as a .md file is rejected too.
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [{ ...baseRow, report_standard: 'r170-pending' }],
+        findings: [{ path: 'findings/dir.md', title: 'Dir', kind: 'topic-finding', date: '2026-12-14', permalink_commit: '0'.repeat(40), wave: 'Wave 2' }],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).not.toThrow();
+      expect(() => loadFindings(tmp)).toThrow(/missing or not a file/);
+
+      // Completed Section 8 allows r170.
+      writeFileSync(join(tmp, 'docs/benchmarks/2026-12-sample/report.md'), '---\nstatus: "published"\nnon_author_verifier: "google/gemini-4-neon"\n---\n# Sample\n## 8. Independent Reproduction\n**Status:** VERIFIED\n');
+      writeFileSync(join(tmp, 'docs/scoreboard/reports.json'), JSON.stringify({
+        schema: 'harness-evals/reports-index@1',
+        reports: [baseRow],
+      }));
+      expect(() => loadReports(tmp, ['2026-12-sample'])).not.toThrow();
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });
 

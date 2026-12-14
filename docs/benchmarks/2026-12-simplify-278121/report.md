@@ -1,7 +1,7 @@
 ---
 study_id: "simplify-278121-2026-12"
 repo: "garrytan/g-harness-evals"
-status: "published-r170-conversion"
+status: "pending-non-author-verification"
 preregistration: "docs/benchmarks/2026-12-simplify-278121/PREREGISTRATION.md (a9fcf607f7cd4628b2c30ceb06a214f928684d16)"
 frozen_evidence_ref: "0910a0b68135bac10182e788b6f0944cdec0be60"
 prose_writer_model: "openai/gpt-6.3-astra"
