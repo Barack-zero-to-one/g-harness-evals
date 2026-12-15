@@ -1,0 +1,82 @@
+{
+  "run_id": "opus-stop-gate-52-2026-12",
+  "shard": "s01-opus",
+  "cells": [
+    "opus-plain",
+    "opus-stop-gate"
+  ],
+  "finished_at": "2026-12-14T21:43:53.545Z",
+  "preregistration_attestation": {
+    "preregistration": "docs/benchmarks/2026-12-opus-stop-gate-52/prereg-harbor.json",
+    "preregistration_commit": "46890912987b29a8f0f8ba3ac7afe38872c8cbca",
+    "runner_commit": "46890912987b29a8f0f8ba3ac7afe38872c8cbca",
+    "worktree_clean_for_preregistration": true,
+    "on_origin": true,
+    "attested_at": "2026-12-14T08:08:09.561Z"
+  },
+  "trials_planned": 208,
+  "trials_recorded": 104,
+  "harbor_trials": 104,
+  "cap_stop": false,
+  "by_cell": {
+    "opus-plain": {
+      "planned": 104,
+      "recorded": 52,
+      "pass": 43,
+      "infra": {
+        "unfinished": 0,
+        "lease_refused": 0,
+        "container_oom": 0,
+        "agent_timeout": 2,
+        "rate_limited": 0,
+        "setup_failed": 0,
+        "no_model_response": 0,
+        "effort_mismatch": 0,
+        "verifier_unavailable": 0,
+        "served_elsewhere": 0,
+        "openrouter_limit": 0,
+        "model_mismatch": 0,
+        "gstack_exposure_mismatch": 0,
+        "gstack_install_failed": 0,
+        "gstack_contaminated": 0,
+        "workspace_git": 0,
+        "web_tool_offered": 0
+      }
+    },
+    "opus-stop-gate": {
+      "planned": 104,
+      "recorded": 52,
+      "pass": 41,
+      "infra": {
+        "unfinished": 0,
+        "lease_refused": 0,
+        "container_oom": 0,
+        "agent_timeout": 3,
+        "rate_limited": 0,
+        "setup_failed": 0,
+        "no_model_response": 0,
+        "effort_mismatch": 0,
+        "verifier_unavailable": 0,
+        "served_elsewhere": 0,
+        "openrouter_limit": 0,
+        "model_mismatch": 0,
+        "gstack_exposure_mismatch": 0,
+        "gstack_install_failed": 0,
+        "gstack_contaminated": 0,
+        "workspace_git": 0,
+        "web_tool_offered": 0
+      }
+    }
+  },
+  "spend": {
+    "authoritative": "our metering proxy and ledger.sqlite",
+    "ledger_committed_usd": 47.84436060000011,
+    "lease_usd": 225,
+    "proxy_usage_usd": 47.843747,
+    "accounting": {
+      "complete": true,
+      "finalize_ok": true,
+      "undrained_requests": 0
+    }
+  }
+}

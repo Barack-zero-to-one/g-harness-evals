@@ -1,0 +1,1314 @@
+{
+  "schema_version": 1,
+  "workload": "frontier-harbor",
+  "run_id": "opus-stop-gate-52-2026-12",
+  "prereg_sha256": "46df104d029c3a2501a86e60695140136058223b7b72afbedcbbaaf961947c9e",
+  "cells": [
+    {
+      "id": "opus-plain",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 1,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "plain"
+      }
+    },
+    {
+      "id": "opus-stop-gate",
+      "model": "anthropic:claude-opus-5-5",
+      "harness": "pi",
+      "stage": "core",
+      "priority": 2,
+      "tasks": {
+        "from": 0,
+        "to": 52
+      },
+      "attempts": 2,
+      "ideal": {
+        "arm": "stop-gate",
+        "stop_gate_model": "google:gemini-4-neon",
+        "stop_gate_effort": "high",
+        "stop_gate_max_reminds": 2
+      }
+    }
+  ],
+  "trials": [
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/train-fasttext/a1",
+      "cell": "opus-plain",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/configure-git-webserver/a1",
+      "cell": "opus-plain",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/financial-document-processor/a1",
+      "cell": "opus-plain",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/overfull-hbox/a1",
+      "cell": "opus-plain",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/pytorch-model-cli/a1",
+      "cell": "opus-plain",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/query-optimize/a1",
+      "cell": "opus-plain",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/schemelike-metacircular-eval/a1",
+      "cell": "opus-plain",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/filter-js-from-html/a1",
+      "cell": "opus-plain",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/mailman/a1",
+      "cell": "opus-plain",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/adaptive-rejection-sampler/a1",
+      "cell": "opus-plain",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/build-cython-ext/a1",
+      "cell": "opus-plain",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/write-compressor/a1",
+      "cell": "opus-plain",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/dna-assembly/a1",
+      "cell": "opus-plain",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/mteb-retrieve/a1",
+      "cell": "opus-plain",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/path-tracing/a1",
+      "cell": "opus-plain",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/sam-cell-seg/a1",
+      "cell": "opus-plain",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/nginx-request-logging/a1",
+      "cell": "opus-plain",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/sqlite-db-truncate/a1",
+      "cell": "opus-plain",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/tune-mjcf/a1",
+      "cell": "opus-plain",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/feal-linear-cryptanalysis/a1",
+      "cell": "opus-plain",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/torch-pipeline-parallelism/a1",
+      "cell": "opus-plain",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/cancel-async-tasks/a1",
+      "cell": "opus-plain",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/dna-insert/a1",
+      "cell": "opus-plain",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/compile-compcert/a1",
+      "cell": "opus-plain",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/caffe-cifar-10/a1",
+      "cell": "opus-plain",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/llm-inference-batching-scheduler/a1",
+      "cell": "opus-plain",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/bn-fit-modify/a1",
+      "cell": "opus-plain",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/cobol-modernization/a1",
+      "cell": "opus-plain",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/make-doom-for-mips/a1",
+      "cell": "opus-plain",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/code-from-image/a1",
+      "cell": "opus-plain",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/install-windows-3.11/a1",
+      "cell": "opus-plain",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/modernize-scientific-stack/a1",
+      "cell": "opus-plain",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/gcode-to-text/a1",
+      "cell": "opus-plain",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/gpt2-codegolf/a1",
+      "cell": "opus-plain",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/torch-tensor-parallelism/a1",
+      "cell": "opus-plain",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/large-scale-text-editing/a1",
+      "cell": "opus-plain",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/headless-terminal/a1",
+      "cell": "opus-plain",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/protein-assembly/a1",
+      "cell": "opus-plain",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/make-mips-interpreter/a1",
+      "cell": "opus-plain",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/feal-differential-cryptanalysis/a1",
+      "cell": "opus-plain",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/largest-eigenval/a1",
+      "cell": "opus-plain",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/mcmc-sampling-stan/a1",
+      "cell": "opus-plain",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/chess-best-move/a1",
+      "cell": "opus-plain",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/raman-fitting/a1",
+      "cell": "opus-plain",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/regex-chess/a1",
+      "cell": "opus-plain",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/extract-moves-from-video/a1",
+      "cell": "opus-plain",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/pytorch-model-recovery/a1",
+      "cell": "opus-plain",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/model-extraction-relu-logits/a1",
+      "cell": "opus-plain",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/path-tracing-reverse/a1",
+      "cell": "opus-plain",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/video-processing/a1",
+      "cell": "opus-plain",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/winning-avg-corewars/a1",
+      "cell": "opus-plain",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/sanitize-git-repo/a1",
+      "cell": "opus-plain",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/train-fasttext/a2",
+      "cell": "opus-plain",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/configure-git-webserver/a2",
+      "cell": "opus-plain",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/financial-document-processor/a2",
+      "cell": "opus-plain",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/overfull-hbox/a2",
+      "cell": "opus-plain",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/pytorch-model-cli/a2",
+      "cell": "opus-plain",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/query-optimize/a2",
+      "cell": "opus-plain",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/schemelike-metacircular-eval/a2",
+      "cell": "opus-plain",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/filter-js-from-html/a2",
+      "cell": "opus-plain",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/mailman/a2",
+      "cell": "opus-plain",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/adaptive-rejection-sampler/a2",
+      "cell": "opus-plain",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/build-cython-ext/a2",
+      "cell": "opus-plain",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/write-compressor/a2",
+      "cell": "opus-plain",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/dna-assembly/a2",
+      "cell": "opus-plain",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/mteb-retrieve/a2",
+      "cell": "opus-plain",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/path-tracing/a2",
+      "cell": "opus-plain",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/sam-cell-seg/a2",
+      "cell": "opus-plain",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/nginx-request-logging/a2",
+      "cell": "opus-plain",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/sqlite-db-truncate/a2",
+      "cell": "opus-plain",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/tune-mjcf/a2",
+      "cell": "opus-plain",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/feal-linear-cryptanalysis/a2",
+      "cell": "opus-plain",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/torch-pipeline-parallelism/a2",
+      "cell": "opus-plain",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/cancel-async-tasks/a2",
+      "cell": "opus-plain",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/dna-insert/a2",
+      "cell": "opus-plain",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/compile-compcert/a2",
+      "cell": "opus-plain",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/caffe-cifar-10/a2",
+      "cell": "opus-plain",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/llm-inference-batching-scheduler/a2",
+      "cell": "opus-plain",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/bn-fit-modify/a2",
+      "cell": "opus-plain",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/cobol-modernization/a2",
+      "cell": "opus-plain",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/make-doom-for-mips/a2",
+      "cell": "opus-plain",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/code-from-image/a2",
+      "cell": "opus-plain",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/install-windows-3.11/a2",
+      "cell": "opus-plain",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/modernize-scientific-stack/a2",
+      "cell": "opus-plain",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/gcode-to-text/a2",
+      "cell": "opus-plain",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/gpt2-codegolf/a2",
+      "cell": "opus-plain",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/torch-tensor-parallelism/a2",
+      "cell": "opus-plain",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/large-scale-text-editing/a2",
+      "cell": "opus-plain",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/headless-terminal/a2",
+      "cell": "opus-plain",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/protein-assembly/a2",
+      "cell": "opus-plain",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/make-mips-interpreter/a2",
+      "cell": "opus-plain",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/feal-differential-cryptanalysis/a2",
+      "cell": "opus-plain",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/largest-eigenval/a2",
+      "cell": "opus-plain",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/mcmc-sampling-stan/a2",
+      "cell": "opus-plain",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/chess-best-move/a2",
+      "cell": "opus-plain",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/raman-fitting/a2",
+      "cell": "opus-plain",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/regex-chess/a2",
+      "cell": "opus-plain",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/extract-moves-from-video/a2",
+      "cell": "opus-plain",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/pytorch-model-recovery/a2",
+      "cell": "opus-plain",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/model-extraction-relu-logits/a2",
+      "cell": "opus-plain",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/path-tracing-reverse/a2",
+      "cell": "opus-plain",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/video-processing/a2",
+      "cell": "opus-plain",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/winning-avg-corewars/a2",
+      "cell": "opus-plain",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-plain/sanitize-git-repo/a2",
+      "cell": "opus-plain",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/train-fasttext/a1",
+      "cell": "opus-stop-gate",
+      "task": "train-fasttext",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/configure-git-webserver/a1",
+      "cell": "opus-stop-gate",
+      "task": "configure-git-webserver",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/financial-document-processor/a1",
+      "cell": "opus-stop-gate",
+      "task": "financial-document-processor",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/overfull-hbox/a1",
+      "cell": "opus-stop-gate",
+      "task": "overfull-hbox",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/pytorch-model-cli/a1",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-cli",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/query-optimize/a1",
+      "cell": "opus-stop-gate",
+      "task": "query-optimize",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/schemelike-metacircular-eval/a1",
+      "cell": "opus-stop-gate",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/filter-js-from-html/a1",
+      "cell": "opus-stop-gate",
+      "task": "filter-js-from-html",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/mailman/a1",
+      "cell": "opus-stop-gate",
+      "task": "mailman",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/adaptive-rejection-sampler/a1",
+      "cell": "opus-stop-gate",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/build-cython-ext/a1",
+      "cell": "opus-stop-gate",
+      "task": "build-cython-ext",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/write-compressor/a1",
+      "cell": "opus-stop-gate",
+      "task": "write-compressor",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/dna-assembly/a1",
+      "cell": "opus-stop-gate",
+      "task": "dna-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/mteb-retrieve/a1",
+      "cell": "opus-stop-gate",
+      "task": "mteb-retrieve",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/path-tracing/a1",
+      "cell": "opus-stop-gate",
+      "task": "path-tracing",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/sam-cell-seg/a1",
+      "cell": "opus-stop-gate",
+      "task": "sam-cell-seg",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/nginx-request-logging/a1",
+      "cell": "opus-stop-gate",
+      "task": "nginx-request-logging",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/sqlite-db-truncate/a1",
+      "cell": "opus-stop-gate",
+      "task": "sqlite-db-truncate",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/tune-mjcf/a1",
+      "cell": "opus-stop-gate",
+      "task": "tune-mjcf",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a1",
+      "cell": "opus-stop-gate",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/torch-pipeline-parallelism/a1",
+      "cell": "opus-stop-gate",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/cancel-async-tasks/a1",
+      "cell": "opus-stop-gate",
+      "task": "cancel-async-tasks",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/dna-insert/a1",
+      "cell": "opus-stop-gate",
+      "task": "dna-insert",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/compile-compcert/a1",
+      "cell": "opus-stop-gate",
+      "task": "compile-compcert",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/caffe-cifar-10/a1",
+      "cell": "opus-stop-gate",
+      "task": "caffe-cifar-10",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/llm-inference-batching-scheduler/a1",
+      "cell": "opus-stop-gate",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/bn-fit-modify/a1",
+      "cell": "opus-stop-gate",
+      "task": "bn-fit-modify",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/cobol-modernization/a1",
+      "cell": "opus-stop-gate",
+      "task": "cobol-modernization",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/make-doom-for-mips/a1",
+      "cell": "opus-stop-gate",
+      "task": "make-doom-for-mips",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/code-from-image/a1",
+      "cell": "opus-stop-gate",
+      "task": "code-from-image",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/install-windows-3.11/a1",
+      "cell": "opus-stop-gate",
+      "task": "install-windows-3.11",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/modernize-scientific-stack/a1",
+      "cell": "opus-stop-gate",
+      "task": "modernize-scientific-stack",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/gcode-to-text/a1",
+      "cell": "opus-stop-gate",
+      "task": "gcode-to-text",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/gpt2-codegolf/a1",
+      "cell": "opus-stop-gate",
+      "task": "gpt2-codegolf",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/torch-tensor-parallelism/a1",
+      "cell": "opus-stop-gate",
+      "task": "torch-tensor-parallelism",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/large-scale-text-editing/a1",
+      "cell": "opus-stop-gate",
+      "task": "large-scale-text-editing",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/headless-terminal/a1",
+      "cell": "opus-stop-gate",
+      "task": "headless-terminal",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/protein-assembly/a1",
+      "cell": "opus-stop-gate",
+      "task": "protein-assembly",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/make-mips-interpreter/a1",
+      "cell": "opus-stop-gate",
+      "task": "make-mips-interpreter",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a1",
+      "cell": "opus-stop-gate",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/largest-eigenval/a1",
+      "cell": "opus-stop-gate",
+      "task": "largest-eigenval",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/mcmc-sampling-stan/a1",
+      "cell": "opus-stop-gate",
+      "task": "mcmc-sampling-stan",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/chess-best-move/a1",
+      "cell": "opus-stop-gate",
+      "task": "chess-best-move",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/raman-fitting/a1",
+      "cell": "opus-stop-gate",
+      "task": "raman-fitting",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/regex-chess/a1",
+      "cell": "opus-stop-gate",
+      "task": "regex-chess",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/extract-moves-from-video/a1",
+      "cell": "opus-stop-gate",
+      "task": "extract-moves-from-video",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/pytorch-model-recovery/a1",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-recovery",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/model-extraction-relu-logits/a1",
+      "cell": "opus-stop-gate",
+      "task": "model-extraction-relu-logits",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/path-tracing-reverse/a1",
+      "cell": "opus-stop-gate",
+      "task": "path-tracing-reverse",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/video-processing/a1",
+      "cell": "opus-stop-gate",
+      "task": "video-processing",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/winning-avg-corewars/a1",
+      "cell": "opus-stop-gate",
+      "task": "winning-avg-corewars",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/sanitize-git-repo/a1",
+      "cell": "opus-stop-gate",
+      "task": "sanitize-git-repo",
+      "attempt": 1
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/train-fasttext/a2",
+      "cell": "opus-stop-gate",
+      "task": "train-fasttext",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/configure-git-webserver/a2",
+      "cell": "opus-stop-gate",
+      "task": "configure-git-webserver",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/financial-document-processor/a2",
+      "cell": "opus-stop-gate",
+      "task": "financial-document-processor",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/overfull-hbox/a2",
+      "cell": "opus-stop-gate",
+      "task": "overfull-hbox",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/pytorch-model-cli/a2",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-cli",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/query-optimize/a2",
+      "cell": "opus-stop-gate",
+      "task": "query-optimize",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/schemelike-metacircular-eval/a2",
+      "cell": "opus-stop-gate",
+      "task": "schemelike-metacircular-eval",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/filter-js-from-html/a2",
+      "cell": "opus-stop-gate",
+      "task": "filter-js-from-html",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/mailman/a2",
+      "cell": "opus-stop-gate",
+      "task": "mailman",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/adaptive-rejection-sampler/a2",
+      "cell": "opus-stop-gate",
+      "task": "adaptive-rejection-sampler",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/build-cython-ext/a2",
+      "cell": "opus-stop-gate",
+      "task": "build-cython-ext",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/write-compressor/a2",
+      "cell": "opus-stop-gate",
+      "task": "write-compressor",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/dna-assembly/a2",
+      "cell": "opus-stop-gate",
+      "task": "dna-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/mteb-retrieve/a2",
+      "cell": "opus-stop-gate",
+      "task": "mteb-retrieve",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/path-tracing/a2",
+      "cell": "opus-stop-gate",
+      "task": "path-tracing",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/sam-cell-seg/a2",
+      "cell": "opus-stop-gate",
+      "task": "sam-cell-seg",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/nginx-request-logging/a2",
+      "cell": "opus-stop-gate",
+      "task": "nginx-request-logging",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/sqlite-db-truncate/a2",
+      "cell": "opus-stop-gate",
+      "task": "sqlite-db-truncate",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/tune-mjcf/a2",
+      "cell": "opus-stop-gate",
+      "task": "tune-mjcf",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/feal-linear-cryptanalysis/a2",
+      "cell": "opus-stop-gate",
+      "task": "feal-linear-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/torch-pipeline-parallelism/a2",
+      "cell": "opus-stop-gate",
+      "task": "torch-pipeline-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/cancel-async-tasks/a2",
+      "cell": "opus-stop-gate",
+      "task": "cancel-async-tasks",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/dna-insert/a2",
+      "cell": "opus-stop-gate",
+      "task": "dna-insert",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/compile-compcert/a2",
+      "cell": "opus-stop-gate",
+      "task": "compile-compcert",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/caffe-cifar-10/a2",
+      "cell": "opus-stop-gate",
+      "task": "caffe-cifar-10",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/llm-inference-batching-scheduler/a2",
+      "cell": "opus-stop-gate",
+      "task": "llm-inference-batching-scheduler",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/bn-fit-modify/a2",
+      "cell": "opus-stop-gate",
+      "task": "bn-fit-modify",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/cobol-modernization/a2",
+      "cell": "opus-stop-gate",
+      "task": "cobol-modernization",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/make-doom-for-mips/a2",
+      "cell": "opus-stop-gate",
+      "task": "make-doom-for-mips",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/code-from-image/a2",
+      "cell": "opus-stop-gate",
+      "task": "code-from-image",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/install-windows-3.11/a2",
+      "cell": "opus-stop-gate",
+      "task": "install-windows-3.11",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/modernize-scientific-stack/a2",
+      "cell": "opus-stop-gate",
+      "task": "modernize-scientific-stack",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/gcode-to-text/a2",
+      "cell": "opus-stop-gate",
+      "task": "gcode-to-text",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/gpt2-codegolf/a2",
+      "cell": "opus-stop-gate",
+      "task": "gpt2-codegolf",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/torch-tensor-parallelism/a2",
+      "cell": "opus-stop-gate",
+      "task": "torch-tensor-parallelism",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/large-scale-text-editing/a2",
+      "cell": "opus-stop-gate",
+      "task": "large-scale-text-editing",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/headless-terminal/a2",
+      "cell": "opus-stop-gate",
+      "task": "headless-terminal",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/protein-assembly/a2",
+      "cell": "opus-stop-gate",
+      "task": "protein-assembly",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/make-mips-interpreter/a2",
+      "cell": "opus-stop-gate",
+      "task": "make-mips-interpreter",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/feal-differential-cryptanalysis/a2",
+      "cell": "opus-stop-gate",
+      "task": "feal-differential-cryptanalysis",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/largest-eigenval/a2",
+      "cell": "opus-stop-gate",
+      "task": "largest-eigenval",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/mcmc-sampling-stan/a2",
+      "cell": "opus-stop-gate",
+      "task": "mcmc-sampling-stan",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/chess-best-move/a2",
+      "cell": "opus-stop-gate",
+      "task": "chess-best-move",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/raman-fitting/a2",
+      "cell": "opus-stop-gate",
+      "task": "raman-fitting",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/regex-chess/a2",
+      "cell": "opus-stop-gate",
+      "task": "regex-chess",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/extract-moves-from-video/a2",
+      "cell": "opus-stop-gate",
+      "task": "extract-moves-from-video",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/pytorch-model-recovery/a2",
+      "cell": "opus-stop-gate",
+      "task": "pytorch-model-recovery",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/model-extraction-relu-logits/a2",
+      "cell": "opus-stop-gate",
+      "task": "model-extraction-relu-logits",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/path-tracing-reverse/a2",
+      "cell": "opus-stop-gate",
+      "task": "path-tracing-reverse",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/video-processing/a2",
+      "cell": "opus-stop-gate",
+      "task": "video-processing",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/winning-avg-corewars/a2",
+      "cell": "opus-stop-gate",
+      "task": "winning-avg-corewars",
+      "attempt": 2
+    },
+    {
+      "id": "opus-stop-gate-52-2026-12/opus-stop-gate/sanitize-git-repo/a2",
+      "cell": "opus-stop-gate",
+      "task": "sanitize-git-repo",
+      "attempt": 2
+    }
+  ],
+  "cap_usd": 450,
+  "reserve_usd": 25,
+  "concurrency": 1,
+  "tasks_tree_sha256": "76b4a01e975dbdafff0570b829aaaaaf854a827ec13100ad892e4e1c2cddec9f",
+  "pins": {
+    "harbor": "0.24.0",
+    "harbor_wheel_sha256": "23b7ba616a3aae4eff561ced5e2c51c7186f2981e53a770dea9c689d3969877c",
+    "terminal_bench_2_1": "d49e28f1e4ddd13d289e85a5f312a66750951932",
+    "harnesses": {
+      "claude-code": "2.1.312",
+      "codex": "0.165.0",
+      "hermes": "v0.23.1",
+      "openclaw": "2026.10.6",
+      "pi": "1.5.0",
+      "mini-swe-agent": "2.4.6",
+      "dsh": "0.2.2-rc.1",
+      "cursor": "2026.11.05-86047df",
+      "gemini-cli": "0.68.0",
+      "grok-build": "1.0.106",
+      "muse-code": "1.4.28-R10562.1",
+      "qm": "main@85740a70"
+    }
+  }
+}

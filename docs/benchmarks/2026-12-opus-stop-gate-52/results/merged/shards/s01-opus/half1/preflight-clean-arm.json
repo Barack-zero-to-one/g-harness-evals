@@ -1,0 +1,21 @@
+{
+  "schema": "harness-evals/clean-arm-preflight@1",
+  "host": {
+    "checked": [
+      "/home/ubi/.capy/drive",
+      "/home/user/.capy/drive",
+      "/home/ubi/.local/share/gstack",
+      "/home/ubi/.gstack",
+      "/home/ubi/.claude/skills/gstack",
+      "/home/ubi/.codex/skills/gstack",
+      "/home/ubi/.agents/skills/gstack",
+      "/home/ubi/.hermes/skills/gstack",
+      "/home/ubi/.openclaw/skills/gstack",
+      "/home/ubi/.pi/agent/skills/gstack"
+    ],
+    "found": []
+  },
+  "images": {},
+  "plain_images": [],
+  "clean": true
+}
