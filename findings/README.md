@@ -1,6 +1,6 @@
 # Findings
 
-**Short pages on what we learned, each tied to the records of the runs behind it.** Start with the topic pages below. The full run reports under [docs/benchmarks/](../docs/benchmarks/) stay the complete record.
+**Short pages on what we learned, each tied to the records of the runs behind it.** For dated plain-English syntheses across the entire repository, browse views by exact model and harness version, and a reconciled inventory of every benchmark folder and finding, see the [Research Journal](../docs/research-journal/README.md). Start with the topic pages below. The full run reports under [docs/benchmarks/](../docs/benchmarks/) stay the complete record.
 
 ## Start here: one page per lesson (frontier models)
 
@@ -35,6 +35,10 @@ The grade says how much weight a claim carries: dev means tasks we could see whi
 - **Coming next:** nothing for the Opus gstack steps finding until we test a hook that also catches code changed through Bash. The Terminal-Bench 2 replication gets no finding file: it is a Haiku 5.5 rerun for comparison only, and its report, in pull request #181 (closed without merging), carried that label.
 
 ## Changelog
+
+### 2026-12-16: Research Journal hub linked
+
+Added a pointer to [docs/research-journal/README.md](../docs/research-journal/README.md) under Start here so readers can move between individual finding pages and the chronological Research Journal syntheses. Why: the public Research Journal is new on this branch.
 
 ### 2026-11-21: build notes on two older claim files
 
