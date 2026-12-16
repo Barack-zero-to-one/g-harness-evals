@@ -2,8 +2,8 @@
 
 - **Date:** 2026-12-13
 - **Study folder:** [docs/benchmarks/2026-12-ideal-harness-v2/report.md](../benchmarks/2026-12-ideal-harness-v2/report.md)
-- **Evaluated models (exact IDs):** `anthropic:claude-opus-5-5` and `google:gemini-4-neon` (stop-gate observer used same-family `claude-opus-5-5` on the Opus runs and `gemini-4-neon` on the Neon runs)
-- **Harness & version:** Pi `1.5.0` (plain vs `stop-gate` vs `ideal-core` vs `ideal-full` combining notes, review, folding, and stop-gate)
+- **Evaluated models (exact IDs):** `anthropic:claude-opus-5-5` and `google:gemini-4-neon` (stop-gate observer used `anthropic:claude-opus-5-5` on both sets of runs: same-family on Opus and cross-family on Neon, per `prereg-harbor.json` and `report.md:98,161`)
+- **Harness & version:** Pi `1.5.0` (plain vs `stop-gate` vs `mem-review` vs `ideal-full` combining notes, review, folding, and stop-gate)
 - **Status / verdict:** `KEEP` plain Pi `1.5.0` on both Opus 5.5 and Gemini 4 Neon
 
 ## 1. Question
@@ -14,7 +14,7 @@ Does stacking our best individual harness layers (working notes, self-review, de
 
 **More harness layers did not buy more solves on frontier coding tasks, and they made Opus 5.5 markedly more expensive per solve.** Across 288 counted trials on 18 Terminal-Bench 2.1 development tasks:
 
-- **On `claude-opus-5-5`:** `opus-ideal-full` (adding notes, review, and folding onto `stop-gate`) solved **25/36 (69.4%)** vs `opus-stop-gate` **26/36 (72.2%)** (-2.8 pp `[-13.9, +8.3]`) while costing **1.51x `[1.21x, 1.91x]`** per solved task (Holm `p = 0.0020`). Neither `ideal-core` nor `ideal-full` beat plain Pi `1.5.0` (22/36, 61.1%) after multiplicity adjustment.
+- **On `claude-opus-5-5`:** `opus-ideal-full` (adding notes, review, and folding onto `stop-gate`) solved **25/36 (69.4%)** vs `opus-stop-gate` **26/36 (72.2%)** (-2.8 pp `[-13.9, +8.3]`) while costing **1.51x `[1.21x, 1.91x]`** per solved task (Holm `p = 0.0020`). Neither `mem-review` nor `ideal-full` beat plain Pi `1.5.0` (22/36, 61.1%) after multiplicity adjustment.
 - **On `gemini-4-neon`:** `ideal-full`'s apparent +11.1 pp lift over plain Pi shrank to **+3.1 pp `[-12.5, +21.9]`** on 16 tasks once provider safety-blocked pairs were excluded.
 - **Verdict:** `KEEP` plain Pi `1.5.0` on both models.
 
@@ -48,7 +48,7 @@ Instead, layering added prompt overhead, extra reflection turns, and extra obser
 
 ## 7. Counterexamples & nulls
 
-- **Descriptive Opus `stop-gate` hint (later overturned):** `opus-stop-gate` solved 26/36 (72.2%) vs plain Pi 22/36 (61.1%), a +11.1 pp `[-2.8, +25.0]` descriptive hint that motivated the 52-task follow-up, where plain Pi jumped to 27/36 on the exact same 18 tasks and the cross-family stop-gate fell to 19/36.
+- **Descriptive Opus `stop-gate` hint (later overturned):** `opus-stop-gate` solved 26/36 (72.2%) vs plain Pi 22/36 (61.1%), a +11.1 pp `[-2.8, +27.8]` descriptive hint (`report.md:60`) that motivated the 52-task follow-up, where plain Pi jumped to 27/36 on the exact same 18 tasks and the cross-family stop-gate fell to 19/36.
 - **Neon unblocked null:** After excluding safety-blocked pairs on Neon, `ideal-full` vs plain Pi was +3.1 pp `[-12.5, +21.9]`, indistinguishable from zero.
 
 ## 8. Pinned evidence & reproduction

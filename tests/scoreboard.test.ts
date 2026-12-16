@@ -919,3 +919,18 @@ describe('getPath', () => {
     expect(() => getPath(doc, 'cells[0].w')).toThrow(/no key w/);
   });
 });
+
+describe('research journal front-door parity', () => {
+  test('docs/research-journal/README.md preserves root README.md ## Disclosures verbatim and uses live sister links', () => {
+    const rootReadme = readFileSync(join(root, 'README.md'), 'utf8');
+    const journalReadme = readFileSync(join(root, 'docs/research-journal/README.md'), 'utf8');
+    const extractDisclosures = (s: string) => {
+      const m = s.match(/## Disclosures\n[\s\S]+$/);
+      return m ? m[0].trim() : '';
+    };
+    expect(extractDisclosures(rootReadme)).toContain('Particle');
+    expect(extractDisclosures(journalReadme)).toBe(extractDisclosures(rootReadme));
+    expect(rootReadme).not.toContain('gstack-evals/blob/main/docs/research-journal/README.md');
+    expect(rootReadme).not.toContain('gstack-evals#research-journal');
+  });
+});

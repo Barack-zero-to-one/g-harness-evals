@@ -3,7 +3,7 @@
 - **Date:** 2026-11-30 (synthesizing the late-November scaling series across rules files, instruction placement, skills, and MCP tools)
 - **Study folders:** [2026-11-19-rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md), [2026-11-20-h10-rule-placement-rerun](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) (and [2026-11-07-h10-instruction-placement](../benchmarks/2026-11-07-h10-instruction-placement/report.md)), [2026-11-skills-at-scale](../benchmarks/2026-11-skills-at-scale/report.md) (and [2026-11-08-skill-resolver](../benchmarks/2026-11-08-skill-resolver/report.md)), [2026-11-mcp-at-scale](../benchmarks/2026-11-mcp-at-scale/report.md)
 - **Evaluated models (exact IDs):** `anthropic:claude-opus-5-5`, `openai:gpt-6.2-sol`, `openai:gpt-6.1-sol`, `particle:particle-1`
-- **Harnesses & versions:** Claude Code `2.1.312` and `2.1.328`, Codex `0.165.0`, `0.170.0`, and `0.171.0`, Hermes Agent `v2026.9.24`, OpenClaw `2026.10.6` and `2026.11.5`, Pi `1.5.0` and `1.5.2`, QM (SOUL/AGENTS/MCP runs); `gbrain` `v0.60.633.0` through `v0.60.766.0`
+- **Harnesses & versions:** Claude Code `2.1.312` and `2.1.328`, Codex `0.165.0`, `0.170.0`, and `0.171.0`, Hermes Agent `v2026.9.24` and `v0.23.2`, OpenClaw `2026.10.6` and `2026.11.5`, Pi `1.5.0` and `1.5.2`, QM `main@8dd67953` / `main@77024e79` / `main@90e4ced7`; `gbrain` `v0.60.547.0` through `v0.60.766.0`
 - **Status / verdict:** `KEEP` per-turn hooks/startup/SOUL placement and deferred MCP tool search; `FIX-METHOD` on `gbrain` skill resolver (stays opt-in) and `gbrain` starter/verbs MCP surfaces on Codex/OpenClaw
 
 ## 1. Question
@@ -57,11 +57,11 @@ Conventional wisdom assumed long rules files and 300 MCP tools drown frontier mo
 - **(a) Reproducing the analysis from archived results (offline, keyless, $0):**
   ```sh
   bun run verify --run 2026-11-19-rules-at-scale
-  bun run verify --run 2026-11-20-h10-rule-placement-rerun
-  bun run verify --run 2026-11-skills-at-scale
   bun run verify --run 2026-11-mcp-at-scale
+  bun run verify --run 2026-11-20-h10-rule-placement-rerun --fetch-archives
+  bun run verify --run 2026-11-skills-at-scale
   ```
-  Rebuilds all published scaling tables deterministically from committed trial receipts with zero API keys.
+  `2026-11-19-rules-at-scale` and `2026-11-mcp-at-scale` rebuild published tables offline directly (`MATCH`, 0 API keys). `2026-11-20-h10-rule-placement-rerun` prints `ARCHIVED` unless `--fetch-archives` is passed. `2026-11-skills-at-scale` currently has an empty-step verify recipe and prints `CAN'T REBUILD` (inspect its frozen `report.md` and `results/` directly).
 - **(b) Rerunning the underlying model experiments (paid API, live execution):**
   Requires live `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `PARTICLE_API_KEY` credentials, Docker containers, and metered API calls. See each folder's `reproduce.md` and `PREREGISTRATION.md`.
 

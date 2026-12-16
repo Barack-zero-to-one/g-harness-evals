@@ -70,7 +70,7 @@ In practice, event logs and committed telemetry showed the opposite failure prof
 
 ## 9. Corrections & linked updates
 
-- **Additive errata (2026-12-16):** [docs/corrections/2026-12-16-opus-stop-gate-52/README.md](../corrections/2026-12-16-opus-stop-gate-52/README.md) documents four post-merge clarifications without altering frozen `report.md`: the observer-model shift from `ideal-harness-v2`, all 6 checked-and-approved failures in `telemetry.jsonl`, the private-archive trace audit of reminded failures and rescues (1 confirmed code-edit rescue), and the two post-verification maintenance commits (`4bb54303`, `29f0dba5`) merged in PR #90.
+- **Additive errata (2026-12-16):** [docs/corrections/2026-12-16-opus-stop-gate-52/README.md](../corrections/2026-12-16-opus-stop-gate-52/README.md) documents four post-merge clarifications without altering frozen `report.md` or any published numeric score: the observer-model shift from `ideal-harness-v2`, all 6 checked-and-approved failures in `telemetry.jsonl`, the 2026-12-16 private Tier-3 archive audit (`raw-opus-stop-gate-52-2026-12`) revising `report.md:232`'s qualitative rescue narrative on `video-processing/a2` from 2 code-edit rescues to 1 (noted as Tier-3 only, not verifiable from Tier-1 JSONL alone), and the two post-verification commits (`4bb54303`, `29f0dba5`) merged in PR #90.
 - **Prior study:** [2026-12-13: Ideal Harness v2](2026-12-13-ideal-harness-v2.md) (source of the earlier 18-task +11.1 pp descriptive hint).
 
 ## 10. Next test

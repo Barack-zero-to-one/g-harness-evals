@@ -60,7 +60,7 @@ Instead, two structural mechanisms decided the outcome:
 - **Frozen study plan & execution commit:** `e22d513d0109` ([PREREGISTRATION.md](../benchmarks/2026-12-execution-memory/PREREGISTRATION.md), [report.md](../benchmarks/2026-12-execution-memory/report.md), PR #83, frozen evidence `9bf3370c`).
 - **(a) Reproducing the analysis from archived results (offline, keyless, $0):**
   ```sh
-  bun run verify -- --run 2026-12-execution-memory
+  bun run verify --run 2026-12-execution-memory
   bun test ./tests/execution-memory.test.ts
   ```
   Rebuilds all published aggregate tables and verifies all committed analysis receipts and unit tests offline with zero API keys. Does not re-execute model inference or decrypt sealed prompts.

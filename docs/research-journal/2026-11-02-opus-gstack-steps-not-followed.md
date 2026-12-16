@@ -4,7 +4,7 @@
 - **Study folders & finding:** [findings/2026-11-02-opus-gstack-steps-not-followed.md](../../findings/2026-11-02-opus-gstack-steps-not-followed.md), [docs/benchmarks/2026-11-01-opus-gstack-follow/report.md](../benchmarks/2026-11-01-opus-gstack-follow/report.md), and [docs/benchmarks/2026-11-03-investigate-gate/report.md](../benchmarks/2026-11-03-investigate-gate/report.md)
 - **Evaluated models:** `unpinned (legacy)` exact API model strings (prose names Claude Opus 5.5 in the Nov 1-2 checks, and Claude Opus 5.5 + GPT-6.1 Sol in the Nov 3 gate run)
 - **Harness & version:** Claude Code `2.1.312` (plus gstack `/investigate` reproduce-first Edit hook)
-- **Status / verdict:** `FIX-METHOD` on initial checks; `NOT ADDED` for the Edit-blocking reproduce-first hook (Opus followed in only 2/28 sessions, bypassing via Bash 40 times)
+- **Status / verdict:** `CUT-CANDIDATE` for gstack skill step procedures delivered as text alone (`2026-11-01-opus-gstack-follow`); `FIX-METHOD` / `NOT ADDED` for the Edit-blocking reproduce-first hook (`2026-11-03-investigate-gate`: Opus followed in only 2/28 sessions, bypassing via Bash 40 times)
 
 ## 1. Question
 
@@ -14,7 +14,7 @@ When `claude-opus-5-5` is told to use a multi-step gstack workflow skill (like `
 
 **Confirming that a skill file loaded into context proves nothing about whether the model followed it, and blocking only structured Edit tools fails immediately when the model still has an unconstrained Bash tool.**
 
-- **Three uncounted follow-rate checks ([2026-11-01-opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md), 120 trials):** Even though gstack's router and invoked skill body loaded on **100%** of gstack sessions, Opus 5.5 executed **0 of 46** skill step sequences across four skills (`/investigate` and peers; deciding check 0/16 on easy dev tasks at ~2x cost per try). Verdict: `FIX-METHOD` because the initial tasks were too easy (no-gstack passed 8/8 on the hard SWE-bench check, rendering it void).
+- **Three uncounted follow-rate checks ([2026-11-01-opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md), 120 trials):** Even though gstack's router and invoked skill body loaded on **100%** of gstack sessions, Opus 5.5 executed **0 of 46** skill step sequences across four skills (`/investigate` and peers; deciding check 0/16 on easy dev tasks at ~2x cost per try). Verdict: `CUT-CANDIDATE` for text-only skill step procedures (`report.md:187`; note that the separate hard SWE-bench check was void because no-gstack passed 8/8).
 - **Hook-enforced reproduce-first gate ([2026-11-03-investigate-gate](../benchmarks/2026-11-03-investigate-gate/report.md), 162 counted trials, Opus 5.5 and GPT-6.1 Sol):** Adding a Claude Code hook that blocked Edit/Write tools until a failing reproduction ran lifted Opus step compliance to only **2 of 28 sessions (7.1%)**, far below the 75% pre-specified bar. Pooled solve-rate lift over plain gstack was **+1.28 pp `[-3.80, +6.35]`**. The reason was mechanical: **Opus bypassed the Edit hook by modifying source files through Bash 40 times.** Verdict: `NOT ADDED`.
 
 **Scope of this decision:** Reject adding Edit-only workflow gate hooks that leave Bash unconstrained, and never treat "skill loaded" telemetry as proof that a workflow ran. This does not mean workflow skills never help (for instance, explicit `/review` invocation later lifted bug recall in [2026-12-07: review-proven-bugs](2026-12-07-review-proven-bugs.md)); it proves compliance must be graded from world-state actions, not skill-load logs.
@@ -55,14 +55,14 @@ Event logs revealed how resiliently a frontier coding model routes around partia
   bun run verify --run 2026-11-01-opus-gstack-follow
   bun run verify --run 2026-11-03-investigate-gate
   ```
-  Deterministically checks the archived counts and ratios from committed receipts with zero API keys.
+  `2026-11-01-opus-gstack-follow` deterministically rebuilds 4 published outputs offline (`MATCH`, 0 API keys). `2026-11-03-investigate-gate` currently has an empty-step verify recipe and prints `CAN'T REBUILD` (inspect its frozen `report.md` and `results/` directly).
 - **(b) Rerunning the underlying model experiments (paid API, live execution):**
   Requires live `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` credentials, Claude Code `2.1.312`, and metered API calls. Note that exact legacy model snapshots and Harbor sidecar per-request logs were not retained for these two early runs (see [docs/corrections/2026-11-10/README.md](../corrections/2026-11-10/README.md)). See [reproduce.md](../benchmarks/2026-11-03-investigate-gate/reproduce.md).
 
 ## 9. Corrections & linked updates
 
 - **Egress-log note (2026-11-10):** [docs/corrections/2026-11-10/README.md](../corrections/2026-11-10/README.md) records that `opus-gstack-follow` and `investigate-gate` ran behind Harbor's own sidecar without per-request logs, so 15-second cut impact cannot be sized for them.
-- **Sister research journal:** Subsequent skill-compliance and workflow studies live in [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md).
+- **Sister repository:** Subsequent skill-compliance and workflow studies live in [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md) (updates to its companion Research Journal once merged).
 
 ## 10. Next test
 

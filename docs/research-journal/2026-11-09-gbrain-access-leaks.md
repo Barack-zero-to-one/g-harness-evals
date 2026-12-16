@@ -52,11 +52,11 @@ Early October and November runs surprised us when turning on `gbrain` *lowered* 
 - **Frozen commits:** `c10e1088` (plan `5a419643`, `2026-11-09-gbrain-access-leaks`), `abc7889b` (`2026-11-14-shared-bot-scope`), `4fadc302` (`2026-11-21-shared-brain-access`), `d943fa80` (`2026-11-09-failure-mining`).
 - **(a) Reproducing the analysis from archived results (offline, keyless, $0):**
   ```sh
-  bun run verify --run 2026-11-09-gbrain-access-leaks
-  bun run verify --run 2026-11-21-shared-brain-access
+  bun run verify --run 2026-11-09-gbrain-access-leaks --fetch-archives
+  bun run verify --run 2026-11-21-shared-brain-access --fetch-archives
   bun test ./tests/corrections-2026-11-11.test.ts
   ```
-  Deterministically rebuilds recall, exposure, and failure-mining correction statistics from committed trial logs with zero API keys.
+  Both verify recipes use archived trial bundles (`uses_trials_archive: true`): running without `--fetch-archives` prints `ARCHIVED` (0 rebuilt); passing `--fetch-archives` rebuilds the published tables with zero API keys, and `bun test ./tests/corrections-2026-11-11.test.ts` checks the failure-mining correction offline.
 - **(b) Rerunning the underlying model experiments (paid API, live execution):**
   Requires live `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `PARTICLE_API_KEY` credentials, the pinned `gbrain` builds, and Docker containers. Follow each study folder's `reproduce.md` and `PREREGISTRATION.md`.
 

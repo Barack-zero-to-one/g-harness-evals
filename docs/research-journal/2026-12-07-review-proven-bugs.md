@@ -3,7 +3,7 @@
 - **Date:** 2026-12-07 (synthesizing the November and December real-bug review series)
 - **Study folders:** [docs/benchmarks/2026-12-review-proven-bugs/report.md](../benchmarks/2026-12-review-proven-bugs/report.md), [docs/benchmarks/2026-11-review-real-bugs/report.md](../benchmarks/2026-11-review-real-bugs/report.md), and [stage2/report.md](../benchmarks/2026-11-review-real-bugs/stage2/report.md)
 - **Evaluated models (exact IDs):** `anthropic:claude-opus-5-5`, `particle:particle-1`, `openai:gpt-6.2-sol` (December); `claude-opus-5-5`, `gpt-6.1-sol`, `particle-1` (November; code-reading judge check used `google:gemini-4-neon` and `openai:gpt-6-astra`)
-- **Harnesses & versions:** Claude Code + Codex (December, exact CLI version unpinned in report header; November also tested OpenClaw); gstack `/review` and `/ship` panel
+- **Harnesses & versions:** December pinned Claude Code `2.1.312`, Codex `0.172.0`, QM (plain comparison), and `gstack v1.105.4.0` (`PREREGISTRATION.md:34-37`); November tested Claude Code and OpenClaw with `gstack v1.99.3.0` (`/review` and `/ship` panel)
 - **Status / verdict:** `INCONCLUSIVE` overall in December (recall win proven, false-alarm control floor missed); November Stage 1 narrowed to recall-only `KEEP` by 2026-11-25 correction
 
 ## 1. Question
@@ -47,7 +47,7 @@ The recall hypothesis held strongly in Claude Code across two separate bug sets 
 
 - **Unverified false-alarm bound:** Neither study established a confirmatory false-alarm bound on bug PRs (November's code-reading judge failed inter-model reliability; December's clean control bank dropped to 23 < 40 after discovering 25 real bugs inside it).
 - **Incomplete harness version pinning:** December's report header did not record exact Claude Code / Codex CLI patch versions beside model IDs (flagged in [Browse by Harness](by-harness.md)).
-- **Sister-repo division:** Workflow-specific gstack skill ablations live in [garrytan/gstack-evals](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md).
+- **Sister-repo division:** Workflow-specific gstack skill ablations live in [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md).
 
 ## 7. Counterexamples & nulls
 
@@ -63,14 +63,14 @@ The recall hypothesis held strongly in Claude Code across two separate bug sets 
   bun run verify --run 2026-12-review-proven-bugs
   bun run verify --run 2026-11-review-real-bugs
   ```
-  Deterministically rebuilds the published recall, clustering, and correction tables from committed judgment receipts without API keys.
+  `2026-12-review-proven-bugs` deterministically rebuilds its published recall and clustering outputs offline (`MATCH`, 3 steps, 0 API keys). `2026-11-review-real-bugs` currently has an empty-step verify recipe and prints `CAN'T REBUILD` (inspect its frozen `report.md`, `results/`, and `docs/corrections/2026-11-25/README.md` directly).
 - **(b) Rerunning the underlying model experiment (paid API, live execution):**
   Requires live `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `PARTICLE_API_KEY`, and `GEMINI_API_KEY` credentials and metered API calls. Follow [reproduce.md](../benchmarks/2026-12-review-proven-bugs/reproduce.md) and [reproduce.md](../benchmarks/2026-11-review-real-bugs/reproduce.md).
 
 ## 9. Corrections & linked updates
 
 - **Correction (2026-11-25):** [docs/corrections/2026-11-25/README.md](../corrections/2026-11-25/README.md) narrowed November Stage 1 to a recall-only `KEEP` after `gemini-4-neon` blind grading showed kappa 0.26 to 0.46 on extra-finding validity (while confirming kappa 0.98 on bug-match recall).
-- **Sister research journal:** For dedicated gstack skill evaluations, see [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md).
+- **Sister repository:** For dedicated gstack skill evaluations, see [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md) (updates to its companion Research Journal once merged).
 
 ## 10. Next test
 

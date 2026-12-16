@@ -45,7 +45,7 @@ Explicitly separate offline analysis verification from a live paid rerun:
   ```sh
   bun run verify --run <folder>
   ```
-  State what this rebuilds and checks from committed receipts (and what it does not re-execute).
+  State exact `verify` output (`MATCH`, `ARCHIVED` requiring `--fetch-archives`, `self_check` only, or `CAN'T REBUILD`, since `verify` exits 0 on all of them) and what it does not re-execute.
 - **(b) Rerunning the underlying model experiment (paid API, live execution):**
   Requires live provider API credentials, pinned runner/Docker setup, and metered model calls. Follow the pinned coordinates, unit-cost rates, and launch commands in `../benchmarks/<folder>/reproduce.md` and `../benchmarks/<folder>/PREREGISTRATION.md`.
 

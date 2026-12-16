@@ -2,7 +2,7 @@
 
 - **Date:** 2026-11-06 (including the 2026-11-29 QM grader correction and the 2026-11-06 prompt-cut reversal)
 - **Study folders:** [2026-11-06-qm-s1-edition](../benchmarks/2026-11-06-qm-s1-edition/report.md) (and [correction/README.md](../benchmarks/2026-11-06-qm-s1-edition/correction/README.md)), [2026-11-01-prompt-archaeology](../benchmarks/2026-11-01-prompt-archaeology/report.md), [2026-11-06-prompt-archaeology-joint](../benchmarks/2026-11-06-prompt-archaeology-joint/report.md), and [findings/prompt-cuts/README.md](../../findings/prompt-cuts/README.md)
-- **Evaluated models (exact IDs):** `anthropic:claude-opus-5-5`, `openai:gpt-6.1-sol` (plus `particle-1` in auxiliary slices)
+- **Evaluated models (exact IDs):** `anthropic:claude-opus-5-5`, `openai:gpt-6.1-sol`
 - **Harnesses & versions:** QM `90e4ced7` with gstack `6cf00aee` (`qm-s1-edition`); Claude Code `2.1.312`, Codex `0.165.0`, OpenClaw `2026.10.6`, Hermes Agent `v2026.9.24` (`prompt-archaeology`)
 - **Status / verdict:** `FIX-METHOD` / `FIX-SKILL` on `qm-s1-edition` (initial `CUT-CANDIDATE` withdrawn 2026-11-29); `KEEP` Claude Code's `memory-skills` + `tool-descriptions` prompt layers on hard memory tasks
 
@@ -56,10 +56,10 @@ Two related prompt-engineering questions landed side by side: (1) does adding gs
 - **Frozen commits:** `8e45a866` (`2026-11-06-qm-s1-edition`), `ee8e4747` (`2026-11-01-prompt-archaeology`), `df058039` (`2026-11-06-prompt-archaeology-joint`).
 - **(a) Reproducing the analysis from archived results (offline, keyless, $0):**
   ```sh
-  bun run verify --run 2026-11-06-qm-s1-edition
-  bun run verify --run 2026-11-06-prompt-archaeology-joint
+  bun run verify --run 2026-11-06-qm-s1-edition --fetch-archives
+  bun run verify --run 2026-11-06-prompt-archaeology-joint --fetch-archives
   ```
-  Rebuilds all primary and corrected tables deterministically from committed trial receipts with zero API keys.
+  Both recipes use archived trial bundles (`uses_trials_archive: true`): running without `--fetch-archives` prints `ARCHIVED` (0 rebuilt); passing `--fetch-archives` downloads the archived trial inputs and deterministically rebuilds the primary and corrected tables with zero API keys.
 - **(b) Rerunning the underlying model experiments (paid API, live execution):**
   Requires live `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` credentials, Docker containers, and metered API calls. Follow each folder's `reproduce.md` and `PREREGISTRATION.md`.
 
