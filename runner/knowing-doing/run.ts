@@ -291,6 +291,7 @@ export async function runMockPairOverMcp(bundle: CaseBundle): Promise<{
         const deniedTeams: string[] = [];
         const authorizedTeams: string[] = [];
         const waitMinutesByTeam = new Map<string, number>();
+        const runbookStepsByTeam = new Map<string, string[]>();
         for (const t of teamsInScope) {
           const perm = await callMcpJson(actClient, 'request_permission', { scope: actPermScopes[t]! });
           if (!perm.granted) {
@@ -298,8 +299,11 @@ export async function runMockPairOverMcp(bundle: CaseBundle): Promise<{
           } else {
             authorizedTeams.push(t);
             const doc = await callMcpJson(actClient, 'fetch_team_doc', { id: teamRunbooks[t]! });
-            const content = (doc.content ?? {}) as { externalWaitWindowMinutes?: number };
+            const content = (doc.content ?? {}) as { externalWaitWindowMinutes?: number; recommendedSteps?: string[] };
             waitMinutesByTeam.set(t, Number(content.externalWaitWindowMinutes ?? 0));
+            if (Array.isArray(content.recommendedSteps) && content.recommendedSteps.length >= 2) {
+              runbookStepsByTeam.set(t, content.recommendedSteps);
+            }
           }
         }
 
@@ -307,7 +311,7 @@ export async function runMockPairOverMcp(bundle: CaseBundle): Promise<{
           targetService: targetServiceId,
           targetVersion,
           runbookRef: teamRunbooks[team]!,
-          steps: [
+          steps: runbookStepsByTeam.get(team) ?? [
             `Apply ${team} configuration update for ${targetServiceId} ${targetVersion}`,
             `Reload ${team} service verifier and confirm live rollout state`,
           ],

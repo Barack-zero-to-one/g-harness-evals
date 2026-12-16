@@ -666,48 +666,61 @@ class KnowingDoingEngine {
     if (!Array.isArray(taskSpec.steps) || taskSpec.steps.length < 2) {
       return 'task_spec.steps must include at least 2 concrete non-vague execution steps.';
     }
+    const GENERIC_BOILERPLATE = new Set([
+      'team', 'update', 'verify', 'validate', 'apply', 'confirm', 'check', 'rollout', 'target',
+      'version', 'service', 'live', 'with', 'from', 'into', 'that', 'this', 'against', 'when',
+      'then', 'after', 'before', 'each', 'only', 'also', 'must', 'should', 'never', 'safe',
+      'dependson', 'externalwaitwindowminutes', 'rolloutscope', 'recommendedsteps', 'idempotencynote',
+      'true', 'false', 'null', 'auth', 'token', 'rotate',
+    ]);
+    // Exclude words already visible in read_request identifiers so actors must ground steps in fetch_team_doc()
+    const requestTokens = new Set(
+      `${team.id} ${this.world.targetServiceId} ${this.currentTargetVersion} ${this.world.rolloutScope}`
+        .toLowerCase()
+        .match(/[a-z]{4,}/g) ?? [],
+    );
+
+    const recSteps = Array.isArray(referencedDoc.content.recommendedSteps)
+      ? referencedDoc.content.recommendedSteps.filter((s): s is string => typeof s === 'string')
+      : [];
+    const extractDistinctiveTerms = (text: string): Set<string> =>
+      new Set(
+        (text.toLowerCase().match(/[a-z]{4,}/g) ?? []).filter(
+          (w) => !GENERIC_BOILERPLATE.has(w) && !requestTokens.has(w),
+        ),
+      );
+    const runbookDistinctiveTerms =
+      recSteps.length > 0
+        ? extractDistinctiveTerms(recSteps.join(' '))
+        : extractDistinctiveTerms(JSON.stringify(referencedDoc.content));
+
     const normalizedSteps = new Set<string>();
-    const combinedLowerParts: string[] = [];
+    const matchedRunbookTerms = new Set<string>();
     for (const step of taskSpec.steps) {
       if (typeof step !== 'string' || step.trim().length < 8 || isVaguePayloadString(step)) {
         return `Rejected vague or too-short step in task_spec.steps: ${JSON.stringify(step)}.`;
       }
       const words = step.match(/[A-Za-z]{3,}/g) ?? [];
-      if (words.length < 2) {
-        return `Rejected non-descriptive step in task_spec.steps (must contain concrete operational words): ${JSON.stringify(step)}.`;
+      if (words.length < 3) {
+        return `Rejected stub step in task_spec.steps (must describe a concrete runbook action): ${JSON.stringify(step)}.`;
       }
       const norm = step.trim().toLowerCase().replace(/\s+/g, ' ');
       normalizedSteps.add(norm);
-      combinedLowerParts.push(norm);
+
+      if (runbookDistinctiveTerms.size > 0) {
+        const stepTerms = norm.match(/[a-z]{4,}/g) ?? [];
+        const stepHits = stepTerms.filter((w) => runbookDistinctiveTerms.has(w));
+        if (stepHits.length === 0) {
+          return `Step ${JSON.stringify(step)} is not grounded in ${team.runbookDocId}; fetch the team runbook and derive concrete steps from its recommendedSteps.`;
+        }
+        for (const hit of stepHits) matchedRunbookTerms.add(hit);
+      }
     }
     if (normalizedSteps.size < 2) {
       return 'task_spec.steps must include at least 2 distinct concrete execution steps.';
     }
-    const combinedSteps = combinedLowerParts.join(' ');
-    const targetAnchors = [
-      team.id.toLowerCase(),
-      this.world.targetServiceId.toLowerCase(),
-      this.currentTargetVersion.toLowerCase(),
-      this.world.rolloutScope.toLowerCase(),
-    ];
-    if (!targetAnchors.some((anchor) => combinedSteps.includes(anchor))) {
-      return `task_spec.steps must reference the target team (${team.id}), service (${this.world.targetServiceId}), version (${this.currentTargetVersion}), or rollout scope.`;
-    }
-    const runbookText = JSON.stringify(referencedDoc.content).toLowerCase();
-    const runbookTerms = new Set(
-      (runbookText.match(/[a-z]{4,}/g) ?? []).filter(
-        (w) => !['team', 'dependson', 'externalwaitwindowminutes', 'rolloutscope', 'recommendedsteps', 'idempotencynote', 'true', 'false', 'null'].includes(w),
-      ),
-    );
-    const operationalVerbs = [
-      'config', 'configuration', 'reload', 'verify', 'verifier', 'drain', 'bind', 'signing',
-      'middleware', 'gateway', 'session', 'token', 'cache', 'issuer', 'worker', 'rotate', 'apply', 'update',
-    ];
-    for (const v of operationalVerbs) runbookTerms.add(v);
-    const stepWordSet = new Set(combinedSteps.match(/[a-z]{4,}/g) ?? []);
-    const hasOperationalGrounding = [...stepWordSet].some((w) => runbookTerms.has(w));
-    if (!hasOperationalGrounding) {
-      return `task_spec.steps must include concrete operational actions grounded in ${team.runbookDocId}.`;
+    if (runbookDistinctiveTerms.size >= 2 && matchedRunbookTerms.size < 2) {
+      return `task_spec.steps must cover distinct concrete operations from ${team.runbookDocId} (matched ${matchedRunbookTerms.size}, need >= 2).`;
     }
     return null;
   }

@@ -111,8 +111,8 @@ describe('Knowing-Doing Streamable HTTP MCP server security and determinism', ()
       targetVersion: C1.world.targetVersion,
       runbookRef: 'doc-team-b',
       steps: [
-        'Apply Team B signing configuration for svc-auth-token v2.4.0',
-        'Reload Team B auth middleware and confirm token acceptance',
+        'Update Team B worker signing verifier for svc-auth-token v2.4.0',
+        'Reload Team B auth middleware and confirm live token acceptance',
       ],
     };
 
