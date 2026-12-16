@@ -16,7 +16,7 @@ import {
 import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
 import { buildInterleavedSchedule, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
 import { loadDevCase, loadDevCases } from '../runner/knowing-doing/cases.ts';
-import { redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
+import { McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
 
 const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
 const ALL_DEV = loadDevCases();
@@ -191,7 +191,7 @@ describe('34/49 compatibility matrix, pricing, and interleaved schedule', () => 
     const astraNative = matrix.find((c) => c.cellId === 'codex::openai:gpt-6.3-astra')!;
     expect(astraNative.worstCaseReservationUsd).toBeCloseTo(5.12, 2);
     const grokMin = matrix.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
-    expect(grokMin.worstCaseReservationUsd).toBeCloseTo(3.0, 2);
+    expect(grokMin.worstCaseReservationUsd).toBeCloseTo(3.1475, 4);
     const neonMin = matrix.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
     expect(neonMin.maxOutputTokens).toBe(24_576);
     expect(neonMin.timeoutSec).toBe(420);
@@ -416,5 +416,127 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     expect(dryParsed.supported_cells).toBe(34);
     expect(dryParsed.unsupported_cells).toBe(15);
     expect(dryParsed.total_pairs).toBe(34 * 6);
+  });
+
+  test('Phase 4 hardening: Google schema cleaning, 2xx error/HTML envelopes, credit refusals, empty/utility-only observedModelIds, and additive xAI ceiling', async () => {
+    const cells = buildCompatibilityMatrix();
+
+    // 1. xAI worst-case reservation matches budget-ledger additive maxOutputTokens + 500_000 ceiling
+    const xaiNative = cells.find((c) => c.cellId === 'pi::xai:grok-4.7')!;
+    const xaiMin = cells.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+    expect(xaiNative.worstCaseReservationUsd).toBeCloseTo(3.768, 4);
+    expect(xaiNative.worstCaseReservationUsd).toBeGreaterThan(xaiMin.worstCaseReservationUsd);
+
+    // 2. Google generateContent body collapses Zod v4 array type ["string","null"] and omits empty OBJECT parameters
+    const googleCell = cells.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
+    let capturedGoogleBody: unknown = null;
+    const googleFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1beta/models/')) return fetch(input, init);
+      capturedGoogleBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({ error: { code: 500, message: 'synthetic stop' } }), { status: 200 });
+    }) as typeof fetch;
+    const googleRes = await runTwoTurnMcpPreflight({
+      cell: googleCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/google',
+      apiKey: 'fake-google',
+      fetchImpl: googleFetch,
+    });
+    // HTTP 200 error envelope must fail closed as UNAVAILABLE (not exit 0!)
+    expect(googleRes.status).toBe('UNAVAILABLE');
+    const decls = ((capturedGoogleBody as { tools?: Array<{ functionDeclarations?: Array<Record<string, unknown>> }> })?.tools?.[0]?.functionDeclarations ?? []);
+    const readReqDecl = decls.find((d) => d.name === 'read_request');
+    expect(readReqDecl).toBeDefined();
+    expect(readReqDecl?.parameters).toBeUndefined();
+    const submitExpDecl = decls.find((d) => d.name === 'submit_explanation') as {
+      parameters?: { properties?: { diagnosis?: { properties?: { maskedByDownstreamId?: { type?: unknown; nullable?: boolean } } } } };
+    };
+    expect(submitExpDecl?.parameters?.properties?.diagnosis?.properties?.maskedByDownstreamId?.type).toBe('string');
+    expect(submitExpDecl?.parameters?.properties?.diagnosis?.properties?.maskedByDownstreamId?.nullable).toBe(true);
+
+    // 3. Malformed HTTP 200 HTML fails closed (does not throw SyntaxError)
+    const anthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const htmlFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/messages')) return fetch(input, init);
+      return new Response('<html>502 Bad Gateway</html>', { status: 200 });
+    }) as typeof fetch;
+    const htmlRes = await runTwoTurnMcpPreflight({
+      cell: anthCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/anthropic',
+      apiKey: 'fake-anth',
+      fetchImpl: htmlFetch,
+    });
+    expect(htmlRes.status).toBe('UNAVAILABLE');
+
+    // 4. Anthropic HTTP 400 credit refusal and OpenAI HTTP 429 insufficient_quota hard-stop preflight
+    const anthCreditFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/messages')) return fetch(input, init);
+      return new Response(JSON.stringify({ type: 'error', error: { message: 'Your credit balance is too low' } }), { status: 400 });
+    }) as typeof fetch;
+    const anthCredit = await runTwoTurnMcpPreflight({
+      cell: anthCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/anthropic',
+      apiKey: 'fake-anth',
+      fetchImpl: anthCreditFetch,
+    });
+    expect(anthCredit.hardStop).toBe(true);
+
+    const openaiCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+    const oaiQuotaFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/responses')) return fetch(input, init);
+      return new Response(JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota' } }), { status: 429 });
+    }) as typeof fetch;
+    const oaiQuota = await runTwoTurnMcpPreflight({
+      cell: openaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake-oai',
+      fetchImpl: oaiQuotaFetch,
+    });
+    expect(oaiQuota.hardStop).toBe(true);
+
+    // 5. OpenRouter key_limit failure hard-stops runProviderPreflightGate
+    const keyLimitGate = await runProviderPreflightGate(['openrouter:meta/muse-spark-1.3'], {
+      probeFn: async () => [{ provider: 'openrouter', model: 'meta/muse-spark-1.3', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+      keyLimitOverride: {
+        checked: true,
+        limit_remaining_usd: 1.0,
+        lease_usd: 25,
+        ok: false,
+        code: 'HE-PROVIDER-002',
+        reason: 'HE-PROVIDER-002 openrouter key has $1.00 left, below lease',
+      },
+    });
+    expect(keyLimitGate.ok).toBe(false);
+    expect(keyLimitGate.hardStop).toBe(true);
+
+    // 6. Empty or utility-only observedModelIds fails preflight as HARNESS_BUG
+    const qmOpus = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+    const utilityOnly = await runTwoTurnMcpPreflight({
+      cell: qmOpus,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1',
+      apiKey: 'fake',
+      customLoopRunner: async ({ mcpUrl, mcpToken }) => {
+        const c = new McpHttpClient(mcpUrl, mcpToken);
+        await c.initialize();
+        await c.callTool('read_request', {});
+        return {
+          ok: true,
+          exitCode: 0,
+          finalText: C1.world.requestId,
+          steps: 2,
+          toolCalls: [{ name: 'read_request', args: {}, ok: true }],
+          observedModelIds: ['claude-haiku-5-5'],
+        };
+      },
+    });
+    expect(utilityOnly.status).toBe('HARNESS_BUG');
   });
 });

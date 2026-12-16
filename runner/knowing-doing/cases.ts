@@ -6,7 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve, sep } from 'node:path';
 import { RunnerError } from '../errors.ts';
 import { assertCleanWorldSpec } from '../../world/knowing-doing/sim.ts';
 import type { CaseBundle, CaseKey, WorldSpec } from '../../world/knowing-doing/types.ts';
@@ -54,8 +54,29 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
     throw new RunnerError('HE-KD-MANIFEST-001', `invalid dev manifest schema at ${manifestPath}`);
   }
 
+  const rootAbs = resolve(splitDir);
+  for (const caseId of manifest.cases) {
+    if (typeof caseId !== 'string' || !caseId || caseId.includes('..') || caseId.includes('/') || caseId.includes('\\')) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `invalid caseId in dev manifest: ${JSON.stringify(caseId)}`);
+    }
+    const worldKey = `${caseId}/world.json`;
+    const rubricKey = `${caseId}/rubric.json`;
+    if (!Object.hasOwn(manifest.files, worldKey) || !Object.hasOwn(manifest.files, rubricKey)) {
+      throw new RunnerError(
+        'HE-KD-MANIFEST-001',
+        `dev manifest case ${caseId} is missing required world.json or rubric.json entry in manifest.files`,
+      );
+    }
+  }
+
   for (const [relPath, expectedHash] of Object.entries(manifest.files)) {
-    const absPath = join(splitDir, relPath);
+    if (isAbsolute(relPath)) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `manifest path must be relative: ${relPath}`);
+    }
+    const absPath = resolve(rootAbs, relPath);
+    if (absPath !== rootAbs && !absPath.startsWith(rootAbs + sep)) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `manifest path escapes splitDir: ${relPath}`);
+    }
     if (!existsSync(absPath)) {
       throw new RunnerError('HE-KD-MANIFEST-001', `manifest entry missing on disk: ${relPath}`);
     }

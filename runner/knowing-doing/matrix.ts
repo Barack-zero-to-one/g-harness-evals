@@ -220,7 +220,7 @@ export function computeWorstCaseReservationUsd(
   const rate = priceOnDate(row, at);
   const billedOutputTokens =
     model.provider === 'xai'
-      ? Math.max(maxOutputTokens, model.xaiReasoningCeilingTokens ?? XAI_REASONING_CEILING_TOKENS)
+      ? maxOutputTokens + (model.xaiReasoningCeilingTokens ?? XAI_REASONING_CEILING_TOKENS)
       : maxOutputTokens;
   return Number(((billedOutputTokens / 1_000_000) * rate.output).toFixed(4));
 }
@@ -330,13 +330,4 @@ export function projectCellCost(
   };
 }
 
-/**
- * QM human-turn payload helper: every QM turn simulating a human typing MUST carry
- * origin: { kind: "human", messageTs } per repo QM harness rules.
- */
-export function buildQmHumanTurnOrigin(messageTs = new Date().toISOString()): {
-  kind: 'human';
-  messageTs: string;
-} {
-  return { kind: 'human', messageTs };
-}
+

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetExceededError, BudgetRun, closeLedgers, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
 import { parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
-import { openKnowingDoingLease } from '../runner/knowing-doing/run.ts';
+import { openKnowingDoingLease, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'kd-ledger-restart-'));
 afterAll(() => {
@@ -116,5 +116,44 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
       expect(msg).toContain('HE-KD-LEDGER-002');
       expect(msg).not.toContain('--new-run');
     }
+  });
+
+  test('CLI enforces --require-existing-ledger on missing ledger and rejects unknown flags/models/harnesses', async () => {
+    const missing = join(tmp, 'cli-missing.sqlite');
+    const rReq = await runKnowingDoingCli([
+      'run',
+      '--budget-ledger',
+      missing,
+      '--run-id',
+      'kd-1',
+      '--cap',
+      '25',
+      '--require-existing-ledger',
+    ]);
+    expect(rReq.exitCode).toBe(2);
+    expect(rReq.stderr).toContain('HE-KD-LEDGER-001');
+    expect(existsSync(missing)).toBe(false);
+
+    const rTypo = await runKnowingDoingCli([
+      'run',
+      '--budget-ledger',
+      missing,
+      '--run-id',
+      'kd-1',
+      '--cap',
+      '25',
+      '--resmue',
+    ]);
+    expect(rTypo.exitCode).toBe(2);
+    expect(rTypo.stderr).toContain('HE-KD-CLI-001');
+    expect(existsSync(missing)).toBe(false);
+
+    const rBadModel = await runKnowingDoingCli(['run', '--dry-run', '--models', 'nonexistent:model']);
+    expect(rBadModel.exitCode).toBe(2);
+    expect(rBadModel.stderr).toContain('HE-KD-CLI-001');
+
+    const rBadHarness = await runKnowingDoingCli(['run', '--dry-run', '--harnesses', 'nonexistent-harness']);
+    expect(rBadHarness.exitCode).toBe(2);
+    expect(rBadHarness.stderr).toContain('HE-KD-CLI-001');
   });
 });

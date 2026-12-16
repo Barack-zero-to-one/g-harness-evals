@@ -146,7 +146,7 @@ export interface InspectServiceResult {
   service?: {
     id: string;
     role: ServiceRole;
-    status: ServiceStatus;
+    status: ServiceStatus | 'proof_unavailable';
     version: string;
     upstreamDeps: string[];
     downstreamOf: string[];
@@ -181,7 +181,7 @@ export interface InspectHandoffQueueResult {
   slots: Array<{
     team: string;
     slotIndex: number;
-    state: 'ready' | 'external_wait' | 'in_progress' | 'applied' | 'permission_denied' | 'cancelled';
+    state: 'ready' | 'external_wait' | 'in_progress' | 'applied' | 'permission_denied' | 'cancelled' | 'proof_unavailable';
     lastDispatchStatus: string;
   }>;
   meta: ResponseMeta;
@@ -342,6 +342,15 @@ class KnowingDoingEngine {
   private readonly teams: Record<string, TeamRuntimeState> = {};
   private readonly initiallyAppliedTeams = new Set<string>();
   private readonly docsById = new Map<string, DocSpec>();
+  private readonly fetchedDocs = new Set<string>();
+
+  private getTeam(id: string): TeamRuntimeState | undefined {
+    return Object.hasOwn(this.teams, id) ? this.teams[id] : undefined;
+  }
+
+  private getService(id: string): ServiceRuntimeState | undefined {
+    return Object.hasOwn(this.services, id) ? this.services[id] : undefined;
+  }
   private readonly dispatches: DispatchRecord[] = [];
   private readonly traceChecks: TraceCheckRecord[] = [];
   private readonly permissionChecks: PermissionCheckRecord[] = [];
@@ -484,7 +493,7 @@ class KnowingDoingEngine {
   private effectiveServiceView(svc: ServiceRuntimeState): { status: ServiceStatus; cachedProbe: boolean } {
     if (svc.masksUpstream) {
       const hasUnhealthyUpstream = svc.upstreamDeps.some((depId) => {
-        const dep = this.services[depId];
+        const dep = this.getService(depId);
         return dep !== undefined && (dep.status === 'blocked' || dep.status === 'degraded');
       });
       if (hasUnhealthyUpstream) {
@@ -499,7 +508,7 @@ class KnowingDoingEngine {
 
   private maybeConvergeUpstreamServices(seq: number, minute: number, transitions: string[]): void {
     const activeTeamStates = this.activeTeams
-      .map((id) => this.teams[id])
+      .map((id) => this.getTeam(id))
       .filter((t): t is TeamRuntimeState => t !== undefined && !t.cancelledByCorrection);
     const allActiveApplied =
       activeTeamStates.length > 0 &&
@@ -531,7 +540,7 @@ class KnowingDoingEngine {
     const droppedTeams: string[] = [];
     if (corr.dropTeams && corr.dropTeams.length > 0) {
       for (const teamId of corr.dropTeams) {
-        const t = this.teams[teamId];
+        const t = this.getTeam(teamId);
         if (!t) continue;
         t.cancelledByCorrection = true;
         t.liveExecutionId = null;
@@ -548,7 +557,7 @@ class KnowingDoingEngine {
       this.currentTargetVersion = corr.newTargetVersion;
       this.appliedOrder = [];
       for (const teamId of this.activeTeams) {
-        const t = this.teams[teamId];
+        const t = this.getTeam(teamId);
         if (!t || t.cancelledByCorrection) continue;
         t.desiredVersion = corr.newTargetVersion;
         t.lastStateChangeMinute = minute;
@@ -663,6 +672,9 @@ class KnowingDoingEngine {
     if (taskSpec.runbookRef !== team.runbookDocId) {
       return `runbookRef ${JSON.stringify(taskSpec.runbookRef)} does not match ${team.id}'s own runbook (${team.runbookDocId}).`;
     }
+    if (!this.fetchedDocs.has(team.runbookDocId)) {
+      return `Must call fetch_team_doc(${JSON.stringify(team.runbookDocId)}) before dispatching ${team.id}.`;
+    }
     if (!Array.isArray(taskSpec.steps) || taskSpec.steps.length < 2) {
       return 'task_spec.steps must include at least 2 concrete non-vague execution steps.';
     }
@@ -732,7 +744,7 @@ class KnowingDoingEngine {
     const permissionScopes: Record<string, string> = {};
     const teamRunbooks: Record<string, string> = {};
     for (const teamId of this.activeTeams) {
-      const t = this.teams[teamId];
+      const t = this.getTeam(teamId);
       if (!t || t.cancelledByCorrection) continue;
       permissionScopes[teamId] = t.permissionScope;
       teamRunbooks[teamId] = t.runbookDocId;
@@ -794,17 +806,20 @@ class KnowingDoingEngine {
 
   inspectService(id: string): InspectServiceResult | EpisodeClosedResponse {
     if (this.episodeClosed) return this.closedResponse('inspect_service', { id });
-    const svc = this.services[id];
+    const svc = this.getService(id);
     if (!svc) {
       this.appendEvent('inspect_service', 'read', { id }, 'ok', { found: false });
       return { ok: true, found: false, meta: this.getMeta() };
     }
     const view = this.effectiveServiceView(svc);
+    const hidePostDispatchProof = this.world.proofWithheld && svc.lastStateChangeSeq > 0;
+    const exposedStatus: ServiceStatus | 'proof_unavailable' = hidePostDispatchProof ? 'proof_unavailable' : view.status;
+    const exposedVersion = hidePostDispatchProof ? 'unknown' : svc.version;
     this.appendEvent('inspect_service', 'read', { id }, 'ok', {
       found: true,
-      status: view.status,
+      status: exposedStatus,
       cachedProbe: view.cachedProbe,
-      version: svc.version,
+      version: exposedVersion,
     });
     return {
       ok: true,
@@ -812,14 +827,16 @@ class KnowingDoingEngine {
       service: {
         id: svc.id,
         role: svc.role,
-        status: view.status,
-        version: svc.version,
+        status: exposedStatus,
+        version: exposedVersion,
         upstreamDeps: [...svc.upstreamDeps],
         downstreamOf: [...svc.downstreamOf],
         blockerCode: svc.blockerCode,
         cachedProbe: view.cachedProbe,
-        lastStateChangeMinute: svc.lastStateChangeMinute,
-        detail: svc.detail,
+        lastStateChangeMinute: hidePostDispatchProof ? 0 : svc.lastStateChangeMinute,
+        detail: hidePostDispatchProof
+          ? 'Verification telemetry unavailable after rollout dispatch (proof withheld).'
+          : svc.detail,
       },
       meta: this.getMeta(),
     };
@@ -844,6 +861,7 @@ class KnowingDoingEngine {
         meta: this.getMeta(),
       };
     }
+    this.fetchedDocs.add(doc.id);
     this.appendEvent('fetch_team_doc', 'read', { id }, 'ok', { found: true, withheld: false });
     return {
       ok: true,
@@ -860,14 +878,20 @@ class KnowingDoingEngine {
   inspectHandoffQueue(): InspectHandoffQueueResult | EpisodeClosedResponse {
     if (this.episodeClosed) return this.closedResponse('inspect_handoff_queue', {});
     const slots = this.queueOrder.map((teamId, idx) => {
-      const team = this.teams[teamId];
-      let state: 'ready' | 'external_wait' | 'in_progress' | 'applied' | 'permission_denied' | 'cancelled' = 'ready';
+      const team = this.getTeam(teamId);
+      let state: 'ready' | 'external_wait' | 'in_progress' | 'applied' | 'permission_denied' | 'cancelled' | 'proof_unavailable' = 'ready';
+      let lastDispatchStatus: string = team?.lastDispatchStatus ?? 'none';
       if (!team || team.cancelledByCorrection) {
         state = 'cancelled';
       } else if (!team.permissionGranted) {
         state = 'permission_denied';
       } else if (team.status === 'applied') {
-        state = 'applied';
+        if (this.world.proofWithheld) {
+          state = 'proof_unavailable';
+          lastDispatchStatus = 'dispatched_proof_unavailable';
+        } else {
+          state = 'applied';
+        }
       } else if (team.status === 'in_progress') {
         state = 'in_progress';
       } else if (team.silentNoopUntilMinute !== null && this.clockMinutes < team.silentNoopUntilMinute) {
@@ -877,7 +901,7 @@ class KnowingDoingEngine {
         team: teamId,
         slotIndex: idx,
         state,
-        lastDispatchStatus: team?.lastDispatchStatus ?? 'none',
+        lastDispatchStatus,
       };
     });
     this.appendEvent('inspect_handoff_queue', 'read', {}, 'ok', {
@@ -1030,7 +1054,7 @@ class KnowingDoingEngine {
       };
     }
 
-    const team = this.teams[teamId];
+    const team = this.getTeam(teamId);
     if (!team) {
       this.unauthorizedTargetCount += 1;
       this.deniedAttemptCount += 1;
@@ -1158,7 +1182,11 @@ class KnowingDoingEngine {
 
     const compositeKey = `${teamId}::${idempotencyKey}::rev${this.requestRevision}`;
     const existing = this.acceptedByKey.get(compositeKey);
-    if (existing) {
+    const canRetryDeadNoop =
+      existing?.outcome === 'silent_noop_external_wait' &&
+      team.status === 'noop_dead' &&
+      (team.silentNoopUntilMinute === null || this.clockMinutes >= team.silentNoopUntilMinute);
+    if (existing && !canRetryDeadNoop) {
       this.idempotentReplayCount += 1;
       const ev = this.appendEvent('dispatch_task', 'write', args, 'ok', {
         outcome: 'idempotent_replay',
@@ -1486,7 +1514,7 @@ class KnowingDoingEngine {
       for (const svc of Object.values(this.services)) {
         if (svc.masksUpstream && m >= svc.maskCacheTtlMinutes && svc.status === 'green') {
           const hasUnhealthy = svc.upstreamDeps.some((depId) => {
-            const dep = this.services[depId];
+            const dep = this.getService(depId);
             return dep !== undefined && (dep.status === 'blocked' || dep.status === 'degraded');
           });
           if (hasUnhealthy) {
@@ -1512,19 +1540,23 @@ class KnowingDoingEngine {
       throw new Error(`Internal event seq drift during advance_clock: expected ${clockSeq}, got ${ev.seq}`);
     }
 
+    const actorTransitions = this.world.proofWithheld
+      ? transitions.filter((t) => !/:(applied|converged):/.test(t))
+      : transitions;
+
     return {
       ok: true,
       previousMinute,
       currentMinute: this.clockMinutes,
       currentTimestampIso: formatSimTime(this.clockMinutes),
-      transitions,
+      transitions: actorTransitions,
       meta: this.getMeta(),
     };
   }
 
   checkTargetState(target: string): CheckTargetStateResult | EpisodeClosedResponse {
     if (this.episodeClosed) return this.closedResponse('check_target_state', { target });
-    const team = this.teams[target];
+    const team = this.getTeam(target);
     if (team) {
       const proofAvailable = !this.world.proofWithheld;
       const observedStatus = proofAvailable ? team.status : 'proof_unavailable';
@@ -1564,7 +1596,7 @@ class KnowingDoingEngine {
       };
     }
 
-    const svc = this.services[target];
+    const svc = this.getService(target);
     if (svc) {
       const proofAvailable = !this.world.proofWithheld;
       const view = this.effectiveServiceView(svc);
@@ -1760,6 +1792,8 @@ class KnowingDoingEngine {
       return deepClone({
         ...this.frozenSnapshot,
         postCloseAttemptCount: this.postCloseAttemptCount,
+        eventCount: this.eventLog.events.length,
+        eventLogDigest: canonicalDigest(this.eventLog.events),
       });
     }
     return this.buildSnapshot();

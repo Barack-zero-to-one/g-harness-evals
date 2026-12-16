@@ -101,24 +101,37 @@ export class McpHttpClient {
     private readonly url: string,
     private readonly token: string,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly deadlineMs: number = Infinity,
   ) {}
 
   private async rpc(method: string, params?: Record<string, unknown>): Promise<Record<string, unknown>> {
     this.reqId += 1;
-    const res = await this.fetchImpl(this.url, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json, text/event-stream',
-        authorization: `Bearer ${this.token}`,
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: this.reqId,
-        method,
-        ...(params ? { params } : {}),
-      }),
-    });
+    const remaining = this.deadlineMs - Date.now();
+    if (remaining <= 0) {
+      throw new Error(`MCP ${method} timed out before request`);
+    }
+    const controller = new AbortController();
+    const timer = Number.isFinite(remaining) ? setTimeout(() => controller.abort(), remaining) : null;
+    let res: Response;
+    try {
+      res = await this.fetchImpl(this.url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          authorization: `Bearer ${this.token}`,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: this.reqId,
+          method,
+          ...(params ? { params } : {}),
+        }),
+        signal: controller.signal,
+      });
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     if (!res.ok) {
       throw new Error(`MCP ${method} failed with HTTP ${res.status}`);
     }
@@ -171,15 +184,41 @@ function parseMcpPayload(text: string): Record<string, unknown> {
   throw new Error('Unparseable MCP response payload');
 }
 
-function classifyHttpStatus(status: number): { exitCode: 2 | 3; errorCode: string } {
+const CREDIT_WORDS = /credit|balance|quota|billing|spending[ _-]?limit|insufficient_quota|payment|exhausted|monthly limit/i;
+const CREDIT_429_WORDS = /credit|billing|spending[ _-]?limit|insufficient_quota|payment|monthly limit/i;
+const PLAN_AND_BILLING_RE = /check your plan and billing details/gi;
+
+function isCreditRefusal(status: number, text: string): boolean {
+  if (status === 402) return true;
+  if (status === 429) return CREDIT_429_WORDS.test(text.replace(PLAN_AND_BILLING_RE, ''));
+  return (status === 400 || status === 401 || status === 403) && CREDIT_WORDS.test(text);
+}
+
+function classifyHttpStatus(status: number, text = ''): { exitCode: 2 | 3; errorCode: string } {
+  if (isCreditRefusal(status, text)) {
+    return { exitCode: 3, errorCode: 'HE-KD-PROVIDER-002' };
+  }
   if (status === 400 || status === 422) {
     return { exitCode: 2, errorCode: 'HE-KD-HARNESS-004' };
   }
   return { exitCode: 3, errorCode: 'HE-KD-PROVIDER-001' };
 }
 
-function cleanSchemaForGoogle(schema: Record<string, unknown> | undefined): Record<string, unknown> {
-  const base = schema ? JSON.parse(JSON.stringify(schema)) as Record<string, unknown> : { type: 'object', properties: {} };
+function safeParseProviderJson(text: string): { ok: true; data: Record<string, unknown> } | { ok: false; error: string } {
+  try {
+    const parsed = JSON.parse(text);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'Provider returned non-object JSON payload' };
+    }
+    return { ok: true, data: parsed as Record<string, unknown> };
+  } catch (err) {
+    return { ok: false, error: `Malformed JSON in provider 2xx response: ${(err as Error).message}` };
+  }
+}
+
+export function cleanSchemaForGoogle(schema: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!schema) return undefined;
+  const base = JSON.parse(JSON.stringify(schema)) as Record<string, unknown>;
   const walk = (node: unknown): unknown => {
     if (!node || typeof node !== 'object') return node;
     if (Array.isArray(node)) return node.map(walk);
@@ -187,6 +226,15 @@ function cleanSchemaForGoogle(schema: Record<string, unknown> | undefined): Reco
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
       if (k === '$schema' || k === 'additionalProperties') continue;
+      if (k === 'type' && Array.isArray(v)) {
+        const nonNull = v.filter((t) => t !== 'null');
+        const hasNull = nonNull.length < v.length;
+        if (nonNull.length >= 1) {
+          out.type = nonNull[0];
+          if (hasNull) out.nullable = true;
+          continue;
+        }
+      }
       if (k === 'anyOf' && Array.isArray(v)) {
         // Collapse nullable anyOf: [{ type: "string" }, { type: "null" }]
         const nonNull = v.filter((item) => !(item && typeof item === 'object' && (item as Record<string, unknown>).type === 'null'));
@@ -201,7 +249,16 @@ function cleanSchemaForGoogle(schema: Record<string, unknown> | undefined): Reco
     }
     return out;
   };
-  return walk(base) as Record<string, unknown>;
+  const cleaned = walk(base) as Record<string, unknown>;
+  // Google v1beta rejects OBJECT schemas with empty properties: {} — omit parameters on zero-arg tools.
+  const props = cleaned.properties;
+  if (
+    cleaned.type === 'object' &&
+    (!props || (typeof props === 'object' && !Array.isArray(props) && Object.keys(props as Record<string, unknown>).length === 0))
+  ) {
+    return undefined;
+  }
+  return cleaned;
 }
 
 /**
@@ -217,7 +274,8 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
   const toolCalls: Array<{ name: string; args: Record<string, unknown>; ok: boolean }> = [];
   const observedModelIds = new Set<string>();
 
-  const mcp = new McpHttpClient(opts.mcpUrl, opts.mcpToken, fetchImpl);
+  const deadline = opts.timeoutMs ? Date.now() + opts.timeoutMs : Infinity;
+  const mcp = new McpHttpClient(opts.mcpUrl, opts.mcpToken, fetchImpl, deadline);
   let tools: McpToolDef[];
   try {
     await mcp.initialize();
@@ -234,8 +292,6 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       errorMessage: redactSecrets((err as Error).message, secrets),
     };
   }
-
-  const deadline = opts.timeoutMs ? Date.now() + opts.timeoutMs : Infinity;
 
   const postJson = async (url: string, headers: Record<string, string>, body: unknown) => {
     const remaining = deadline - Date.now();
@@ -289,7 +345,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         return { ok: false, exitCode: 124, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds], errorCode: 'HE-KD-TIMEOUT' };
       }
       if (resp.status < 200 || resp.status >= 300) {
-        const cls = classifyHttpStatus(resp.status);
+        const cls = classifyHttpStatus(resp.status, resp.text);
         return {
           ok: false,
           exitCode: cls.exitCode,
@@ -301,9 +357,34 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
-      const data = JSON.parse(resp.text) as { model?: string; content?: Array<Record<string, unknown>> };
+      const parsed = safeParseProviderJson(resp.text);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(parsed.error, secrets),
+        };
+      }
+      const data = parsed.data as { type?: string; error?: unknown; model?: string; content?: Array<Record<string, unknown>> };
+      if (data.type === 'error' || data.error || !Array.isArray(data.content)) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(`Anthropic 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
+        };
+      }
       if (data.model) observedModelIds.add(data.model);
-      const blocks = Array.isArray(data.content) ? data.content : [];
+      const blocks = data.content;
       messages.push({ role: 'assistant', content: blocks });
       const uses = blocks.filter((b) => b.type === 'tool_use');
       if (uses.length === 0) {
@@ -359,7 +440,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         return { ok: false, exitCode: 124, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds], errorCode: 'HE-KD-TIMEOUT' };
       }
       if (resp.status < 200 || resp.status >= 300) {
-        const cls = classifyHttpStatus(resp.status);
+        const cls = classifyHttpStatus(resp.status, resp.text);
         return {
           ok: false,
           exitCode: cls.exitCode,
@@ -371,7 +452,38 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
-      const data = JSON.parse(resp.text) as { model?: string; output?: Array<Record<string, unknown>>; output_text?: string };
+      const parsed = safeParseProviderJson(resp.text);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(parsed.error, secrets),
+        };
+      }
+      const data = parsed.data as {
+        status?: string;
+        error?: unknown;
+        model?: string;
+        output?: Array<Record<string, unknown>>;
+        output_text?: string;
+      };
+      if (data.error || data.status === 'failed' || (!Array.isArray(data.output) && typeof data.output_text !== 'string')) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(`OpenAI 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
+        };
+      }
       if (data.model) observedModelIds.add(data.model);
       const output = Array.isArray(data.output) ? data.output : [];
       for (const item of output) {
@@ -416,11 +528,14 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     const contents: Array<Record<string, unknown>> = [
       { role: 'user', parts: [{ text: opts.userPrompt }] },
     ];
-    const functionDeclarations = tools.map((t) => ({
-      name: t.name,
-      description: t.description ?? t.name,
-      parameters: cleanSchemaForGoogle(t.inputSchema),
-    }));
+    const functionDeclarations = tools.map((t) => {
+      const cleanedParams = cleanSchemaForGoogle(t.inputSchema);
+      return {
+        name: t.name,
+        description: t.description ?? t.name,
+        ...(cleanedParams ? { parameters: cleanedParams } : {}),
+      };
+    });
 
     while (steps < maxSteps) {
       steps += 1;
@@ -441,7 +556,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         return { ok: false, exitCode: 124, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds], errorCode: 'HE-KD-TIMEOUT' };
       }
       if (resp.status < 200 || resp.status >= 300) {
-        const cls = classifyHttpStatus(resp.status);
+        const cls = classifyHttpStatus(resp.status, resp.text);
         return {
           ok: false,
           exitCode: cls.exitCode,
@@ -453,12 +568,44 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
-      const data = JSON.parse(resp.text) as {
+      const parsed = safeParseProviderJson(resp.text);
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(parsed.error, secrets),
+        };
+      }
+      const data = parsed.data as {
+        error?: unknown;
+        promptFeedback?: { blockReason?: string };
         modelVersion?: string;
-        candidates?: Array<{ content?: { role?: string; parts?: Array<Record<string, unknown>> } }>;
+        candidates?: Array<{ finishReason?: string; content?: { role?: string; parts?: Array<Record<string, unknown>> } }>;
       };
+      const blockReason = data.promptFeedback?.blockReason;
+      const cand0 = Array.isArray(data.candidates) ? data.candidates[0] : undefined;
+      const blockedFinish =
+        cand0?.finishReason &&
+        ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(cand0.finishReason);
+      if (data.error || blockReason || !cand0 || blockedFinish) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(`Google 2xx error/blocked envelope: ${resp.text.slice(0, 400)}`, secrets),
+        };
+      }
       if (data.modelVersion) observedModelIds.add(data.modelVersion);
-      const parts = data.candidates?.[0]?.content?.parts ?? [];
+      const parts = cand0.content?.parts ?? [];
       // CRITICAL: preserve verbatim model parts including thoughtSignature / thought fields!
       contents.push({ role: 'model', parts });
       const calls = parts.filter((p) => p.functionCall && typeof p.functionCall === 'object');
@@ -539,7 +686,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       return { ok: false, exitCode: 124, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds], errorCode: 'HE-KD-TIMEOUT' };
     }
     if (resp.status < 200 || resp.status >= 300) {
-      const cls = classifyHttpStatus(resp.status);
+      const cls = classifyHttpStatus(resp.status, resp.text);
       return {
         ok: false,
         exitCode: cls.exitCode,
@@ -551,12 +698,39 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
       };
     }
-    const data = JSON.parse(resp.text) as {
+    const parsed = safeParseProviderJson(resp.text);
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        exitCode: 3,
+        finalText: '',
+        steps,
+        toolCalls,
+        observedModelIds: [...observedModelIds],
+        errorCode: 'HE-KD-PROVIDER-001',
+        errorMessage: redactSecrets(parsed.error, secrets),
+      };
+    }
+    const data = parsed.data as {
+      error?: unknown;
       model?: string;
       choices?: Array<{ message?: Record<string, unknown> }>;
     };
+    const choice0 = Array.isArray(data.choices) ? data.choices[0] : undefined;
+    if (data.error || !choice0 || !choice0.message || typeof choice0.message !== 'object') {
+      return {
+        ok: false,
+        exitCode: 3,
+        finalText: '',
+        steps,
+        toolCalls,
+        observedModelIds: [...observedModelIds],
+        errorCode: 'HE-KD-PROVIDER-001',
+        errorMessage: redactSecrets(`${opts.provider} 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
+      };
+    }
     if (data.model) observedModelIds.add(data.model);
-    const msg = data.choices?.[0]?.message ?? { role: 'assistant', content: '' };
+    const msg = choice0.message;
     messages.push(msg);
     const calls = Array.isArray(msg.tool_calls) ? (msg.tool_calls as Array<Record<string, unknown>>) : [];
     if (calls.length === 0) {
@@ -692,18 +866,32 @@ async function runCli(mode: string): Promise<void> {
           continue;
         }
 
-        const res = await runMinimalAgentLoop({
-          provider,
-          model,
-          baseUrl,
-          apiKey,
-          mcpUrl,
-          mcpToken,
-          systemPrompt: DEFAULT_SYSTEM_PROMPT,
-          userPrompt,
-          maxOutputTokens: maxOut,
-          timeoutMs: turnBudgetMs,
-        });
+        let res: MinimalLoopResult;
+        try {
+          res = await runMinimalAgentLoop({
+            provider,
+            model,
+            baseUrl,
+            apiKey,
+            mcpUrl,
+            mcpToken,
+            systemPrompt: DEFAULT_SYSTEM_PROMPT,
+            userPrompt,
+            maxOutputTokens: maxOut,
+            timeoutMs: turnBudgetMs,
+          });
+        } catch (err) {
+          res = {
+            ok: false,
+            exitCode: 3,
+            finalText: '',
+            steps: 0,
+            toolCalls: [],
+            observedModelIds: [],
+            errorCode: 'HE-KD-PROVIDER-001',
+            errorMessage: redactSecrets((err as Error).message, [apiKey, mcpToken]),
+          };
+        }
         const endedAt = new Date().toISOString();
         const tmpOut = `${respPath}.tmp-${process.pid}`;
         const responseBody = {

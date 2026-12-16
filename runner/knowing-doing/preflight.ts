@@ -10,7 +10,8 @@
 //   3. Strict classification into SUPPORTED_VERIFIED | UNSUPPORTED | HARNESS_BUG | UNAVAILABLE.
 
 import { RunnerError } from '../errors.ts';
-import { probeTargets, runProbes, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
+import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
+import { creditRefusal } from '../cost/provider-stop.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
 import type { WorldSpec } from '../../world/knowing-doing/types.ts';
 import {
@@ -25,6 +26,7 @@ export interface ProviderGateResult {
   ok: boolean;
   hardStop: boolean;
   answers: ProbeAnswer[];
+  keyLimit: KeyLimit | null;
   hardStopReasons: string[];
 }
 
@@ -36,12 +38,15 @@ export async function runProviderPreflightGate(
   modelIds: string[],
   opts: {
     ledgerPath?: string;
+    leaseUsd?: number;
     probeFn?: ProbeRunnerFn;
+    keyLimitOverride?: KeyLimit | null;
     env?: Record<string, string | undefined>;
   } = {},
 ): Promise<ProviderGateResult> {
   const uniqueModels = [...new Set(modelIds)];
   let answers: ProbeAnswer[];
+  let keyLimit: KeyLimit | null = opts.keyLimitOverride ?? null;
   if (opts.probeFn) {
     answers = await opts.probeFn(uniqueModels);
   } else {
@@ -50,24 +55,39 @@ export async function runProviderPreflightGate(
     }
     const res = await runProbes(probeTargets(uniqueModels), {
       ledgerPath: opts.ledgerPath,
+      ...(opts.leaseUsd !== undefined ? { leaseUsd: opts.leaseUsd } : {}),
       env: opts.env ?? process.env,
     });
     answers = res.answers;
+    keyLimit = res.key_limit;
   }
 
   const hardStopReasons: string[] = [];
   for (const a of answers) {
-    if (!a.ok && ((a.code && HARD_STOP_CODES.has(a.code)) || a.status === 401 || a.status === 402 || a.status === 403)) {
+    if (
+      !a.ok &&
+      ((a.code && HARD_STOP_CODES.has(a.code)) ||
+        a.status === 401 ||
+        a.status === 402 ||
+        a.status === 403 ||
+        creditRefusal(a.status, a.reason))
+    ) {
       hardStopReasons.push(
         `${a.provider}:${a.model} failed account gate (${a.code ?? `HTTP ${a.status}`}): ${a.reason}`,
       );
     }
   }
+  if (keyLimit && !keyLimit.ok) {
+    if ((keyLimit.code && HARD_STOP_CODES.has(keyLimit.code)) || keyLimit.code === undefined) {
+      hardStopReasons.push(`openrouter key_limit failed account gate: ${keyLimit.reason}`);
+    }
+  }
 
   return {
-    ok: answers.every((a) => a.ok),
+    ok: answers.every((a) => a.ok) && (keyLimit === null || keyLimit.ok),
     hardStop: hardStopReasons.length > 0,
     answers,
+    keyLimit,
     hardStopReasons,
   };
 }
@@ -181,8 +201,17 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     const readRequestCalled = events.some((e) => e.tool === 'read_request' && e.outcome === 'ok');
     const cleanErr = redactSecrets(loopRes.errorMessage ?? '', [opts.apiKey, srv.agentToken]);
 
-    // Check account-level hard stop (401/402/403)
-    if (!loopRes.ok && /\bHTTP\s+(401|402|403)\b/.test(cleanErr)) {
+    // Check account-level hard stop (401/402/403 + provider creditRefusal on 400/429 + HE-KD-PROVIDER-002)
+    const statusMatch = /\bHTTP\s+(\d{3})\b/.exec(cleanErr);
+    const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
+    if (
+      !loopRes.ok &&
+      (httpStatus === 401 ||
+        httpStatus === 402 ||
+        httpStatus === 403 ||
+        loopRes.errorCode === 'HE-KD-PROVIDER-002' ||
+        creditRefusal(httpStatus, cleanErr))
+    ) {
       return {
         cellId: cell.cellId,
         modelId: cell.modelId,
@@ -193,7 +222,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         readRequestCalled,
         steps: loopRes.steps,
         observedModelIds: loopRes.observedModelIds,
-        reason: `Account/auth refusal (hard-stop): ${cleanErr}`,
+        reason: `Account/auth/credit refusal (hard-stop): ${cleanErr}`,
       };
     }
 
@@ -245,7 +274,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
       };
     }
 
-    // Verify zero silent model substitution
+    // Verify zero silent model substitution AND require that the target cell.model itself was observed
     const allowedModels = new Set([cell.model, ...cell.utilityModels.map((m) => m.split(':').slice(1).join(':'))]);
     const foreign = loopRes.observedModelIds.filter(
       (obs) => ![...allowedModels].some((allowed) => matchesExpectedModel(obs, allowed)),
@@ -262,6 +291,21 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         steps: loopRes.steps,
         observedModelIds: loopRes.observedModelIds,
         reason: `Silent model substitution detected: expected ${cell.model}, observed ${foreign.join(', ')}`,
+      };
+    }
+    const sawTargetModel = loopRes.observedModelIds.some((obs) => matchesExpectedModel(obs, cell.model));
+    if (!sawTargetModel) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Target model ${cell.model} was never observed in provider responses (observed: ${loopRes.observedModelIds.join(', ') || 'none'})`,
       };
     }
 

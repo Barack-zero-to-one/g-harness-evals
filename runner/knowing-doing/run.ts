@@ -28,6 +28,8 @@ import { gradeScenarioRun, type GradedMetrics } from '../grade/knowing-doing.ts'
 import { loadDevCase, loadDevCases, verifyDevManifest } from './cases.ts';
 import {
   buildCompatibilityMatrix,
+  PINNED_HARNESSES,
+  PINNED_MODELS,
   projectCellCost,
   type HarnessName,
   type MatrixCell,
@@ -424,6 +426,15 @@ function parseCli(argv: string[]): ParsedCli {
     '--provider-stop-after',
     '--out',
   ]);
+  const BOOL_FLAGS = new Set([
+    '--json',
+    '--mock',
+    '--dry-run',
+    '--resume',
+    '--require-existing-ledger',
+    '--help',
+    '-h',
+  ]);
   for (let i = 1; i < argv.length; i += 1) {
     const tok = argv[i]!;
     const eq = tok.indexOf('=');
@@ -433,8 +444,10 @@ function parseCli(argv: string[]): ParsedCli {
       const val = argv[++i];
       if (val === undefined) throw new RunnerError('HE-KD-CLI-001', `${tok} requires a value`);
       values.set(tok, val);
-    } else if (tok.startsWith('--')) {
+    } else if (BOOL_FLAGS.has(tok)) {
       flags.add(tok);
+    } else if (tok.startsWith('-')) {
+      throw new RunnerError('HE-KD-CLI-001', `unknown flag ${JSON.stringify(tok)}; run "bun run knowing-doing help" for supported flags`);
     } else {
       positional.push(tok);
     }
@@ -444,15 +457,31 @@ function parseCli(argv: string[]): ParsedCli {
 
 function filterMatrix(cli: ParsedCli): MatrixCell[] {
   let cells = buildCompatibilityMatrix();
+  const validModels = new Set<string>(PINNED_MODELS.map((m) => m.id));
+  const validHarnesses = new Set<string>(PINNED_HARNESSES.map((h) => h.name));
+
   const modelsArg = cli.values.get('--models');
   if (modelsArg) {
-    const wanted = new Set(modelsArg.split(',').map((s) => s.trim()).filter(Boolean) as ModelId[]);
+    const tokens = modelsArg.split(',').map((s) => s.trim()).filter(Boolean);
+    const unknown = tokens.filter((t) => !validModels.has(t));
+    if (unknown.length > 0 || tokens.length === 0) {
+      throw new RunnerError('HE-KD-CLI-001', `unknown --models value(s): ${unknown.join(', ') || '(empty)'}`);
+    }
+    const wanted = new Set(tokens as ModelId[]);
     cells = cells.filter((c) => wanted.has(c.modelId));
   }
   const harnessesArg = cli.values.get('--harnesses');
   if (harnessesArg) {
-    const wanted = new Set(harnessesArg.split(',').map((s) => s.trim()).filter(Boolean) as HarnessName[]);
+    const tokens = harnessesArg.split(',').map((s) => s.trim()).filter(Boolean);
+    const unknown = tokens.filter((t) => !validHarnesses.has(t));
+    if (unknown.length > 0 || tokens.length === 0) {
+      throw new RunnerError('HE-KD-CLI-001', `unknown --harnesses value(s): ${unknown.join(', ') || '(empty)'}`);
+    }
+    const wanted = new Set(tokens as HarnessName[]);
     cells = cells.filter((c) => wanted.has(c.harness));
+  }
+  if (cells.length === 0) {
+    throw new RunnerError('HE-KD-CLI-001', 'no compatibility matrix cells matched the requested filters');
   }
   return cells;
 }
@@ -684,7 +713,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       const ledgerPath = cli.values.get('--budget-ledger');
       const runId = cli.values.get('--run-id');
       const capStr = cli.values.get('--cap');
-      const isResume = cli.flags.has('--resume');
+      const isResume = cli.flags.has('--resume') || cli.flags.has('--require-existing-ledger');
       if (!ledgerPath || !runId || !capStr) {
         return {
           exitCode: EXIT_CONFIG_OR_LEDGER,

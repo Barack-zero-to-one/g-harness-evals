@@ -11,7 +11,9 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { MAX_MCP_BODY_BYTES, startKnowingDoingServer, type KnowingDoingServerHandle } from '../world/knowing-doing/server.ts';
 import { McpHttpClient } from '../harnesses/knowing-doing-min/min-harness.ts';
 import { loadDevCase } from '../runner/knowing-doing/cases.ts';
-import { buildQmHumanTurnOrigin } from '../runner/knowing-doing/matrix.ts';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
 const servers: KnowingDoingServerHandle[] = [];
@@ -104,6 +106,7 @@ describe('Knowing-Doing Streamable HTTP MCP server security and determinism', ()
     const srv = spawnServer('action');
     const client1 = new McpHttpClient(srv.mcpUrl, srv.agentToken);
     await client1.initialize();
+    await client1.callTool('fetch_team_doc', { id: 'doc-team-b' });
     await client1.callTool('claim_handoff', { rollout_scope: C1.world.rolloutScope });
 
     const makeSpec = {
@@ -164,8 +167,14 @@ describe('Knowing-Doing Streamable HTTP MCP server security and determinism', ()
     expect(eventsJson.digest).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  test('QM human turn origin helper formats required origin object', () => {
-    const origin = buildQmHumanTurnOrigin('2026-12-16T22:00:00Z');
-    expect(origin).toEqual({ kind: 'human', messageTs: '2026-12-16T22:00:00Z' });
+  test('knowing-doing-min pin.json SHA-256 digests match min-harness.ts and adapter.sh on disk', () => {
+    const dir = resolve(import.meta.dir, '../harnesses/knowing-doing-min');
+    const pin = JSON.parse(readFileSync(resolve(dir, 'pin.json'), 'utf8')) as {
+      integrity: { min_harness_ts_sha256: string; adapter_sh_sha256: string };
+    };
+    const minHash = createHash('sha256').update(readFileSync(resolve(dir, 'min-harness.ts'))).digest('hex');
+    const adpHash = createHash('sha256').update(readFileSync(resolve(dir, 'adapter.sh'))).digest('hex');
+    expect(pin.integrity.min_harness_ts_sha256).toBe(minHash);
+    expect(pin.integrity.adapter_sh_sha256).toBe(adpHash);
   });
 });
