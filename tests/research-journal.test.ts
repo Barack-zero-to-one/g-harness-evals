@@ -62,6 +62,8 @@ describe('research journal integrity', () => {
     for (const folder of benchFolders) {
       expect(journalReadme).toContain('[' + folder + ']');
       expect(byDate).toContain('[' + folder + ']');
+      expect(byModel).toContain('[' + folder + ']');
+      expect(byHarness).toContain('[' + folder + ']');
       expect(byQuestion).toContain('[' + folder + ']');
     }
     for (const fp of findingPaths) {
@@ -78,6 +80,7 @@ describe('research journal integrity', () => {
       const txt = readFileSync(join(JOURNAL_DIR, file), 'utf8');
       expect(txt).not.toContain('\u2014');
       expect(txt).not.toMatch(/\bjam_[0-9A-Z]+\b/);
+      expect(txt).not.toMatch(/\brank(?:ed)?\s+#?1\b|(?<![a-zA-Z0-9_])#1\b/i);
     }
     for (const hub of [journalReadme, byDate, byModel, byHarness, byQuestion]) {
       expect(hub).toContain('https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md');
@@ -106,6 +109,7 @@ describe('research journal integrity', () => {
   test('keeps by-model.md free of prose-scraped exclusions and housekeeping misclassifications', () => {
     const evalSection = sliceSection(byModel, /^# Research Journal:/m, /^## Observer, judge, labeller/m);
     expect(evalSection).not.toContain('## `openai:gpt-5.6-luna`');
+    expect(evalSection).toContain('## `anthropic:claude-fable-5-1`');
     const particleSection = sliceSection(evalSection, /^## `particle:particle-1`/m, /^## `xai:grok-4\.7`/m);
     expect(particleSection).not.toContain('2026-10-30-laneb-tb2-replication');
     expect(particleSection).not.toContain('2026-11-10-gstack-skill-ablation');

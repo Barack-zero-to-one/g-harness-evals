@@ -134,6 +134,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 
 ## Changelog
 
+### 2026-12-16: Research Journal hub linked
+
+Added [research-journal/README.md](research-journal/README.md) to both Start here and Pages. Why: the public Research Journal hub, 10-section template, 16 dated synthesis notes, and four browse views are new on this branch and need a front-door entry from the docs index.
+
 ### 2026-12-13: openclaw-2026-12-10-astra-refresh-2026-12 listed
 
 The benchmarks list gains a line for `2026-12-openclaw-2026-12-10-astra/`, linking its preregistration and saying that no counted trial has run. Why: the preregistration folder is new on this branch.

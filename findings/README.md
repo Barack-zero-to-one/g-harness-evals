@@ -36,6 +36,10 @@ The grade says how much weight a claim carries: dev means tasks we could see whi
 
 ## Changelog
 
+### 2026-12-16: Research Journal hub linked
+
+Added a pointer to [docs/research-journal/README.md](../docs/research-journal/README.md) under Start here so readers can move between individual finding pages and the chronological Research Journal syntheses. Why: the public Research Journal is new on this branch.
+
 ### 2026-11-21: build notes on two older claim files
 
 The untold-gbrain and gbrain-first rows now say which gbrain builds they were measured on and that they are not re-measured, with a link to the list of such results. Why: an older gbrain number stays published only labelled with its build.

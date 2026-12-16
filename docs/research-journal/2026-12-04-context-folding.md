@@ -57,7 +57,7 @@ World-state results confirmed the cost mechanism and revealed severe failure mod
   ```sh
   bun run verify --run 2026-11-30-context-folding
   ```
-  Rebuilds all primary, topped-up, and worst-case sensitivity numbers deterministically from committed trial receipts with zero API keys.
+  Rebuilds the topped-up (`results/analysis/`) and as-preregistered (`results/analysis-as-preregistered/`) analyses deterministically offline from committed receipts with zero API keys. The worst-case missing-as-fail and missing-as-pass sensitivity bounds (`results/analysis-bound-missing-as-fail/` and `results/analysis-bound-missing-as-pass/`) are listed under `not_rebuilt` in `scripts/verify/runs/2026-11-30-context-folding.json` because their modified trial copies remain in the private raw archive (`raw-2026-11-30-context-folding`, linked in `reproduce.md`).
 - **(b) Rerunning the underlying model experiment (paid API, live execution):**
   Requires live `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` credentials, OpenClaw `2026.11.12` containers, and metered API calls. See [reproduce.md](../benchmarks/2026-11-30-context-folding/reproduce.md) and [PREREGISTRATION.md](../benchmarks/2026-11-30-context-folding/PREREGISTRATION.md).
 

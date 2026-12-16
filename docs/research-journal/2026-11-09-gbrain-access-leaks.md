@@ -45,7 +45,7 @@ Early October and November runs surprised us when turning on `gbrain` *lowered* 
 ## 7. Counterexamples & nulls
 
 - **Failure-mining retrieval correction (2026-11-11):** The initial failure-mining report read +9.5 pp `[+5.4, +13.5]` extra retrieval failures as `gbrain` making answers worse. The [2026-11-11 correction](../corrections/2026-11-11/README.md) showed that **108 of 120** unscoped brain-search failures were solely tool-exposure predicate failures (the tool returned an unauthorized page even when the bot answered correctly); ignoring that exposure check moved the answer difference to **-0.3 pp `[-2.9, +2.4]`**.
-- **Claude Code built-in memory high baseline:** Without `gbrain`, Claude Code already reached 86.7% expired-detail recall via its own memory, leaving smaller incremental recall upside than on harnesses without built-in memory (which sat near 17.3%).
+- **Claude Code built-in memory high baseline:** Without `gbrain`, Claude Code already reached 86.7% (52/60) expired-detail recall via its own memory, leaving smaller incremental recall upside than on the four harnesses without built-in memory (Codex, Hermes, OpenClaw, and `dsh`, each at 0/60 [0%] without `gbrain`; 17.3% is the 5-setup pooled baseline including Claude Code).
 
 ## 8. Pinned evidence & reproduction
 

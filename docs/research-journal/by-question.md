@@ -47,8 +47,8 @@ Start from the engineering or research question you are trying to answer. Every 
 **Canonical journal notes:**
 
 - [2026-12-13: OpenClaw 2026.12.10 fixed its memory crashes on GPT-6.3 Astra, while Codex silent refusals jumped in 34 hours](2026-12-13-openclaw-2026-12-10-astra.md) (KEEP Codex 0.165.0 (OpenClaw 2026.12.10 and QM close behind))
-- [2026-12-12: On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) (Codex 0.165.0 #1 on GPT-6.3 Astra (refreshed 2026-12-13))
-- [2026-12-08: On Gemini 4 Neon, Pi 1.5.0 cut cost per solve 21% below Gemini CLI at comparable pass rate](2026-12-08-gemini-neon-scoreboard.md) (Pi 1.5.0 #1 by paired cost per solve on Gemini 4 Neon)
+- [2026-12-12: On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) (Codex 0.165.0 led on pass rate and paired cost per solve (refreshed 2026-12-13; see docs/rankings.md))
+- [2026-12-08: On Gemini 4 Neon, Pi 1.5.0 cut cost per solve 21% below Gemini CLI at comparable pass rate](2026-12-08-gemini-neon-scoreboard.md) (Pi 1.5.0 had lowest paired cost per solve with comparable pass rate (see docs/rankings.md))
 - [2026-11-07: With the model held fixed, plain harnesses separated far more on cost per solve (up to 2.2x) than on pass rate](2026-11-07-frontier-harness.md) (5/6 third-party setups within 15 pp; prompt-cache writes drove cost gaps)
 
 **All benchmark folders in this theme (13):**
@@ -56,8 +56,8 @@ Start from the engineering or research question you are trying to answer. Every 
 | Date | Study folder | Status | Outcome / verdict |
 |---|---|---|---|
 | 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | KEEP (Codex 0.165.0; OpenClaw 2026.12.10 & QM refreshed) |
-| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | Scoreboard (Codex #1; refreshed 2026-12-13) |
-| 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | reported | Scoreboard (Pi 1.5.0 #1 by paired CPS) |
+| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | Scoreboard (Codex lowest cost & highest pass; refreshed 2026-12-13) |
+| 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | reported | Scoreboard (Pi 1.5.0 lowest paired CPS; comparable pass rate) |
 | 2026-11-25 | [2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) | reported | CUT-CANDIDATE |
 | 2026-11-07 | [2026-11-01-waterfall-frontier](../benchmarks/2026-11-01-waterfall-frontier/report.md) | reported | KEEP (method, dev; CC & Codex cheaper than OpenClaw) |
 | 2026-11-05 | [2026-11-04-matrix-mu](../benchmarks/2026-11-04-matrix-mu/report.md) | reported | FIX-METHOD |
@@ -118,7 +118,7 @@ Start from the engineering or research question you are trying to answer. Every 
 
 | Date | Study folder | Status | Outcome / verdict |
 |---|---|---|---|
-| 2026-11-26 | [2026-11-09-gbrain-access-leaks](../benchmarks/2026-11-09-gbrain-access-leaks/report.md) | reported | KEEP (tool-enforced rules; 0 leaks with rules on v0.60.764.0) |
+| 2026-11-26 | [2026-11-09-gbrain-access-leaks](../benchmarks/2026-11-09-gbrain-access-leaks/report.md) | reported | KEEP (tool-enforced rules; 3/600 [0.5%] leaks vs 2/600 [0.3%] no-brain on v0.60.764.0, no measurable increase) |
 | 2026-11-25 | [2026-11-09-failure-mining](../benchmarks/2026-11-09-failure-mining/report.md) | reported | CUT-CANDIDATE |
 | 2026-11-23 | [2026-11-21-shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md) | reported | KEEP (refusal & reader labels + per-person keys on v0.60.761.0) |
 | 2026-11-15 | [2026-11-14-shared-bot-scope](../benchmarks/2026-11-14-shared-bot-scope/report.md) | reported | KEEP (refusal fix cut leaks without costing answers) |

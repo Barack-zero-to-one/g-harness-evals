@@ -104,6 +104,20 @@ Every evaluated model ID is indexed separately across generations (for example, 
 | 2026-11-12 | [2026-11-12-fable-5-2-coding-cc322](../benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md) | reported | [Note](2026-11-16-frontier-shootout-and-fable.md) |
 | 2026-11-11 | [2026-11-09-fable-5-2-coding](../benchmarks/2026-11-09-fable-5-2-coding/report.md) | reported | [Note](2026-11-16-frontier-shootout-and-fable.md) |
 
+## `anthropic:claude-fable-5-1` (3 benchmark folders, 2 journal notes)
+
+*Anthropic Claude Fable 5.1*
+
+**Canonical journal notes:**
+- [2026-11-16-frontier-shootout-and-fable](2026-11-16-frontier-shootout-and-fable.md)
+- [2026-11-07-frontier-harness](2026-11-07-frontier-harness.md)
+
+| Date | Study folder | Status | Journal note |
+|---|---|---|---|
+| 2026-11-25 | [2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) | reported | [Note](2026-11-07-frontier-harness.md) |
+| 2026-11-12 | [2026-11-12-fable-5-2-coding-cc322](../benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md) | reported | [Note](2026-11-16-frontier-shootout-and-fable.md) |
+| 2026-11-11 | [2026-11-09-fable-5-2-coding](../benchmarks/2026-11-09-fable-5-2-coding/report.md) | reported | [Note](2026-11-16-frontier-shootout-and-fable.md) |
+
 ## `anthropic:claude-sonnet-5-5` (10 benchmark folders, 1 journal note)
 
 *Anthropic Claude Sonnet 5.5 (legacy / near-frontier shootout)*

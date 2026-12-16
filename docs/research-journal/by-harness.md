@@ -8,9 +8,10 @@
 > ([README overview](https://github.com/garrytan/gstack-evals#research-journal)). Cross-repo themes
 > are linked here only after public results are frozen and published.
 
-Harness behavior changes sharply across patch releases (for example, Claude Code `2.1.312` vs `2.1.322`
-shifted Fable 5.2 by ~9 points, and OpenClaw `2026.10.6` vs `2026.12.10` eliminated memory crashes on
-GPT-6.3 Astra). Every benchmark folder is indexed below by exact pinned harness and add-on version
+Harness behavior changes sharply across patch releases (for example, OpenClaw `2026.10.6` vs `2026.12.10`
+eliminated container memory crashes on GPT-6.3 Astra, and Claude Code `2.1.322` stopped logging
+`unrecognized_model` / 167K compactions on Fable 5.2, though cross-date pass-rate shifts remained
+descriptive and uncredited to the fix). Every benchmark folder is indexed below by exact pinned version
 where committed, with named unversioned harnesses and unpinned legacy folders separated explicitly.
 
 ## Pi
