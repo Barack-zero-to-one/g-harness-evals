@@ -2,11 +2,11 @@
 
 [Journal Hub](README.md) · [By Date](by-date.md) · [By Exact Model](by-model.md) · [By Harness & Version](by-harness.md) · [By Research Question](by-question.md) · [Note Template](TEMPLATE.md)
 
-> **Sister repository:** This journal covers **agent harnesses, models, memory, context, and add-ons**
-> **(model held fixed)** in `garrytan/g-harness-evals`. For **workflow skills, code-review prompts,**
-> **and skill ablations**, see the live [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md)
-> ([repository overview](https://github.com/garrytan/gstack-evals); updates to its companion journal
-> once merged). Cross-repo themes are linked here only after public results are frozen and published.
+> **Sister Research Journal:** This journal covers **agent harnesses, models, memory, context,**
+> **and add-ons (model held fixed)** in `garrytan/g-harness-evals`. For **workflow skills,**
+> **code-review prompts, and skill ablations**, see the [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md)
+> ([README overview](https://github.com/garrytan/gstack-evals#research-journal)). Cross-repo themes
+> are linked here only after public results are frozen and published.
 
 **Plain-English, evidence-pinned notes on what our controlled harness and model experiments actually changed in our minds.** Each dated note states the question, leads with any reversal or key outcome, separates model effects from harness effects, preserves counterexamples and nulls, and splits offline $0 receipt verification from paid live reruns. Raw per-run reports stay frozen under [docs/benchmarks/](../benchmarks/), and generated rankings stay under [docs/rankings.md](../rankings.md).
 

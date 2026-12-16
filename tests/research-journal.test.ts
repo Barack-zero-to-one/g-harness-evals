@@ -37,6 +37,15 @@ function listStandaloneFindings(): string[] {
   return out.sort();
 }
 
+function sliceSection(src: string, startRe: RegExp, endRe: RegExp): string {
+  const start = src.search(startRe);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const rest = src.slice(start);
+  const relEnd = rest.search(endRe);
+  expect(relEnd).toBeGreaterThan(0);
+  return rest.slice(0, relEnd);
+}
+
 describe('research journal integrity', () => {
   const journalFiles = listJournalFiles();
   const benchFolders = listBenchmarkFolders();
@@ -64,18 +73,21 @@ describe('research journal integrity', () => {
     expect(new Set(qMatches).size).toBe(benchFolders.length);
   });
 
-  test('has zero literal none verdicts, zero 404 sister links, and zero em dashes across all journal notes', () => {
+  test('has zero literal none verdicts, live sister journal links, and zero em dashes across all journal notes', () => {
     for (const file of journalFiles) {
       const txt = readFileSync(join(JOURNAL_DIR, file), 'utf8');
-      expect(txt).not.toContain('gstack-evals/blob/main/docs/research-journal/README.md');
-      expect(txt).not.toContain('gstack-evals#research-journal');
       expect(txt).not.toContain('\u2014');
       expect(txt).not.toMatch(/\bjam_[0-9A-Z]+\b/);
     }
+    for (const hub of [journalReadme, byDate, byModel, byHarness, byQuestion]) {
+      expect(hub).toContain('https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md');
+      expect(hub).toContain('https://github.com/garrytan/gstack-evals#research-journal');
+    }
     expect(byQuestion).not.toMatch(/\|\s*none\s*\|/i);
-    const dateBenchSection = byDate.slice(
-      byDate.indexOf('## All 91 benchmark folders'),
-      byDate.indexOf('## All 15 standalone findings'),
+    const dateBenchSection = sliceSection(
+      byDate,
+      /^## All \d+ benchmark folders/m,
+      /^## All \d+ standalone findings/m,
     );
     expect(dateBenchSection).not.toMatch(/\|\s*none\s*\|/i);
   });
@@ -83,27 +95,18 @@ describe('research journal integrity', () => {
   test('keeps by-harness.md lines under 200 chars and fixes prior version misattributions', () => {
     const maxLen = Math.max(...byHarness.split('\n').map((l) => l.length));
     expect(maxLen).toBeLessThanOrEqual(200);
-    const openclaw106 = byHarness.slice(
-      byHarness.indexOf('### `OpenClaw 2026.10.6`'),
-      byHarness.indexOf('## Hermes Agent'),
-    );
+    const openclaw106 = sliceSection(byHarness, /^### `OpenClaw 2026\.10\.6`/m, /^## Hermes Agent$/m);
     expect(openclaw106).not.toContain('2026-12-openclaw-2026-12-10-astra');
-    const cc312 = byHarness.slice(
-      byHarness.indexOf('### `Claude Code 2.1.312`'),
-      byHarness.indexOf('## Codex'),
-    );
+    const cc312 = sliceSection(byHarness, /^### `Claude Code 2\.1\.312`/m, /^## Codex$/m);
     expect(cc312).not.toContain('2026-11-12-fable-5-2-coding-cc322');
     expect(byHarness).toContain('### `gbrain v0.60.809.0`');
     expect(byHarness).toContain('### `gbrain v0.60.764.0`');
   });
 
   test('keeps by-model.md free of prose-scraped exclusions and housekeeping misclassifications', () => {
-    const evalSection = byModel.slice(0, byModel.indexOf('## Observer, judge, labeller'));
+    const evalSection = sliceSection(byModel, /^# Research Journal:/m, /^## Observer, judge, labeller/m);
     expect(evalSection).not.toContain('## `openai:gpt-5.6-luna`');
-    const particleSection = evalSection.slice(
-      evalSection.indexOf('## `particle:particle-1`'),
-      evalSection.indexOf('## `xai:grok-4.7`'),
-    );
+    const particleSection = sliceSection(evalSection, /^## `particle:particle-1`/m, /^## `xai:grok-4\.7`/m);
     expect(particleSection).not.toContain('2026-10-30-laneb-tb2-replication');
     expect(particleSection).not.toContain('2026-11-10-gstack-skill-ablation');
     expect(particleSection).not.toContain('2026-12-06-owner-identity-b2');

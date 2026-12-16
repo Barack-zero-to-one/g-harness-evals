@@ -47,7 +47,7 @@ The recall hypothesis held strongly in Claude Code across two separate bug sets 
 
 - **Unverified false-alarm bound:** Neither study established a confirmatory false-alarm bound on bug PRs (November's code-reading judge failed inter-model reliability; December's clean control bank dropped to 23 < 40 after discovering 25 real bugs inside it).
 - **Incomplete harness version pinning:** December's report header did not record exact Claude Code / Codex CLI patch versions beside model IDs (flagged in [Browse by Harness](by-harness.md)).
-- **Sister-repo division:** Workflow-specific gstack skill ablations live in [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md).
+- **Sister-repo division:** Workflow-specific gstack skill ablations live in [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md).
 
 ## 7. Counterexamples & nulls
 
@@ -70,7 +70,7 @@ The recall hypothesis held strongly in Claude Code across two separate bug sets 
 ## 9. Corrections & linked updates
 
 - **Correction (2026-11-25):** [docs/corrections/2026-11-25/README.md](../corrections/2026-11-25/README.md) narrowed November Stage 1 to a recall-only `KEEP` after `gemini-4-neon` blind grading showed kappa 0.26 to 0.46 on extra-finding validity (while confirming kappa 0.98 on bug-match recall).
-- **Sister repository:** For dedicated gstack skill evaluations, see [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md) (updates to its companion Research Journal once merged).
+- **Sister repository:** For dedicated gstack skill evaluations, see the [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md) ([README overview](https://github.com/garrytan/gstack-evals#research-journal)).
 
 ## 10. Next test
 

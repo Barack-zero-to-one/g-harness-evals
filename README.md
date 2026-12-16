@@ -14,7 +14,7 @@ Read plain-English, dated research notes synthesizing what each major study chan
 
 - **[Research Journal Hub](docs/research-journal/README.md):** [Browse by Date](docs/research-journal/by-date.md) · [By Exact Model & Version](docs/research-journal/by-model.md) · [By Harness & Version](docs/research-journal/by-harness.md) · [By Research Question](docs/research-journal/by-question.md) · [Complete 91-Study & 15-Finding Inventory](docs/research-journal/README.md#complete-inventory--explicit-gaps-reconciliation)
 - **Latest dated notes:** [2026-12-14: Cross-family stop-gate reversal on 52 tasks](docs/research-journal/2026-12-14-opus-stop-gate-52.md) (with [additive errata](docs/corrections/2026-12-16-opus-stop-gate-52/README.md)) · [2026-12-14: Orchestration simplification](docs/research-journal/2026-12-14-simplify-278121.md) · [2026-12-14: Curated LESSONS.md vs structured episode memory](docs/research-journal/2026-12-14-execution-memory.md) · [2026-12-13: OpenClaw 2026.12.10 on GPT-6.3 Astra](docs/research-journal/2026-12-13-openclaw-2026-12-10-astra.md)
-- **Sister repository (workflow skills & review prompts):** [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md) ([repository overview](https://github.com/garrytan/gstack-evals); updates to its companion Research Journal once merged).
+- **Sister Research Journal (workflow skills & review prompts):** [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md) ([README overview](https://github.com/garrytan/gstack-evals#research-journal)).
 
 ## Verify in 30 seconds ($0, no API keys)
 

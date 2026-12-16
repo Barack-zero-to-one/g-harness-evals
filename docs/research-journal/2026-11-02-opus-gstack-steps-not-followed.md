@@ -62,7 +62,7 @@ Event logs revealed how resiliently a frontier coding model routes around partia
 ## 9. Corrections & linked updates
 
 - **Egress-log note (2026-11-10):** [docs/corrections/2026-11-10/README.md](../corrections/2026-11-10/README.md) records that `opus-gstack-follow` and `investigate-gate` ran behind Harbor's own sidecar without per-request logs, so 15-second cut impact cannot be sized for them.
-- **Sister repository:** Subsequent skill-compliance and workflow studies live in [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md) (updates to its companion Research Journal once merged).
+- **Sister repository:** Subsequent skill-compliance and workflow studies live in the [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md) ([README overview](https://github.com/garrytan/gstack-evals#research-journal)).
 
 ## 10. Next test
 

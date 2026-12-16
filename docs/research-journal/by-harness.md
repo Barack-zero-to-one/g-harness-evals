@@ -2,11 +2,11 @@
 
 [Journal Hub](README.md) · [By Date](by-date.md) · [By Exact Model](by-model.md) · [By Harness & Version](by-harness.md) · [By Research Question](by-question.md) · [Note Template](TEMPLATE.md)
 
-> **Sister repository:** This journal covers **agent harnesses, models, memory, context, and add-ons**
-> **(model held fixed)** in `garrytan/g-harness-evals`. For **workflow skills, code-review prompts,**
-> **and skill ablations**, see the live [garrytan/gstack-evals findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md)
-> ([repository overview](https://github.com/garrytan/gstack-evals); updates to its companion journal
-> once merged). Cross-repo themes are linked here only after public results are frozen and published.
+> **Sister Research Journal:** This journal covers **agent harnesses, models, memory, context,**
+> **and add-ons (model held fixed)** in `garrytan/g-harness-evals`. For **workflow skills,**
+> **code-review prompts, and skill ablations**, see the [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md)
+> ([README overview](https://github.com/garrytan/gstack-evals#research-journal)). Cross-repo themes
+> are linked here only after public results are frozen and published.
 
 Harness behavior changes sharply across patch releases (for example, Claude Code `2.1.312` vs `2.1.322`
 shifted Fable 5.2 by ~9 points, and OpenClaw `2026.10.6` vs `2026.12.10` eliminated memory crashes on

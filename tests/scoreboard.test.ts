@@ -930,7 +930,7 @@ describe('research journal front-door parity', () => {
     };
     expect(extractDisclosures(rootReadme)).toContain('Particle');
     expect(extractDisclosures(journalReadme)).toBe(extractDisclosures(rootReadme));
-    expect(rootReadme).not.toContain('gstack-evals/blob/main/docs/research-journal/README.md');
-    expect(rootReadme).not.toContain('gstack-evals#research-journal');
+    expect(rootReadme).toContain('https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md');
+    expect(rootReadme).toContain('https://github.com/garrytan/gstack-evals#research-journal');
   });
 });
