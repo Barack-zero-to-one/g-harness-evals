@@ -10,9 +10,10 @@
 //   3. Strict classification into SUPPORTED_VERIFIED | UNSUPPORTED | HARNESS_BUG | UNAVAILABLE.
 
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { RunnerError } from '../errors.ts';
+import { ledgerPaths } from '../ledger/budget-ledger.ts';
 import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
 import { creditRefusal } from '../cost/provider-stop.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
@@ -37,44 +38,80 @@ export type ProbeRunnerFn = (models: string[]) => Promise<ProbeAnswer[]>;
 
 const HARD_STOP_CODES = new Set(['HE-PROVIDER-001', 'HE-PROVIDER-002']);
 
-function isExistingLeaseLedger(path: string): boolean {
-  if (!existsSync(path)) return false;
+function assertSafePreflightLedger(targetPath: string): void {
+  const paths = ledgerPaths(targetPath);
+  if (existsSync(paths.legacy)) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `refusing to run provider probes against legacy JSON budget ledger ${paths.legacy}; pass a dedicated preflight-ledger.sqlite path`,
+    );
+  }
+  if (!existsSync(paths.ledger)) return;
+
   let db: Database | null = null;
   try {
-    db = new Database(path, { readonly: true });
-    const meta = db.query("SELECT value FROM ledger_meta WHERE key = 'lease_ledger'").get() as { value?: string } | null;
-    if (meta?.value === '1') return true;
+    db = new Database(paths.ledger, { readonly: true });
+    db.exec('PRAGMA busy_timeout = 1000');
+    const format = db.query("SELECT value FROM ledger_meta WHERE key = 'format'").get() as { value?: string } | null;
+    if (format?.value !== 'brainbench-budget-ledger') {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing to run provider probes against non-ledger SQLite file ${paths.ledger}`,
+      );
+    }
+    const leaseMeta = db.query("SELECT value FROM ledger_meta WHERE key = 'lease_ledger'").get() as { value?: string } | null;
+    if (leaseMeta?.value === '1') {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing to run provider probes against existing lease ledger ${paths.ledger}; pass a dedicated preflight-ledger.sqlite path`,
+      );
+    }
     const runs = db.query('SELECT runner FROM runs').all() as Array<{ runner: string }>;
-    return runs.length > 0 && runs.every((r) => r.runner === 'metering-proxy' || r.runner === 'lease');
-  } catch {
-    return false;
+    if (runs.length > 0) {
+      if (!runs.every((r) => r.runner === 'launch-preflight')) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `refusing to run provider probes against non-preflight ledger ${paths.ledger}; pass a dedicated preflight-ledger.sqlite path`,
+        );
+      }
+      return;
+    }
+    const caps = db.query('SELECT reason FROM caps').all() as Array<{ reason: string }>;
+    const isPreflightInit = caps.length > 0 && caps.every((c) => c.reason.startsWith('launch preflight provider probes'));
+    if (!isPreflightInit) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing to run provider probes against existing program budget ledger ${paths.ledger}; pass a dedicated preflight-ledger.sqlite path`,
+      );
+    }
+  } catch (err) {
+    if (err instanceof RunnerError) throw err;
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `refusing to run provider probes against unreadable or locked ledger ${paths.ledger}: ${(err as Error).message}`,
+    );
   } finally {
     db?.close();
   }
 }
 
 export function resolvePreflightLedgerPath(opts: { ledgerPath?: string; preflightLedgerPath?: string }): string {
-  const explicit = opts.preflightLedgerPath ? resolve(opts.preflightLedgerPath) : null;
-  const runLedger = opts.ledgerPath ? resolve(opts.ledgerPath) : null;
-  const target = explicit ?? (runLedger ? join(dirname(runLedger), 'preflight-ledger.sqlite') : null);
+  const runLedger = opts.ledgerPath ? ledgerPaths(opts.ledgerPath).ledger : null;
+  const explicit = opts.preflightLedgerPath ? ledgerPaths(opts.preflightLedgerPath).ledger : null;
+  const target = explicit ?? (runLedger ? ledgerPaths(join(dirname(runLedger), 'preflight-ledger.sqlite')).ledger : null);
   if (!target) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
-      'live provider preflight requires --preflight-ledger <path> (or --budget-ledger <path> to derive a dedicated sibling preflight-ledger.sqlite)',
+      'live provider preflight requires preflightLedgerPath (or ledgerPath to derive a dedicated sibling preflight-ledger.sqlite)',
     );
   }
   if (runLedger && target === runLedger) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
-      `preflight ledger (${target}) must be separate from the run lease ledger (--budget-ledger) so probes never alter lease spend authority`,
+      `preflight ledger (${target}) must be separate from the run lease ledger (${runLedger}) so probes never alter lease spend authority`,
     );
   }
-  if (isExistingLeaseLedger(target)) {
-    throw new RunnerError(
-      'HE-KD-PREFLIGHT-001',
-      `refusing to run provider probes against existing lease ledger ${target}; pass a dedicated preflight-ledger.sqlite path`,
-    );
-  }
+  assertSafePreflightLedger(target);
   return target;
 }
 

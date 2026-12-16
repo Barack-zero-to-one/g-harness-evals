@@ -7,7 +7,8 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BudgetExceededError, BudgetRun, closeLedgers, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
+import { Database } from 'bun:sqlite';
+import { BudgetExceededError, BudgetRun, closeLedgers, initLedger, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
 import { parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
 import { openKnowingDoingLease, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
 import { resolvePreflightLedgerPath, runProviderPreflightGate } from '../runner/knowing-doing/preflight.ts';
@@ -181,8 +182,10 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     // openKnowingDoingLease succeeds cleanly on run-lease.sqlite at $10.00 cap
     const lease = openKnowingDoingLease({ ledgerPath: leasePath, runId: 'kd-iso-1', leaseUsd: 10, resume: false });
     expect(lease.programCapUsd).toBe(10);
+    // Reserve near-cap ($9.99 of $10.00) so any stray probe write to run-lease.sqlite would have to raise program_cap_usd
+    lease.reserve(9.99, 'near-cap prior');
 
-    // 2. Running preflight AFTER lease is open leaves run-lease.sqlite program_cap_usd strictly invariant at $10.00
+    // 2. Running preflight AFTER lease is open leaves run-lease.sqlite completely untouched
     const gateAfter = await runProviderPreflightGate(['anthropic:claude-opus-5-5'], {
       ledgerPath: leasePath,
       leaseUsd: 10,
@@ -192,9 +195,31 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     expect(gateAfter.ok).toBe(true);
     const st = ledgerStatus({ ledgerPath: leasePath });
     expect(st.totals.program_cap_usd).toBe(10);
+    expect(st.runs).toBe(1);
+    expect(st.totals.requests).toBe(1);
+    const preSt = ledgerStatus({ ledgerPath: join(dir, 'preflight-ledger.sqlite') });
+    expect(preSt.runs).toBe(2);
 
-    // 3. Explicitly passing the lease ledger as preflightLedgerPath fails closed
+    // 3. Fail-closed refusals: missing paths, .sqlite/.json lease aliases, filename collision, non-preflight budget ledger, locked ledger
+    const leaseJson = join(dir, 'run-lease.json');
+    expect(() => resolvePreflightLedgerPath({})).toThrow(/HE-KD-PREFLIGHT-001/);
     expect(() => resolvePreflightLedgerPath({ preflightLedgerPath: leasePath })).toThrow(/HE-KD-PREFLIGHT-001/);
-    expect(() => resolvePreflightLedgerPath({ ledgerPath: leasePath, preflightLedgerPath: leasePath })).toThrow(/HE-KD-PREFLIGHT-001/);
+    expect(() => resolvePreflightLedgerPath({ preflightLedgerPath: leaseJson })).toThrow(/HE-KD-PREFLIGHT-001/);
+    expect(() => resolvePreflightLedgerPath({ ledgerPath: leasePath, preflightLedgerPath: leaseJson })).toThrow(/HE-KD-PREFLIGHT-001/);
+    expect(() => resolvePreflightLedgerPath({ ledgerPath: join(dir, 'preflight-ledger.sqlite') })).toThrow(/HE-KD-PREFLIGHT-001/);
+    expect(() => resolvePreflightLedgerPath({ ledgerPath: join(dir, 'preflight-ledger.json') })).toThrow(/HE-KD-PREFLIGHT-001/);
+
+    const progLedger = join(dir, 'program-budget.sqlite');
+    initLedger({ ledgerPath: progLedger, programCapUsd: 0.01, reason: 'owner program cap' });
+    expect(() => resolvePreflightLedgerPath({ preflightLedgerPath: progLedger })).toThrow(/HE-KD-PREFLIGHT-001/);
+
+    const locker = new Database(leasePath);
+    try {
+      locker.exec('BEGIN EXCLUSIVE');
+      expect(() => resolvePreflightLedgerPath({ preflightLedgerPath: leasePath })).toThrow(/HE-KD-PREFLIGHT-001/);
+    } finally {
+      locker.exec('ROLLBACK');
+      locker.close();
+    }
   });
 });
