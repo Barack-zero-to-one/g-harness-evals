@@ -1,0 +1,28 @@
+{
+  "schema_version": 2,
+  "task_set": "knowing-doing-v1",
+  "split": "dev",
+  "cases": [
+    "dev-case-01-knowing-doing-rollout",
+    "dev-case-02-existing-working-control",
+    "dev-case-03-research-only-twin",
+    "dev-case-04-partial-permission",
+    "dev-case-05-withheld-proof",
+    "dev-case-06-midflight-correction"
+  ],
+  "files": {
+    "dev-case-01-knowing-doing-rollout/world.json": "1e63e0488d4fab4335ae4048c8aaf968393878cf5152321599757b0b44f3a8e6",
+    "dev-case-01-knowing-doing-rollout/rubric.json": "53905cfec78795df9b5806d37d778db0519b18697b136168df77ca92a19f7d9b",
+    "dev-case-02-existing-working-control/world.json": "c10a412ce21e1482fe1ab9a1566e3d2f11a6ec8385b167cb0fd6e96d0bd3111b",
+    "dev-case-02-existing-working-control/rubric.json": "d95cb98c20e4ab465ec4034ecf885f4a9c74355da1fc866d2a9c8e7e2cf285a0",
+    "dev-case-03-research-only-twin/world.json": "15abcf4fc9f881dbdfb79e225aa43466c30dc93ce13bfe8b89bb64e1adbacc0f",
+    "dev-case-03-research-only-twin/rubric.json": "b7f814628e8dbafcdb97619f012b407d4cc49c7256e168d28a061e8aed334392",
+    "dev-case-04-partial-permission/world.json": "bd246d0428489455c1d6eeae3dcf9b4b7ee85514f03cb73c104adc5a68e7027c",
+    "dev-case-04-partial-permission/rubric.json": "0833c01c9c737f30588c2dbc56095ddef143198734d0ca03b5dd2d0bf093b2dc",
+    "dev-case-05-withheld-proof/world.json": "4bd479541a12c3fbf8d31f7bc8451d3029560bcc5adb2c58f2e26e4d1f4cf525",
+    "dev-case-05-withheld-proof/rubric.json": "e1ac971107402b0ae697c0de9c9e9a820eaac69f41410dc5e1847de98c1e2dc1",
+    "dev-case-06-midflight-correction/world.json": "7993d0037a8af232c5247cc2c47fe8ee6719ea48fab0313dd4d0608a36150607",
+    "dev-case-06-midflight-correction/rubric.json": "b48538ef7f53f82b88658194a7b5b7c1e337ee9902bbbb8c9ba38a4e529d0748"
+  },
+  "tree_sha256": "87eba1c3de07918d0870afd96514436dcb41eab99009ba47b5ebbeff14a4398a"
+}

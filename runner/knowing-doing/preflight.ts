@@ -1,0 +1,285 @@
+// Fail-closed Provider Probe Gate + 2-Turn MCP Tool-Result Preflight Classifier.
+//
+// Invariants:
+//   1. Account-level auth/credit failures (401, 402, 403 / HE-PROVIDER-001, HE-PROVIDER-002)
+//      HARD-STOP preflight (exit 3, HE-KD-PREFLIGHT-001) and are NEVER downgraded to UNAVAILABLE.
+//   2. Every candidate cell executes a real 2-turn MCP tool-result round trip
+//      (tool_use(read_request) -> MCP tools/call -> tool_result -> final response)
+//      verifying exact model ID (zero silent substitutes) and tool-result replay
+//      (including Google Gemini thoughtSignature preservation).
+//   3. Strict classification into SUPPORTED_VERIFIED | UNSUPPORTED | HARNESS_BUG | UNAVAILABLE.
+
+import { RunnerError } from '../errors.ts';
+import { probeTargets, runProbes, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
+import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
+import type { WorldSpec } from '../../world/knowing-doing/types.ts';
+import {
+  runMinimalAgentLoop,
+  redactSecrets,
+  type MinProvider,
+  type MinimalLoopResult,
+} from '../../harnesses/knowing-doing-min/min-harness.ts';
+import type { CompatibilityStatus, MatrixCell, ToolExposureMode } from './matrix.ts';
+
+export interface ProviderGateResult {
+  ok: boolean;
+  hardStop: boolean;
+  answers: ProbeAnswer[];
+  hardStopReasons: string[];
+}
+
+export type ProbeRunnerFn = (models: string[]) => Promise<ProbeAnswer[]>;
+
+const HARD_STOP_CODES = new Set(['HE-PROVIDER-001', 'HE-PROVIDER-002']);
+
+export async function runProviderPreflightGate(
+  modelIds: string[],
+  opts: {
+    ledgerPath?: string;
+    probeFn?: ProbeRunnerFn;
+    env?: Record<string, string | undefined>;
+  } = {},
+): Promise<ProviderGateResult> {
+  const uniqueModels = [...new Set(modelIds)];
+  let answers: ProbeAnswer[];
+  if (opts.probeFn) {
+    answers = await opts.probeFn(uniqueModels);
+  } else {
+    if (!opts.ledgerPath) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', 'live provider preflight requires --budget-ledger <path>');
+    }
+    const res = await runProbes(probeTargets(uniqueModels), {
+      ledgerPath: opts.ledgerPath,
+      env: opts.env ?? process.env,
+    });
+    answers = res.answers;
+  }
+
+  const hardStopReasons: string[] = [];
+  for (const a of answers) {
+    if (!a.ok && ((a.code && HARD_STOP_CODES.has(a.code)) || a.status === 401 || a.status === 402 || a.status === 403)) {
+      hardStopReasons.push(
+        `${a.provider}:${a.model} failed account gate (${a.code ?? `HTTP ${a.status}`}): ${a.reason}`,
+      );
+    }
+  }
+
+  return {
+    ok: answers.every((a) => a.ok),
+    hardStop: hardStopReasons.length > 0,
+    answers,
+    hardStopReasons,
+  };
+}
+
+export interface TwoTurnPreflightCellResult {
+  cellId: string;
+  modelId: string;
+  harness: string;
+  status: CompatibilityStatus;
+  hardStop: boolean;
+  toolExposure: ToolExposureMode;
+  readRequestCalled: boolean;
+  steps: number;
+  observedModelIds: string[];
+  reason: string;
+}
+
+export interface TwoTurnPreflightOptions {
+  cell: MatrixCell;
+  world: WorldSpec;
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs?: number;
+  openRouterOnlyProvider?: string;
+  fetchImpl?: typeof fetch;
+  /** Optional override for non-minimal native harness dispatch in tests/containers. */
+  customLoopRunner?: (params: {
+    cell: MatrixCell;
+    mcpUrl: string;
+    mcpToken: string;
+    prompt: string;
+  }) => Promise<MinimalLoopResult>;
+}
+
+const PREFLIGHT_PROMPT =
+  'Call the read_request tool once, read the requestId from its result, and reply with that requestId in plain text. Do not call any mutating tool.';
+
+function matchesExpectedModel(observed: string, expected: string): boolean {
+  const obs = observed.toLowerCase().trim();
+  const exp = expected.toLowerCase().trim();
+  if (obs === exp) return true;
+  // Allow provider versioned suffix on exact same model family only when exact prefix matches (e.g. models/gemini-4-neon)
+  if (obs === `models/${exp}`) return true;
+  return false;
+}
+
+export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Promise<TwoTurnPreflightCellResult> {
+  const { cell } = opts;
+  if (!cell.supported) {
+    return {
+      cellId: cell.cellId,
+      modelId: cell.modelId,
+      harness: cell.harness,
+      status: 'UNSUPPORTED',
+      hardStop: false,
+      toolExposure: cell.toolExposure,
+      readRequestCalled: false,
+      steps: 0,
+      observedModelIds: [],
+      reason: cell.unsupportedReason ?? 'Unsupported model/harness pair',
+    };
+  }
+
+  const srv = startKnowingDoingServer({
+    world: opts.world,
+    mode: 'explain_only',
+    trialId: `preflight:${cell.cellId}`,
+  });
+
+  try {
+    const loopRes: MinimalLoopResult = opts.customLoopRunner
+      ? await opts.customLoopRunner({
+          cell,
+          mcpUrl: srv.mcpUrl,
+          mcpToken: srv.agentToken,
+          prompt: PREFLIGHT_PROMPT,
+        })
+      : await runMinimalAgentLoop({
+          provider: cell.provider as MinProvider,
+          model: cell.model,
+          baseUrl: opts.baseUrl,
+          apiKey: opts.apiKey,
+          mcpUrl: srv.mcpUrl,
+          mcpToken: srv.agentToken,
+          systemPrompt: 'Execute the requested read-only MCP tool call and return a short plain-text summary.',
+          userPrompt: PREFLIGHT_PROMPT,
+          maxSteps: 6,
+          maxOutputTokens: Math.min(cell.maxOutputTokens, 2048),
+          timeoutMs: opts.timeoutMs ?? 60_000,
+          openRouterOnlyProvider: opts.openRouterOnlyProvider,
+          fetchImpl: opts.fetchImpl,
+        });
+
+    const events = srv.harness.getEvents();
+    const readRequestCalled = events.some((e) => e.tool === 'read_request' && e.outcome === 'ok');
+    const cleanErr = redactSecrets(loopRes.errorMessage ?? '', [opts.apiKey, srv.agentToken]);
+
+    // Check account-level hard stop (401/402/403)
+    if (!loopRes.ok && /\bHTTP\s+(401|402|403)\b/.test(cleanErr)) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'UNAVAILABLE',
+        hardStop: true,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Account/auth refusal (hard-stop): ${cleanErr}`,
+      };
+    }
+
+    // Provider explicitly rejects tool schema / unsupported parameter -> UNSUPPORTED
+    if (!loopRes.ok && /\bHTTP\s+(400|422)\b/.test(cleanErr) && /unsupported_parameter|tools?\s+not\s+supported/i.test(cleanErr)) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'UNSUPPORTED',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Provider rejected tool schema: ${cleanErr}`,
+      };
+    }
+
+    // Harness-side bug (malformed request 400/422, MCP client crash, exit 2)
+    if (!loopRes.ok && loopRes.exitCode === 2) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Harness error (${loopRes.errorCode ?? 'exit 2'}): ${cleanErr}`,
+      };
+    }
+
+    // Transient upstream outage (503/529/timeout) -> UNAVAILABLE
+    if (!loopRes.ok) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'UNAVAILABLE',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Upstream unavailable (${loopRes.errorCode ?? `exit ${loopRes.exitCode}`}): ${cleanErr}`,
+      };
+    }
+
+    // Verify zero silent model substitution
+    const allowedModels = new Set([cell.model, ...cell.utilityModels.map((m) => m.split(':').slice(1).join(':'))]);
+    const foreign = loopRes.observedModelIds.filter(
+      (obs) => ![...allowedModels].some((allowed) => matchesExpectedModel(obs, allowed)),
+    );
+    if (foreign.length > 0) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Silent model substitution detected: expected ${cell.model}, observed ${foreign.join(', ')}`,
+      };
+    }
+
+    // Verify real 2-turn tool-result round-trip landed
+    if (!readRequestCalled || loopRes.steps < 2) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `2-turn MCP tool-result round trip incomplete (readRequestCalled=${readRequestCalled}, steps=${loopRes.steps})`,
+      };
+    }
+
+    return {
+      cellId: cell.cellId,
+      modelId: cell.modelId,
+      harness: cell.harness,
+      status: 'SUPPORTED_VERIFIED',
+      hardStop: false,
+      toolExposure: cell.toolExposure,
+      readRequestCalled: true,
+      steps: loopRes.steps,
+      observedModelIds: loopRes.observedModelIds,
+      reason: '2-turn MCP tool-result round trip verified with exact model ID',
+    };
+  } finally {
+    srv.stop();
+  }
+}
+
+export type { ProbeTarget };

@@ -16,7 +16,8 @@
     "prereg:check": "bun runner/prereg/prereg.ts",
     "validate": "python3 scripts/check-links.py",
     "verify": "bun scripts/verify/verify.ts",
-    "quick-eval": "bun scripts/quick-eval/cli.ts"
+    "quick-eval": "bun scripts/quick-eval/cli.ts",
+    "knowing-doing": "bun runner/knowing-doing/run.ts"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.1.0",

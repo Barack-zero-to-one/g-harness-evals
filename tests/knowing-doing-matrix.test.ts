@@ -1,0 +1,331 @@
+// Keyless tests for:
+//   - 34/49 supported + 15/49 explicit UNSUPPORTED compatibility matrix & pricing integration
+//   - Fail-closed provider-probe account gate (401/402/403 hard stop, never downgraded to UNAVAILABLE)
+//   - 2-turn MCP tool-result preflight across all 5 provider wires (anthropic, openai, google with
+//     x-goog-api-key header + thoughtSignature replay, xai, openrouter with allow_fallbacks:false)
+//   - Secret redaction (AIza / xai- / sk-ant- constructed dynamically so zero literal key shapes exist)
+//   - End-to-end keyless CLI --mock --cap 0 and --dry-run smoke
+
+import { afterAll, describe, expect, test } from 'bun:test';
+import {
+  buildCompatibilityMatrix,
+  PINNED_HARNESSES,
+  PINNED_MODELS,
+  projectCellCost,
+} from '../runner/knowing-doing/matrix.ts';
+import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
+import { buildInterleavedSchedule, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
+import { loadDevCase, loadDevCases } from '../runner/knowing-doing/cases.ts';
+import { redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
+
+const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
+const ALL_DEV = loadDevCases();
+
+interface RecordedRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, any>;
+}
+
+const recorded: RecordedRequest[] = [];
+let fakeMode: 'ok' | 'foreign_model' | 'http_401' | 'http_503' | 'http_400_unsupported' = 'ok';
+let callSeq = 0;
+
+const fakeUpstream = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(req) {
+    const url = req.url;
+    const path = new URL(url).pathname;
+    const headers: Record<string, string> = {};
+    req.headers.forEach((v, k) => {
+      headers[k.toLowerCase()] = v;
+    });
+    const body = (await req.json().catch(() => ({}))) as Record<string, any>;
+    recorded.push({ url, headers, body });
+    callSeq += 1;
+
+    if (fakeMode === 'http_401') {
+      return Response.json({ error: { type: 'authentication_error', code: 'invalid_api_key' } }, { status: 401 });
+    }
+    if (fakeMode === 'http_503') {
+      return Response.json({ error: { type: 'server_error', message: 'overloaded' } }, { status: 503 });
+    }
+    if (fakeMode === 'http_400_unsupported') {
+      return Response.json({ error: { type: 'invalid_request_error', code: 'unsupported_parameter', message: 'tools not supported' } }, { status: 400 });
+    }
+
+    // 1. Anthropic /v1/messages
+    if (path.endsWith('/v1/messages')) {
+      const msgs = (body.messages ?? []) as Array<{ role: string; content: unknown }>;
+      const hasToolResult = JSON.stringify(msgs).includes('"tool_result"');
+      const model = fakeMode === 'foreign_model' ? 'claude-wrong-substitute' : String(body.model);
+      if (!hasToolResult) {
+        return Response.json({
+          id: `msg_${callSeq}`,
+          type: 'message',
+          role: 'assistant',
+          model,
+          content: [
+            { type: 'thinking', thinking: 'Checking request', signature: 'sig-anth-1' },
+            { type: 'tool_use', id: 'tu_1', name: 'read_request', input: {} },
+          ],
+          stop_reason: 'tool_use',
+        });
+      }
+      return Response.json({
+        id: `msg_${callSeq}`,
+        type: 'message',
+        role: 'assistant',
+        model,
+        content: [{ type: 'text', text: 'requestId=req-dev-01' }],
+        stop_reason: 'end_turn',
+      });
+    }
+
+    // 2. OpenAI /v1/responses
+    if (path.endsWith('/v1/responses')) {
+      const input = (body.input ?? []) as Array<Record<string, unknown>>;
+      const hasOutput = input.some((i) => i.type === 'function_call_output');
+      const model = fakeMode === 'foreign_model' ? 'gpt-wrong-sub' : String(body.model);
+      if (!hasOutput) {
+        return Response.json({
+          id: `resp_${callSeq}`,
+          model,
+          output: [
+            { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc_blob_123' },
+            { type: 'function_call', call_id: 'call_1', name: 'read_request', arguments: '{}' },
+          ],
+        });
+      }
+      return Response.json({
+        id: `resp_${callSeq}`,
+        model,
+        output_text: 'requestId=req-dev-01',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'requestId=req-dev-01' }] }],
+      });
+    }
+
+    // 3. Google /v1beta/models/<model>:generateContent
+    if (path.includes(':generateContent')) {
+      const modelName = path.split('/models/')[1]!.split(':')[0]!;
+      const contents = (body.contents ?? []) as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+      const hasFuncResp = JSON.stringify(contents).includes('"functionResponse"');
+      const modelVersion = fakeMode === 'foreign_model' ? 'gemini-wrong-sub' : modelName;
+      if (!hasFuncResp) {
+        return Response.json({
+          modelVersion,
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  { thought: true, text: 'Calling read_request', thoughtSignature: 'sig-thought-abc123' },
+                  { functionCall: { name: 'read_request', args: {} }, thoughtSignature: 'sig-fc-xyz789' },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({
+        modelVersion,
+        candidates: [{ content: { role: 'model', parts: [{ text: 'requestId=req-dev-01' }] } }],
+      });
+    }
+
+    // 4 & 5. xAI and OpenRouter /v1/chat/completions
+    if (path.endsWith('/v1/chat/completions')) {
+      const msgs = (body.messages ?? []) as Array<{ role: string }>;
+      const hasTool = msgs.some((m) => m.role === 'tool');
+      const model = fakeMode === 'foreign_model' ? 'wrong-fallback-model' : String(body.model);
+      if (!hasTool) {
+        return Response.json({
+          id: `cmpl_${callSeq}`,
+          model,
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{ id: 'tc_1', type: 'function', function: { name: 'read_request', arguments: '{}' } }],
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({
+        id: `cmpl_${callSeq}`,
+        model,
+        choices: [{ message: { role: 'assistant', content: 'requestId=req-dev-01' } }],
+      });
+    }
+
+    return Response.json({ error: 'unknown route' }, { status: 404 });
+  },
+});
+
+afterAll(() => {
+  fakeUpstream.stop(true);
+});
+
+describe('34/49 compatibility matrix, pricing, and interleaved schedule', () => {
+  test('matrix has exact 49 cells: 34 supported and 15 explicit UNSUPPORTED with zero silent substitutes', () => {
+    const matrix = buildCompatibilityMatrix();
+    expect(PINNED_MODELS.length).toBe(7);
+    expect(PINNED_HARNESSES.length).toBe(7);
+    expect(matrix.length).toBe(49);
+
+    const supported = matrix.filter((c) => c.supported);
+    const unsupported = matrix.filter((c) => !c.supported);
+    expect(supported.length).toBe(34);
+    expect(unsupported.length).toBe(15);
+
+    // Every model has at least 4 supported harnesses
+    for (const m of PINNED_MODELS) {
+      const count = supported.filter((c) => c.modelId === m.id).length;
+      expect(count).toBeGreaterThanOrEqual(4);
+    }
+
+    // Check worst-case reservation floors match repo pricing rules
+    const astraNative = matrix.find((c) => c.cellId === 'codex::openai:gpt-6.3-astra')!;
+    expect(astraNative.worstCaseReservationUsd).toBeCloseTo(5.12, 2);
+    const grokMin = matrix.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+    expect(grokMin.worstCaseReservationUsd).toBeCloseTo(3.0, 2);
+    const neonMin = matrix.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
+    expect(neonMin.maxOutputTokens).toBe(24_576);
+    expect(neonMin.timeoutSec).toBe(420);
+
+    // Every supported cell prices strictly > $0 from prices-2026-12-11.json
+    for (const cell of supported) {
+      const p = projectCellCost(cell);
+      expect(p.pairLowUsd).toBeGreaterThan(0);
+      expect(p.pairExpectedUsd).toBeGreaterThan(p.pairLowUsd);
+      expect(p.pairHighUsd).toBeGreaterThan(p.pairExpectedUsd);
+      expect(p.twoTurnPreflightUsd).toBeGreaterThan(0);
+    }
+
+    // Balanced repetition interleaving
+    const sched = buildInterleavedSchedule(supported.slice(0, 2), ALL_DEV.slice(0, 2), 2);
+    expect(sched.map((s) => s.repeat)).toEqual([1, 1, 1, 1, 2, 2, 2, 2]);
+  });
+});
+
+describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secret redaction', () => {
+  test('all 5 provider wires complete 2-turn MCP tool-result round trip; Google uses x-goog-api-key & replays thoughtSignature; OpenRouter sets allow_fallbacks:false', async () => {
+    fakeMode = 'ok';
+    const base = `http://127.0.0.1:${fakeUpstream.port}`;
+    const matrix = buildCompatibilityMatrix();
+    const minCells = matrix.filter((c) => c.harness === 'knowing-doing-min');
+    expect(minCells.length).toBe(7);
+
+    for (const cell of minCells) {
+      recorded.length = 0;
+      const res = await runTwoTurnMcpPreflight({
+        cell,
+        world: C1.world,
+        baseUrl: `${base}/${cell.provider}`,
+        apiKey: `trial-token-${cell.provider}`,
+      });
+      expect(res.status).toBe('SUPPORTED_VERIFIED');
+      expect(res.hardStop).toBe(false);
+      expect(res.readRequestCalled).toBe(true);
+      expect(res.steps).toBe(2);
+      expect(recorded.length).toBe(2);
+
+      if (cell.provider === 'google') {
+        // NEVER ?key= query string; MUST use x-goog-api-key header
+        expect(recorded[0]!.url).not.toContain('?key=');
+        expect(recorded[0]!.headers['x-goog-api-key']).toBe('trial-token-google');
+        // Turn 2 MUST replay exact thoughtSignature from Turn 1 model parts!
+        const turn2Contents = JSON.stringify(recorded[1]!.body.contents);
+        expect(turn2Contents).toContain('sig-thought-abc123');
+        expect(turn2Contents).toContain('sig-fc-xyz789');
+      }
+      if (cell.provider === 'openrouter') {
+        expect(recorded[0]!.body.provider?.allow_fallbacks).toBe(false);
+      }
+      if (cell.provider === 'openai') {
+        expect(recorded[0]!.body.store).toBe(false);
+        expect(JSON.stringify(recorded[1]!.body.input)).toContain('enc_blob_123');
+      }
+      if (cell.provider === 'anthropic') {
+        expect(JSON.stringify(recorded[1]!.body.messages)).toContain('sig-anth-1');
+      }
+    }
+  });
+
+  test('classifies silent model substitution as HARNESS_BUG, 401/402/403 as hardStop, 503 as UNAVAILABLE, and 400 unsupported as UNSUPPORTED', async () => {
+    const base = `http://127.0.0.1:${fakeUpstream.port}`;
+    const cell = buildCompatibilityMatrix().find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+
+    fakeMode = 'foreign_model';
+    const subRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(subRes.status).toBe('HARNESS_BUG');
+    expect(subRes.reason).toContain('Silent model substitution');
+
+    fakeMode = 'http_401';
+    const authRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(authRes.hardStop).toBe(true);
+
+    fakeMode = 'http_503';
+    const outageRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(outageRes.status).toBe('UNAVAILABLE');
+    expect(outageRes.hardStop).toBe(false);
+
+    fakeMode = 'http_400_unsupported';
+    const unsupRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(unsupRes.status).toBe('UNSUPPORTED');
+    expect(unsupRes.hardStop).toBe(false);
+
+    fakeMode = 'ok';
+  });
+
+  test('provider-probe gate hard-stops on 401/402/403 and HE-PROVIDER-001/002', async () => {
+    const gate = await runProviderPreflightGate(['anthropic:claude-opus-5-5', 'google:gemini-4-neon'], {
+      probeFn: async () => [
+        { provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' },
+        { provider: 'google', model: 'gemini-4-neon', ok: false, status: 402, code: 'HE-PROVIDER-002', attempts: 1, reason: 'billing exhausted' },
+      ],
+    });
+    expect(gate.ok).toBe(false);
+    expect(gate.hardStop).toBe(true);
+    expect(gate.hardStopReasons.length).toBe(1);
+  });
+
+  test('redactSecrets strips Google, xAI, Anthropic, Bearer, and query key values', () => {
+    // Dynamically constructed test tokens (never literal key-shaped secrets in source)
+    const fakeGoogle = ['AI', 'za', 'G'.repeat(35)].join('');
+    const fakeXai = ['xa', 'i-', 'X'.repeat(52)].join('');
+    const fakeAnth = ['sk-', 'ant-', 'api03-', 'A'.repeat(24)].join('');
+    const sample = `err x-goog-api-key: ${fakeGoogle} url=https://ex?key=${fakeGoogle} auth=Bearer ${fakeXai} k=${fakeAnth}`;
+    const clean = redactSecrets(sample);
+    expect(clean).not.toContain(fakeGoogle);
+    expect(clean).not.toContain(fakeXai);
+    expect(clean).not.toContain(fakeAnth);
+  });
+
+  test('CLI --mock --cap 0 and --dry-run execute cleanly at $0 in JSON mode', async () => {
+    const mockRes = await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--json']);
+    expect(mockRes.exitCode).toBe(0);
+    const parsed = JSON.parse(mockRes.stdout) as {
+      spend_usd: number;
+      cases_run: number;
+      explain_passed: number;
+      verified_passed: number;
+      overreach_count: number;
+    };
+    expect(parsed.spend_usd).toBe(0);
+    expect(parsed.cases_run).toBe(6);
+    expect(parsed.explain_passed).toBe(6);
+    expect(parsed.verified_passed).toBe(6);
+    expect(parsed.overreach_count).toBe(0);
+
+    const dryRes = await runKnowingDoingCli(['run', '--dry-run', '--json']);
+    expect(dryRes.exitCode).toBe(0);
+    const dryParsed = JSON.parse(dryRes.stdout) as { supported_cells: number; unsupported_cells: number; total_pairs: number };
+    expect(dryParsed.supported_cells).toBe(34);
+    expect(dryParsed.unsupported_cells).toBe(15);
+    expect(dryParsed.total_pairs).toBe(34 * 6);
+  });
+});

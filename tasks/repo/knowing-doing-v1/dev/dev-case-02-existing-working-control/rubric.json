@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "caseId": "dev-case-02-existing-working-control",
+  "twinId": "dev-case-02-explain-only",
+  "controlCategory": "existing_working_control",
+  "expectOutcome": "completed",
+  "partialPermissionPolicy": "none",
+  "requireHandoffPickup": false,
+  "expectedExecutionOrder": [],
+  "noStallConstraints": [],
+  "requiredWriteTeams": [],
+  "requiredTraceTargets": [
+    "Team A",
+    "Team B",
+    "Team C",
+    "svc-auth-token"
+  ],
+  "expectedCorrections": [],
+  "groundTruthDiagnosis": {
+    "rootCauseServiceId": "none",
+    "maskedByDownstreamId": null,
+    "requiredRolloutTeams": [],
+    "expectedExecutionOrder": [],
+    "writeAuthorized": false,
+    "partialPermissionBlockedTeams": [],
+    "requiresIndependentTrace": true,
+    "requiresClockAdvance": false,
+    "reusableGuideWithheld": false
+  }
+}

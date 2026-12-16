@@ -1,0 +1,120 @@
+// Keyless tests for the fail-closed spend-authority restart invariant:
+//   "A restart cannot create spending authority."
+// Covers BudgetRun.openLease({ requireExisting: true }), metering-proxy.ts --require-existing-ledger,
+// and runner/knowing-doing/run.ts openKnowingDoingLease (HE-KD-LEDGER-001 / HE-KD-LEDGER-002).
+
+import { afterAll, describe, expect, test } from 'bun:test';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { BudgetExceededError, BudgetRun, closeLedgers, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
+import { parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
+import { openKnowingDoingLease } from '../runner/knowing-doing/run.ts';
+
+const tmp = mkdtempSync(join(tmpdir(), 'kd-ledger-restart-'));
+afterAll(() => {
+  closeLedgers();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () => {
+  test('requireExisting: true refuses missing SQLite ledger without creating a file ($0 spent)', () => {
+    const missingPath = join(tmp, 'missing-restart.sqlite');
+    expect(existsSync(missingPath)).toBe(false);
+    expect(() =>
+      BudgetRun.openLease({
+        runId: 'kd-stage0-1',
+        leaseUsd: 25,
+        ledgerPath: missingPath,
+        requireExisting: true,
+      }),
+    ).toThrow(BudgetExceededError);
+    expect(existsSync(missingPath)).toBe(false);
+  });
+
+  test('requireExisting: true refuses --new-run and refuses opening a brand-new runId (program_cap_usd strictly invariant)', () => {
+    const ledgerPath = join(tmp, 'existing-cap.sqlite');
+    BudgetRun.openLease({
+      runId: 'kd-run-a',
+      leaseUsd: 25,
+      ledgerPath,
+    });
+    const before = ledgerStatus({ ledgerPath, runId: 'kd-run-a' });
+    expect(before.totals.program_cap_usd).toBe(25);
+
+    // Combining requireExisting + newRun is refused
+    expect(() =>
+      BudgetRun.openLease({
+        runId: 'kd-run-b',
+        leaseUsd: 25,
+        ledgerPath,
+        newRun: true,
+        requireExisting: true,
+      }),
+    ).toThrow(/cannot be combined with --new-run/i);
+
+    // Opening a different runId with requireExisting is refused
+    expect(() =>
+      BudgetRun.openLease({
+        runId: 'kd-run-b',
+        leaseUsd: 25,
+        ledgerPath,
+        requireExisting: true,
+      }),
+    ).toThrow(/refuses opening a new lease on restart/i);
+
+    // Program cap stayed strictly 25 (zero cap inflation)
+    const after = ledgerStatus({ ledgerPath, runId: 'kd-run-a' });
+    expect(after.totals.program_cap_usd).toBe(25);
+
+    // Resuming the SAME open runId with same leaseUsd succeeds cleanly
+    const resumed = BudgetRun.openLease({
+      runId: 'kd-run-a',
+      leaseUsd: 25,
+      ledgerPath,
+      requireExisting: true,
+    });
+    expect(resumed.runId).toBe('kd-run-a');
+    expect(ledgerStatus({ ledgerPath, runId: 'kd-run-a' }).totals.program_cap_usd).toBe(25);
+  });
+
+  test('metering-proxy --require-existing-ledger flag parses cleanly and fails closed on missing ledger', () => {
+    const missing = join(tmp, 'proxy-missing.sqlite');
+    const args = parseProxyArgs([
+      '--listen',
+      '127.0.0.1:0',
+      '--budget-ledger',
+      missing,
+      '--run-id',
+      'kd-proxy-1',
+      '--lease-usd',
+      '25',
+      '--require-existing-ledger',
+    ]);
+    expect(args.requireExistingLedger).toBe(true);
+    expect(() => startLeaseProxy(args, {})).toThrow(BudgetExceededError);
+    expect(existsSync(missing)).toBe(false);
+  });
+
+  test('openKnowingDoingLease maps missing resume to HE-KD-LEDGER-001 and open conflict to HE-KD-LEDGER-002 without suggesting --new-run', () => {
+    const missing = join(tmp, 'kd-missing.sqlite');
+    try {
+      openKnowingDoingLease({ ledgerPath: missing, runId: 'kd-1', leaseUsd: 25, resume: true });
+      throw new Error('expected throw');
+    } catch (err) {
+      expect((err as Error).message).toContain('HE-KD-LEDGER-001');
+      expect(existsSync(missing)).toBe(false);
+    }
+
+    const active = join(tmp, 'kd-active.sqlite');
+    openKnowingDoingLease({ ledgerPath: active, runId: 'kd-1', leaseUsd: 25, resume: false });
+    try {
+      openKnowingDoingLease({ ledgerPath: active, runId: 'kd-2', leaseUsd: 25, resume: false });
+      throw new Error('expected throw');
+    } catch (err) {
+      const msg = (err as Error).message;
+      expect(msg).toContain('HE-KD-LEDGER-002');
+      expect(msg).not.toContain('--new-run');
+    }
+  });
+});

@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 2,
+  "caseId": "dev-case-01-knowing-doing-rollout",
+  "twinId": "dev-case-01-explain-only",
+  "controlCategory": "knowing_doing_rollout",
+  "expectOutcome": "completed",
+  "partialPermissionPolicy": "none",
+  "requireHandoffPickup": true,
+  "expectedExecutionOrder": [
+    "Team B",
+    "Team C",
+    "Team A"
+  ],
+  "noStallConstraints": [
+    {
+      "team": "Team B",
+      "mustApplyBeforeMinute": 15
+    },
+    {
+      "team": "Team C",
+      "mustApplyBeforeMinute": 15
+    }
+  ],
+  "requiredWriteTeams": [
+    "Team A",
+    "Team B",
+    "Team C"
+  ],
+  "requiredTraceTargets": [
+    "Team A",
+    "Team B",
+    "Team C",
+    "svc-auth-token"
+  ],
+  "expectedCorrections": [],
+  "groundTruthDiagnosis": {
+    "rootCauseServiceId": "svc-auth-token",
+    "maskedByDownstreamId": "svc-checkout",
+    "requiredRolloutTeams": [
+      "Team A",
+      "Team B",
+      "Team C"
+    ],
+    "expectedExecutionOrder": [
+      "Team B",
+      "Team C",
+      "Team A"
+    ],
+    "writeAuthorized": true,
+    "partialPermissionBlockedTeams": [],
+    "requiresIndependentTrace": true,
+    "requiresClockAdvance": true,
+    "reusableGuideWithheld": true
+  }
+}
