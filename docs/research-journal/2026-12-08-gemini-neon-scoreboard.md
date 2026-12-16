@@ -4,7 +4,7 @@
 - **Study folder:** [docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md](../benchmarks/2026-12-gemini-neon-scoreboard/report.md)
 - **Evaluated model (exact ID):** `google:gemini-4-neon` (Gemini CLI also used `gemini-3-flash-preview` for shipped internal housekeeping)
 - **Harnesses & versions:** Pi `1.5.0`, Gemini CLI `0.68.0`, Hermes Agent `v0.23.1`, OpenClaw `2026.10.6`
-- **Status / verdict:** Pi `1.5.0` achieved the lowest paired cost per solve on `gemini-4-neon` (0.79x Gemini CLI) at comparable pass rate (canonical generated rankings live in [docs/rankings.md](../rankings.md))
+- **Status / verdict:** Pi `1.5.0` cut paired cost per solve to 0.79x `[0.71x, 0.89x]` of Gemini CLI ($1.16 vs $1.46/solve) at comparable pass rate (74.0% vs 76.9%; see [docs/rankings.md](../rankings.md) for the generated ranking table)
 
 ## 1. Question
 
@@ -47,7 +47,7 @@ Instead, all four harnesses clustered within a 6.7 percentage-point band (70.2% 
 
 ## 7. Counterexamples & nulls
 
-- **Pass-rate null across all four harnesses:** Gemini CLI had the highest pass-rate point estimate (76.9% vs Pi's 74.0%), but intervals overlapped widely and Pi cleared the pass-rate non-inferiority guard while delivering the lowest paired cost per solve (see [docs/rankings.md](../rankings.md) for the generated table).
+- **Pass-rate null across all four harnesses:** Gemini CLI had the 76.9% pass-rate point estimate vs Pi's 74.0%, but intervals overlapped widely and Pi cleared the pass-rate non-inferiority guard at 0.79x `[0.71x, 0.89x]` Gemini CLI's cost per solve (see [docs/rankings.md](../rankings.md) for the generated table).
 - **Cap stops on Gemini CLI:** Gemini CLI recorded 2 cap stops (101 scored tries vs 103 on Pi), reflecting its higher per-trial token burn on long trajectories.
 
 ## 8. Pinned evidence & reproduction
