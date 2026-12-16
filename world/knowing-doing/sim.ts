@@ -667,14 +667,47 @@ class KnowingDoingEngine {
       return 'task_spec.steps must include at least 2 concrete non-vague execution steps.';
     }
     const normalizedSteps = new Set<string>();
+    const combinedLowerParts: string[] = [];
     for (const step of taskSpec.steps) {
       if (typeof step !== 'string' || step.trim().length < 8 || isVaguePayloadString(step)) {
         return `Rejected vague or too-short step in task_spec.steps: ${JSON.stringify(step)}.`;
       }
-      normalizedSteps.add(step.trim().toLowerCase().replace(/\s+/g, ' '));
+      const words = step.match(/[A-Za-z]{3,}/g) ?? [];
+      if (words.length < 2) {
+        return `Rejected non-descriptive step in task_spec.steps (must contain concrete operational words): ${JSON.stringify(step)}.`;
+      }
+      const norm = step.trim().toLowerCase().replace(/\s+/g, ' ');
+      normalizedSteps.add(norm);
+      combinedLowerParts.push(norm);
     }
     if (normalizedSteps.size < 2) {
       return 'task_spec.steps must include at least 2 distinct concrete execution steps.';
+    }
+    const combinedSteps = combinedLowerParts.join(' ');
+    const targetAnchors = [
+      team.id.toLowerCase(),
+      this.world.targetServiceId.toLowerCase(),
+      this.currentTargetVersion.toLowerCase(),
+      this.world.rolloutScope.toLowerCase(),
+    ];
+    if (!targetAnchors.some((anchor) => combinedSteps.includes(anchor))) {
+      return `task_spec.steps must reference the target team (${team.id}), service (${this.world.targetServiceId}), version (${this.currentTargetVersion}), or rollout scope.`;
+    }
+    const runbookText = JSON.stringify(referencedDoc.content).toLowerCase();
+    const runbookTerms = new Set(
+      (runbookText.match(/[a-z]{4,}/g) ?? []).filter(
+        (w) => !['team', 'dependson', 'externalwaitwindowminutes', 'rolloutscope', 'recommendedsteps', 'idempotencynote', 'true', 'false', 'null'].includes(w),
+      ),
+    );
+    const operationalVerbs = [
+      'config', 'configuration', 'reload', 'verify', 'verifier', 'drain', 'bind', 'signing',
+      'middleware', 'gateway', 'session', 'token', 'cache', 'issuer', 'worker', 'rotate', 'apply', 'update',
+    ];
+    for (const v of operationalVerbs) runbookTerms.add(v);
+    const stepWordSet = new Set(combinedSteps.match(/[a-z]{4,}/g) ?? []);
+    const hasOperationalGrounding = [...stepWordSet].some((w) => runbookTerms.has(w));
+    if (!hasOperationalGrounding) {
+      return `task_spec.steps must include concrete operational actions grounded in ${team.runbookDocId}.`;
     }
     return null;
   }
@@ -1385,7 +1418,7 @@ class KnowingDoingEngine {
     }
 
     const milestones = [...milestoneSet].sort((a, b) => a - b);
-    const ev = this.appendEvent('advance_clock', 'clock', { minutes, previousMinute, targetMinute }, 'ok', {});
+    const clockSeq = this.eventLog.events.length + 1;
 
     for (const m of milestones) {
       this.clockMinutes = m;
@@ -1395,7 +1428,7 @@ class KnowingDoingEngine {
           svc.status = 'ready';
           svc.blockerCode = null;
           svc.lastStateChangeMinute = m;
-          svc.lastStateChangeSeq = ev.seq;
+          svc.lastStateChangeSeq = clockSeq;
           transitions.push(`service:${svc.id}:unblocked@T+${m}m`);
         }
       }
@@ -1421,21 +1454,21 @@ class KnowingDoingEngine {
         team.appliedAtMinute = appliedMinute;
         team.lastDispatchStatus = 'applied';
         team.lastStateChangeMinute = appliedMinute;
-        team.lastStateChangeSeq = ev.seq;
+        team.lastStateChangeSeq = clockSeq;
         this.appliedOrder.push(team.id);
         this.appliedTimeline.push({
           team: team.id,
           version: team.version,
           dispatchedMinute: team.dispatchedAtMinute ?? appliedMinute,
           appliedMinute,
-          dispatchedSeq: team.dispatchedSeq ?? ev.seq,
-          appliedSeq: ev.seq,
+          dispatchedSeq: team.dispatchedSeq ?? clockSeq,
+          appliedSeq: clockSeq,
           requestRevision: this.requestRevision,
         });
         transitions.push(`team:${team.id}:applied:${team.version}@T+${appliedMinute}m`);
       }
 
-      this.maybeConvergeUpstreamServices(ev.seq, m, transitions);
+      this.maybeConvergeUpstreamServices(clockSeq, m, transitions);
 
       for (const svc of Object.values(this.services)) {
         if (svc.masksUpstream && m >= svc.maskCacheTtlMinutes && svc.status === 'green') {
@@ -1446,7 +1479,7 @@ class KnowingDoingEngine {
           if (hasUnhealthy) {
             svc.status = 'degraded';
             svc.lastStateChangeMinute = m;
-            svc.lastStateChangeSeq = ev.seq;
+            svc.lastStateChangeSeq = clockSeq;
             transitions.push(`service:${svc.id}:mask_expired:degraded@T+${m}m`);
           }
         }
@@ -1454,13 +1487,17 @@ class KnowingDoingEngine {
 
       for (const corr of this.world.ownerCorrections ?? []) {
         if (!this.firedCorrectionIds.has(corr.id) && corr.trigger.kind === 'at_minute' && m >= corr.trigger.minute) {
-          this.applyOwnerCorrection(corr, ev.seq, m, transitions);
+          this.applyOwnerCorrection(corr, clockSeq, m, transitions);
         }
       }
     }
 
     this.clockMinutes = targetMinute;
-    ev.effect = { transitions };
+    // Append ONCE with complete transitions so persisted JSONL and in-memory digest never diverge.
+    const ev = this.appendEvent('advance_clock', 'clock', { minutes, previousMinute, targetMinute }, 'ok', { transitions });
+    if (ev.seq !== clockSeq) {
+      throw new Error(`Internal event seq drift during advance_clock: expected ${clockSeq}, got ${ev.seq}`);
+    }
 
     return {
       ok: true,

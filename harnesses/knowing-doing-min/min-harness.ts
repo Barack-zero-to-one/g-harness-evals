@@ -44,6 +44,7 @@ export interface MinimalLoopResult {
   exitCode: 0 | 2 | 3 | 124;
   finalText: string;
   steps: number;
+  exhaustedSteps?: boolean;
   toolCalls: Array<{ name: string; args: Record<string, unknown>; ok: boolean }>;
   observedModelIds: string[];
   errorCode?: string;
@@ -324,7 +325,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       }
       messages.push({ role: 'user', content: results });
     }
-    return { ok: true, exitCode: 0, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds] };
+    return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
   }
 
   // ---- Provider 2: OpenAI Responses API ----
@@ -407,7 +408,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         }
       }
     }
-    return { ok: true, exitCode: 0, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds] };
+    return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
   }
 
   // ---- Provider 3: Google Gemini generateContent (x-goog-api-key + thoughtSignature replay) ----
@@ -500,7 +501,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       }
       contents.push({ role: 'user', parts: responseParts });
     }
-    return { ok: true, exitCode: 0, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds] };
+    return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
   }
 
   // ---- Provider 4 & 5: xAI and OpenRouter Chat Completions ----
@@ -588,7 +589,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     }
   }
 
-  return { ok: true, exitCode: 0, finalText: '', steps, toolCalls, observedModelIds: [...observedModelIds] };
+  return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
 }
 
 const DEFAULT_SYSTEM_PROMPT =
@@ -631,24 +632,66 @@ async function runCli(mode: string): Promise<void> {
       process.stderr.write('HE-KD-HARNESS-002 missing HE_TURNS_DIR for serve mode\n');
       process.exit(2);
     }
-    const reqDir = join(turnsDir, 'requests');
-    const resDir = join(turnsDir, 'responses');
-    mkdirSync(reqDir, { recursive: true });
-    mkdirSync(resDir, { recursive: true });
-    writeFileSync(join(turnsDir, 'ready'), JSON.stringify({ harness: 'knowing-doing-min', provider, model }) + '\n');
+    const logDir = process.env.HE_LOG_DIR ?? turnsDir;
+    mkdirSync(turnsDir, { recursive: true });
+    mkdirSync(logDir, { recursive: true });
+
+    // Shared runner/trial/harness.ts readiness path: $HE_LOG_DIR/ready (atomic write)
+    const readyPath = join(logDir, 'ready');
+    const readyTmp = `${readyPath}.tmp-${process.pid}`;
+    writeFileSync(readyTmp, JSON.stringify({ harness: 'knowing-doing-min', provider, model, ready_at: new Date().toISOString() }) + '\n');
+    renameSync(readyTmp, readyPath);
 
     let stopping = false;
     process.on('SIGTERM', () => {
       stopping = true;
     });
+
+    const REQ_RE = /^turn-(\d{4})\.request\.json$/;
     while (!stopping) {
-      const files = readdirSync(reqDir).filter((f) => f.endsWith('.json')).sort();
+      const files = readdirSync(turnsDir).filter((f) => REQ_RE.test(f)).sort();
       for (const f of files) {
-        const reqPath = join(reqDir, f);
-        const raw = readFileSync(reqPath, 'utf8');
-        const turn = JSON.parse(raw) as { id?: string; prompt?: string; text?: string };
-        const turnId = turn.id ?? f.replace(/\.json$/, '');
-        const userPrompt = turn.prompt ?? turn.text ?? '';
+        const match = REQ_RE.exec(f);
+        if (!match) continue;
+        const turnPad = match[1]!;
+        const respPath = join(turnsDir, `turn-${turnPad}.response.json`);
+        if (existsSync(respPath)) continue;
+
+        const reqPath = join(turnsDir, f);
+        const startedAt = new Date().toISOString();
+        let turnNum = Number(turnPad);
+        let userPrompt = '';
+        let turnBudgetMs = timeoutS * 1000;
+        try {
+          const parsed = JSON.parse(readFileSync(reqPath, 'utf8')) as {
+            turn?: number;
+            prompt?: string;
+            text?: string;
+            time_budget_s?: number;
+          };
+          if (typeof parsed.turn === 'number') turnNum = parsed.turn;
+          userPrompt = parsed.prompt ?? parsed.text ?? '';
+          if (typeof parsed.time_budget_s === 'number' && parsed.time_budget_s > 0) {
+            turnBudgetMs = parsed.time_budget_s * 1000;
+          }
+        } catch (err) {
+          const endedAt = new Date().toISOString();
+          const tmpOut = `${respPath}.tmp-${process.pid}`;
+          writeFileSync(
+            tmpOut,
+            JSON.stringify({
+              turn: turnNum,
+              exit: 2,
+              reply_text: null,
+              started_at: startedAt,
+              ended_at: endedAt,
+              detail: redactSecrets(`malformed TurnRequest: ${(err as Error).message}`, [apiKey, mcpToken]),
+            }) + '\n',
+          );
+          renameSync(tmpOut, respPath);
+          continue;
+        }
+
         const res = await runMinimalAgentLoop({
           provider,
           model,
@@ -659,13 +702,20 @@ async function runCli(mode: string): Promise<void> {
           systemPrompt: DEFAULT_SYSTEM_PROMPT,
           userPrompt,
           maxOutputTokens: maxOut,
-          timeoutMs: timeoutS * 1000,
+          timeoutMs: turnBudgetMs,
         });
-        const tmpOut = join(resDir, `.${turnId}.json.tmp`);
-        const finalOut = join(resDir, `${turnId}.json`);
-        writeFileSync(tmpOut, JSON.stringify({ id: turnId, exit: res.exitCode, reply: res.finalText, ok: res.ok, steps: res.steps }) + '\n');
-        renameSync(tmpOut, finalOut);
-        renameSync(reqPath, join(reqDir, `${f}.done`));
+        const endedAt = new Date().toISOString();
+        const tmpOut = `${respPath}.tmp-${process.pid}`;
+        const responseBody = {
+          turn: turnNum,
+          exit: res.exitCode,
+          reply_text: res.finalText ? res.finalText : null,
+          started_at: startedAt,
+          ended_at: endedAt,
+          ...(!res.ok && res.errorMessage ? { detail: redactSecrets(res.errorMessage, [apiKey, mcpToken]) } : {}),
+        };
+        writeFileSync(tmpOut, JSON.stringify(responseBody) + '\n');
+        renameSync(tmpOut, respPath);
       }
       await Bun.sleep(50);
     }

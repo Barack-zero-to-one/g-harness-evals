@@ -135,6 +135,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 
 ## Changelog
 
+### 2026-12-16: knowing-doing.md listed
+
+Added [knowing-doing.md](knowing-doing.md) to the Pages index. Why: the Knowing-Doing Gap Benchmark guide is new on this branch and belongs in the directory index.
+
 ### 2026-12-16: Research Journal hub linked
 
 Added [research-journal/README.md](research-journal/README.md) to both Start here and Pages. Why: the public Research Journal hub, 10-section template, 16 dated synthesis notes, and four browse views are new on this branch and need a front-door entry from the docs index.

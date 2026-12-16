@@ -380,8 +380,10 @@ function resolveCombinedTermination(
   const pick =
     priority.indexOf(actionTerm) <= priority.indexOf(explainTerm) ? actionTerm : explainTerm;
   const pairVoid =
+    actionTerm === 'model_error' ||
     actionTerm === 'infra_error' ||
     actionTerm === 'exam_fault' ||
+    explainTerm === 'model_error' ||
     explainTerm === 'infra_error' ||
     explainTerm === 'exam_fault';
   return { termination: pick, pairVoid };

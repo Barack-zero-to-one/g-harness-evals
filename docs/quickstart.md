@@ -103,6 +103,10 @@ Local `quick-eval` stages lightweight stub fixtures to verify wiring, metering, 
 
 ## Changelog
 
+### 2026-12-16: link Knowing-Doing Gap Benchmark quickstart
+
+Added a link to [docs/knowing-doing.md](knowing-doing.md) under replication and contributor guides so practitioners can run the zero-Docker offline `knowing-doing --mock --cap 0` check directly.
+
 ### 2026-12-14: separate practitioner quickstart from researcher-first README
 
 Moved the 5-minute keyless `quick-eval` walkthrough, custom adapter wrapper, and container replication entry points out of `README.md` into this standalone hub page so `README.md` stays focused on empirical research questions, verified findings, and 30-second offline receipt verification.

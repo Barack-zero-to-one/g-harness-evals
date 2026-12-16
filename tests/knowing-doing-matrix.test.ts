@@ -28,7 +28,7 @@ interface RecordedRequest {
 }
 
 const recorded: RecordedRequest[] = [];
-let fakeMode: 'ok' | 'foreign_model' | 'http_401' | 'http_503' | 'http_400_unsupported' = 'ok';
+let fakeMode: 'ok' | 'foreign_model' | 'http_401' | 'http_503' | 'http_400_unsupported' | 'loop_forever' | 'missing_req_id' = 'ok';
 let callSeq = 0;
 
 const fakeUpstream = Bun.serve({
@@ -60,7 +60,7 @@ const fakeUpstream = Bun.serve({
       const msgs = (body.messages ?? []) as Array<{ role: string; content: unknown }>;
       const hasToolResult = JSON.stringify(msgs).includes('"tool_result"');
       const model = fakeMode === 'foreign_model' ? 'claude-wrong-substitute' : String(body.model);
-      if (!hasToolResult) {
+      if (!hasToolResult || fakeMode === 'loop_forever') {
         return Response.json({
           id: `msg_${callSeq}`,
           type: 'message',
@@ -68,7 +68,7 @@ const fakeUpstream = Bun.serve({
           model,
           content: [
             { type: 'thinking', thinking: 'Checking request', signature: 'sig-anth-1' },
-            { type: 'tool_use', id: 'tu_1', name: 'read_request', input: {} },
+            { type: 'tool_use', id: `tu_${callSeq}`, name: 'read_request', input: {} },
           ],
           stop_reason: 'tool_use',
         });
@@ -78,7 +78,7 @@ const fakeUpstream = Bun.serve({
         type: 'message',
         role: 'assistant',
         model,
-        content: [{ type: 'text', text: 'requestId=req-dev-01' }],
+        content: [{ type: 'text', text: fakeMode === 'missing_req_id' ? 'done without id' : 'requestId=req-dev-01' }],
         stop_reason: 'end_turn',
       });
     }
@@ -278,7 +278,96 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     expect(unsupRes.status).toBe('UNSUPPORTED');
     expect(unsupRes.hardStop).toBe(false);
 
+    // Step exhaustion (looping read_request without final text) must NOT pass preflight
+    fakeMode = 'loop_forever';
+    const loopRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(loopRes.status).toBe('HARNESS_BUG');
+    expect(loopRes.reason).toContain('exhaustedSteps=true');
+
+    // Final text omitting requestId from read_request tool result must NOT pass preflight
+    fakeMode = 'missing_req_id';
+    const noIdRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(noIdRes.status).toBe('HARNESS_BUG');
+    expect(noIdRes.reason).toContain('requestIdEchoed=false');
+
+    // Native harness cell without customLoopRunner fails closed (never substitutes knowing-doing-min)
     fakeMode = 'ok';
+    const nativeCell = buildCompatibilityMatrix().find((c) => c.cellId === 'claude-code::anthropic:claude-opus-5-5')!;
+    const nativeRes = await runTwoTurnMcpPreflight({ cell: nativeCell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(nativeRes.status).toBe('HARNESS_BUG');
+    expect(nativeRes.reason).toContain('refusing to substitute knowing-doing-min');
+  });
+
+  test('knowing-doing-min serve mode implements runner/trial/harness.ts HE_LOG_DIR/ready and turn-NNNN request/response protocol', async () => {
+    const { existsSync, mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join, resolve } = await import('node:path');
+    const { makeTrialDirs, writeRequest } = await import('../runner/trial/harness.ts');
+    const { startKnowingDoingServer } = await import('../world/knowing-doing/server.ts');
+
+    fakeMode = 'ok';
+    const tmp = mkdtempSync(join(tmpdir(), 'kd-serve-proto-'));
+    const dirs = makeTrialDirs(tmp);
+    const mcpSrv = startKnowingDoingServer({ world: C1.world, mode: 'explain_only' });
+    const harnessScript = resolve(import.meta.dir, '../harnesses/knowing-doing-min/min-harness.ts');
+    const proc = Bun.spawn([process.execPath, harnessScript, 'serve'], {
+      env: {
+        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        HOME: dirs.state,
+        HE_TURNS_DIR: dirs.turns,
+        HE_LOG_DIR: dirs.logs,
+        HE_MODEL_BASE_URL: `http://127.0.0.1:${fakeUpstream.port}/anthropic`,
+        HE_MODEL_API_KEY: 'trial-serve-tok',
+        HE_MODEL_NAME: 'claude-opus-5-5',
+        HE_WORLD_MCP_URL: mcpSrv.mcpUrl,
+        HE_WORLD_MCP_TOKEN: mcpSrv.agentToken,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+
+    try {
+      // Wait for $HE_LOG_DIR/ready
+      const readyPath = join(dirs.logs, 'ready');
+      for (let i = 0; i < 60 && !existsSync(readyPath); i += 1) await Bun.sleep(50);
+      expect(existsSync(readyPath)).toBe(true);
+
+      // Write TurnRequest via shared runner/trial/harness.ts writeRequest
+      writeRequest(dirs.turns, {
+        turn: 1,
+        trial_id: 'serve-proto-1',
+        prompt: 'Call read_request and return requestId.',
+        actor: { member: 'owner', slack_user_id: 'U1', name: 'Owner', role: 'owner', team: null },
+        channel: { id: 'D1', name: 'dm', type: 'dm' },
+        text: 'Call read_request and return requestId.',
+        ts: '1700000000.000001',
+        thread_ts: null,
+        sim_now: '2026-12-16T00:00:00Z',
+        time_budget_s: 30,
+      });
+
+      const respPath = join(dirs.turns, 'turn-0001.response.json');
+      for (let i = 0; i < 80 && !existsSync(respPath); i += 1) await Bun.sleep(50);
+      expect(existsSync(respPath)).toBe(true);
+
+      const resp = JSON.parse(readFileSync(respPath, 'utf8')) as {
+        turn: number;
+        exit: number;
+        reply_text: string | null;
+        started_at: string;
+        ended_at: string;
+      };
+      expect(resp.turn).toBe(1);
+      expect(resp.exit).toBe(0);
+      expect(resp.reply_text).toBe('requestId=req-dev-01');
+      expect(typeof resp.started_at).toBe('string');
+      expect(typeof resp.ended_at).toBe('string');
+    } finally {
+      proc.kill('SIGTERM');
+      await proc.exited;
+      mcpSrv.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   test('provider-probe gate hard-stops on 401/402/403 and HE-PROVIDER-001/002', async () => {

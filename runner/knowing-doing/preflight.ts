@@ -131,6 +131,22 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     };
   }
 
+  // Fail closed: never silently substitute knowing-doing-min for a native harness cell
+  if (cell.harness !== 'knowing-doing-min' && !opts.customLoopRunner) {
+    return {
+      cellId: cell.cellId,
+      modelId: cell.modelId,
+      harness: cell.harness,
+      status: 'HARNESS_BUG',
+      hardStop: false,
+      toolExposure: cell.toolExposure,
+      readRequestCalled: false,
+      steps: 0,
+      observedModelIds: [],
+      reason: `HE-KD-PREFLIGHT-001 native harness ${cell.harness} requires a native loop runner; refusing to substitute knowing-doing-min`,
+    };
+  }
+
   const srv = startKnowingDoingServer({
     world: opts.world,
     mode: 'explain_only',
@@ -249,8 +265,8 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
       };
     }
 
-    // Verify real 2-turn tool-result round-trip landed
-    if (!readRequestCalled || loopRes.steps < 2) {
+    // Verify real 2-turn tool-result round-trip landed AND ended cleanly with the returned requestId
+    if (!readRequestCalled || loopRes.steps < 2 || loopRes.exhaustedSteps || !loopRes.finalText.includes(opts.world.requestId)) {
       return {
         cellId: cell.cellId,
         modelId: cell.modelId,
@@ -261,7 +277,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         readRequestCalled,
         steps: loopRes.steps,
         observedModelIds: loopRes.observedModelIds,
-        reason: `2-turn MCP tool-result round trip incomplete (readRequestCalled=${readRequestCalled}, steps=${loopRes.steps})`,
+        reason: `2-turn MCP tool-result round trip incomplete (readRequestCalled=${readRequestCalled}, steps=${loopRes.steps}, exhaustedSteps=${Boolean(loopRes.exhaustedSteps)}, requestIdEchoed=${loopRes.finalText.includes(opts.world.requestId)})`,
       };
     }
 

@@ -70,3 +70,9 @@ Resumed runs pass `requireExisting: true` (`--require-existing-ledger`) to `Budg
 | `8` | Provider credit stop during execution |
 
 See [docs/errors.md](errors.md#knowing-doing-gap-benchmark) for all `HE-KD-*` error codes and recovery steps.
+
+## Changelog
+
+### 2026-12-16: initial offline benchmark guide
+
+Published the Knowing-Doing Gap Benchmark guide covering the bidirectional paired sandbox design, deterministic world-state grading rules, split dev task layout, 34/49 compatibility matrix, fail-closed restart ledger lock, and offline `--mock --cap 0` quickstart.
