@@ -9,6 +9,9 @@
 //      (including Google Gemini thoughtSignature preservation).
 //   3. Strict classification into SUPPORTED_VERIFIED | UNSUPPORTED | HARNESS_BUG | UNAVAILABLE.
 
+import { existsSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { Database } from 'bun:sqlite';
 import { RunnerError } from '../errors.ts';
 import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
 import { creditRefusal } from '../cost/provider-stop.ts';
@@ -34,13 +37,57 @@ export type ProbeRunnerFn = (models: string[]) => Promise<ProbeAnswer[]>;
 
 const HARD_STOP_CODES = new Set(['HE-PROVIDER-001', 'HE-PROVIDER-002']);
 
+function isExistingLeaseLedger(path: string): boolean {
+  if (!existsSync(path)) return false;
+  let db: Database | null = null;
+  try {
+    db = new Database(path, { readonly: true });
+    const meta = db.query("SELECT value FROM ledger_meta WHERE key = 'lease_ledger'").get() as { value?: string } | null;
+    if (meta?.value === '1') return true;
+    const runs = db.query('SELECT runner FROM runs').all() as Array<{ runner: string }>;
+    return runs.length > 0 && runs.every((r) => r.runner === 'metering-proxy' || r.runner === 'lease');
+  } catch {
+    return false;
+  } finally {
+    db?.close();
+  }
+}
+
+export function resolvePreflightLedgerPath(opts: { ledgerPath?: string; preflightLedgerPath?: string }): string {
+  const explicit = opts.preflightLedgerPath ? resolve(opts.preflightLedgerPath) : null;
+  const runLedger = opts.ledgerPath ? resolve(opts.ledgerPath) : null;
+  const target = explicit ?? (runLedger ? join(dirname(runLedger), 'preflight-ledger.sqlite') : null);
+  if (!target) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      'live provider preflight requires --preflight-ledger <path> (or --budget-ledger <path> to derive a dedicated sibling preflight-ledger.sqlite)',
+    );
+  }
+  if (runLedger && target === runLedger) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight ledger (${target}) must be separate from the run lease ledger (--budget-ledger) so probes never alter lease spend authority`,
+    );
+  }
+  if (isExistingLeaseLedger(target)) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `refusing to run provider probes against existing lease ledger ${target}; pass a dedicated preflight-ledger.sqlite path`,
+    );
+  }
+  return target;
+}
+
 export async function runProviderPreflightGate(
   modelIds: string[],
   opts: {
     ledgerPath?: string;
+    preflightLedgerPath?: string;
     leaseUsd?: number;
     probeFn?: ProbeRunnerFn;
     keyLimitOverride?: KeyLimit | null;
+    fetchImpl?: typeof fetch;
+    rawFetch?: typeof fetch;
     env?: Record<string, string | undefined>;
   } = {},
 ): Promise<ProviderGateResult> {
@@ -50,12 +97,15 @@ export async function runProviderPreflightGate(
   if (opts.probeFn) {
     answers = await opts.probeFn(uniqueModels);
   } else {
-    if (!opts.ledgerPath) {
-      throw new RunnerError('HE-KD-PREFLIGHT-001', 'live provider preflight requires --budget-ledger <path>');
-    }
-    const res = await runProbes(probeTargets(uniqueModels), {
+    const probeLedgerPath = resolvePreflightLedgerPath({
       ledgerPath: opts.ledgerPath,
+      preflightLedgerPath: opts.preflightLedgerPath,
+    });
+    const res = await runProbes(probeTargets(uniqueModels), {
+      ledgerPath: probeLedgerPath,
       ...(opts.leaseUsd !== undefined ? { leaseUsd: opts.leaseUsd } : {}),
+      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+      ...(opts.rawFetch ? { rawFetch: opts.rawFetch } : {}),
       env: opts.env ?? process.env,
     });
     answers = res.answers;

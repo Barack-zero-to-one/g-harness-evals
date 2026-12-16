@@ -582,7 +582,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         return {
           exitCode: EXIT_GATE_HALT,
           stdout: '',
-          stderr: 'HE-KD-PREFLIGHT-001 live preflight requires an explicit --budget-ledger and authorized run window; pass --dry-run for offline inspection.\n',
+          stderr: 'HE-KD-PREFLIGHT-001 live preflight requires a dedicated preflight ledger (derived beside --budget-ledger) and an authorized run window; pass --dry-run for offline inspection.\n',
         };
       }
       const payload = {

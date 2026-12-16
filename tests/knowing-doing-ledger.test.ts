@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { BudgetExceededError, BudgetRun, closeLedgers, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
 import { parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
 import { openKnowingDoingLease, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
+import { resolvePreflightLedgerPath, runProviderPreflightGate } from '../runner/knowing-doing/preflight.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'kd-ledger-restart-'));
 afterAll(() => {
@@ -155,5 +156,45 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     const rBadHarness = await runKnowingDoingCli(['run', '--dry-run', '--harnesses', 'nonexistent-harness']);
     expect(rBadHarness.exitCode).toBe(2);
     expect(rBadHarness.stderr).toContain('HE-KD-CLI-001');
+  });
+
+  test('runProviderPreflightGate isolates probe metering into sibling preflight-ledger.sqlite and never poisons or raises cap on lease ledger', async () => {
+    const dir = mkdtempSync(join(tmp, 'preflight-iso-'));
+    const leasePath = join(dir, 'run-lease.sqlite');
+    const fakeOkFetch = (async () =>
+      new Response(JSON.stringify({ id: 'msg_1', model: 'claude-opus-5-5', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 5, output_tokens: 1 } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })) as unknown as typeof fetch;
+
+    // 1. Running preflight BEFORE openKnowingDoingLease does not poison run-lease.sqlite
+    const gateBefore = await runProviderPreflightGate(['anthropic:claude-opus-5-5'], {
+      ledgerPath: leasePath,
+      leaseUsd: 10,
+      env: { ANTHROPIC_API_KEY: 'fake-anth-key' },
+      fetchImpl: fakeOkFetch,
+    });
+    expect(gateBefore.ok).toBe(true);
+    expect(existsSync(leasePath)).toBe(false);
+    expect(existsSync(join(dir, 'preflight-ledger.sqlite'))).toBe(true);
+
+    // openKnowingDoingLease succeeds cleanly on run-lease.sqlite at $10.00 cap
+    const lease = openKnowingDoingLease({ ledgerPath: leasePath, runId: 'kd-iso-1', leaseUsd: 10, resume: false });
+    expect(lease.programCapUsd).toBe(10);
+
+    // 2. Running preflight AFTER lease is open leaves run-lease.sqlite program_cap_usd strictly invariant at $10.00
+    const gateAfter = await runProviderPreflightGate(['anthropic:claude-opus-5-5'], {
+      ledgerPath: leasePath,
+      leaseUsd: 10,
+      env: { ANTHROPIC_API_KEY: 'fake-anth-key' },
+      fetchImpl: fakeOkFetch,
+    });
+    expect(gateAfter.ok).toBe(true);
+    const st = ledgerStatus({ ledgerPath: leasePath });
+    expect(st.totals.program_cap_usd).toBe(10);
+
+    // 3. Explicitly passing the lease ledger as preflightLedgerPath fails closed
+    expect(() => resolvePreflightLedgerPath({ preflightLedgerPath: leasePath })).toThrow(/HE-KD-PREFLIGHT-001/);
+    expect(() => resolvePreflightLedgerPath({ ledgerPath: leasePath, preflightLedgerPath: leasePath })).toThrow(/HE-KD-PREFLIGHT-001/);
   });
 });
