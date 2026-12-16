@@ -7,6 +7,7 @@ harness-evals v0.0.12. The index of this directory: one line per page, saying wh
 New to this repository? Read these first:
 
 - [../README.md](../README.md): what we tested and what we found, with links to the harness rankings.
+- [research-journal/README.md](research-journal/README.md): plain-English dated research notes, browse views by date, exact model, harness version, and research question, plus a reconciled inventory of all benchmark folders and findings.
 - [rankings.md](rankings.md): the harness rankings, one generated table per task set and model.
 - [scoreboard.md](scoreboard.md): the full results tables behind the harness rankings, with every caveat.
 - [../findings/README.md](../findings/README.md): short pages, one per lesson, each with its evidence.
@@ -18,6 +19,7 @@ Everything below is the full list, including one folder per run. Codes like inte
 
 ## Pages
 
+- [research-journal/README.md](research-journal/README.md): the public Research Journal hub, reusable 10-section note template, four browse views (date, exact model, harness version, research question), canonical dated notes, and bidirectional link to the sister journal in `garrytan/gstack-evals`.
 - [adapters.md](adapters.md): the adapter protocol. What a harness's `adapter.sh` receives, how a `run` turn and a `serve` trial proceed, which exit codes mean what, and how the conformance test checks an adapter against the fake harness.
 - [attack/fence-matrix.md](attack/fence-matrix.md): the keyless gbrain fence matrix: which gbrain reads wrap third-party text in gbrain's quote fence and which return it raw, at six gbrain commits, with the receipts and the script that measures it.
 - [benchmarks/](benchmarks/): one folder per counted run, each with `PREREGISTRATION.md`, `prereg.json`, and for every run that has executed, `report.md` and `results/`. One folder, `2026-11-01-opus-gstack-follow/`, holds uncounted checks instead: a report and `results/`, with no preregistration. `2026-11-03-investigate-gate/` holds a report and `results/` for a run preregistered outside this repository (internal-task, in the org drive), so it has no `PREREGISTRATION.md` here either. The order check reads `preregistrations.json` and `preregistrations.d/`. Folders, by run id and the dates the trials ran (UTC):

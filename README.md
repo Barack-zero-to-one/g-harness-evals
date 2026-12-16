@@ -2,11 +2,19 @@
 
 **When the model and tasks stay fixed, how much does the harness change what an agent can solve, how reliably and safely it works, and what each success costs in time and money?** A harness supplies the model's instructions, tools, memory, access rules and scheduling. Changing any of them can change the outcome of a model evaluation.
 
-[Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/) · [Versioned Reports Index](docs/reports-index.md) · [Inaugural 8-Part Study](docs/benchmarks/2026-12-simplify-278121/report.md) · [Generated Harness Rankings](docs/rankings.md)
+[Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/) · [Research Journal](docs/research-journal/README.md) · [Versioned Reports Index](docs/reports-index.md) · [Inaugural 8-Part Study](docs/benchmarks/2026-12-simplify-278121/report.md) · [Generated Harness Rankings](docs/rankings.md)
 
 [Report Standard](docs/report-standard.md) · [Backfill Inventory](docs/backfill-inventory.md) · [Practitioner Quickstart](docs/quickstart.md) · [Citation](CITATION.cff)
 
 On returning coding projects, telling the agent to keep plain notes raised memory scores by more than 40 percentage points. On multi-step workflows, replacing model-driven coordination with a Python script cut cost per solve by 31.5% to 57.3%, yet **none of the 3 models met the adoption criteria**. The difference matters: a cheaper success is useful only if the agent still finishes the right work.
+
+## Research Journal
+
+Read plain-English, dated research notes synthesizing what each major study changed in our understanding, separating model effects from harness effects, preserving counterexamples and reversals, and linking offline $0 verification separately from paid live reruns:
+
+- **[Research Journal Hub](docs/research-journal/README.md):** [Browse by Date](docs/research-journal/by-date.md) · [By Exact Model & Version](docs/research-journal/by-model.md) · [By Harness & Version](docs/research-journal/by-harness.md) · [By Research Question](docs/research-journal/by-question.md) · [Complete 91-Study & 15-Finding Inventory](docs/research-journal/README.md#complete-inventory--explicit-gaps-reconciliation)
+- **Latest dated notes:** [2026-12-14: Cross-family stop-gate reversal on 52 tasks](docs/research-journal/2026-12-14-opus-stop-gate-52.md) (with [additive errata](docs/corrections/2026-12-16-opus-stop-gate-52/README.md)) · [2026-12-14: Orchestration simplification](docs/research-journal/2026-12-14-simplify-278121.md) · [2026-12-14: Curated LESSONS.md vs structured episode memory](docs/research-journal/2026-12-14-execution-memory.md) · [2026-12-13: OpenClaw 2026.12.10 on GPT-6.3 Astra](docs/research-journal/2026-12-13-openclaw-2026-12-10-astra.md)
+- **Sister Research Journal (workflow skills & review prompts):** [garrytan/gstack-evals Research Journal](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md) ([README entry](https://github.com/garrytan/gstack-evals#research-journal) · [findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md)).
 
 ## Verify in 30 seconds ($0, no API keys)
 
@@ -97,7 +105,7 @@ Terminal-Bench 2.1 and v0.3 development tasks were visible during development. C
 
 ## Documentation map
 
-- **Research:** [Versioned reports](docs/reports-index.md), [findings](findings/README.md), [report template](docs/report-template.md), [glossary](docs/glossary.md) and <a id="corrections"></a>[docs/corrections.md](docs/corrections.md).
+- **Research:** [Research journal](docs/research-journal/README.md), [versioned reports](docs/reports-index.md), [findings](findings/README.md), [report template](docs/report-template.md), [glossary](docs/glossary.md) and <a id="corrections"></a>[docs/corrections.md](docs/corrections.md).
 - **Replication:** [Offline verification](docs/verify.md), [container replication](docs/replicate.md) and [adapter contract](docs/test-your-harness.md).
 - **Harness design:** [Copy-paste recipes](docs/recipes/README.md), [harness anatomy](docs/harness-anatomy/README.md), [teardowns](docs/harness-anatomy/teardowns.md) and [Ideal Harness](docs/harness-anatomy/ideal-harness.md).
 - **Contributing:** [Checks and contribution policy](CONTRIBUTING.md).

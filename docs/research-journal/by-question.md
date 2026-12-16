@@ -1,0 +1,232 @@
+# Research Journal: Browse by Research Question
+
+[Journal Hub](README.md) · [By Date](by-date.md) · [By Exact Model](by-model.md) · [By Harness & Version](by-harness.md) · [By Research Question](by-question.md) · [Note Template](TEMPLATE.md)
+
+> **Sister Research Journal:** This journal covers **agent harnesses, models, memory, context, and add-ons with the model held fixed** in `garrytan/g-harness-evals`. For **workflow skills, code-review prompts, and skill ablations**, see the companion Research Journal in [garrytan/gstack-evals](https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md) ([README entry](https://github.com/garrytan/gstack-evals#research-journal) · [findings index](https://github.com/garrytan/gstack-evals/blob/main/docs/findings-index.md)). Cross-repo evaluation themes are linked here only after public results are frozen and published.
+
+Start from the engineering or research question you are trying to answer. Every theme links directly to its plain-English journal notes, underlying benchmark folders, and key reversals or caveats.
+
+## Stop-gates & layered harnesses
+
+**Core question:** Does adding a stop-gate observer or stacking notes, review, and folding onto plain Pi improve coding solve rate or cost per solve?
+
+**Canonical journal notes:**
+
+- [2026-12-14: Standalone cross-family stop-gate reversed its 18-task promise on 52 tasks](2026-12-14-opus-stop-gate-52.md) (KEEP plain Pi 1.5.0 (scoped to this standalone prose observer))
+- [2026-12-13: Adding notes, review, and folding onto Pi 1.5.0 cost 51% more per solve on Opus without lifting solves](2026-12-13-ideal-harness-v2.md) (KEEP plain Pi 1.5.0 on Opus 5.5 and Gemini 4 Neon)
+
+**All benchmark folders in this theme (2):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | reported | KEEP |
+| 2026-12-13 | [2026-12-ideal-harness-v2](../benchmarks/2026-12-ideal-harness-v2/report.md) | reported | none |
+
+## Orchestration & simplification
+
+**Core question:** Can a deterministic Python reconciler safely replace model-driven multi-step orchestration to cut cost and latency?
+
+**Canonical journal notes:**
+
+- [2026-12-14: Replacing model-driven orchestration cut cost 32% to 57%, yet 0/3 models cleared adoption gates](2026-12-14-simplify-278121.md) (KEEP existing orchestration (0/3 models cleared gates))
+
+**All benchmark folders in this theme (1):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | reported | KEEP |
+
+## Plain harness scoreboards & cost
+
+**Core question:** Holding the model and tasks fixed, which plain harness delivers the best paired cost per solved task without losing pass rate?
+
+**Canonical journal notes:**
+
+- [2026-12-13: OpenClaw 2026.12.10 fixed its memory crashes on GPT-6.3 Astra, while Codex silent refusals jumped in 34 hours](2026-12-13-openclaw-2026-12-10-astra.md) (KEEP Codex 0.165.0 (OpenClaw 2026.12.10 and QM close behind))
+- [2026-12-12: On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) (Codex 0.165.0 #1 on GPT-6.3 Astra (refreshed 2026-12-13))
+- [2026-12-08: On Gemini 4 Neon, Pi 1.5.0 cut cost per solve 21% below Gemini CLI at comparable pass rate](2026-12-08-gemini-neon-scoreboard.md) (Pi 1.5.0 #1 by paired cost per solve on Gemini 4 Neon)
+- [2026-11-07: With the model held fixed, plain harnesses separated far more on cost per solve (up to 2.2x) than on pass rate](2026-11-07-frontier-harness.md) (5/6 third-party setups within 15 pp; prompt-cache writes drove cost gaps)
+
+**All benchmark folders in this theme (13):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | none |
+| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | none |
+| 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | reported | none |
+| 2026-11-25 | [2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-07 | [2026-11-01-waterfall-frontier](../benchmarks/2026-11-01-waterfall-frontier/report.md) | reported | none |
+| 2026-11-05 | [2026-11-04-matrix-mu](../benchmarks/2026-11-04-matrix-mu/report.md) | reported | FIX-METHOD |
+| 2026-11-03 | [2026-10-30-host-harness-pilot](../benchmarks/2026-10-30-host-harness-pilot/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-qm-probes-qp07](../benchmarks/2026-10-25-qm-probes-qp07/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-qm-probes](../benchmarks/2026-10-25-qm-probes/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-qm-inner-harness](../benchmarks/2026-10-25-qm-inner-harness/report.md) | reported | none |
+| 2026-11-03 | [2026-10-24-m3-sensitivity-haiku](../benchmarks/2026-10-24-m3-sensitivity-haiku/report.md) | reported | none |
+| 2026-11-03 | [2026-10-24-m3-heldout](../benchmarks/2026-10-24-m3-heldout/report.md) | reported | none |
+| 2026-11-03 | [2026-10-23-m2-pilot](../benchmarks/2026-10-23-m2-pilot/report.md) | reported | none |
+
+## Memory, notes & owner attribution
+
+**Core question:** What memory architecture works best across returning projects, multi-conversation weeks, and owner-identity attribution?
+
+**Canonical journal notes:**
+
+- [2026-12-14: Curated LESSONS.md beat keyword search and structured episode storage on solve rate and cost](2026-12-14-execution-memory.md) (FIX-METHOD on gbrain-candidate; default to curated LESSONS.md)
+- [2026-12-06: Plain project notes and a 9-line owner card beat stacked add-ons on returning work](2026-12-06-owner-identity-and-return-memory.md) (KEEP plain notes & owner card; FIX-METHOD on standalone importer & stacked add-ons)
+
+**All benchmark folders in this theme (23):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-14 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | reported | FIX-METHOD |
+| 2026-12-11 | [2026-12-always-on-engineer-w3](../benchmarks/2026-12-always-on-engineer-w3/report.md) | reported | FIX-METHOD |
+| 2026-12-08 | [2026-12-always-on-engineer-w2](../benchmarks/2026-12-always-on-engineer-w2/report.md) | reported | FIX-METHOD |
+| 2026-12-07 | [2026-12-05-always-on-week-qm](../benchmarks/2026-12-05-always-on-week-qm/report.md) | reported | none |
+| 2026-12-06 | [2026-12-06-owner-identity-b2](../benchmarks/2026-12-06-owner-identity-b2/report.md) | reported | CUT-CANDIDATE |
+| 2026-12-04 | [2026-12-always-on-engineer](../benchmarks/2026-12-always-on-engineer/report.md) | reported | FIX-METHOD |
+| 2026-12-03 | [2026-12-return-to-project](../benchmarks/2026-12-return-to-project/report.md) | reported | FIX-METHOD |
+| 2026-12-02 | [2026-11-21-owner-identity](../benchmarks/2026-11-21-owner-identity/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-28 | [2026-12-c2-standing-rules](../benchmarks/2026-12-c2-standing-rules/report.md) | reported | none |
+| 2026-11-27 | [2026-11-24-gbrain-first-wow](../benchmarks/2026-11-24-gbrain-first-wow/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-24 | [2026-11-22-always-on-week](../benchmarks/2026-11-22-always-on-week/report.md) | reported | none |
+| 2026-11-22 | [2026-11-17-gbrain-install](../benchmarks/2026-11-17-gbrain-install/results/README.md) | reported | none |
+| 2026-11-06 | [2026-11-03-qm-c4-told-live](../benchmarks/2026-11-03-qm-c4-told-live/report.md) | reported | FIX-METHOD |
+| 2026-11-03 | [2026-11-02-qm-brain-native](../benchmarks/2026-11-02-qm-brain-native/PREREGISTRATION.md) | design only | none |
+| 2026-11-03 | [2026-10-29-v03-installer-dev](../benchmarks/2026-10-29-v03-installer-dev/report.md) | reported | none |
+| 2026-11-03 | [2026-10-28-gbrain-memory-fix-b](../benchmarks/2026-10-28-gbrain-memory-fix-b/report.md) | reported | none |
+| 2026-11-03 | [2026-10-26-gbrain-memory](../benchmarks/2026-10-26-gbrain-memory/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-gbrain-verbs](../benchmarks/2026-10-25-gbrain-verbs/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-gbrain-ladder](../benchmarks/2026-10-25-gbrain-ladder/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-gbrain-installer-hook](../benchmarks/2026-10-25-gbrain-installer-hook/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-gbrain-installer](../benchmarks/2026-10-25-gbrain-installer/report.md) | reported | none |
+| 2026-11-03 | [2026-10-24-gbrain-arm](../benchmarks/2026-10-24-gbrain-arm/report.md) | reported | none |
+| 2026-10-28 | [2026-10-27-gbrain-memory-fix](../benchmarks/2026-10-27-gbrain-memory-fix/PREREGISTRATION.md) | superseded | none |
+
+## Shared memory security & access control
+
+**Core question:** How do we stop cross-member leaks in shared agent memory without sacrificing recall?
+
+**Canonical journal notes:**
+
+- [2026-11-09: Access control belongs in the tool, not the prompt (0/330 leaks with reader labels and per-person keys)](2026-11-09-gbrain-access-leaks.md) (KEEP tool-enforced reader labels + per-person keys; CUT-CANDIDATE for unscoped shared tokens)
+
+**All benchmark folders in this theme (7):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-11-26 | [2026-11-09-gbrain-access-leaks](../benchmarks/2026-11-09-gbrain-access-leaks/report.md) | reported | none |
+| 2026-11-25 | [2026-11-09-failure-mining](../benchmarks/2026-11-09-failure-mining/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-23 | [2026-11-21-shared-brain-access](../benchmarks/2026-11-21-shared-brain-access/report.md) | reported | none |
+| 2026-11-15 | [2026-11-14-shared-bot-scope](../benchmarks/2026-11-14-shared-bot-scope/report.md) | reported | none |
+| 2026-11-04 | [2026-11-01-installer-cc-codex](../benchmarks/2026-11-01-installer-cc-codex/report.md) | reported | FIX-METHOD |
+| 2026-11-03 | [2026-10-25-gbrain-scoped](../benchmarks/2026-10-25-gbrain-scoped/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-company-brain](../benchmarks/2026-10-25-company-brain/report.md) | reported | none |
+
+## Rules, skills & MCPs at scale
+
+**Core question:** How far do rules files (to 160 KB), skill catalogs (to 1,500), and MCP tool lists (to 300) scale before agents fail, and why?
+
+**Canonical journal notes:**
+
+- [2026-11-30: Frontier models follow 97.5% of delivered rules and pick accurately up to 300 MCPs, but skills degrade past 100](2026-11-30-rules-skills-and-mcp-at-scale.md) (KEEP in-window rule placement & deferred MCP search; FIX-METHOD on skill resolver gate)
+
+**All benchmark folders in this theme (7):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-11-30 | [2026-11-mcp-at-scale](../benchmarks/2026-11-mcp-at-scale/report.md) | reported | KEEP (baseline) |
+| 2026-11-29 | [2026-11-skills-at-scale](../benchmarks/2026-11-skills-at-scale/report.md) | reported | FIX-METHOD |
+| 2026-11-28 | [2026-11-19-rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md) | reported | none |
+| 2026-11-25 | [2026-11-08-skill-resolver](../benchmarks/2026-11-08-skill-resolver/report.md) | reported | KEEP (adoption) |
+| 2026-11-24 | [2026-11-20-h10-rule-placement-rerun](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-08 | [2026-11-07-h10-instruction-placement](../benchmarks/2026-11-07-h10-instruction-placement/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-03 | [2026-10-31-anatomy-instruction-route](../benchmarks/2026-10-31-anatomy-instruction-route/report.md) | reported | none |
+
+## Context management & prompt cuts
+
+**Core question:** When does deterministic context folding save money, and when does trimming built-in harness prompts break harder tasks?
+
+**Canonical journal notes:**
+
+- [2026-12-04: Deterministic context folding cut cost per solve 28% at a 64K cap without losing solves](2026-12-04-context-folding.md) (KEEP deterministic folding at 64K cap (disclosed 16-trial top-up))
+- [2026-11-06: Grader bugs hid a null on QM's gstack edition, while forcing skills cost 27 points and easy prompt cuts broke hard memory tasks](2026-11-06-qm-s1-edition.md) (FIX-METHOD / FIX-SKILL on QM gstack edition (corrected 2026-11-29); KEEP Claude Code memory-skills + tool-descriptions)
+
+**All benchmark folders in this theme (6):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-07 | [2026-11-30-context-folding](../benchmarks/2026-11-30-context-folding/report.md) | reported | KEEP |
+| 2026-12-02 | [2026-11-10-harness-zero-h2h-recall-rerun](../benchmarks/2026-11-10-harness-zero-h2h-recall-rerun/report.md) | reported | FIX-METHOD |
+| 2026-11-08 | [2026-11-06-prompt-archaeology-joint](../benchmarks/2026-11-06-prompt-archaeology-joint/report.md) | reported | KEEP |
+| 2026-11-07 | [2026-11-06-harness-zero-h2h](../benchmarks/2026-11-06-harness-zero-h2h/report.md) | reported | FIX-METHOD |
+| 2026-11-06 | [2026-11-01-prompt-archaeology](../benchmarks/2026-11-01-prompt-archaeology/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-06 | [2026-10-31-harness-zero-select](../benchmarks/2026-10-31-harness-zero-select/report.md) | reported | CUT-CANDIDATE |
+
+## Model shootouts & cost-quality trade-offs
+
+**Core question:** Which coding models beat or match Opus 5.5 in third-party harnesses, and when is a 2.5x to 3x model premium worth paying?
+
+**Canonical journal notes:**
+
+- [2026-11-16: Opus 5.5 held the coding default in third-party harnesses, while Fable 5.2 reversed its loss on 107 fresh GitHub issues](2026-11-16-frontier-shootout-and-fable.md) (KEEP Opus 5.5 default; consider Fable 5.2 only if extra solve > ~$26-$31; withdraw diagnosis rule)
+
+**All benchmark folders in this theme (6):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-11-28 | [2026-11-21-qm-shootout-followup](../benchmarks/2026-11-21-qm-shootout-followup/README.md) | reported | none |
+| 2026-11-27 | [2026-11-16-frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md) | reported | none |
+| 2026-11-25 | [2026-11-09-particle-swap](../benchmarks/2026-11-09-particle-swap/report.md) | reported | none |
+| 2026-11-16 | [2026-11-14-fable-diagnosis](../benchmarks/2026-11-14-fable-diagnosis/report.md) | reported | none |
+| 2026-11-12 | [2026-11-12-fable-5-2-coding-cc322](../benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md) | reported | KEEP (baseline) |
+| 2026-11-11 | [2026-11-09-fable-5-2-coding](../benchmarks/2026-11-09-fable-5-2-coding/report.md) | reported | KEEP (baseline) |
+
+## Code review & workflow compliance
+
+**Core question:** Does gstack /review catch more proven bugs than plain review prompts, and do agents follow multi-step skills or tool hooks?
+
+**Canonical journal notes:**
+
+- [2026-12-07: gstack /review caught +13.5 pp more proven bugs in Claude Code, but noisy clean controls left false alarms undecided](2026-12-07-review-proven-bugs.md) (INCONCLUSIVE overall (recall win proven; false-alarm control floor missed))
+- [2026-11-02: Loading a skill did not make Opus 5.5 follow its steps (0/46 sessions), and Opus bypassed a tool hook via Bash 40 times](2026-11-02-opus-gstack-steps-not-followed.md) (FIX-METHOD on initial checks; NOT ADDED for Edit-only reproduce-first hook)
+
+**All benchmark folders in this theme (11):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-07 | [2026-12-review-proven-bugs](../benchmarks/2026-12-review-proven-bugs/report.md) | reported | INCONCLUSIVE |
+| 2026-12-02 | [2026-11-10-gstack-skill-ablation](../benchmarks/2026-11-10-gstack-skill-ablation/results/README.md) | reported | FIX-METHOD |
+| 2026-12-02 | [2026-11-03-investigate-gate](../benchmarks/2026-11-03-investigate-gate/report.md) | reported | FIX-METHOD |
+| 2026-12-02 | [2026-11-01-opus-gstack-follow](../benchmarks/2026-11-01-opus-gstack-follow/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-30 | [2026-11-06-qm-s1-edition](../benchmarks/2026-11-06-qm-s1-edition/correction/README.md) | reported | FIX-METHOD |
+| 2026-11-29 | [2026-11-26-gstack-cheap-model](../benchmarks/2026-11-26-gstack-cheap-model/report.md) | reported | FIX-METHOD |
+| 2026-11-25 | [2026-11-review-real-bugs](../benchmarks/2026-11-review-real-bugs/report.md) | reported | KEEP (adoption) |
+| 2026-11-18 | [2026-11-10-gstack-delivery](../benchmarks/2026-11-10-gstack-delivery/results/README.md) | reported | CUT-CANDIDATE / FIX-METHOD |
+| 2026-11-06 | [2026-11-03-qm-s1-gstack-probe](../benchmarks/2026-11-03-qm-s1-gstack-probe/report.md) | reported | FIX-METHOD |
+| 2026-11-02 | [2026-11-01-tool-discipline-start](../benchmarks/2026-11-01-tool-discipline-start/report.md) | reported | FIX-METHOD |
+| 2026-10-31 | [2026-10-30-gstack-native-pilot](../benchmarks/2026-10-30-gstack-native-pilot/PREREGISTRATION.md) | plan only | none |
+
+## Benchmark calibration, canaries & tooling
+
+**Core question:** How do we calibrate task difficulty, check regression canaries, and validate replication tooling?
+
+**All benchmark folders in this theme (15):**
+
+| Date | Study folder | Status | Key verdict / note |
+|---|---|---|---|
+| 2026-12-02 | [2026-10-30-laneb-tb2-replication](../benchmarks/2026-10-30-laneb-tb2-replication/PREREGISTRATION.md) | plan only | none |
+| 2026-11-19 | [2026-11-09-regression-canary](../benchmarks/2026-11-09-regression-canary/report.md) | reported | KEEP (tooling) |
+| 2026-11-07 | [2026-11-02-v04-cal-r1](../benchmarks/2026-11-02-v04-cal-r1/report.md) | reported | FIX-METHOD |
+| 2026-11-06 | [2026-11-02-v04-transfer](../benchmarks/2026-11-02-v04-transfer/PREREGISTRATION.md) | reported | none |
+| 2026-11-06 | [2026-11-02-v04-frozen-dev](../benchmarks/2026-11-02-v04-frozen-dev/PREREGISTRATION.md) | cancelled | none |
+| 2026-11-06 | [2026-11-02-v04-cal-r4](../benchmarks/2026-11-02-v04-cal-r4/PREREGISTRATION.md) | reported | none |
+| 2026-11-06 | [2026-11-02-v04-cal-r3](../benchmarks/2026-11-02-v04-cal-r3/PREREGISTRATION.md) | reported | none |
+| 2026-11-06 | [2026-11-02-v04-cal-r2](../benchmarks/2026-11-02-v04-cal-r2/PREREGISTRATION.md) | reported | none |
+| 2026-11-06 | [2026-11-01-replicate-validation](../benchmarks/2026-11-01-replicate-validation/report.md) | reported | none |
+| 2026-11-03 | [2026-10-31-v03-opus-dev](../benchmarks/2026-10-31-v03-opus-dev/report.md) | reported | FIX-METHOD |
+| 2026-11-03 | [2026-10-30-v03-ar-reread](../benchmarks/2026-10-30-v03-ar-reread/report.md) | reported | none |
+| 2026-11-03 | [2026-10-29-v03-pilot](../benchmarks/2026-10-29-v03-pilot/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-v02-pilot](../benchmarks/2026-10-25-v02-pilot/report.md) | reported | none |
+| 2026-11-03 | [2026-10-25-v02-heldout](../benchmarks/2026-10-25-v02-heldout/report.md) | reported | none |
+| 2026-10-22 | [2026-10-22-m0-smoke](../benchmarks/2026-10-22-m0-smoke/PREREGISTRATION.md) | plan only | none |
+

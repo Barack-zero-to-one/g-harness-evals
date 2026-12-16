@@ -1,6 +1,6 @@
 # Findings
 
-**Short pages on what we learned, each tied to the records of the runs behind it.** Start with the topic pages below. The full run reports under [docs/benchmarks/](../docs/benchmarks/) stay the complete record.
+**Short pages on what we learned, each tied to the records of the runs behind it.** For dated plain-English syntheses across the entire repository, browse views by exact model and harness version, and a reconciled inventory of every benchmark folder and finding, see the [Research Journal](../docs/research-journal/README.md). Start with the topic pages below. The full run reports under [docs/benchmarks/](../docs/benchmarks/) stay the complete record.
 
 ## Start here: one page per lesson (frontier models)
 
