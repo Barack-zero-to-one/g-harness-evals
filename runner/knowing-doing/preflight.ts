@@ -642,7 +642,19 @@ export function computeHarnessPreflightFingerprint(
   if (manifestProv) {
     return { pinned_version: pinnedVersion, checkout_digest: manifestProv.digest };
   }
-  const fallbackCandidates = ['adapter.sh', 'compose.yaml', 'compose.openai.yaml', 'pin.json'];
+  const fallbackCandidates = [
+    'Dockerfile',
+    'adapter.sh',
+    'capture.sh',
+    'compose.openai.yaml',
+    'compose.yaml',
+    'config/core.env',
+    'pin.json',
+    'prepare.sh',
+    'qm-api.mjs',
+    'qm-directory.mjs',
+    'slack-event-key.mjs',
+  ];
   const lines: string[] = [];
   for (const rel of fallbackCandidates) {
     const abs = join(repoRoot, 'harnesses', harness, rel);
@@ -735,8 +747,19 @@ export function writePreflightReceipt(
 export function verifyPreflightReceipt(
   receiptPath: string,
   supportedCells: MatrixCell[],
-  opts?: { treeSha256?: string; repoRoot?: string; maxAgeMs?: number; nowMs?: number },
-): { receipt: PreflightReceipt; sha256: string } {
+  opts?: {
+    treeSha256?: string;
+    repoRoot?: string;
+    maxAgeMs?: number;
+    nowMs?: number;
+    boundReceiptSha256?: string;
+  },
+): {
+  receipt: PreflightReceipt;
+  sha256: string;
+  verifiedCellIds: string[];
+  verifiedHarnessProvenance: Record<string, HarnessPreflightFingerprint> | null;
+} {
   const resolved = resolve(receiptPath);
   if (!existsSync(resolved)) {
     throw new RunnerError(
@@ -772,12 +795,14 @@ export function verifyPreflightReceipt(
   if (!Number.isFinite(generatedMs)) {
     throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) has unparseable generated_at ${JSON.stringify(obj.generated_at)}`);
   }
+  const sha256 = createHash('sha256').update(raw, 'utf8').digest('hex');
+  const isBoundResumeReceipt = Boolean(opts?.boundReceiptSha256 && opts.boundReceiptSha256 === sha256);
   const nowMs = opts?.nowMs ?? Date.now();
   const maxAgeMs = opts?.maxAgeMs ?? DEFAULT_PREFLIGHT_MAX_AGE_MS;
   if (generatedMs > nowMs + 60_000) {
     throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) generated_at (${obj.generated_at}) is in the future`);
   }
-  if (nowMs - generatedMs > maxAgeMs) {
+  if (!isBoundResumeReceipt && nowMs - generatedMs > maxAgeMs) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
       `preflight receipt (${resolved}) generated_at (${obj.generated_at}) is older than the ${Math.round(maxAgeMs / 3_600_000)}h preflight TTL; re-run preflight before launching`,
@@ -905,6 +930,7 @@ export function verifyPreflightReceipt(
       `preflight receipt (${resolved}) lacks SUPPORTED_VERIFIED 2-turn MCP proof for: ${unverified.join(', ')}`,
     );
   }
+  let verifiedHarnessProvenance: Record<string, HarnessPreflightFingerprint> | null = null;
   if (opts?.repoRoot !== undefined) {
     const prov = obj.harness_provenance;
     if (!prov || typeof prov !== 'object' || Array.isArray(prov)) {
@@ -915,6 +941,7 @@ export function verifyPreflightReceipt(
     }
     const provMap = prov as Record<string, unknown>;
     const requiredHarnesses = [...new Set(supportedCells.map((c) => c.harness))].sort();
+    verifiedHarnessProvenance = {};
     for (const h of requiredHarnesses) {
       const rec = provMap[h] as Record<string, unknown> | undefined;
       if (
@@ -936,10 +963,19 @@ export function verifyPreflightReceipt(
           `preflight receipt (${resolved}) harness_provenance for ${h} (${rec.pinned_version}/${rec.checkout_digest.slice(0, 12)}) does not match checkout (${expected.pinned_version}/${expected.checkout_digest.slice(0, 12)})`,
         );
       }
+      verifiedHarnessProvenance[h] = {
+        pinned_version: rec.pinned_version,
+        checkout_digest: rec.checkout_digest,
+      };
     }
   }
-  const sha256 = createHash('sha256').update(raw, 'utf8').digest('hex');
-  return { receipt: parsed as PreflightReceipt, sha256 };
+  const verifiedCellIds = [...new Set(supportedCells.map((c) => c.cellId))].sort();
+  return {
+    receipt: parsed as PreflightReceipt,
+    sha256,
+    verifiedCellIds,
+    verifiedHarnessProvenance,
+  };
 }
 
 export type { ProbeTarget };

@@ -6,6 +6,7 @@
 //   - Secret redaction (AIza / xai- / sk-ant- constructed dynamically so zero literal key shapes exist)
 //   - End-to-end keyless CLI --mock --cap 0 and --dry-run smoke
 
+import { createHash } from 'node:crypto';
 import { afterAll, describe, expect, test } from 'bun:test';
 import {
   buildCompatibilityMatrix,
@@ -14,6 +15,7 @@ import {
   projectCellCost,
 } from '../runner/knowing-doing/matrix.ts';
 import {
+  computeHarnessPreflightFingerprint,
   runProviderPreflightGate,
   runTwoTurnMcpPreflight,
   verifyPreflightReceipt,
@@ -4397,6 +4399,83 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       // Even though buildSummary threw on the corrupted SQLite ledger, proxy.log MUST be sanitized!
       const finProxyLog = existsSync(join(finOut, 'proxy.log')) ? readFileSync(join(finOut, 'proxy.log'), 'utf8') : '';
       expect(finProxyLog).not.toContain(finSecret);
+
+      // Pass 18 regressions:
+      // (a) Multi-cell receipt with only openai probed does NOT promote unprobed anthMinCell into preflight_verified_cells
+      const multiRecPath = join(tmpDir, 'p18-multi-unprobed.json');
+      writePreflightReceipt(
+        multiRecPath,
+        {
+          ok: true,
+          hardStop: false,
+          answers: [{ provider: 'openai', model: 'gpt-6.3-astra', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+          keyLimit: null,
+          hardStopReasons: [],
+        },
+        [
+          {
+            cellId: oaiMinCell.cellId,
+            modelId: oaiMinCell.modelId,
+            harness: oaiMinCell.harness,
+            status: 'SUPPORTED_VERIFIED',
+            hardStop: false,
+            toolExposure: oaiMinCell.toolExposure,
+            readRequestCalled: true,
+            steps: 2,
+            observedModelIds: ['gpt-6.3-astra'],
+            reason: 'ok',
+          },
+          {
+            cellId: anthMinCell.cellId,
+            modelId: anthMinCell.modelId,
+            harness: anthMinCell.harness,
+            status: 'SUPPORTED_VERIFIED',
+            hardStop: false,
+            toolExposure: anthMinCell.toolExposure,
+            readRequestCalled: true,
+            steps: 2,
+            observedModelIds: ['claude-opus-5-5'],
+            reason: 'ok',
+          },
+        ],
+        { treeSha256: treeSha, repoRoot },
+      );
+      const multiVerified = verifyPreflightReceipt(multiRecPath, [oaiMinCell], { treeSha256: treeSha, repoRoot });
+      expect(multiVerified.verifiedCellIds).toEqual([oaiMinCell.cellId]);
+
+      // (b) Bound receipt past 24h TTL is accepted on --resume when boundReceiptSha256 matches, while unbound fails
+      const agedRecPath = writeMutated('p18-aged-bound.json', {
+        ...baseValid,
+        generated_at: new Date(Date.now() - 48 * 3600_000).toISOString(),
+      });
+      expect(() =>
+        verifyPreflightReceipt(agedRecPath, [oaiMinCell], { treeSha256: treeSha, repoRoot }),
+      ).toThrow(/HE-KD-PREFLIGHT-001/);
+      const agedSha = createHash('sha256').update(readFileSync(agedRecPath, 'utf8'), 'utf8').digest('hex');
+      expect(
+        verifyPreflightReceipt(agedRecPath, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          boundReceiptSha256: agedSha,
+        }).sha256,
+      ).toBe(agedSha);
+
+      // (c) QM checkout provenance detects edits to prepare.sh, config/core.env, and qm-api.mjs
+      const qmFakeRoot = join(tmpDir, 'qm-prov-root');
+      mkdirSync(join(qmFakeRoot, 'harnesses', 'qm', 'config'), { recursive: true });
+      for (const rel of ['adapter.sh', 'prepare.sh', 'capture.sh', 'compose.yaml', 'pin.json', 'qm-api.mjs', 'config/core.env']) {
+        writeFileSync(join(qmFakeRoot, 'harnesses', 'qm', rel), `orig-${rel}\n`, 'utf8');
+      }
+      const qmFp0 = computeHarnessPreflightFingerprint('qm', qmFakeRoot);
+      writeFileSync(join(qmFakeRoot, 'harnesses', 'qm', 'prepare.sh'), 'mutated-prepare\n', 'utf8');
+      const qmFp1 = computeHarnessPreflightFingerprint('qm', qmFakeRoot);
+      expect(qmFp1.checkout_digest).not.toBe(qmFp0.checkout_digest);
+      writeFileSync(join(qmFakeRoot, 'harnesses', 'qm', 'config', 'core.env'), 'mutated-env\n', 'utf8');
+      const qmFp2 = computeHarnessPreflightFingerprint('qm', qmFakeRoot);
+      expect(qmFp2.checkout_digest).not.toBe(qmFp1.checkout_digest);
+      writeFileSync(join(qmFakeRoot, 'harnesses', 'qm', 'qm-api.mjs'), 'mutated-api\n', 'utf8');
+      const qmFp3 = computeHarnessPreflightFingerprint('qm', qmFakeRoot);
+      expect(qmFp3.checkout_digest).not.toBe(qmFp2.checkout_digest);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

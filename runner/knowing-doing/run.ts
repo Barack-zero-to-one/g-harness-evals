@@ -2054,6 +2054,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     const verified = verifyPreflightReceipt(opts.preflightReceiptPath, supported, {
       treeSha256: opts.treeSha256,
       repoRoot,
+      ...(opts.resume && priorPreflightReceiptSha256 ? { boundReceiptSha256: priorPreflightReceiptSha256 } : {}),
     });
     if (priorPreflightReceiptSha256 && priorPreflightReceiptSha256 !== verified.sha256) {
       throw new RunnerError(
@@ -2062,12 +2063,12 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       );
     }
     verifiedPreflightSha = verified.sha256;
-    verifiedPreflightCells = [
-      ...new Set(verified.receipt.cells.filter((c) => c.status === 'SUPPORTED_VERIFIED').map((c) => c.cell_id)),
-    ].sort();
-    verifiedPreflightHarnessProv = verified.receipt.harness_provenance
-      ? { ...verified.receipt.harness_provenance }
-      : null;
+    verifiedPreflightCells = priorPreflightVerifiedCells
+      ? [...new Set([...priorPreflightVerifiedCells, ...verified.verifiedCellIds])].sort()
+      : verified.verifiedCellIds;
+    verifiedPreflightHarnessProv = verified.verifiedHarnessProvenance
+      ? { ...(priorPreflightHarnessProvenance ?? {}), ...verified.verifiedHarnessProvenance }
+      : priorPreflightHarnessProvenance;
   } else if (opts.requirePreflightReceipt && !verifiedPreflightSha && !(opts.resume && hasOwnedArtifacts)) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
@@ -2274,7 +2275,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     if (!verifiedPreflightHarnessProv) {
       throw new RunnerError(
         'HE-KD-PREFLIGHT-001',
-        'bound preflight state is missing harness_provenance; pass a fresh verified --preflight-receipt <path>',
+        'bound preflight state is missing harness_provenance; pass the bound --preflight-receipt <path>',
       );
     }
     const neededHarnesses = [...new Set(supported.map((c) => c.harness))].sort();
