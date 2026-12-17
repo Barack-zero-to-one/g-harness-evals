@@ -32,6 +32,7 @@ import {
   PairCheckpointStore,
   runKnowingDoingCli,
   runLiveKnowingDoingMatrix,
+  runLiveKnowingDoingPreflight,
 } from '../runner/knowing-doing/run.ts';
 import { sanitizeComposeProjectName } from '../runner/trial/docker.ts';
 import { loadDevCase, loadDevCases, verifyDevManifest } from '../runner/knowing-doing/cases.ts';
@@ -39,6 +40,7 @@ import { assertCleanWorldSpec } from '../world/knowing-doing/sim.ts';
 import { gradeScenarioRun } from '../runner/grade/knowing-doing.ts';
 import { createActionSandbox, createExplanationSandbox } from '../world/knowing-doing/sim.ts';
 import { DEFAULT_SYSTEM_PROMPT, McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
+import { unguardedFetch } from '../runner/ledger/budget-ledger.ts';
 
 const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
 const ALL_DEV = loadDevCases();
@@ -109,7 +111,7 @@ const fakeUpstream = Bun.serve({
 
     // 2. OpenAI /v1/responses
     if (path.endsWith('/v1/responses')) {
-      const input = (body.input ?? []) as Array<Record<string, unknown>>;
+      const input = (Array.isArray(body.input) ? body.input : []) as Array<Record<string, unknown>>;
       const hasOutput = input.some((i) => i.type === 'function_call_output');
       const model = fakeMode === 'foreign_model' ? 'gpt-wrong-sub' : String(body.model);
       if (!hasOutput) {
@@ -4476,6 +4478,151 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       writeFileSync(join(qmFakeRoot, 'harnesses', 'qm', 'qm-api.mjs'), 'mutated-api\n', 'utf8');
       const qmFp3 = computeHarnessPreflightFingerprint('qm', qmFakeRoot);
       expect(qmFp3.checkout_digest).not.toBe(qmFp2.checkout_digest);
+
+      // Capy Round 2 regression (01MA2ED61WFXF24KQGEXA7DFF0):
+      // (a) Unattested hand-crafted receipt (no preflight_ledger attestation) is rejected by CLI --live
+      const forgedCli = await runKnowingDoingCli([
+        'run',
+        '--live',
+        '--preflight-receipt',
+        f3GoodReceipt,
+        '--budget-ledger',
+        f3MissingLedger,
+        '--run-id',
+        'kd-forged-receipt',
+        '--cap',
+        '25',
+        '--models',
+        'openai:gpt-6.3-astra',
+        '--harnesses',
+        'knowing-doing-min',
+        '--cases',
+        C1.world.id,
+        '--out',
+        join(tmpDir, 'f3-forged-out'),
+      ]);
+      expect(forgedCli.exitCode).toBe(EXIT_GATE_HALT);
+      expect(forgedCli.stderr).toContain('HE-KD-PREFLIGHT-001');
+      expect(forgedCli.stderr).toContain('preflight_ledger');
+      expect(existsSync(f3MissingLedger)).toBe(false);
+
+      // (b) Shipped runLiveKnowingDoingPreflight runs provider-probe + 2-turn MCP preflight offline ($0),
+      //     writes an isolated preflight-ledger.sqlite + attested receipt, and authorizes live launch!
+      const pfRunDir = join(tmpDir, 'pf-e2e');
+      mkdirSync(pfRunDir, { recursive: true });
+      const pfMainLedger = join(pfRunDir, 'eval-lease.sqlite');
+      const pfReceiptOut = join(pfRunDir, 'attested-receipt.json');
+      const pfOfflineFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') {
+          return unguardedFetch(input, init);
+        }
+        const rawBody = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {};
+        if (!Array.isArray(rawBody.tools) || rawBody.tools.length === 0) {
+          return Response.json({
+            id: 'resp_probe_offline',
+            model: typeof rawBody.model === 'string' ? rawBody.model : 'gpt-6.3-astra',
+            output_text: 'ok',
+            output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+            usage: { input_tokens: 6, output_tokens: 1 },
+          });
+        }
+        const mapped = `${FAKE_BASE}/openai${u.pathname}${u.search}`;
+        return unguardedFetch(mapped, init);
+      }) as typeof fetch;
+      const pfProduced = await runLiveKnowingDoingPreflight({
+        cells: [oaiMinCell],
+        world: C1.world,
+        ledgerPath: pfMainLedger,
+        receiptOutPath: pfReceiptOut,
+        leaseUsd: 2,
+        treeSha256: treeSha,
+        repoRoot,
+        env: { OPENAI_API_KEY: 'offline-fake-key' },
+        upstream: { openai: `${FAKE_BASE}/openai` },
+        fetchImpl: pfOfflineFetch,
+        rawFetch: pfOfflineFetch,
+      });
+      expect(existsSync(pfMainLedger)).toBe(false); // Never touches main evaluation lease ledger!
+      expect(existsSync(pfProduced.preflight_ledger_path)).toBe(true);
+      expect(pfProduced.receipt.preflight_ledger?.requests).toBeGreaterThanOrEqual(1);
+      expect(pfProduced.receipt.preflight_ledger?.runners).toContain('launch-preflight');
+      expect(pfProduced.receipt.cells[0]?.read_request_called).toBe(true);
+      expect(pfProduced.receipt.cells[0]?.steps).toBeGreaterThanOrEqual(2);
+
+      const attestedCheck = verifyPreflightReceipt(pfReceiptOut, [oaiMinCell], {
+        treeSha256: treeSha,
+        repoRoot,
+        requireLedgerAttestation: true,
+      });
+      expect(attestedCheck.sha256).toBe(pfProduced.receipt_sha256);
+
+      // Tampering preflight_ledger.sha256 fails closed under requireLedgerAttestation
+      const tamperedAttestPath = writeMutated('p-tampered-attest.json', {
+        ...pfProduced.receipt,
+        preflight_ledger: { ...pfProduced.receipt.preflight_ledger!, sha256: '0'.repeat(64) },
+      });
+      expect(() =>
+        verifyPreflightReceipt(tamperedAttestPath, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001/);
+
+      // Attested receipt unlocks live matrix run with requirePreflightLedgerAttestation: true
+      const pfLiveOut = join(pfRunDir, 'live-out');
+      const pfLiveRun = await runLiveKnowingDoingMatrix({
+        runId: 'kd-pf-attested-1',
+        ledgerPath: pfMainLedger,
+        leaseUsd: 25,
+        outDir: pfLiveOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+        preflightReceiptPath: pfReceiptOut,
+        requirePreflightReceipt: true,
+        requirePreflightLedgerAttestation: true,
+      });
+      expect(pfLiveRun.preflight_receipt_sha256).toBe(pfProduced.receipt_sha256);
+
+      // (c) Native non-minimal cell (pi::openai:gpt-6.3-astra) runs through runLiveKnowingDoingPreflight in process mode
+      const piOaiCell = cells.find((c) => c.cellId === 'pi::openai:gpt-6.3-astra')!;
+      const piPfDir = join(tmpDir, 'pf-native-e2e');
+      mkdirSync(piPfDir, { recursive: true });
+      const piPfReceipt = join(piPfDir, 'pi-attested-receipt.json');
+      const piPfProduced = await runLiveKnowingDoingPreflight({
+        cells: [piOaiCell],
+        world: C1.world,
+        ledgerPath: join(piPfDir, 'eval-lease.sqlite'),
+        receiptOutPath: piPfReceipt,
+        treeSha256: treeSha,
+        repoRoot,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        env: { OPENAI_API_KEY: 'offline-fake-key' },
+        upstream: { openai: `${FAKE_BASE}/openai` },
+        fetchImpl: pfOfflineFetch,
+        rawFetch: pfOfflineFetch,
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+      });
+      expect(piPfProduced.cells[0]?.status).toBe('SUPPORTED_VERIFIED');
+      expect(piPfProduced.cells[0]?.readRequestCalled).toBe(true);
+      expect(existsSync(join(piPfDir, 'eval-lease.sqlite'))).toBe(false);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

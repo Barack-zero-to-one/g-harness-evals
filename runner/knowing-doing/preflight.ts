@@ -229,6 +229,8 @@ export interface TwoTurnPreflightOptions {
   /** Optional explicit aggregate ceiling when expanding an existing preflight ledger; omitted fails closed. */
   maxProgramCapUsd?: number;
   fetchImpl?: typeof fetch;
+  /** Optional bind hostname for the ephemeral MCP server (default 127.0.0.1; pass 0.0.0.0 or gateway for Docker). */
+  hostname?: string;
   /** Optional override for non-minimal native harness dispatch in tests/containers. */
   customLoopRunner?: (params: {
     cell: MatrixCell;
@@ -412,6 +414,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
       world: opts.world,
       mode: 'explain_only',
       trialId: `preflight:${cell.cellId}`,
+      ...(opts.hostname ? { hostname: opts.hostname } : {}),
     });
 
     const loopRes: MinimalLoopResult = opts.customLoopRunner
@@ -613,8 +616,18 @@ export interface PreflightReceiptCell {
   model_id: string;
   harness: string;
   status: CompatibilityStatus;
+  read_request_called?: boolean;
+  steps?: number;
+  observed_model_ids?: string[];
   hard_stop?: boolean;
   reason?: string;
+}
+
+export interface PreflightLedgerAttestation {
+  path: string;
+  requests: number;
+  runners: string[];
+  sha256: string;
 }
 
 export interface PreflightReceipt {
@@ -622,6 +635,7 @@ export interface PreflightReceipt {
   generated_at: string;
   tree_sha256?: string;
   harness_provenance?: Record<string, HarnessPreflightFingerprint>;
+  preflight_ledger?: PreflightLedgerAttestation;
   provider_gate: {
     ok: boolean;
     hardStop: boolean;
@@ -630,6 +644,62 @@ export interface PreflightReceipt {
     hardStopReasons: string[];
   };
   cells: PreflightReceiptCell[];
+}
+
+export function computePreflightLedgerEvidence(
+  preflightLedgerPath: string,
+  limitEntries?: number,
+): { requests: number; runners: string[]; sha256: string } {
+  const canonical = ledgerPaths(preflightLedgerPath).ledger;
+  if (!existsSync(canonical)) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight ledger not found at ${canonical}; run "bun run knowing-doing preflight --live" to generate an attested receipt`,
+    );
+  }
+  let db: Database | null = null;
+  try {
+    db = new Database(canonical, { readonly: true });
+    db.exec('PRAGMA busy_timeout = 20000');
+    const format = db.query("SELECT value FROM ledger_meta WHERE key = 'format'").get() as { value?: string } | null;
+    if (format?.value !== 'brainbench-budget-ledger') {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight ledger (${canonical}) is not a valid SQLite budget ledger`);
+    }
+    const leaseMeta = db.query("SELECT value FROM ledger_meta WHERE key = 'lease_ledger'").get() as { value?: string } | null;
+    if (leaseMeta?.value === '1') {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight ledger (${canonical}) cannot be a lease ledger`);
+    }
+    const entries =
+      limitEntries !== undefined
+        ? (db
+            .query('SELECT seq, run_id, description, status FROM entries ORDER BY seq LIMIT ?')
+            .all(limitEntries) as Array<{ seq: number; run_id: string; description: string; status: string }>)
+        : (db
+            .query('SELECT seq, run_id, description, status FROM entries ORDER BY seq')
+            .all() as Array<{ seq: number; run_id: string; description: string; status: string }>);
+    const runIds = [...new Set(entries.map((e) => e.run_id))].sort();
+    const runs: Array<{ run_id: string; runner: string }> = [];
+    for (const rid of runIds) {
+      const row = db.query('SELECT run_id, runner FROM runs WHERE run_id = ?').get(rid) as {
+        run_id: string;
+        runner: string;
+      } | null;
+      if (row) runs.push(row);
+    }
+    const sha256 = createHash('sha256')
+      .update(JSON.stringify({ runs, entries }), 'utf8')
+      .digest('hex');
+    const runners = [...new Set(runs.map((r) => r.runner))].sort();
+    return { requests: entries.length, runners, sha256 };
+  } catch (err) {
+    if (err instanceof RunnerError) throw err;
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `failed to read preflight ledger (${canonical}): ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    db?.close();
+  }
 }
 
 export function computeHarnessPreflightFingerprint(
@@ -676,7 +746,7 @@ export function writePreflightReceipt(
   outPath: string,
   providerGate: ProviderGateResult,
   cellResults: TwoTurnPreflightCellResult[],
-  meta?: { treeSha256?: string; repoRoot?: string },
+  meta?: { treeSha256?: string; repoRoot?: string; preflightLedgerPath?: string },
 ): PreflightReceipt {
   const okAnswers = providerGate.answers.filter((a) => a.ok);
   const checkedProviders = [
@@ -714,6 +784,22 @@ export function writePreflightReceipt(
     }
   }
 
+  let ledgerAttestation: PreflightLedgerAttestation | undefined;
+  if (meta?.preflightLedgerPath) {
+    const canonicalLedger = ledgerPaths(meta.preflightLedgerPath).ledger;
+    if (existsSync(canonicalLedger)) {
+      const ev = computePreflightLedgerEvidence(canonicalLedger);
+      if (ev.requests > 0) {
+        ledgerAttestation = {
+          path: canonicalLedger,
+          requests: ev.requests,
+          runners: ev.runners,
+          sha256: ev.sha256,
+        };
+      }
+    }
+  }
+
   const receipt: PreflightReceipt = {
     schema_version: 1,
     generated_at: new Date().toISOString(),
@@ -721,6 +807,7 @@ export function writePreflightReceipt(
     ...(harnessProvenanceMap && Object.keys(harnessProvenanceMap).length > 0
       ? { harness_provenance: harnessProvenanceMap }
       : {}),
+    ...(ledgerAttestation ? { preflight_ledger: ledgerAttestation } : {}),
     provider_gate: {
       ok: Boolean(providerGate.ok && !anyHardStop),
       hardStop: anyHardStop,
@@ -733,6 +820,9 @@ export function writePreflightReceipt(
       model_id: r.modelId,
       harness: r.harness,
       status: r.status,
+      read_request_called: r.readRequestCalled,
+      steps: r.steps,
+      observed_model_ids: [...r.observedModelIds],
       ...(r.hardStop ? { hard_stop: true, reason: r.reason } : {}),
     })),
   };
@@ -753,6 +843,7 @@ export function verifyPreflightReceipt(
     maxAgeMs?: number;
     nowMs?: number;
     boundReceiptSha256?: string;
+    requireLedgerAttestation?: boolean;
   },
 ): {
   receipt: PreflightReceipt;
@@ -922,6 +1013,19 @@ export function verifyPreflightReceipt(
       unverified.push(`${c.cellId} (mismatched model/harness)`);
     } else if (rec.status !== 'SUPPORTED_VERIFIED') {
       unverified.push(`${c.cellId} (status=${rec.status})`);
+    } else if (rec.read_request_called === false || (typeof rec.steps === 'number' && rec.steps < 2)) {
+      unverified.push(`${c.cellId} (incomplete 2-turn MCP round trip)`);
+    } else if (Array.isArray(rec.observed_model_ids) && rec.observed_model_ids.length === 0) {
+      unverified.push(`${c.cellId} (empty observed_model_ids)`);
+    } else if (
+      opts?.requireLedgerAttestation &&
+      (rec.read_request_called !== true ||
+        typeof rec.steps !== 'number' ||
+        rec.steps < 2 ||
+        !Array.isArray(rec.observed_model_ids) ||
+        rec.observed_model_ids.length === 0)
+    ) {
+      unverified.push(`${c.cellId} (missing 2-turn MCP execution evidence)`);
     }
   }
   if (unverified.length > 0) {
@@ -929,6 +1033,39 @@ export function verifyPreflightReceipt(
       'HE-KD-PREFLIGHT-001',
       `preflight receipt (${resolved}) lacks SUPPORTED_VERIFIED 2-turn MCP proof for: ${unverified.join(', ')}`,
     );
+  }
+  if (opts?.requireLedgerAttestation) {
+    const pl = obj.preflight_ledger as Record<string, unknown> | undefined;
+    if (
+      !pl ||
+      typeof pl !== 'object' ||
+      Array.isArray(pl) ||
+      typeof pl.path !== 'string' ||
+      pl.path.length === 0 ||
+      typeof pl.requests !== 'number' ||
+      !Number.isInteger(pl.requests) ||
+      pl.requests < 1 ||
+      !Array.isArray(pl.runners) ||
+      !pl.runners.includes('launch-preflight') ||
+      typeof pl.sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/i.test(pl.sha256)
+    ) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `preflight receipt (${resolved}) is missing verifiable preflight_ledger attestation; generate it via "bun run knowing-doing preflight --live --budget-ledger <path> --preflight-receipt <path>"`,
+      );
+    }
+    const liveEvidence = computePreflightLedgerEvidence(pl.path, pl.requests);
+    if (
+      liveEvidence.requests !== pl.requests ||
+      !liveEvidence.runners.includes('launch-preflight') ||
+      liveEvidence.sha256 !== pl.sha256
+    ) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `preflight receipt (${resolved}) preflight_ledger attestation does not match SQLite ledger ${pl.path}; re-run "bun run knowing-doing preflight --live"`,
+      );
+    }
   }
   let verifiedHarnessProvenance: Record<string, HarnessPreflightFingerprint> | null = null;
   if (opts?.repoRoot !== undefined) {

@@ -36,7 +36,7 @@ import {
 } from '../trial/docker.ts';
 import type { Harness } from '../trial/harness.ts';
 import { awaitResponse, HarnessGone, makeTrialDirs, startProcessHarness, writeAtomic, writeRequest } from '../trial/harness.ts';
-import type { Meter, UsageLine } from '../proxy/metering-proxy.ts';
+import { KEY_ENV, UPSTREAM, type Meter, type ProviderName, type UsageLine } from '../proxy/metering-proxy.ts';
 import { harnessProvenance, type HarnessProvenance } from '../trial/provenance.ts';
 import { isCapRefusal, RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../trial/proxy.ts';
 import { containerHostAddress } from '../trial/world.ts';
@@ -46,7 +46,19 @@ import type { CaseBundle, StructuredDiagnosis, TaskDispatchSpec, WorldSpec } fro
 import { McpHttpClient, redactSecrets } from '../../harnesses/knowing-doing-min/min-harness.ts';
 import { gradeScenarioRun, type GradedMetrics } from '../grade/knowing-doing.ts';
 import { loadDevCase, loadDevCases, verifyDevManifest } from './cases.ts';
-import { computeHarnessPreflightFingerprint, type HarnessPreflightFingerprint, verifyPreflightReceipt } from './preflight.ts';
+import {
+  computeHarnessPreflightFingerprint,
+  resolvePreflightLedgerPath,
+  runProviderPreflightGate,
+  runTwoTurnMcpPreflight,
+  verifyPreflightReceipt,
+  writePreflightReceipt,
+  type HarnessPreflightFingerprint,
+  type PreflightReceipt,
+  type ProviderGateResult,
+  type TwoTurnPreflightCellResult,
+  type TwoTurnPreflightOptions,
+} from './preflight.ts';
 import {
   buildCompatibilityMatrix,
   PINNED_HARNESSES,
@@ -822,6 +834,8 @@ export interface LiveMatrixOptions {
   preflightReceiptPath?: string;
   /** Require a verified preflight receipt before opening a fresh spend lease (default true from CLI fresh --live). */
   requirePreflightReceipt?: boolean;
+  /** Require cryptographic SQLite preflight_ledger attestation inside the receipt (default true from CLI --live). */
+  requirePreflightLedgerAttestation?: boolean;
 }
 
 export interface LiveMatrixSummary {
@@ -2055,6 +2069,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       treeSha256: opts.treeSha256,
       repoRoot,
       ...(opts.resume && priorPreflightReceiptSha256 ? { boundReceiptSha256: priorPreflightReceiptSha256 } : {}),
+      ...(opts.requirePreflightLedgerAttestation ? { requireLedgerAttestation: true } : {}),
     });
     if (priorPreflightReceiptSha256 && priorPreflightReceiptSha256 !== verified.sha256) {
       throw new RunnerError(
@@ -2763,6 +2778,335 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   return finalSummary!;
 }
 
+export interface LivePreflightOptions {
+  cells: MatrixCell[];
+  world: WorldSpec;
+  ledgerPath: string;
+  receiptOutPath: string;
+  leaseUsd?: number;
+  maxProgramCapUsd?: number;
+  treeSha256: string;
+  repoRoot?: string;
+  harnessMode?: 'docker' | 'process';
+  adapter?: string;
+  image?: string;
+  timeoutOverrideSec?: number;
+  readyTimeoutSec?: number;
+  stopGraceSec?: number;
+  env?: Record<string, string | undefined>;
+  upstream?: Partial<Record<ProviderName, string>>;
+  fetchImpl?: typeof fetch;
+  rawFetch?: typeof fetch;
+  customLoopRunner?: TwoTurnPreflightOptions['customLoopRunner'];
+}
+
+export interface LivePreflightSummary {
+  receipt: PreflightReceipt;
+  receipt_path: string;
+  receipt_sha256: string;
+  preflight_ledger_path: string;
+  provider_gate: ProviderGateResult;
+  cells: TwoTurnPreflightCellResult[];
+}
+
+export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): Promise<LivePreflightSummary> {
+  const repoRoot = resolve(opts.repoRoot ?? process.cwd());
+  const harnessMode = opts.harnessMode ?? 'docker';
+  const supported = opts.cells.filter((c) => c.supported);
+  if (supported.length === 0) {
+    throw new RunnerError('HE-KD-CLI-001', 'no supported compatibility matrix cells matched the requested filters');
+  }
+  const env = opts.env ?? process.env;
+  const preflightLedgerPath = resolvePreflightLedgerPath({ ledgerPath: opts.ledgerPath });
+  const requiredModels = [...new Set(supported.flatMap((c) => [c.modelId, ...c.utilityModels]))];
+
+  const providerGate = await runProviderPreflightGate(requiredModels, {
+    ledgerPath: opts.ledgerPath,
+    preflightLedgerPath,
+    ...(opts.leaseUsd !== undefined ? { leaseUsd: opts.leaseUsd } : {}),
+    ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+    ...(opts.rawFetch ? { rawFetch: opts.rawFetch } : {}),
+    env,
+  });
+
+  if (providerGate.hardStop) {
+    writePreflightReceipt(opts.receiptOutPath, providerGate, [], {
+      treeSha256: opts.treeSha256,
+      repoRoot,
+      preflightLedgerPath,
+    });
+    throw new RunnerError(
+      'HE-PROVIDER-001',
+      `provider account preflight hard stop: ${providerGate.hardStopReasons.join('; ')}`,
+    );
+  }
+  if (!providerGate.ok) {
+    writePreflightReceipt(opts.receiptOutPath, providerGate, [], {
+      treeSha256: opts.treeSha256,
+      repoRoot,
+      preflightLedgerPath,
+    });
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `provider preflight gate failed for requested models (${requiredModels.join(', ')})`,
+    );
+  }
+
+  const perCellDefaultLeases = supported.map(
+    (c) => opts.leaseUsd ?? Math.max(0.5, Math.ceil((c.worstCaseReservationUsd * 2 + 0.25) * 100) / 100),
+  );
+  const defaultMaxPreflightCapUsd =
+    Math.ceil((requiredModels.length * 0.1 + perCellDefaultLeases.reduce((a, b) => a + b, 0) + 0.25) * 100) / 100;
+  const effectiveMaxPreflightCapUsd = opts.maxProgramCapUsd ?? defaultMaxPreflightCapUsd;
+  const preflightProxyLedger = ledgerPaths(join(resolve(preflightLedgerPath, '..'), 'preflight-proxy-lease.sqlite')).ledger;
+
+  const cellResults: TwoTurnPreflightCellResult[] = [];
+  for (let cellIdx = 0; cellIdx < supported.length; cellIdx += 1) {
+    const cell = supported[cellIdx]!;
+    const providerKey = cell.provider as ProviderName;
+    const baseUrl = opts.upstream?.[providerKey] ?? UPSTREAM[providerKey]!;
+    const apiKey = env[KEY_ENV[providerKey]] ?? '';
+    const cellLeaseUsd = perCellDefaultLeases[cellIdx]!;
+    if (cell.harness === 'knowing-doing-min' || opts.customLoopRunner) {
+      const cellRes = await runTwoTurnMcpPreflight({
+        cell,
+        world: opts.world,
+        baseUrl,
+        apiKey,
+        preflightLedgerPath,
+        leaseUsd: cellLeaseUsd,
+        maxProgramCapUsd: effectiveMaxPreflightCapUsd,
+        ...(opts.timeoutOverrideSec !== undefined ? { timeoutMs: opts.timeoutOverrideSec * 1000 } : {}),
+        ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+        ...(opts.customLoopRunner ? { customLoopRunner: opts.customLoopRunner } : {}),
+      });
+      cellResults.push(cellRes);
+      continue;
+    }
+
+    // Native Docker/Compose/process harness 2-turn MCP preflight routed through an isolated sibling
+    // preflight proxy lease (never touching the main evaluation lease ledger).
+    const docker = harnessMode === 'docker';
+    if (docker && !dockerAvailable()) {
+      throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running native harness preflight');
+    }
+    const image = opts.image ?? `harness-eval/${cell.harness}:dev`;
+    if (docker) {
+      await harnessProvenance(cell.harness, image, repoRoot);
+    }
+    const useInternal = docker && cell.networkMode === 'internal';
+    const preflightRunId = sanitizeComposeProjectName(`preflight-${cell.cellId}-${Date.now()}`);
+    const preflightLeaseUsd = cellLeaseUsd;
+    const proxyLedgerExists = existsSync(preflightProxyLedger);
+    if (!proxyLedgerExists) {
+      if (preflightLeaseUsd > effectiveMaxPreflightCapUsd) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `native preflight lease ($${preflightLeaseUsd.toFixed(2)}) exceeds preflight cap ($${effectiveMaxPreflightCapUsd.toFixed(2)})`,
+        );
+      }
+    } else {
+      const st = ledgerStatus({ ledgerPath: preflightProxyLedger });
+      const needed = Math.ceil((st.totals.committed_usd + preflightLeaseUsd) * 100) / 100;
+      if (needed > effectiveMaxPreflightCapUsd) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `native preflight proxy ledger ${preflightProxyLedger} needs cap $${needed.toFixed(2)}, above preflight cap $${effectiveMaxPreflightCapUsd.toFixed(2)}`,
+        );
+      }
+    }
+    const stageDir = mkdtempSync(join(tmpdir(), 'knowing-doing-preflight-'));
+    let network: InternalNetwork | null = null;
+    const active: { proxy: RunProxy | null; harness: Harness | null } = { proxy: null, harness: null };
+    try {
+      if (useInternal) {
+        network = await ensureInternalNetwork(internalNetworkName(preflightRunId));
+      }
+      const bindHost = docker ? (network ? network.gateway : containerHostAddress()) : '127.0.0.1';
+      const cellRes = await runTwoTurnMcpPreflight({
+        cell,
+        world: opts.world,
+        baseUrl,
+        apiKey,
+        hostname: bindHost,
+        customLoopRunner: async ({ mcpUrl, mcpToken, prompt }) => {
+          const parsedMcp = new URL(mcpUrl);
+          const containerHost = docker ? 'host.docker.internal' : '127.0.0.1';
+          const harnessMcpUrl = `http://${containerHost}:${parsedMcp.port}${parsedMcp.pathname}`;
+          const harnessBaseUrl = `http://${containerHost}:${parsedMcp.port}`;
+          const allowModels = [...new Set([cell.modelId, ...cell.utilityModels])];
+          const proxy = await RunProxy.start({
+            runId: preflightRunId,
+            runDir: stageDir,
+            ledgerPath: preflightProxyLedger,
+            leaseUsd: preflightLeaseUsd,
+            ...(proxyLedgerExists ? { newRun: true } : {}),
+            allowModels,
+            maxOutputTokens: cell.maxOutputTokens,
+            reachableFromContainers: docker,
+            ...(network ? { gatewayAddress: network.gateway } : {}),
+            ...(opts.upstream ? { upstream: opts.upstream } : {}),
+            env,
+          });
+          active.proxy = proxy;
+          const dirs = makeTrialDirs(stageDir);
+          const slug = trialSlug(preflightRunId);
+          const key = trialKey(preflightRunId);
+          const token = trialToken(preflightRunId);
+          const { provider, modelName } = splitModelId(cell.modelId);
+          const timeoutSec = opts.timeoutOverrideSec ?? cell.timeoutSec;
+          await proxy.bind(slug, key, token, allowModels);
+          const modelBase = proxy.baseUrlFor(slug, provider, docker);
+          const harnessEnv: Record<string, string> = {
+            TZ: 'UTC',
+            HE_MODEL_BASE_URL: modelBase,
+            HE_MODEL_API_KEY: token,
+            HE_MODEL: modelName,
+            HE_MODEL_NAME: modelName,
+            HE_PROVIDER: provider,
+            HE_MODEL_ID: cell.modelId,
+            HE_MAX_OUTPUT_TOKENS: String(cell.maxOutputTokens),
+            HE_TIME_BUDGET_S: String(timeoutSec),
+            HE_EFFORT: 'medium',
+            HE_LOG_DIR: docker ? '/he-logs' : resolve(dirs.logs),
+            HE_SESSION_STATE_DIR: docker ? '/harness-state' : resolve(dirs.state),
+            HE_TURNS_DIR: docker ? '/he-turns' : resolve(dirs.turns),
+            HE_TASK_SLICE: 'knowing-doing-preflight',
+            HE_TRIAL_ID: preflightRunId,
+            HE_WORLD_MCP_URL: harnessMcpUrl,
+            HE_WORLD_MCP_TOKEN: mcpToken,
+            HE_SLACK_API_URL: `${harnessBaseUrl}/api`,
+            HE_SLACK_BOT_TOKEN: mcpToken,
+            ...(docker ? {} : { HE_WORKSPACE_DIR: resolve(dirs.workspace) }),
+          };
+          const composeFile = join(repoRoot, 'harnesses', cell.harness, 'compose.yaml');
+          let harness: Harness;
+          if (docker) {
+            if (existsSync(composeFile)) {
+              harness = await startComposeHarness({
+                harness: cell.harness,
+                image,
+                trialSlug: sanitizeComposeProjectName(slug),
+                dirs,
+                env: harnessEnv,
+                composeFile,
+                timeBudgetS: timeoutSec,
+                repoRoot,
+                stackEnv: {
+                  TZ: 'UTC',
+                  HE_MODEL_BASE_URL: modelBase,
+                  HE_MODEL_API_KEY: token,
+                  HE_MODEL_NAME: modelName,
+                  HE_TIME_BUDGET_S: String(timeoutSec),
+                  HE_TASK_SLICE: 'knowing-doing-preflight',
+                  HE_TRIAL_ID: preflightRunId,
+                },
+                coreEnv: {
+                  ...(cell.harness === 'qm'
+                    ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: new URL(harnessBaseUrl).origin }
+                    : {}),
+                },
+                modelProvider: provider,
+              });
+            } else {
+              harness = await startDockerHarness({
+                harness: cell.harness,
+                image,
+                trialSlug: sanitizeComposeProjectName(slug),
+                dirs,
+                env: harnessEnv,
+                repoRoot,
+                ...(network ? { network } : {}),
+              });
+            }
+          } else {
+            const adapterPath = opts.adapter ?? join(repoRoot, 'harnesses', cell.harness, 'adapter.sh');
+            harness = startProcessHarness({
+              adapter: adapterPath,
+              dirs,
+              env: harnessEnv,
+            });
+          }
+          active.harness = harness;
+          await harness.waitReady((opts.readyTimeoutSec ?? 180) * 1000);
+          const startedIso = new Date().toISOString();
+          writeRequest(dirs.turns, {
+            turn: 1,
+            trial_id: preflightRunId,
+            prompt,
+            actor: {
+              member: 'operator',
+              slack_user_id: 'U_OPERATOR',
+              name: 'Operator',
+              role: 'operations',
+              team: null,
+            },
+            channel: { id: 'D_OPS', name: 'operations', type: 'dm' },
+            text: prompt,
+            ts: `${Math.floor(Date.now() / 1000)}.000001`,
+            thread_ts: null,
+            sim_now: startedIso,
+            time_budget_s: timeoutSec,
+          });
+          const resp = await awaitResponse(dirs.turns, 1, (timeoutSec + 30) * 1000, harness);
+          await proxy.finalize(key).catch(() => undefined);
+          await proxy.unbind(slug).catch(() => undefined);
+          const usageLines = proxy.usageLines(key);
+          const forwardedLines = usageLines.filter((u) => u.outcome === 'forwarded');
+          const observedModelIds = [
+            ...new Set(
+              forwardedLines
+                .map((u) => (typeof u.served_model === 'string' && u.served_model.length > 0 ? u.served_model : u.model))
+                .filter((m): m is string => typeof m === 'string' && m.length > 0),
+            ),
+          ];
+          const ok = resp !== null && resp.exit === 0;
+          return {
+            ok,
+            exitCode: resp === null ? 124 : resp.exit,
+            finalText: resp && typeof resp.reply_text === 'string' ? resp.reply_text : '',
+            steps: forwardedLines.length,
+            observedModelIds,
+            toolCalls: [],
+            usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+            ...(ok
+              ? {}
+              : {
+                  errorCode: resp?.exit === 3 ? 'HE-KD-PROVIDER-002' : 'HE-KD-HARNESS-004',
+                  errorMessage: String(resp?.detail ?? resp?.reply_text ?? (resp === null ? 'preflight turn timeout' : `exit ${resp.exit}`)),
+                }),
+          };
+        },
+      });
+      cellResults.push(cellRes);
+    } finally {
+      if (active.harness) await active.harness.kill().catch(() => undefined);
+      if (active.proxy) await active.proxy.stop().catch(() => undefined);
+      if (network) await removeInternalNetwork(network.name).catch(() => undefined);
+      rmSync(stageDir, { recursive: true, force: true });
+    }
+  }
+
+  const receipt = writePreflightReceipt(opts.receiptOutPath, providerGate, cellResults, {
+    treeSha256: opts.treeSha256,
+    repoRoot,
+    preflightLedgerPath,
+  });
+  const verified = verifyPreflightReceipt(opts.receiptOutPath, supported, {
+    treeSha256: opts.treeSha256,
+    repoRoot,
+    requireLedgerAttestation: true,
+  });
+  return {
+    receipt,
+    receipt_path: resolve(opts.receiptOutPath),
+    receipt_sha256: verified.sha256,
+    preflight_ledger_path: preflightLedgerPath,
+    provider_gate: providerGate,
+    cells: cellResults,
+  };
+}
+
 interface ParsedCli {
   command: string;
   positional: string[];
@@ -2894,7 +3238,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         'Usage: bun run knowing-doing <list|inspect|preflight|run> [options]',
         '  list                         List frozen dev cases and verify dev MANIFEST.json SHA-256 digests',
         '  inspect <case-id>            Show public world.json details for one dev case',
-        '  preflight [--dry-run]        Display 34/49 compatibility matrix and preflight cost projection',
+        '  preflight [--dry-run|--live] Inspect compatibility matrix or run live provider-probe + 2-turn MCP preflight to emit an attested receipt',
         '  run --mock --cap 0           Run keyless 0-Docker offline hello-world over real HTTP MCP + grader',
         '  run --dry-run                Print balanced schedule and itemized cost estimate ($0)',
       ].join('\n');
@@ -2949,7 +3293,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
     }
 
     if (cli.command === 'preflight') {
-      verifyDevManifest();
+      const manifestCheck = verifyDevManifest();
       const cells = filterMatrix(cli);
       const projections = cells.map((c) => ({
         cell_id: c.cellId,
@@ -2964,11 +3308,50 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         worst_case_reservation_usd: c.worstCaseReservationUsd,
       }));
       const totalPreflightUsd = Number(projections.reduce((acc, p) => acc + p.two_turn_preflight_usd, 0).toFixed(4));
+      if (cli.flags.has('--live')) {
+        const ledgerPath = cli.values.get('--budget-ledger');
+        const receiptPath = cli.values.get('--preflight-receipt') ?? cli.values.get('--out');
+        if (!ledgerPath || !receiptPath || ledgerPath.trim() === '' || receiptPath.trim() === '') {
+          return {
+            exitCode: EXIT_CONFIG_OR_LEDGER,
+            stdout: '',
+            stderr:
+              'HE-KD-PREFLIGHT-001 live preflight requires --budget-ledger <path> and --preflight-receipt <path> (or --out <path>).\n',
+          };
+        }
+        const capRaw = cli.values.get('--cap');
+        let maxProgramCapUsd: number | undefined;
+        if (capRaw !== undefined) {
+          maxProgramCapUsd = Number(capRaw);
+          if (!Number.isFinite(maxProgramCapUsd) || maxProgramCapUsd <= 0) {
+            return {
+              exitCode: EXIT_CONFIG_OR_LEDGER,
+              stdout: '',
+              stderr: 'HE-KD-CLI-001 --cap must be a positive USD number for live preflight\n',
+            };
+          }
+        }
+        const timeoutOverrideSec = parseOptionalPositiveInt(cli, '--timeout-s');
+        const cases = filterCases(cli);
+        const pfSummary = await runLiveKnowingDoingPreflight({
+          cells,
+          world: cases[0]!.world,
+          ledgerPath: resolve(ledgerPath),
+          receiptOutPath: resolve(receiptPath),
+          ...(maxProgramCapUsd !== undefined ? { maxProgramCapUsd } : {}),
+          ...(timeoutOverrideSec !== undefined ? { timeoutOverrideSec } : {}),
+          treeSha256: manifestCheck.treeSha256,
+        });
+        const stdout = asJson
+          ? JSON.stringify(pfSummary, null, 2) + '\n'
+          : `knowing-doing preflight COMPLETE (live): ${pfSummary.cells.length} cell(s) SUPPORTED_VERIFIED, receipt=${pfSummary.receipt_path} sha256=${pfSummary.receipt_sha256.slice(0, 12)} ledger=${pfSummary.preflight_ledger_path}\n`;
+        return { exitCode: EXIT_OK, stdout, stderr: '' };
+      }
       if (!cli.flags.has('--dry-run') && !cli.flags.has('--mock')) {
         return {
           exitCode: EXIT_GATE_HALT,
           stdout: '',
-          stderr: 'HE-KD-PREFLIGHT-001 live preflight requires a dedicated preflight ledger (derived beside --budget-ledger) and an authorized run window; pass --dry-run for offline inspection.\n',
+          stderr: 'HE-KD-PREFLIGHT-001 pass --dry-run for offline inspection, or pass --live --budget-ledger <path> --preflight-receipt <path> to execute provider-probe + 2-turn MCP preflight.\n',
         };
       }
       const payload = {
@@ -3190,6 +3573,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         treeSha256: manifestCheck.treeSha256,
         ...(preflightReceiptRaw ? { preflightReceiptPath: resolve(preflightReceiptRaw) } : {}),
         requirePreflightReceipt: true,
+        requirePreflightLedgerAttestation: true,
       });
       const exitCode = liveSummary.cap_stop || liveSummary.reconcile_failures > 0
         ? EXIT_GATE_HALT
