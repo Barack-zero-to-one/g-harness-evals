@@ -36,7 +36,8 @@ import {
   type MinProvider,
   type MinimalLoopResult,
 } from '../../harnesses/knowing-doing-min/min-harness.ts';
-import type { CompatibilityStatus, MatrixCell, ToolExposureMode } from './matrix.ts';
+import { checkoutProvenance } from '../trial/provenance.ts';
+import { PINNED_HARNESSES, type CompatibilityStatus, type MatrixCell, type ToolExposureMode } from './matrix.ts';
 
 export interface ProviderGateResult {
   ok: boolean;
@@ -600,52 +601,127 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
   }
 }
 
+export const DEFAULT_PREFLIGHT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+export interface HarnessPreflightFingerprint {
+  pinned_version: string;
+  checkout_digest: string;
+}
+
 export interface PreflightReceiptCell {
   cell_id: string;
   model_id: string;
   harness: string;
   status: CompatibilityStatus;
+  hard_stop?: boolean;
+  reason?: string;
 }
 
 export interface PreflightReceipt {
   schema_version: 1;
   generated_at: string;
+  tree_sha256?: string;
+  harness_provenance?: Record<string, HarnessPreflightFingerprint>;
   provider_gate: {
     ok: boolean;
     hardStop: boolean;
     checked_providers: string[];
+    checked_models: string[];
     hardStopReasons: string[];
   };
   cells: PreflightReceiptCell[];
+}
+
+export function computeHarnessPreflightFingerprint(
+  harness: string,
+  repoRoot: string,
+): HarnessPreflightFingerprint {
+  const pinned = PINNED_HARNESSES.find((h) => h.name === harness);
+  const pinnedVersion = pinned?.pinnedVersion ?? 'unknown';
+  const manifestProv = checkoutProvenance(harness, repoRoot);
+  if (manifestProv) {
+    return { pinned_version: pinnedVersion, checkout_digest: manifestProv.digest };
+  }
+  const fallbackCandidates = ['adapter.sh', 'compose.yaml', 'compose.openai.yaml', 'pin.json'];
+  const lines: string[] = [];
+  for (const rel of fallbackCandidates) {
+    const abs = join(repoRoot, 'harnesses', harness, rel);
+    if (!existsSync(abs)) continue;
+    const h = createHash('sha256').update(readFileSync(abs)).digest('hex');
+    lines.push(`${h}  harnesses/${harness}/${rel}`);
+  }
+  if (lines.length === 0) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `cannot compute checkout provenance for harness ${JSON.stringify(harness)} under ${repoRoot}`,
+    );
+  }
+  const digest = createHash('sha256').update(lines.join('\n') + '\n', 'utf8').digest('hex');
+  return { pinned_version: pinnedVersion, checkout_digest: digest };
 }
 
 export function writePreflightReceipt(
   outPath: string,
   providerGate: ProviderGateResult,
   cellResults: TwoTurnPreflightCellResult[],
+  meta?: { treeSha256?: string; repoRoot?: string },
 ): PreflightReceipt {
+  const okAnswers = providerGate.answers.filter((a) => a.ok);
   const checkedProviders = [
     ...new Set(
-      providerGate.answers
-        .filter((a) => a.ok)
+      okAnswers
         .map((a) => String(a.provider ?? '').trim())
         .filter((p) => p.length > 0),
     ),
   ].sort();
+  const checkedModels = [
+    ...new Set(
+      okAnswers
+        .map((a) => {
+          const p = String(a.provider ?? '').trim();
+          const m = String(a.model ?? '').trim();
+          return p && m ? `${p}:${m}` : '';
+        })
+        .filter((id) => id.length > 0),
+    ),
+  ].sort();
+
+  const cellHardStops = cellResults.filter((r) => r.hardStop);
+  const anyHardStop = Boolean(providerGate.hardStop || cellHardStops.length > 0);
+  const hardStopReasons = [
+    ...providerGate.hardStopReasons,
+    ...cellHardStops.map((r) => `${r.cellId}: ${r.reason}`),
+  ];
+
+  let harnessProvenanceMap: Record<string, HarnessPreflightFingerprint> | undefined;
+  if (meta?.repoRoot) {
+    const harnesses = [...new Set(cellResults.map((r) => r.harness))].sort();
+    harnessProvenanceMap = {};
+    for (const h of harnesses) {
+      harnessProvenanceMap[h] = computeHarnessPreflightFingerprint(h, meta.repoRoot);
+    }
+  }
+
   const receipt: PreflightReceipt = {
     schema_version: 1,
     generated_at: new Date().toISOString(),
+    ...(meta?.treeSha256 ? { tree_sha256: meta.treeSha256 } : {}),
+    ...(harnessProvenanceMap && Object.keys(harnessProvenanceMap).length > 0
+      ? { harness_provenance: harnessProvenanceMap }
+      : {}),
     provider_gate: {
-      ok: Boolean(providerGate.ok && !providerGate.hardStop),
-      hardStop: Boolean(providerGate.hardStop),
+      ok: Boolean(providerGate.ok && !anyHardStop),
+      hardStop: anyHardStop,
       checked_providers: checkedProviders,
-      hardStopReasons: [...providerGate.hardStopReasons],
+      checked_models: checkedModels,
+      hardStopReasons,
     },
     cells: cellResults.map((r) => ({
       cell_id: r.cellId,
       model_id: r.modelId,
       harness: r.harness,
       status: r.status,
+      ...(r.hardStop ? { hard_stop: true, reason: r.reason } : {}),
     })),
   };
   const resolved = resolve(outPath);
@@ -659,6 +735,7 @@ export function writePreflightReceipt(
 export function verifyPreflightReceipt(
   receiptPath: string,
   supportedCells: MatrixCell[],
+  opts?: { treeSha256?: string; repoRoot?: string; maxAgeMs?: number; nowMs?: number },
 ): { receipt: PreflightReceipt; sha256: string } {
   const resolved = resolve(receiptPath);
   if (!existsSync(resolved)) {
@@ -688,6 +765,32 @@ export function verifyPreflightReceipt(
       `preflight receipt (${resolved}) has unsupported schema_version ${JSON.stringify(obj.schema_version)} (expected 1)`,
     );
   }
+  if (typeof obj.generated_at !== 'string' || obj.generated_at.trim().length === 0) {
+    throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) is missing a valid ISO-8601 generated_at timestamp`);
+  }
+  const generatedMs = Date.parse(obj.generated_at);
+  if (!Number.isFinite(generatedMs)) {
+    throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) has unparseable generated_at ${JSON.stringify(obj.generated_at)}`);
+  }
+  const nowMs = opts?.nowMs ?? Date.now();
+  const maxAgeMs = opts?.maxAgeMs ?? DEFAULT_PREFLIGHT_MAX_AGE_MS;
+  if (generatedMs > nowMs + 60_000) {
+    throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) generated_at (${obj.generated_at}) is in the future`);
+  }
+  if (nowMs - generatedMs > maxAgeMs) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) generated_at (${obj.generated_at}) is older than the ${Math.round(maxAgeMs / 3_600_000)}h preflight TTL; re-run preflight before launching`,
+    );
+  }
+  if (opts?.treeSha256 !== undefined) {
+    if (typeof obj.tree_sha256 !== 'string' || obj.tree_sha256 !== opts.treeSha256) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `preflight receipt (${resolved}) tree_sha256 (${JSON.stringify(obj.tree_sha256 ?? null)}) does not match current benchmark tree ${opts.treeSha256.slice(0, 12)}`,
+      );
+    }
+  }
   const pg = obj.provider_gate as Record<string, unknown> | undefined;
   if (!pg || typeof pg !== 'object' || Array.isArray(pg)) {
     throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) is missing provider_gate`);
@@ -699,39 +802,11 @@ export function verifyPreflightReceipt(
       `preflight receipt (${resolved}) recorded a provider account hard stop: ${reasons}`,
     );
   }
-  if (pg.ok !== true) {
-    throw new RunnerError(
-      'HE-KD-PREFLIGHT-001',
-      `preflight receipt (${resolved}) provider_gate did not pass (ok=${JSON.stringify(pg.ok)})`,
-    );
-  }
-  if (!Array.isArray(pg.checked_providers) || !pg.checked_providers.every((p) => typeof p === 'string' && p.length > 0)) {
-    throw new RunnerError(
-      'HE-KD-PREFLIGHT-001',
-      `preflight receipt (${resolved}) provider_gate.checked_providers must be a non-empty string array`,
-    );
-  }
-  const checkedProviders = new Set(pg.checked_providers as string[]);
-  const requiredProviders = new Set<string>();
-  for (const c of supportedCells) {
-    const primary = c.modelId.split(':')[0];
-    if (primary) requiredProviders.add(primary);
-    for (const u of c.utilityModels) {
-      const up = u.split(':')[0];
-      if (up) requiredProviders.add(up);
-    }
-  }
-  const missingProviders = [...requiredProviders].filter((p) => !checkedProviders.has(p));
-  if (missingProviders.length > 0) {
-    throw new RunnerError(
-      'HE-KD-PREFLIGHT-001',
-      `preflight receipt (${resolved}) did not verify provider_gate for required provider(s): ${missingProviders.join(', ')}`,
-    );
-  }
   if (!Array.isArray(obj.cells)) {
     throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) is missing cells array`);
   }
   const cellById = new Map<string, PreflightReceiptCell>();
+  const hardStoppedCells: string[] = [];
   for (const rawCell of obj.cells) {
     if (
       !rawCell ||
@@ -745,7 +820,73 @@ export function verifyPreflightReceipt(
       throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) contains a malformed cell record`);
     }
     const c = rawCell as PreflightReceiptCell;
+    if (c.hard_stop === true) {
+      hardStoppedCells.push(c.reason ? `${c.cell_id}: ${c.reason}` : c.cell_id);
+    }
+    if (cellById.has(c.cell_id)) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) contains duplicate cell_id ${JSON.stringify(c.cell_id)}`);
+    }
     cellById.set(c.cell_id, c);
+  }
+  if (hardStoppedCells.length > 0) {
+    throw new RunnerError(
+      'HE-PROVIDER-001',
+      `preflight receipt (${resolved}) recorded a 2-turn provider hard stop: ${hardStoppedCells.join('; ')}`,
+    );
+  }
+  if (pg.ok !== true) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) provider_gate did not pass (ok=${JSON.stringify(pg.ok)})`,
+    );
+  }
+  if (
+    !Array.isArray(pg.checked_providers) ||
+    pg.checked_providers.length === 0 ||
+    !pg.checked_providers.every((p) => typeof p === 'string' && p.length > 0)
+  ) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) provider_gate.checked_providers must be a non-empty string array`,
+    );
+  }
+  if (
+    !Array.isArray(pg.checked_models) ||
+    pg.checked_models.length === 0 ||
+    !pg.checked_models.every((m) => typeof m === 'string' && m.includes(':'))
+  ) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) provider_gate.checked_models must be a non-empty array of provider:model IDs`,
+    );
+  }
+  const checkedProviders = new Set(pg.checked_providers as string[]);
+  const checkedModels = new Set(pg.checked_models as string[]);
+  const requiredProviders = new Set<string>();
+  const requiredModels = new Set<string>();
+  for (const c of supportedCells) {
+    requiredModels.add(c.modelId);
+    const primary = c.modelId.split(':')[0];
+    if (primary) requiredProviders.add(primary);
+    for (const u of c.utilityModels) {
+      requiredModels.add(u);
+      const up = u.split(':')[0];
+      if (up) requiredProviders.add(up);
+    }
+  }
+  const missingProviders = [...requiredProviders].filter((p) => !checkedProviders.has(p));
+  if (missingProviders.length > 0) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) did not verify provider_gate for required provider(s): ${missingProviders.join(', ')}`,
+    );
+  }
+  const missingModels = [...requiredModels].filter((m) => !checkedModels.has(m));
+  if (missingModels.length > 0) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) did not verify provider_gate for required model(s): ${missingModels.join(', ')}`,
+    );
   }
   const unverified: string[] = [];
   for (const c of supportedCells) {
@@ -763,6 +904,39 @@ export function verifyPreflightReceipt(
       'HE-KD-PREFLIGHT-001',
       `preflight receipt (${resolved}) lacks SUPPORTED_VERIFIED 2-turn MCP proof for: ${unverified.join(', ')}`,
     );
+  }
+  if (opts?.repoRoot !== undefined) {
+    const prov = obj.harness_provenance;
+    if (!prov || typeof prov !== 'object' || Array.isArray(prov)) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `preflight receipt (${resolved}) is missing harness_provenance map`,
+      );
+    }
+    const provMap = prov as Record<string, unknown>;
+    const requiredHarnesses = [...new Set(supportedCells.map((c) => c.harness))].sort();
+    for (const h of requiredHarnesses) {
+      const rec = provMap[h] as Record<string, unknown> | undefined;
+      if (
+        !rec ||
+        typeof rec !== 'object' ||
+        Array.isArray(rec) ||
+        typeof rec.pinned_version !== 'string' ||
+        typeof rec.checkout_digest !== 'string'
+      ) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `preflight receipt (${resolved}) is missing valid harness_provenance for ${h}`,
+        );
+      }
+      const expected = computeHarnessPreflightFingerprint(h, opts.repoRoot);
+      if (rec.pinned_version !== expected.pinned_version || rec.checkout_digest !== expected.checkout_digest) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `preflight receipt (${resolved}) harness_provenance for ${h} (${rec.pinned_version}/${rec.checkout_digest.slice(0, 12)}) does not match checkout (${expected.pinned_version}/${expected.checkout_digest.slice(0, 12)})`,
+        );
+      }
+    }
   }
   const sha256 = createHash('sha256').update(raw, 'utf8').digest('hex');
   return { receipt: parsed as PreflightReceipt, sha256 };

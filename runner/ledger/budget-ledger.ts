@@ -728,6 +728,7 @@ export function readLedgerKeySpend(ledgerPath: string, runId: string, key: strin
   if (!existsSync(ledgerPath)) return { usd: 0, requests: 0, open: 0 };
   const db = new Database(ledgerPath, { readonly: true });
   try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     const suffix = ` [${key}]`;
     const row = db.query<{ usd: number; requests: number; open: number }, [string, string, string]>(
       `SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS usd, COUNT(*) AS requests,
@@ -740,6 +741,29 @@ export function readLedgerKeySpend(ledgerPath: string, runId: string, key: strin
   }
 }
 
+/** Single-query read-only map of durable spend per metering-proxy key (" [<key>]" suffix) within one run.
+ *  Avoids opening SQLite O(N) times when summarizing multi-hundred-pair runs. */
+export function readLedgerRunKeySpends(ledgerPath: string, runId: string): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!existsSync(ledgerPath)) return out;
+  const db = new Database(ledgerPath, { readonly: true });
+  try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    const rows = db.query<{ description: string; usd: number }, [string]>(
+      `SELECT description, COALESCE(actual_usd, reserved_usd) AS usd FROM entries WHERE run_id = ?`,
+    ).all(runId);
+    for (const row of rows) {
+      const m = / \[([^\[\]]+)\]$/.exec(row.description);
+      if (!m) continue;
+      const key = m[1]!;
+      out.set(key, (out.get(key) ?? 0) + (Number(row.usd) || 0));
+    }
+    return out;
+  } finally {
+    db.close();
+  }
+}
+
 /** Read-only count of unsettled (actual_usd IS NULL) reservation rows for `runId` (or one `key` within `runId`).
  *  Returns `{ exists: false, open: 0 }` when the ledger file or `runs` row is absent so callers never treat missing
  *  accounting as settled, and includes $0 open reservations. */
@@ -747,6 +771,7 @@ export function readLedgerOpenEntries(ledgerPath: string, runId: string, key?: s
   if (!existsSync(ledgerPath)) return { exists: false, open: 0 };
   const db = new Database(ledgerPath, { readonly: true });
   try {
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     const runRow = db.query<{ one: number }, [string]>(`SELECT 1 AS one FROM runs WHERE run_id = ?`).get(runId);
     if (!runRow) return { exists: false, open: 0 };
     if (key) {

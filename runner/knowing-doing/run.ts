@@ -20,7 +20,7 @@ import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtemp
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Termination } from '../contracts.ts';
-import { BudgetExceededError, BudgetRun, ledgerPaths, ledgerStatus, readLedgerKeySpend } from '../ledger/budget-ledger.ts';
+import { BudgetExceededError, BudgetRun, ledgerPaths, ledgerStatus, readLedgerKeySpend, readLedgerRunKeySpends } from '../ledger/budget-ledger.ts';
 import { RunnerError } from '../errors.ts';
 import { sanitizeWorkspace } from '../sanitize-workspace.ts';
 import {
@@ -46,7 +46,7 @@ import type { CaseBundle, StructuredDiagnosis, TaskDispatchSpec, WorldSpec } fro
 import { McpHttpClient, redactSecrets } from '../../harnesses/knowing-doing-min/min-harness.ts';
 import { gradeScenarioRun, type GradedMetrics } from '../grade/knowing-doing.ts';
 import { loadDevCase, loadDevCases, verifyDevManifest } from './cases.ts';
-import { verifyPreflightReceipt } from './preflight.ts';
+import { computeHarnessPreflightFingerprint, type HarnessPreflightFingerprint, verifyPreflightReceipt } from './preflight.ts';
 import {
   buildCompatibilityMatrix,
   PINNED_HARNESSES,
@@ -152,6 +152,61 @@ export interface PairCheckpointRecord {
   metrics?: GradedMetrics;
 }
 
+function parseStringArrayField(raw: unknown, label: string, fieldName: string): string[] | null {
+  if (raw === undefined) return null;
+  if (!Array.isArray(raw) || !raw.every((v) => typeof v === 'string' && v.length > 0)) {
+    throw new RunnerError('HE-RUN-003', `${label} has invalid ${fieldName}`);
+  }
+  return [...new Set(raw as string[])].sort();
+}
+
+function parsePreflightHarnessProvMap(
+  raw: unknown,
+  label: string,
+): Record<string, HarnessPreflightFingerprint> | null {
+  if (raw === undefined) return null;
+  if (!isPlainRecord(raw)) {
+    throw new RunnerError('HE-RUN-003', `${label} has invalid preflight_harness_provenance`);
+  }
+  const out: Record<string, HarnessPreflightFingerprint> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (
+      !isPlainRecord(v) ||
+      typeof v.pinned_version !== 'string' ||
+      v.pinned_version.length === 0 ||
+      typeof v.checkout_digest !== 'string' ||
+      v.checkout_digest.length === 0
+    ) {
+      throw new RunnerError('HE-RUN-003', `${label} has invalid preflight_harness_provenance entry for ${k}`);
+    }
+    out[k] = { pinned_version: v.pinned_version, checkout_digest: v.checkout_digest };
+  }
+  return out;
+}
+
+function sameStringSet(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+function sameHarnessProvMap(
+  a: Record<string, HarnessPreflightFingerprint>,
+  b: Record<string, HarnessPreflightFingerprint>,
+): boolean {
+  const keysA = Object.keys(a).sort();
+  const keysB = Object.keys(b).sort();
+  if (!sameStringSet(keysA, keysB)) return false;
+  for (const k of keysA) {
+    if (a[k]!.pinned_version !== b[k]!.pinned_version || a[k]!.checkout_digest !== b[k]!.checkout_digest) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export class PairCheckpointStore {
   private readonly records = new Map<string, PairCheckpointRecord>();
   private readonly imageProvenance: Record<string, HarnessProvenance> = {};
@@ -160,11 +215,15 @@ export class PairCheckpointStore {
   private ledgerPath?: string;
   private ledgerRunStartedAt?: string;
   private preflightReceiptSha256?: string;
+  private preflightVerifiedCells?: string[];
+  private preflightHarnessProvenance?: Record<string, HarnessPreflightFingerprint>;
   readonly fileRunId: string | null = null;
   readonly fileTreeSha256: string | null = null;
   readonly fileLedgerPath: string | null = null;
   readonly fileLedgerRunStartedAt: string | null = null;
   readonly filePreflightReceiptSha256: string | null = null;
+  readonly filePreflightVerifiedCells: string[] | null = null;
+  readonly filePreflightHarnessProvenance: Record<string, HarnessPreflightFingerprint> | null = null;
   readonly existedOnLoad: boolean = false;
 
   constructor(private readonly filePath: string, runId?: string, treeSha256?: string) {
@@ -178,6 +237,8 @@ export class PairCheckpointStore {
         ledger_path?: unknown;
         ledger_run_started_at?: unknown;
         preflight_receipt_sha256?: unknown;
+        preflight_verified_cells?: unknown;
+        preflight_harness_provenance?: unknown;
         image_provenance?: unknown;
         pairs?: PairCheckpointRecord[];
       };
@@ -188,6 +249,8 @@ export class PairCheckpointStore {
           ledger_path?: unknown;
           ledger_run_started_at?: unknown;
           preflight_receipt_sha256?: unknown;
+          preflight_verified_cells?: unknown;
+          preflight_harness_provenance?: unknown;
           image_provenance?: unknown;
           pairs?: PairCheckpointRecord[];
         };
@@ -245,6 +308,23 @@ export class PairCheckpointStore {
         this.filePreflightReceiptSha256 = parsed.preflight_receipt_sha256;
         this.preflightReceiptSha256 = parsed.preflight_receipt_sha256;
       }
+      const parsedVerifiedCells = parseStringArrayField(
+        parsed.preflight_verified_cells,
+        `output directory checkpoint (${filePath})`,
+        'preflight_verified_cells',
+      );
+      if (parsedVerifiedCells !== null) {
+        this.filePreflightVerifiedCells = parsedVerifiedCells;
+        this.preflightVerifiedCells = parsedVerifiedCells;
+      }
+      const parsedPreflightProv = parsePreflightHarnessProvMap(
+        parsed.preflight_harness_provenance,
+        `output directory checkpoint (${filePath})`,
+      );
+      if (parsedPreflightProv !== null) {
+        this.filePreflightHarnessProvenance = parsedPreflightProv;
+        this.preflightHarnessProvenance = parsedPreflightProv;
+      }
       Object.assign(
         this.imageProvenance,
         parseImageProvenanceMap(parsed.image_provenance, `output directory checkpoint (${filePath})`),
@@ -276,6 +356,12 @@ export class PairCheckpointStore {
       ...(this.ledgerPath ? { ledger_path: this.ledgerPath } : {}),
       ...(this.ledgerRunStartedAt ? { ledger_run_started_at: this.ledgerRunStartedAt } : {}),
       ...(this.preflightReceiptSha256 ? { preflight_receipt_sha256: this.preflightReceiptSha256 } : {}),
+      ...(this.preflightVerifiedCells && this.preflightVerifiedCells.length > 0
+        ? { preflight_verified_cells: this.preflightVerifiedCells }
+        : {}),
+      ...(this.preflightHarnessProvenance && Object.keys(this.preflightHarnessProvenance).length > 0
+        ? { preflight_harness_provenance: this.preflightHarnessProvenance }
+        : {}),
       ...(Object.keys(this.imageProvenance).length > 0 ? { image_provenance: this.imageProvenance } : {}),
       pairs: [...this.records.values()],
     };
@@ -312,6 +398,8 @@ export class PairCheckpointStore {
     ledgerPath?: string | null;
     ledgerRunStartedAt?: string | null;
     preflightReceiptSha256?: string | null;
+    preflightVerifiedCells?: string[] | null;
+    preflightHarnessProvenance?: Record<string, HarnessPreflightFingerprint> | null;
   }): void {
     let changed = false;
     if (identity.ledgerPath && this.ledgerPath !== identity.ledgerPath) {
@@ -324,6 +412,23 @@ export class PairCheckpointStore {
     }
     if (identity.preflightReceiptSha256 && this.preflightReceiptSha256 !== identity.preflightReceiptSha256) {
       this.preflightReceiptSha256 = identity.preflightReceiptSha256;
+      changed = true;
+    }
+    if (
+      identity.preflightVerifiedCells &&
+      identity.preflightVerifiedCells.length > 0 &&
+      (!this.preflightVerifiedCells || !sameStringSet(this.preflightVerifiedCells, identity.preflightVerifiedCells))
+    ) {
+      this.preflightVerifiedCells = [...identity.preflightVerifiedCells];
+      changed = true;
+    }
+    if (
+      identity.preflightHarnessProvenance &&
+      Object.keys(identity.preflightHarnessProvenance).length > 0 &&
+      (!this.preflightHarnessProvenance ||
+        !sameHarnessProvMap(this.preflightHarnessProvenance, identity.preflightHarnessProvenance))
+    ) {
+      this.preflightHarnessProvenance = { ...identity.preflightHarnessProvenance };
       changed = true;
     }
     if (changed && existsSync(this.filePath)) {
@@ -339,6 +444,12 @@ export class PairCheckpointStore {
       (!this.ledgerPath || this.fileLedgerPath === this.ledgerPath) &&
       (!this.ledgerRunStartedAt || this.fileLedgerRunStartedAt === this.ledgerRunStartedAt) &&
       (!this.preflightReceiptSha256 || this.filePreflightReceiptSha256 === this.preflightReceiptSha256) &&
+      (!this.preflightVerifiedCells ||
+        (this.filePreflightVerifiedCells !== null &&
+          sameStringSet(this.filePreflightVerifiedCells, this.preflightVerifiedCells))) &&
+      (!this.preflightHarnessProvenance ||
+        (this.filePreflightHarnessProvenance !== null &&
+          sameHarnessProvMap(this.filePreflightHarnessProvenance, this.preflightHarnessProvenance))) &&
       existsSync(this.filePath)
     ) {
       return;
@@ -719,6 +830,8 @@ export interface LiveMatrixSummary {
   ledger_path: string;
   ledger_run_started_at?: string;
   preflight_receipt_sha256?: string;
+  preflight_verified_cells?: string[];
+  preflight_harness_provenance?: Record<string, HarnessPreflightFingerprint>;
   out_dir: string;
   tree_sha256: string;
   cap_usd: number;
@@ -914,6 +1027,8 @@ interface OutDirOwnership {
   priorLedgerPath: string | null;
   priorLedgerRunStartedAt: string | null;
   priorPreflightReceiptSha256: string | null;
+  priorPreflightVerifiedCells: string[] | null;
+  priorPreflightHarnessProvenance: Record<string, HarnessPreflightFingerprint> | null;
 }
 
 function assertOutDirRunOwnership(
@@ -929,6 +1044,8 @@ function assertOutDirRunOwnership(
       priorLedgerPath: null,
       priorLedgerRunStartedAt: null,
       priorPreflightReceiptSha256: null,
+      priorPreflightVerifiedCells: null,
+      priorPreflightHarnessProvenance: null,
     };
   }
 
@@ -944,6 +1061,8 @@ function assertOutDirRunOwnership(
   let scorecardLedgerPath: string | null = null;
   let scorecardLedgerStartedAt: string | null = null;
   let scorecardPreflightSha: string | null = null;
+  let scorecardPreflightCells: string[] | null = null;
+  let scorecardPreflightProv: Record<string, HarnessPreflightFingerprint> | null = null;
   const priorProvenance: Record<string, HarnessProvenance> = {};
   const scorecardPath = join(outDir, 'scorecard.json');
   if (existsSync(scorecardPath)) {
@@ -954,6 +1073,8 @@ function assertOutDirRunOwnership(
       ledger_path?: unknown;
       ledger_run_started_at?: unknown;
       preflight_receipt_sha256?: unknown;
+      preflight_verified_cells?: unknown;
+      preflight_harness_provenance?: unknown;
       image_provenance?: unknown;
     };
     try {
@@ -964,6 +1085,8 @@ function assertOutDirRunOwnership(
         ledger_path?: unknown;
         ledger_run_started_at?: unknown;
         preflight_receipt_sha256?: unknown;
+        preflight_verified_cells?: unknown;
+        preflight_harness_provenance?: unknown;
         image_provenance?: unknown;
       };
     } catch (err) {
@@ -998,15 +1121,33 @@ function assertOutDirRunOwnership(
         );
       }
     }
-    if (typeof parsed.ledger_path === 'string' && parsed.ledger_path.length > 0) {
+    if (parsed.ledger_path !== undefined) {
+      if (typeof parsed.ledger_path !== 'string' || parsed.ledger_path.length === 0) {
+        throw new RunnerError('HE-RUN-003', `output directory scorecard (${scorecardPath}) has invalid ledger_path`);
+      }
       scorecardLedgerPath = parsed.ledger_path;
     }
-    if (typeof parsed.ledger_run_started_at === 'string' && parsed.ledger_run_started_at.length > 0) {
+    if (parsed.ledger_run_started_at !== undefined) {
+      if (typeof parsed.ledger_run_started_at !== 'string' || parsed.ledger_run_started_at.length === 0) {
+        throw new RunnerError('HE-RUN-003', `output directory scorecard (${scorecardPath}) has invalid ledger_run_started_at`);
+      }
       scorecardLedgerStartedAt = parsed.ledger_run_started_at;
     }
-    if (typeof parsed.preflight_receipt_sha256 === 'string' && parsed.preflight_receipt_sha256.length > 0) {
+    if (parsed.preflight_receipt_sha256 !== undefined) {
+      if (typeof parsed.preflight_receipt_sha256 !== 'string' || parsed.preflight_receipt_sha256.length === 0) {
+        throw new RunnerError('HE-RUN-003', `output directory scorecard (${scorecardPath}) has invalid preflight_receipt_sha256`);
+      }
       scorecardPreflightSha = parsed.preflight_receipt_sha256;
     }
+    scorecardPreflightCells = parseStringArrayField(
+      parsed.preflight_verified_cells,
+      `output directory scorecard (${scorecardPath})`,
+      'preflight_verified_cells',
+    );
+    scorecardPreflightProv = parsePreflightHarnessProvMap(
+      parsed.preflight_harness_provenance,
+      `output directory scorecard (${scorecardPath})`,
+    );
     const scorecardProv = parseImageProvenanceMap(
       parsed.image_provenance,
       `output directory scorecard (${scorecardPath})`,
@@ -1059,6 +1200,26 @@ function assertOutDirRunOwnership(
       `output directory preflight_receipt_sha256 disagrees between checkpoints.json and scorecard.json`,
     );
   }
+  if (
+    ckpt.filePreflightVerifiedCells &&
+    scorecardPreflightCells &&
+    !sameStringSet(ckpt.filePreflightVerifiedCells, scorecardPreflightCells)
+  ) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `output directory preflight_verified_cells disagrees between checkpoints.json and scorecard.json`,
+    );
+  }
+  if (
+    ckpt.filePreflightHarnessProvenance &&
+    scorecardPreflightProv &&
+    !sameHarnessProvMap(ckpt.filePreflightHarnessProvenance, scorecardPreflightProv)
+  ) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `output directory preflight_harness_provenance disagrees between checkpoints.json and scorecard.json`,
+    );
+  }
 
   const verifiedOwner = ckpt.fileRunId === runId || scorecardRunId === runId;
   if (!verifiedOwner) {
@@ -1095,6 +1256,8 @@ function assertOutDirRunOwnership(
     priorLedgerPath: ckpt.fileLedgerPath ?? scorecardLedgerPath,
     priorLedgerRunStartedAt: ckpt.fileLedgerRunStartedAt ?? scorecardLedgerStartedAt,
     priorPreflightReceiptSha256: ckpt.filePreflightReceiptSha256 ?? scorecardPreflightSha,
+    priorPreflightVerifiedCells: ckpt.filePreflightVerifiedCells ?? scorecardPreflightCells,
+    priorPreflightHarnessProvenance: ckpt.filePreflightHarnessProvenance ?? scorecardPreflightProv,
   };
 }
 
@@ -1860,6 +2023,8 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     priorLedgerPath,
     priorLedgerRunStartedAt,
     priorPreflightReceiptSha256,
+    priorPreflightVerifiedCells,
+    priorPreflightHarnessProvenance,
   } = ownership;
 
   // Fail closed if owned artifacts already exist in outDir and caller omitted --resume:
@@ -1871,10 +2036,25 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     );
   }
 
+  // Verify bound ledger path immediately before reading the ledger, inspecting Docker, or opening leases.
+  const canonicalLedgerPath = ledgerPaths(opts.ledgerPath).ledger;
+  if (priorLedgerPath && ledgerPaths(priorLedgerPath).ledger !== canonicalLedgerPath) {
+    throw new RunnerError(
+      'HE-KD-LEDGER-002',
+      `output directory (${opts.outDir}) is bound to ledger ${ledgerPaths(priorLedgerPath).ledger}, not ${canonicalLedgerPath}; refusing to attach a different ledger to run_id ${JSON.stringify(opts.runId)}`,
+    );
+  }
+
   // Enforce verified provider-probe + 2-turn MCP preflight receipt before Docker or opening any spend lease.
   let verifiedPreflightSha: string | null = priorPreflightReceiptSha256;
+  let verifiedPreflightCells: string[] | null = priorPreflightVerifiedCells;
+  let verifiedPreflightHarnessProv: Record<string, HarnessPreflightFingerprint> | null =
+    priorPreflightHarnessProvenance;
   if (opts.preflightReceiptPath !== undefined) {
-    const verified = verifyPreflightReceipt(opts.preflightReceiptPath, supported);
+    const verified = verifyPreflightReceipt(opts.preflightReceiptPath, supported, {
+      treeSha256: opts.treeSha256,
+      repoRoot,
+    });
     if (priorPreflightReceiptSha256 && priorPreflightReceiptSha256 !== verified.sha256) {
       throw new RunnerError(
         'HE-KD-PREFLIGHT-001',
@@ -1882,6 +2062,12 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       );
     }
     verifiedPreflightSha = verified.sha256;
+    verifiedPreflightCells = [
+      ...new Set(verified.receipt.cells.filter((c) => c.status === 'SUPPORTED_VERIFIED').map((c) => c.cell_id)),
+    ].sort();
+    verifiedPreflightHarnessProv = verified.receipt.harness_provenance
+      ? { ...verified.receipt.harness_provenance }
+      : null;
   } else if (opts.requirePreflightReceipt && !verifiedPreflightSha && !(opts.resume && hasOwnedArtifacts)) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
@@ -2063,20 +2249,75 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     phases.push({ useInternalNetwork: false, items: pendingSchedule });
   }
 
-  const canonicalLedgerPath = ledgerPaths(opts.ledgerPath).ledger;
+  // When live episodes remain pending and --preflight-receipt was omitted on --resume, verify that
+  // every scheduled cell and its current harness checkout provenance are covered by the persisted receipt.
+  if (
+    opts.requirePreflightReceipt &&
+    opts.preflightReceiptPath === undefined &&
+    pendingSchedule.length > 0 &&
+    reconcileFailures === 0
+  ) {
+    if (!verifiedPreflightSha || !verifiedPreflightCells || verifiedPreflightCells.length === 0) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        'resumed live runs with pending episodes require --preflight-receipt <path> unless the output directory already binds verified preflight cell coverage',
+      );
+    }
+    const verifiedSet = new Set(verifiedPreflightCells);
+    const uncovered = supported.filter((c) => !verifiedSet.has(c.cellId)).map((c) => c.cellId);
+    if (uncovered.length > 0) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `resumed run requested cell(s) not covered by bound preflight receipt: ${uncovered.join(', ')}`,
+      );
+    }
+    if (!verifiedPreflightHarnessProv) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        'bound preflight state is missing harness_provenance; pass a fresh verified --preflight-receipt <path>',
+      );
+    }
+    const neededHarnesses = [...new Set(supported.map((c) => c.harness))].sort();
+    for (const h of neededHarnesses) {
+      const bound = verifiedPreflightHarnessProv[h];
+      const current = computeHarnessPreflightFingerprint(h, repoRoot);
+      if (
+        !bound ||
+        bound.pinned_version !== current.pinned_version ||
+        bound.checkout_digest !== current.checkout_digest
+      ) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `harness ${h} checkout provenance changed since preflight receipt was bound; re-run preflight before launching`,
+        );
+      }
+    }
+  }
+
   let leaseRunStartedAt: string | null = priorLedgerRunStartedAt;
 
-  const enrichPairWithLedgerSpend = (rec: LivePairRecord): LivePairRecord => {
+  const enrichPairWithLedgerSpend = (
+    rec: LivePairRecord,
+    keySpends?: Map<string, number>,
+  ): LivePairRecord => {
     const slug = sanitizeComposeProjectName(`${opts.runId}-${rec.cell_id}-${rec.case_id}-r${rec.repeat}`);
+    const expKey = trialKey(`${slug}-explain`);
+    const actKey = trialKey(`${slug}-action`);
     let expLedgerUsd = 0;
     let actLedgerUsd = 0;
-    if (existsSync(canonicalLedgerPath)) {
-      expLedgerUsd = readLedgerKeySpend(canonicalLedgerPath, opts.runId, trialKey(`${slug}-explain`)).usd;
-      actLedgerUsd = readLedgerKeySpend(canonicalLedgerPath, opts.runId, trialKey(`${slug}-action`)).usd;
+    if (keySpends) {
+      expLedgerUsd = keySpends.get(expKey) ?? 0;
+      actLedgerUsd = keySpends.get(actKey) ?? 0;
+    } else if (existsSync(canonicalLedgerPath)) {
+      expLedgerUsd = readLedgerKeySpend(canonicalLedgerPath, opts.runId, expKey).usd;
+      actLedgerUsd = readLedgerKeySpend(canonicalLedgerPath, opts.runId, actKey).usd;
     }
-    const cumExplain = Number(Math.max(rec.explain_usage_usd, expLedgerUsd).toFixed(6));
-    const cumAction = Number(Math.max(rec.action_usage_usd, actLedgerUsd).toFixed(6));
-    const cumTotal = Number(Math.max(rec.total_usage_usd, cumExplain + cumAction).toFixed(6));
+    const recExplainUsd = Number.isFinite(rec.explain_usage_usd) ? rec.explain_usage_usd : 0;
+    const recActionUsd = Number.isFinite(rec.action_usage_usd) ? rec.action_usage_usd : 0;
+    const recTotalUsd = Number.isFinite(rec.total_usage_usd) ? rec.total_usage_usd : 0;
+    const cumExplain = Number(Math.max(recExplainUsd, expLedgerUsd).toFixed(6));
+    const cumAction = Number(Math.max(recActionUsd, actLedgerUsd).toFixed(6));
+    const cumTotal = Number(Math.max(recTotalUsd, cumExplain + cumAction).toFixed(6));
     return {
       ...rec,
       cumulative_explain_usage_usd: cumExplain,
@@ -2088,7 +2329,10 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   const imageProvenanceReceipts: Record<string, HarnessProvenance> = { ...priorProvenance };
   const buildSummary = (sanitizedFilesScanned: number): LiveMatrixSummary => {
     const ledgerSpendUsd = Number((ledgerStatus({ ledgerPath: opts.ledgerPath, runId: opts.runId }).run?.committed_usd ?? 0).toFixed(6));
-    const enrichedResults = results.map(enrichPairWithLedgerSpend);
+    const keySpends = existsSync(canonicalLedgerPath)
+      ? readLedgerRunKeySpends(canonicalLedgerPath, opts.runId)
+      : new Map<string, number>();
+    const enrichedResults = results.map((rec) => enrichPairWithLedgerSpend(rec, keySpends));
     const currentAttemptSpendUsd = Number(totalSpendUsd.toFixed(6));
     const reportedSpendUsd = Number(Math.max(currentAttemptSpendUsd, ledgerSpendUsd).toFixed(6));
     return {
@@ -2097,6 +2341,12 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       ledger_path: canonicalLedgerPath,
       ...(leaseRunStartedAt ? { ledger_run_started_at: leaseRunStartedAt } : {}),
       ...(verifiedPreflightSha ? { preflight_receipt_sha256: verifiedPreflightSha } : {}),
+      ...(verifiedPreflightCells && verifiedPreflightCells.length > 0
+        ? { preflight_verified_cells: verifiedPreflightCells }
+        : {}),
+      ...(verifiedPreflightHarnessProv && Object.keys(verifiedPreflightHarnessProv).length > 0
+        ? { preflight_harness_provenance: verifiedPreflightHarnessProv }
+        : {}),
       out_dir: opts.outDir,
       tree_sha256: opts.treeSha256,
       cap_usd: opts.leaseUsd,
@@ -2158,20 +2408,14 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     maxOutputTokens: proxyMaxOutputTokens,
   });
 
-  // Bind and verify durable ledger identity (canonical path + SQLite runs.started_at) so owned run
-  // artifacts can never be reattached to a swapped or recreated ledger carrying a fresh spend cap.
+  // Bind and verify durable SQLite runs.started_at identity so owned run artifacts can never be
+  // reattached to a recreated ledger carrying a fresh spend cap.
   const openedRunStatus = ledgerStatus({ ledgerPath: opts.ledgerPath, runId: opts.runId }).run;
   const currentRunStartedAt = openedRunStatus?.started_at ?? null;
-  if (priorLedgerPath && ledgerPaths(priorLedgerPath).ledger !== canonicalLedgerPath) {
+  if (priorLedgerRunStartedAt && priorLedgerRunStartedAt !== currentRunStartedAt) {
     throw new RunnerError(
       'HE-KD-LEDGER-002',
-      `output directory (${opts.outDir}) is bound to ledger ${ledgerPaths(priorLedgerPath).ledger}, not ${canonicalLedgerPath}; refusing to attach a different ledger to run_id ${JSON.stringify(opts.runId)}`,
-    );
-  }
-  if (priorLedgerRunStartedAt && currentRunStartedAt && priorLedgerRunStartedAt !== currentRunStartedAt) {
-    throw new RunnerError(
-      'HE-KD-LEDGER-002',
-      `output directory (${opts.outDir}) is bound to ledger run started at ${priorLedgerRunStartedAt}, not ${currentRunStartedAt}; refusing to attach a recreated ledger to run_id ${JSON.stringify(opts.runId)}`,
+      `output directory (${opts.outDir}) is bound to ledger run started at ${priorLedgerRunStartedAt}, not ${currentRunStartedAt ?? 'missing'}; refusing to attach a recreated ledger to run_id ${JSON.stringify(opts.runId)}`,
     );
   }
   if (currentRunStartedAt) {
@@ -2190,10 +2434,14 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       pendingInlineWrites.filter((w) => !w.pairRecord.reconcile_ok).length === reconcileFailures;
     if (inlineOnlyRebuild) {
       mkdirSync(opts.outDir, { recursive: true });
+      const inlineKeySpends = existsSync(canonicalLedgerPath)
+        ? readLedgerRunKeySpends(canonicalLedgerPath, opts.runId)
+        : new Map<string, number>();
       for (const w of pendingInlineWrites) {
-        const safeRec = w.pairRecord.error
-          ? { ...w.pairRecord, error: redactSecrets(w.pairRecord.error) }
-          : w.pairRecord;
+        const enriched = enrichPairWithLedgerSpend(w.pairRecord, inlineKeySpends);
+        const safeRec = enriched.error
+          ? { ...enriched, error: redactSecrets(enriched.error) }
+          : enriched;
         appendPairRecord(pairsLogPath, safeRec);
       }
     }
@@ -2208,13 +2456,15 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     if (claimedOutDir) return;
     claimedOutDir = true;
     mkdirSync(opts.outDir, { recursive: true });
-    // Stamp run_id, ledger identity, and preflight receipt digest into checkpoints.json before
+    // Stamp run_id, ledger identity, and preflight receipt coverage into checkpoints.json before
     // RunProxy.start or any episode writes so even an interrupted zero-checkpoint run claims outDir
     // ownership under HE-RUN-003 and cannot be reattached to a fresh spend lease.
     ckpt.bindRunIdentity({
       ledgerPath: canonicalLedgerPath,
       ledgerRunStartedAt: leaseRunStartedAt,
       preflightReceiptSha256: verifiedPreflightSha,
+      preflightVerifiedCells: verifiedPreflightCells,
+      preflightHarnessProvenance: verifiedPreflightHarnessProv,
     });
     ckpt.ensureRunId();
   };
@@ -2229,13 +2479,18 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     if (Object.keys(imageProvenanceReceipts).length > 0) {
       ckpt.recordImageProvenance(imageProvenanceReceipts);
     }
+    const inlineKeySpends =
+      pendingInlineWrites.length > 0 && existsSync(canonicalLedgerPath)
+        ? readLedgerRunKeySpends(canonicalLedgerPath, opts.runId)
+        : undefined;
     for (const w of pendingInlineWrites) {
-      appendPairRecord(pairsLogPath, w.pairRecord);
+      appendPairRecord(pairsLogPath, enrichPairWithLedgerSpend(w.pairRecord, inlineKeySpends));
       if (w.ckptRecord) ckpt.save(w.ckptRecord);
     }
   };
 
   let finalSummary: LiveMatrixSummary | null = null;
+  let mainErr: unknown = undefined;
   try {
     if (phases.length === 0) {
       flushInlineWrites();
@@ -2471,18 +2726,31 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
         }
       }
     }
+  } catch (err) {
+    mainErr = err;
+    throw err;
   } finally {
     if (runAuthorized) {
       const scorecardPath = join(opts.outDir, 'scorecard.json');
-      const initialSummary = buildSummary(0);
-      writeAtomic(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n');
+      let wroteInitial = false;
+      let summaryErr: unknown = undefined;
+      try {
+        const initialSummary = buildSummary(0);
+        writeAtomic(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n');
+        wroteInitial = true;
+      } catch (err) {
+        summaryErr = err;
+      }
+      // Always sanitize outDir even if SQLite ledger reads or scorecard writes fail during unwinding.
       const scanned = sanitizeLiveOutDir(opts.outDir);
-      if (existsSync(scorecardPath)) {
+      if (summaryErr !== undefined) {
+        if (mainErr === undefined) throw summaryErr;
+      } else if (wroteInitial && existsSync(scorecardPath)) {
         const sanitizedSummary = JSON.parse(readFileSync(scorecardPath, 'utf8')) as LiveMatrixSummary;
         sanitizedSummary.sanitized_files_scanned = scanned;
         writeAtomic(scorecardPath, JSON.stringify(sanitizedSummary, null, 2) + '\n');
         finalSummary = sanitizedSummary;
-      } else {
+      } else if (mainErr === undefined) {
         const fallback = buildSummary(scanned);
         fallback.stop_reason = fallback.stop_reason ? redactSecrets(fallback.stop_reason) : null;
         fallback.results = fallback.results.map((r) => (r.error ? { ...r, error: redactSecrets(r.error) } : r));

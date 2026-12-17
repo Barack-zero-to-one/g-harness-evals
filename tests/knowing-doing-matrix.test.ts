@@ -2037,7 +2037,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           harnessMode: 'docker',
           repoRoot,
         }),
-      ).rejects.toThrow(/HE-KD-LEDGER-001/);
+      ).rejects.toThrow(/HE-KD-LEDGER-002/);
       expect(readFileSync(join(afOut, 'pairs.jsonl'), 'utf8')).toBe(beforePairsBytes);
       expect(readFileSync(join(afOut, 'checkpoints.json'), 'utf8')).toBe(beforeCkptBytes);
 
@@ -4034,6 +4034,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             reason: 'unverified',
           },
         ],
+        { treeSha256: treeSha, repoRoot },
       );
       const f3BadCellCli = await runKnowingDoingCli([
         'run',
@@ -4071,6 +4072,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           hardStopReasons: ['openai HTTP 401 invalid key'],
         },
         [],
+        { treeSha256: treeSha, repoRoot },
       );
       const f3HardStopCli = await runKnowingDoingCli([
         'run',
@@ -4121,8 +4123,9 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             reason: 'verified',
           },
         ],
+        { treeSha256: treeSha, repoRoot },
       );
-      const verifiedRec = verifyPreflightReceipt(f3GoodReceipt, [oaiMinCell]);
+      const verifiedRec = verifyPreflightReceipt(f3GoodReceipt, [oaiMinCell], { treeSha256: treeSha, repoRoot });
       const f3GoodLedger = join(tmpDir, 'f3-good-ledger.sqlite');
       const f3GoodOut = join(tmpDir, 'f3-good-out');
       const f3GoodRun = await runLiveKnowingDoingMatrix({
@@ -4149,7 +4152,251 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         requirePreflightReceipt: true,
       });
       expect(f3GoodRun.preflight_receipt_sha256).toBe(verifiedRec.sha256);
-      expect(JSON.parse(readFileSync(join(f3GoodOut, 'checkpoints.json'), 'utf8')).preflight_receipt_sha256).toBe(verifiedRec.sha256);
+      expect(f3GoodRun.preflight_verified_cells).toEqual([oaiMinCell.cellId]);
+      const f3GoodCkptJson = JSON.parse(readFileSync(join(f3GoodOut, 'checkpoints.json'), 'utf8'));
+      expect(f3GoodCkptJson.preflight_receipt_sha256).toBe(verifiedRec.sha256);
+      expect(f3GoodCkptJson.preflight_verified_cells).toEqual([oaiMinCell.cellId]);
+
+      // Pass 17 regression 1: widening cells on --resume without --preflight-receipt fails closed with HE-KD-PREFLIGHT-001
+      const anthMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-f3-good-1',
+          ledgerPath: f3GoodLedger,
+          leaseUsd: 25,
+          outDir: f3GoodOut,
+          cells: [oaiMinCell, anthMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai`, anthropic: `${FAKE_BASE}/anthropic` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key', ANTHROPIC_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+          requirePreflightReceipt: true,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*not covered by bound preflight receipt/);
+
+      // Pass 17 regression 2: passing a different --preflight-receipt digest on --resume fails closed
+      const f3AltReceipt = join(tmpDir, 'f3-alt-receipt.json');
+      const f3GoodRaw = JSON.parse(readFileSync(f3GoodReceipt, 'utf8'));
+      f3GoodRaw.generated_at = new Date(Date.now() - 1_000).toISOString();
+      writeFileSync(f3AltReceipt, JSON.stringify(f3GoodRaw, null, 2) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-f3-good-1',
+          ledgerPath: f3GoodLedger,
+          leaseUsd: 25,
+          outDir: f3GoodOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+          preflightReceiptPath: f3AltReceipt,
+          requirePreflightReceipt: true,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*changed during --resume/);
+
+      // Pass 17 regression 3: 2-turn cell hardStop propagates into HE-PROVIDER-001 for ALL cells in the receipt
+      const f3CellHardStopReceipt = join(tmpDir, 'f3-cell-hardstop-receipt.json');
+      writePreflightReceipt(
+        f3CellHardStopReceipt,
+        {
+          ok: true,
+          hardStop: false,
+          answers: [
+            { provider: 'openai', model: 'gpt-6.3-astra', ok: true, status: 200, attempts: 1, reason: 'ok' },
+            { provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' },
+          ],
+          keyLimit: null,
+          hardStopReasons: [],
+        },
+        [
+          {
+            cellId: oaiMinCell.cellId,
+            modelId: oaiMinCell.modelId,
+            harness: oaiMinCell.harness,
+            status: 'SUPPORTED_VERIFIED',
+            hardStop: false,
+            toolExposure: oaiMinCell.toolExposure,
+            readRequestCalled: true,
+            steps: 2,
+            observedModelIds: ['gpt-6.3-astra'],
+            reason: 'verified',
+          },
+          {
+            cellId: anthMinCell.cellId,
+            modelId: anthMinCell.modelId,
+            harness: anthMinCell.harness,
+            status: 'UNAVAILABLE',
+            hardStop: true,
+            toolExposure: anthMinCell.toolExposure,
+            readRequestCalled: false,
+            steps: 1,
+            observedModelIds: [],
+            reason: 'HTTP 402 credit refusal',
+          },
+        ],
+        { treeSha256: treeSha, repoRoot },
+      );
+      expect(() =>
+        verifyPreflightReceipt(f3CellHardStopReceipt, [oaiMinCell], { treeSha256: treeSha, repoRoot }),
+      ).toThrow(/HE-PROVIDER-001/);
+
+      // Pass 17 regression 4: checked_models rejects receipt omitting cell utilityModels (same provider)
+      const qmAnthCell = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+      const f3MissingUtilReceipt = join(tmpDir, 'f3-missing-util-receipt.json');
+      writePreflightReceipt(
+        f3MissingUtilReceipt,
+        {
+          ok: true,
+          hardStop: false,
+          answers: [{ provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+          keyLimit: null,
+          hardStopReasons: [],
+        },
+        [
+          {
+            cellId: qmAnthCell.cellId,
+            modelId: qmAnthCell.modelId,
+            harness: qmAnthCell.harness,
+            status: 'SUPPORTED_VERIFIED',
+            hardStop: false,
+            toolExposure: qmAnthCell.toolExposure,
+            readRequestCalled: true,
+            steps: 2,
+            observedModelIds: ['claude-opus-5-5'],
+            reason: 'verified',
+          },
+        ],
+        { treeSha256: treeSha, repoRoot },
+      );
+      expect(() =>
+        verifyPreflightReceipt(f3MissingUtilReceipt, [qmAnthCell], { treeSha256: treeSha, repoRoot }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*claude-haiku-5-5/);
+
+      // Pass 17 regression 5: negative verifyPreflightReceipt branches (missing file, bad JSON, bad schema, stale/future generated_at, tree mismatch, harness provenance mismatch, ok=false, empty checked_providers, duplicate cell_id, missing/mismatched cell)
+      expect(() => verifyPreflightReceipt(join(tmpDir, 'does-not-exist.json'), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      const writeMutated = (name: string, obj: unknown): string => {
+        const p = join(tmpDir, name);
+        writeFileSync(p, typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2) + '\n', 'utf8');
+        return p;
+      };
+      const baseValid = JSON.parse(readFileSync(f3GoodReceipt, 'utf8'));
+      expect(() => verifyPreflightReceipt(writeMutated('bad-json.json', '{not-json'), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('arr.json', []), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('bad-ver.json', { ...baseValid, schema_version: 2 }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('stale.json', { ...baseValid, generated_at: new Date(Date.now() - 48 * 3600_000).toISOString() }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('future.json', { ...baseValid, generated_at: new Date(Date.now() + 3600_000).toISOString() }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('bad-tree.json', { ...baseValid, tree_sha256: '0'.repeat(64) }), [oaiMinCell], { treeSha256: treeSha, repoRoot })).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('bad-prov.json', { ...baseValid, harness_provenance: { 'knowing-doing-min': { pinned_version: '0.0.0', checkout_digest: '0'.repeat(64) } } }), [oaiMinCell], { treeSha256: treeSha, repoRoot })).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('pg-fail.json', { ...baseValid, provider_gate: { ...baseValid.provider_gate, ok: false } }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('empty-prov.json', { ...baseValid, provider_gate: { ...baseValid.provider_gate, checked_providers: [] } }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('dup-cell.json', { ...baseValid, cells: [{ ...baseValid.cells[0], status: 'HARNESS_BUG' }, baseValid.cells[0]] }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001.*duplicate cell_id/);
+      expect(() => verifyPreflightReceipt(writeMutated('missing-cell.json', { ...baseValid, cells: [] }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(() => verifyPreflightReceipt(writeMutated('bad-model.json', { ...baseValid, cells: [{ ...baseValid.cells[0], model_id: 'openai:wrong' }] }), [oaiMinCell])).toThrow(/HE-KD-PREFLIGHT-001/);
+
+      // Pass 17 regression 6: malformed scorecard/checkpoint identity fields -> HE-RUN-003, and cross-file disagreement -> HE-KD-LEDGER-002 / HE-KD-PREFLIGHT-001
+      const badMetaOut = join(tmpDir, 'bad-meta-out');
+      mkdirSync(badMetaOut, { recursive: true });
+      writeFileSync(join(badMetaOut, 'scorecard.json'), JSON.stringify({ mode: 'live', run_id: 'kd-bad-meta', ledger_path: 123 }) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-bad-meta',
+          ledgerPath: f3GoodLedger,
+          leaseUsd: 25,
+          outDir: badMetaOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      const mismatchOut = join(tmpDir, 'mismatch-meta-out');
+      mkdirSync(mismatchOut, { recursive: true });
+      writeFileSync(join(mismatchOut, 'checkpoints.json'), JSON.stringify({ schema_version: 2, run_id: 'kd-mis-1', ledger_path: '/tmp/a.sqlite', pairs: [] }) + '\n', 'utf8');
+      writeFileSync(join(mismatchOut, 'scorecard.json'), JSON.stringify({ mode: 'live', run_id: 'kd-mis-1', ledger_path: '/tmp/b.sqlite' }) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-mis-1',
+          ledgerPath: '/tmp/a.sqlite',
+          leaseUsd: 25,
+          outDir: mismatchOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-002/);
+
+      // Pass 17 regression 7: finally STILL runs sanitizeLiveOutDir even if ledger becomes unreadable mid-run
+      const finLedger = join(tmpDir, 'fin-corrupt-ledger.sqlite');
+      const finOut = join(tmpDir, 'fin-corrupt-out');
+      const finSecret = ['sk', '-ant-', 'Z'.repeat(32)].join('');
+      const finCorruptAdapter = join(tmpDir, 'fin-corrupt-adapter.sh');
+      writeFileSync(
+        finCorruptAdapter,
+        `#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p "$HE_LOG_DIR" "$HE_TURNS_DIR"\nprintf '%s\\n' '{"harness":"fin-stub","ready":true}' > "$HE_LOG_DIR/ready"\nwhile [ ! -f "$HE_TURNS_DIR/turn-0001.request.json" ]; do sleep 0.05; done\nprintf 'leaked=%s\\n' "$FIN_SECRET" >> "${finOut}/proxy.log"\nprintf 'not-a-sqlite-file' > "${finLedger}"\nprintf '{"turn":1,"exit":0,"reply_text":"done"}\\n' > "$HE_TURNS_DIR/turn-0001.response.json"\nexit 0\n`,
+        { encoding: 'utf8', mode: 0o755 },
+      );
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-fin-1',
+          ledgerPath: finLedger,
+          leaseUsd: 25,
+          outDir: finOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: finCorruptAdapter,
+          harnessEnv: { FIN_SECRET: finSecret },
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow();
+      // Even though buildSummary threw on the corrupted SQLite ledger, proxy.log MUST be sanitized!
+      const finProxyLog = existsSync(join(finOut, 'proxy.log')) ? readFileSync(join(finOut, 'proxy.log'), 'utf8') : '';
+      expect(finProxyLog).not.toContain(finSecret);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });
