@@ -1,0 +1,39 @@
+// OpenClaw config for one headless trial on a Google Gemini cell. JSON5.
+// Uses OpenClaw's bundled google-generative-ai provider over the metering proxy
+// at HE_MODEL_BASE_URL/v1beta with x-goog-api-key authentication via
+// HE_MODEL_API_KEY. utilityModel maps housekeeping to the cell model and
+// memory.search.provider none keeps memory search off remote embeddings.
+{
+  models: {
+    mode: "merge",
+    providers: {
+      google: {
+        baseUrl: "${HE_MODEL_BASE_URL}/v1beta",
+        apiKey: "${HE_MODEL_API_KEY}",
+        api: "google-generative-ai",
+        models: [
+          {
+            id: "${HE_MODEL_NAME}",
+            name: "${HE_MODEL_NAME}",
+            reasoning: true,
+            input: ["text"],
+            contextWindow: 1048576,
+            maxTokens: 24576,
+          },
+        ],
+      },
+    },
+  },
+  agents: {
+    defaults: {
+      model: { primary: "google/${HE_MODEL_NAME}" },
+      utilityModel: "google/${HE_MODEL_NAME}",
+      thinkingDefault: "medium",
+      workspace: "/workspace",
+      skipBootstrap: true,
+    },
+  },
+  memory: {
+    search: { provider: "none" },
+  },
+}

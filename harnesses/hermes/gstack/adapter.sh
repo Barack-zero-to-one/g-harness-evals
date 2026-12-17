@@ -79,8 +79,10 @@ wrap_log "approval: approvals.mode=manual approvals.timeout=1 (an interactive se
 # Chat mode runs the Anthropic config only. A Particle cell (internal-task) would send Messages requests to the Particle route, the
 # proxy would refuse them, and the trial would read as a model error, so it stops here as a harness error instead.
 case "${HE_MODEL_BASE_URL%/}" in */particle) wrap_fail "chat mode runs the Anthropic config only; a Particle cell needs the oneshot image (HE_GSTACK_HERMES_MODE=oneshot)" ;; esac
-# The same holds for an OpenRouter cell, which only the oneshot image's adapter.sh routes.
+# The same holds for OpenRouter, Google, and xAI cells, which only the oneshot image's adapter.sh routes.
 case "${HE_MODEL_BASE_URL%/}" in */openrouter) wrap_fail "chat mode runs the Anthropic config only; an OpenRouter cell needs the oneshot image (HE_GSTACK_HERMES_MODE=oneshot)" ;; esac
+case "${HE_MODEL_BASE_URL%/}" in */google) wrap_fail "chat mode runs the Anthropic config only; a Google cell needs the oneshot image (HE_GSTACK_HERMES_MODE=oneshot)" ;; esac
+case "${HE_MODEL_BASE_URL%/}" in */xai) wrap_fail "chat mode runs the Anthropic config only; an xAI cell needs the oneshot image (HE_GSTACK_HERMES_MODE=oneshot)" ;; esac
 harness_dir=/opt/harness
 model_sed=$(printf '%s' "$HE_MODEL_NAME" | sed 's/[|&\\]/\\&/g')
 for template in "$harness_dir/config/config.yaml" "$harness_dir/config/config.openai.yaml"; do

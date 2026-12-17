@@ -5,6 +5,7 @@
 import {
   GEMINI_4_NEON_RECOMMENDED_TIMEOUT_SEC,
   GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS,
+  GEMINI_4_RUNAWAY_CEILING,
   computeContainerResources,
   type ContainerResourceSpec,
 } from '../infra.ts';
@@ -127,7 +128,7 @@ export const PINNED_HARNESSES: readonly PinnedHarnessSpec[] = [
   },
   {
     name: 'claude-code',
-    pinnedVersion: '2.1.322',
+    pinnedVersion: '2.1.312',
     isMinimalBaseline: false,
     supportedProviders: ['anthropic'],
     toolExposure: 'direct',
@@ -157,7 +158,7 @@ export const PINNED_HARNESSES: readonly PinnedHarnessSpec[] = [
   },
   {
     name: 'openclaw',
-    pinnedVersion: '2026.12.10',
+    pinnedVersion: '2026.10.6',
     isMinimalBaseline: false,
     supportedProviders: ['openai', 'anthropic', 'google', 'xai', 'openrouter'],
     toolExposure: 'deferred_tool_search',
@@ -170,7 +171,7 @@ export const PINNED_HARNESSES: readonly PinnedHarnessSpec[] = [
   },
   {
     name: 'hermes',
-    pinnedVersion: 'v0.23.1',
+    pinnedVersion: 'v2026.9.24',
     isMinimalBaseline: false,
     supportedProviders: ['openai', 'anthropic', 'google', 'xai', 'openrouter'],
     toolExposure: 'deferred_tool_search',
@@ -180,7 +181,7 @@ export const PINNED_HARNESSES: readonly PinnedHarnessSpec[] = [
   },
   {
     name: 'qm',
-    pinnedVersion: 'main',
+    pinnedVersion: 'main@85740a70',
     isMinimalBaseline: false,
     supportedProviders: ['openai', 'anthropic'],
     toolExposure: 'direct',
@@ -206,8 +207,13 @@ export function getPinnedHarness(name: string): PinnedHarnessSpec | undefined {
 }
 
 export function resolveCellMaxOutputTokens(model: PinnedModelSpec, harness: PinnedHarnessSpec): number {
-  if (harness.isMinimalBaseline || model.provider === 'google') {
+  if (harness.isMinimalBaseline) {
     return GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS;
+  }
+  if (model.provider === 'google') {
+    // Hermes native Gemini adapter (agent/gemini_native_adapter.py) enforces GEMINI_DEFAULT_MAX_OUTPUT_TOKENS = 65535
+    // whenever thinking is enabled; other Google harnesses run at the 24,576 ceiling.
+    return harness.name === 'hermes' ? GEMINI_4_RUNAWAY_CEILING : GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS;
   }
   return harness.nativeMaxOutputTokens;
 }

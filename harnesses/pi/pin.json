@@ -17,7 +17,7 @@
   "serve_turn_command": "pi --mode json --provider <provider> --model <HE_MODEL_NAME> --thinking medium --session-dir /harness-state/pi/sessions --session-id <UUIDv5(key)> -e /opt/harness/extension/world-mcp.ts -- \"<the TurnRequest prompt>\", stdin /dev/null, under setsid with the adapter's own wall clock (budget, then SIGTERM to the session and SIGKILL 5 s later)",
   "message_argument": "the message is always the last argument, after --, so a message that starts with '- ' is a message and not an option. Harbor's stock Pi agent passed it without --, and Pi 1.5.0 exited 'Error: Unknown option: -' before any request on the one Terminal-Bench task whose instruction starts that way (frontier-harness-2026-11 report, 'Pi crashes on one instruction'). One argument holds at most 131072 bytes on Linux; a longer prompt is exit 2 with that reason",
   "model": {
-    "selected_by": "the last segment of HE_MODEL_BASE_URL (<proxy>/<slot>/<provider>, runner/trial/proxy.ts baseUrlFor): anthropic, openai, particle or openrouter, each with its own models.json template in config/ and its own entry below; any other route is exit 2 before any turn",
+    "selected_by": "the last segment of HE_MODEL_BASE_URL (<proxy>/<slot>/<provider>, runner/trial/proxy.ts baseUrlFor): anthropic, openai, particle, openrouter, google or xai, each with its own models.json template in config/ and its own entry below; any other route is exit 2 before any turn",
     "config_path": "config/models.<provider>.json, written to $PI_CODING_AGENT_DIR/models.json (/harness-state/pi/agent/models.json) with ${HE_MODEL_BASE_URL} (trailing slash dropped) and ${HE_MODEL_NAME} filled in; apiKey is the literal \"$HE_MODEL_API_KEY\", which Pi resolves from its environment per request, so the token is never written to a file",
     "model_setting": "--provider <provider> --model <HE_MODEL_NAME> on every turn; Pi has no fallback model and no utility or housekeeping model call at this version (no session titles, no summarizer outside compaction, which uses the session's model)",
     "effort": "--thinking medium on every turn (pin.json effort)"
@@ -63,6 +63,26 @@
     "reasoning": "reasoning {effort: high} on every request: Pi's catalog row for this model maps medium to null (thinkingLevelMap: DeepSeek has none, low, high and max), and Pi's clampThinkingLevel (pi-ai dist/models.js) raises an unsupported level to the next supported one, so --thinking medium arrives as high (the run's thinking_level is high). Sent as the catalog row's thinkingFormat openrouter",
     "config_path": "config/models.openrouter.json"
   },
+  "model_google": {
+    "provider": "google",
+    "model": "the cell HE_MODEL_NAME (gemini-4-neon or gemini-4-carbon)",
+    "api": "google-generative-ai: POST <HE_MODEL_BASE_URL>/v1beta/models/<model>:streamGenerateContent?alt=sse",
+    "base_url": "HE_MODEL_BASE_URL + /v1beta",
+    "api_key": "x-goog-api-key: HE_MODEL_API_KEY",
+    "max_tokens": 24576,
+    "thinking": "--thinking medium mapped via thinkingLevelMap to thinkingConfig.thinkingLevel medium",
+    "config_path": "config/models.google.json"
+  },
+  "model_xai": {
+    "provider": "xai",
+    "model": "the cell HE_MODEL_NAME (grok-4.7)",
+    "api": "openai-responses: POST <HE_MODEL_BASE_URL>/v1/responses, streamed (SSE)",
+    "base_url": "HE_MODEL_BASE_URL + /v1",
+    "api_key": "Authorization: Bearer HE_MODEL_API_KEY",
+    "max_tokens": 128000,
+    "thinking": "--thinking medium mapped via thinkingLevelMap to reasoning.effort medium",
+    "config_path": "config/models.xai.json"
+  },
   "effort": {
     "level": "medium",
     "setting": "--thinking medium on every turn, set explicitly; on the OpenRouter DeepSeek model Pi raises it to high, the next level that model has (model_openrouter.reasoning)",
@@ -91,7 +111,7 @@
     "session_store": "/harness-state/pi/sessions (--session-dir), one JSONL file per session",
     "shared_between_sessions": "nothing the adapter sets up: Pi has no memory feature at this version; the workspace and the world are shared, as for every harness",
     "reply_source": "the JSON event stream: the last message_end whose message is the assistant's, its text blocks joined; its stopReason and errorMessage decide the exit",
-    "exit_mapping": "HE_MODEL_BASE_URL not ending in /anthropic, /openai, /particle or /openrouter, HE_HARNESS_CONFIG other than default, HE_SESSION_SCOPE=turn, HE_GBRAIN_INSTALL or HE_GBRAIN_MCP_URL set, or pi --version not this version -> 2 before any turn; world tools/list not answered before ready -> 2; turn outlived its budget -> 124; the extension's HE-ADAPTER-004 (no world tools at the start of the turn) -> 2; a world-MCP tool call that failed at the transport level -> 2 with a null reply; no assistant message -> 2; the last assistant message stopReason error with a provider error (an HTTP status, 'Connection error.' after Pi's retries) -> 3; stopReason error otherwise or aborted -> 2; a non-zero pi exit -> 2; else 0. SIGTERM during a run or serve turn -> 2"
+    "exit_mapping": "HE_MODEL_BASE_URL not ending in /anthropic, /openai, /particle, /openrouter, /google or /xai, HE_HARNESS_CONFIG other than default, HE_SESSION_SCOPE=turn, HE_GBRAIN_INSTALL or HE_GBRAIN_MCP_URL set, or pi --version not this version -> 2 before any turn; world tools/list not answered before ready -> 2; turn outlived its budget -> 124; the extension's HE-ADAPTER-004 (no world tools at the start of the turn) -> 2; a world-MCP tool call that failed at the transport level -> 2 with a null reply; no assistant message -> 2; the last assistant message stopReason error with a provider error (an HTTP status, 'Connection error.' after Pi's retries) -> 3; stopReason error otherwise or aborted -> 2; a non-zero pi exit -> 2; else 0. SIGTERM during a run or serve turn -> 2"
   },
   "instruction_files": {
     "observed": "the system prompt of every request is Pi's own (it begins 'You are a coding assistant running inside pi, a coding agent harness.') with no <project_instructions> section: the adapter writes no AGENTS.md, CLAUDE.md, SYSTEM.md or APPEND_SYSTEM.md, the agent directory is fresh in /harness-state, and the multi-user workspace holds only instruction.md (tests/pi-adapter.test.ts reads the system prompt from the first request of each route at the fake upstream)",

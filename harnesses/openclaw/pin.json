@@ -76,6 +76,26 @@
     "memory_search": "memory.search.provider none: keyword search only, so no /v1/embeddings call (the proxy's OpenRouter route serves chat completions only)",
     "observed_keyless": "2026-11-08, OpenClaw 2026.10.6 installed from npm (integrity sha512-jSpQPa2Jw5rG0J2GC07j9+qHtVYIuoHjgccU88JeS+p7188sBCnvIJeuaiNPHj1zsWkuHcBv443QiEUh7qrxwA==) and run on the host with this template against tests/fixtures/openrouter/fake-openrouter.ts at <fake>/<slot>/openrouter: openclaw agent exec exited 0 after two POST <base>/v1/chat/completions naming deepseek/deepseek-v4.1-flash-1017 (stream true, include_usage true, reasoning {effort: high}, max_completion_tokens 128000, 11 tools); the second request replayed the tool-call turn with its reasoning, which the fake requires as DeepSeek does. No other request. Not run in the harness-eval/openclaw image"
   },
+  "model_google": {
+    "provider": "google",
+    "model": "the cell HE_MODEL_NAME (gemini-4-neon or gemini-4-carbon); --model google/<HE_MODEL_NAME>",
+    "api": "google-generative-ai",
+    "base_url_env": "HE_MODEL_BASE_URL + /v1beta",
+    "api_key_env": "HE_MODEL_API_KEY",
+    "config_path": "config/openclaw.google.json",
+    "reasoning_effort": "medium",
+    "max_output_tokens": 24576
+  },
+  "model_xai": {
+    "provider": "xai",
+    "model": "the cell HE_MODEL_NAME (grok-4.7); --model xai/<HE_MODEL_NAME>",
+    "api": "openai-responses",
+    "base_url_env": "HE_MODEL_BASE_URL + /v1",
+    "api_key_env": "HE_MODEL_API_KEY",
+    "config_path": "config/openclaw.xai.json",
+    "reasoning_effort": "medium",
+    "max_output_tokens": 128000
+  },
   "state_paths": [
     "/harness-state/openclaw"
   ],

@@ -83,7 +83,7 @@ if [ -f "harnesses/$harness/compose.yaml" ]; then
   export HE_UID="$(id -u)" HE_GID="$(id -g)"
   # prepare.sh pre-creates bind-mount targets and prints per-trial secrets as
   # NAME=value lines; they stay in this process and the stack, never on disk.
-  project="he-$(echo "$trial" | tr -c 'a-z0-9\n' '-')"
+  project="he-$(printf '%s' "$trial" | tr 'A-Z' 'a-z' | tr -cs 'a-z0-9_-' '-' | sed 's/^[^a-z0-9]*//;s/[-_]*$//')"
   export COMPOSE_PROJECT_NAME="$project"
   # The provider is the proxy route's last segment (runner/trial/docker.ts merges compose.<provider>.yaml the same way).
   provider=${base_url%/}; provider=${provider##*/}

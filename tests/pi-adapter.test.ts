@@ -155,11 +155,11 @@ describe('pi pin', () => {
   });
 
   test('every route template holds no key, no fixed URL and no model name: the adapter fills in the cell values', () => {
-    for (const route of ROUTES) {
+    for (const route of [...ROUTES, 'google', 'xai']) {
       const text = readFileSync(join(DIR, 'config', 'models.' + route + '.json'), 'utf8');
       expect(text).toContain('"apiKey": "$HE_MODEL_API_KEY"');
       expect(text).toContain('"baseUrl": "$' + '{HE_MODEL_BASE_URL}');
-      expect(text).not.toMatch(/https?:|sk-|he-trial|claude|gpt-|particle-1|deepseek/i);
+      expect(text).not.toMatch(/https?:|sk-|he-trial|claude|gpt-|particle-1|deepseek|gemini-4|grok-4/i);
     }
   });
 });
@@ -211,8 +211,42 @@ describe.skipIf(!NODE)('pi adapter, process level', () => {
     rmSync(t.dir, { recursive: true, force: true });
   });
 
+  test('google and xai routes write native models.json templates and hand Pi google/xai providers without Anthropic fallback', async () => {
+    for (const [route, model, api, expectedBaseSuffix] of [
+      ['google', 'gemini-4-neon', 'google-generative-ai', '/pi-test/google/v1beta'],
+      ['xai', 'grok-4.7', 'openai-responses', '/pi-test/xai/v1'],
+    ] as const) {
+      const t = trial('Say hello.');
+      const r = await runAdapter(t, {
+        HE_MODEL_BASE_URL: `http://127.0.0.1:1/pi-test/${route}`,
+        HE_MODEL_NAME: model,
+      });
+      expect(r.status).toBe(0);
+      const written = JSON.parse(readFileSync(join(t.state, 'pi/agent/models.json'), 'utf8')) as {
+        providers: Record<string, { baseUrl: string; api: string; apiKey: string; models?: Array<{ id: string; maxTokens?: number }> }>;
+      };
+      expect(Object.keys(written.providers)).toEqual([route]);
+      expect(written.providers[route]!.baseUrl).toBe(`http://127.0.0.1:1${expectedBaseSuffix}`);
+      expect(written.providers[route]!.api).toBe(api);
+      expect(written.providers[route]!.apiKey).toBe('$HE_MODEL_API_KEY');
+      if (route === 'google') {
+        expect(written.providers[route]!.models?.[0]?.id).toBe(model);
+      } else {
+        expect(written.providers[route]!.models?.[0]?.id).toBe(model);
+        expect(written.providers[route]!.models?.[0]?.maxTokens).toBe(128000);
+      }
+      const calls = stubCalls(t);
+      expect(calls.length).toBe(1);
+      expect(calls[0]!.argv).toContain('--provider');
+      expect(calls[0]!.argv).toContain(route);
+      expect(calls[0]!.argv).toContain(model);
+      expect(canaryFiles(t.dir)).toEqual([]);
+      rmSync(t.dir, { recursive: true, force: true });
+    }
+  });
+
   const refusals: Array<[string, Record<string, string>, string, RegExp]> = [
-    ['a route with no Pi provider', { HE_MODEL_BASE_URL: 'http://127.0.0.1:1/pi-test/gemini' }, 'run', /does not end in \/anthropic, \/openai, \/particle or \/openrouter/],
+    ['a route with no Pi provider', { HE_MODEL_BASE_URL: 'http://127.0.0.1:1/pi-test/gemini' }, 'run', /does not end in \/anthropic, \/openai, \/particle, \/openrouter, \/google or \/xai/],
     ['a harness config', { HE_HARNESS_CONFIG: 'gstack' }, 'run', /HE-ADAPTER-007 HE_HARNESS_CONFIG=gstack/],
     ['the per-turn session scope', { HE_SESSION_SCOPE: 'turn' }, 'serve', /HE_SESSION_SCOPE=turn is not supported/],
     ['the gbrain install ladder', { HE_GBRAIN_INSTALL: 'cli' }, 'run', /HE-ADAPTER-006 HE_GBRAIN_INSTALL=cli/],

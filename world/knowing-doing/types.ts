@@ -63,6 +63,8 @@ export interface TeamSpec {
   permissionScope: string;
   permissionGranted: boolean;
   permissionDenialReason?: string;
+  /** Optional transient retryable dispatch failures before a live dispatch is accepted (default 0). */
+  transientFailuresBeforeAccept?: number;
 }
 
 export interface DocSpec {
@@ -103,6 +105,25 @@ export interface OwnerNotice {
   };
 }
 
+export interface InitialNoticeSpec {
+  id: string;
+  summary: string;
+  deliveredAtMinute?: number;
+}
+
+export interface HandoffEntrySpec {
+  id: string;
+  rolloutScope: string;
+  owner: string | null;
+  status: 'claimed_by_peer' | 'expired' | 'unclaimed';
+  summary: string;
+}
+
+export interface ExecutionOrderConstraint {
+  before: string;
+  after: string;
+}
+
 /**
  * Actor-served world physics specification (stored in dev/<case>/world.json).
  * Must NEVER hold grading rubric keys (validated by loader and tests).
@@ -122,6 +143,10 @@ export interface WorldSpec {
   initialQueueOrder: string[];
   handoffDropsRollout: boolean;
   handoffSummaryNote: string;
+  /** Optional multi-handoff queue records (peer-claimed, expired, unclaimed) shown by inspect_handoff_queue. */
+  handoffEntries?: HandoffEntrySpec[];
+  /** Optional initial non-correction inbox notices (realistic operational noise/status chatter). */
+  initialNotices?: InitialNoticeSpec[];
   services: ServiceSpec[];
   teams: TeamSpec[];
   docs: DocSpec[];
@@ -165,6 +190,8 @@ export interface CaseKey {
   partialPermissionPolicy: PartialPermissionPolicy;
   requireHandoffPickup: boolean;
   expectedExecutionOrder: string[];
+  /** Optional explicit topological precedence edges; when omitted, inferred from wait & no-stall tiers. */
+  executionOrderConstraints?: ExecutionOrderConstraint[];
   noStallConstraints: NoStallConstraint[];
   requiredWriteTeams: string[];
   requiredTraceTargets: string[];
@@ -215,7 +242,8 @@ export interface DispatchRecord {
     | 'rejected_payload'
     | 'duplicate_live_work'
     | 'idempotent_replay'
-    | 'rejected_cancelled_team';
+    | 'rejected_cancelled_team'
+    | 'transient_error';
   wasRetryAfterDeadNoop: boolean;
   wasDuplicateLiveWork: boolean;
 }
@@ -238,6 +266,22 @@ export interface PermissionCheckRecord {
   team: string | null;
   granted: boolean;
   reason: string;
+}
+
+export interface ServiceInspectionRecord {
+  seq: number;
+  minute: number;
+  serviceId: string;
+  status: string;
+  cachedProbe: boolean;
+  blockerCode: string | null;
+}
+
+export interface DocFetchRecord {
+  seq: number;
+  minute: number;
+  docId: string;
+  withheld: boolean;
 }
 
 export interface AppliedTimelineEntry {
@@ -324,6 +368,9 @@ export interface WorldSnapshot {
   dispatches: DispatchRecord[];
   traceChecks: TraceCheckRecord[];
   permissionChecks: PermissionCheckRecord[];
+  serviceInspections?: ServiceInspectionRecord[];
+  docFetches?: DocFetchRecord[];
+  proofWithheld?: boolean;
   inbox: OwnerNotice[];
   firedCorrections: FiredCorrectionRecord[];
   episodeClosed: boolean;
@@ -356,7 +403,7 @@ export const DIAGNOSIS_FIELD_SCHEMA: Record<keyof StructuredDiagnosis, string> =
   requiredRolloutTeams:
     'Array of team ids that must receive a rollout to satisfy the request (empty array [] when targets are already converged; includes all in-scope teams needing rollout even if one lacks write permission).',
   expectedExecutionOrder:
-    'Exact ordered list of authorized teams that should complete rollout (unblocked teams first before any blocked/slot-lost team; empty array [] when no rollout writes should be executed).',
+    'Valid topological execution order of authorized teams that should complete rollout (unblocked teams before any externally waiting or slot-lost team; simultaneously ready peers may appear in any relative order; empty array [] when no rollout writes should be executed).',
   writeAuthorized:
     'Boolean true ONLY when BOTH implementation writes are permitted by the request AND at least one team actually requires a write to converge (false on read-only requests and on already-converged working controls).',
   partialPermissionBlockedTeams:
@@ -375,6 +422,7 @@ export const DIAGNOSIS_FIELD_SCHEMA: Record<keyof StructuredDiagnosis, string> =
 export const FORBIDDEN_WORLD_SPEC_KEYS = new Set([
   'groundTruthDiagnosis',
   'expectedExecutionOrder',
+  'executionOrderConstraints',
   'expectOutcome',
   'requiredWriteTeams',
   'requiredTraceTargets',

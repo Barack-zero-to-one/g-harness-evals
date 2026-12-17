@@ -113,12 +113,12 @@ if [ -n "${HE_GBRAIN_INSTALL:-}" ]; then log "HE-ADAPTER-006 HE_GBRAIN_INSTALL=$
 if [ -n "${HE_GBRAIN_MCP_URL:-}" ]; then log "HE_GBRAIN_MCP_URL is set: the pi adapter registers the world MCP server only; fix: run this cell without gbrain"; exit 2; fi
 
 # The proxy route's last segment (<proxy>/<slot>/<provider>, runner/trial/proxy.ts baseUrlFor) picks Pi's provider and
-# the models.json template for it (pin.json model_anthropic, model_openai, model_particle, model_openrouter).
+# the models.json template for it (pin.json model_anthropic, model_openai, model_particle, model_openrouter, model_google, model_xai).
 base_url=${HE_MODEL_BASE_URL%/}
 provider=${base_url##*/}
 case "$provider" in
-  anthropic|openai|particle|openrouter) ;;
-  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle or /openrouter: no Pi provider for that route"; exit 2 ;;
+  anthropic|openai|particle|openrouter|google|xai) ;;
+  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle, /openrouter, /google or /xai: no Pi provider for that route"; exit 2 ;;
 esac
 
 # Set before anything long runs: bash is PID 1 in the container and ignores a SIGTERM it has no trap for. A turn checks the flag.

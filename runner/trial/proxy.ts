@@ -56,6 +56,8 @@ export interface RunProxyOptions {
   newRun?: boolean;
   /** Allow extending an existing open lease strictly upward within the ledger's program cap on --resume (the proxy's --allow-lease-grow). */
   allowLeaseGrow?: boolean;
+  /** Refuse to create a new ledger or lease on startup (the proxy's --require-existing-ledger). */
+  requireExistingLedger?: boolean;
   /** Capture mode: forward to these fake upstreams (the proxy's --upstream) and give the proxy dummy provider keys
    *  instead of `env`'s, keeping only PATH and HOME from it (runner/trial/capture.ts). */
   capture?: CaptureConfig;
@@ -125,6 +127,7 @@ export class RunProxy {
     if (opts.maxOutputTokens) args.push('--max-output-tokens', String(opts.maxOutputTokens));
     if (opts.newRun) args.push('--new-run');
     if (opts.allowLeaseGrow) args.push('--allow-lease-grow');
+    if (opts.requireExistingLedger) args.push('--require-existing-ledger');
     const ablationLog = opts.ablationLog ? join(opts.runDir, 'ablation.ndjson') : null;
     if (ablationLog) args.push('--ablation-log', ablationLog);
     if (opts.logSections) args.push('--log-sections');

@@ -162,11 +162,14 @@ mkdir -p "$HERMES_HOME"
 # model_particle). An OpenRouter cell (URL ending in /openrouter) gets config/config.openrouter.yaml and its custom_providers entry
 # custom:openrouter-proxy on the same transport, with OPENAI_* and no Anthropic variables (pin.json model_openrouter). Any other
 # URL keeps the anthropic provider, its config and its variables unchanged; the Anthropic lines stay as the gstack overlay copies them.
-provider=anthropic
 case "${HE_MODEL_BASE_URL%/}" in
+  */anthropic) provider=anthropic ;;
   */openai) provider=openai-api; [ -e "$HERMES_HOME/config.yaml" ] || cp "$harness_dir/config/config.openai.yaml" "$HERMES_HOME/config.yaml" ;;
   */particle) provider=custom:particle; [ -e "$HERMES_HOME/config.yaml" ] || cp "$harness_dir/config/config.particle.yaml" "$HERMES_HOME/config.yaml" ;;
   */openrouter) provider=custom:openrouter-proxy; [ -e "$HERMES_HOME/config.yaml" ] || cp "$harness_dir/config/config.openrouter.yaml" "$HERMES_HOME/config.yaml" ;;
+  */google) provider=gemini; [ -e "$HERMES_HOME/config.yaml" ] || cp "$harness_dir/config/config.google.yaml" "$HERMES_HOME/config.yaml" ;;
+  */xai) provider=xai; [ -e "$HERMES_HOME/config.yaml" ] || cp "$harness_dir/config/config.xai.yaml" "$HERMES_HOME/config.yaml" ;;
+  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle, /openrouter, /google or /xai: refusing to fall back to Anthropic"; exit 2 ;;
 esac
 [ -e "$HERMES_HOME/config.yaml" ] || cp /opt/harness/config/config.yaml "$HERMES_HOME/config.yaml"
 # internal-task: while config.yaml is still exactly one of the templates, its model.default is set to the cell model, as --model
@@ -181,23 +184,38 @@ for template in "$harness_dir/config/config.yaml" "$harness_dir/config/config.op
     break
   fi
 done
+if [ "$provider" = gemini ] && [ "$(cat "$harness_dir/config/config.google.yaml")" = "$(cat "$HERMES_HOME/config.yaml")" ]; then
+  sed -i "s|^  default: .*|  default: \"$model_sed\"|" "$HERMES_HOME/config.yaml"
+elif [ "$provider" = xai ] && [ "$(cat "$harness_dir/config/config.xai.yaml")" = "$(cat "$HERMES_HOME/config.yaml")" ]; then
+  sed -i "s|^  default: .*|  default: \"$model_sed\"|" "$HERMES_HOME/config.yaml"
+fi
 
 # The anthropic provider reads these two variables; nothing is written to .env.
 export ANTHROPIC_API_KEY="$HE_MODEL_API_KEY"
 export ANTHROPIC_BASE_URL="$HE_MODEL_BASE_URL"
 # The openai-api provider reads its own two instead, and the Particle and OpenRouter configs expand the same two into their
-# custom_providers entries; an OpenAI, Particle or OpenRouter cell keeps no Anthropic credential in Hermes's environment.
+# custom_providers entries; an OpenAI, Particle, OpenRouter, Google or xAI cell keeps no Anthropic credential in Hermes's environment.
 if [ "$provider" = openai-api ] || [ "$provider" = custom:particle ] || [ "$provider" = custom:openrouter-proxy ]; then
   unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL
   export OPENAI_API_KEY="$HE_MODEL_API_KEY" OPENAI_BASE_URL="${HE_MODEL_BASE_URL%/}/v1"
+elif [ "$provider" = gemini ]; then
+  unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL OPENAI_API_KEY OPENAI_BASE_URL
+  export GEMINI_API_KEY="$HE_MODEL_API_KEY" GEMINI_BASE_URL="${HE_MODEL_BASE_URL%/}/generativelanguage.googleapis.com/v1beta"
+elif [ "$provider" = xai ]; then
+  unset ANTHROPIC_API_KEY ANTHROPIC_BASE_URL OPENAI_API_KEY OPENAI_BASE_URL
+  export XAI_API_KEY="$HE_MODEL_API_KEY" XAI_BASE_URL="${HE_MODEL_BASE_URL%/}/v1"
 fi
 # Install mode exports no key variable: the token goes to $HERMES_HOME/.env below.
-[ "$install_mode" = 0 ] || unset HE_MODEL_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY
+[ "$install_mode" = 0 ] || unset HE_MODEL_API_KEY ANTHROPIC_API_KEY OPENAI_API_KEY GEMINI_API_KEY XAI_API_KEY
 # Install mode: the token from HE_MODEL_API_KEY_FILE as the provider's key variable in $HERMES_HOME/.env, written once (mode 0600);
 # a .env that already names the variable is kept as it is.
 if [ "$install_mode" = 1 ]; then
-  install_var=ANTHROPIC_API_KEY
-  [ "$provider" = anthropic ] || install_var=OPENAI_API_KEY
+  case "$provider" in
+    anthropic) install_var=ANTHROPIC_API_KEY ;;
+    gemini) install_var=GEMINI_API_KEY ;;
+    xai) install_var=XAI_API_KEY ;;
+    *) install_var=OPENAI_API_KEY ;;
+  esac
   ( umask 077 && python3 - "$HE_MODEL_API_KEY_FILE" "$HERMES_HOME/.env" "$install_var" <<'PY'
 import json, os, re, sys
 key_file, env_file, var = sys.argv[1:4]

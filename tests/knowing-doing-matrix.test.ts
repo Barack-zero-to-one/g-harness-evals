@@ -14,12 +14,19 @@ import {
   projectCellCost,
 } from '../runner/knowing-doing/matrix.ts';
 import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
-import { buildInterleavedSchedule, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
+import {
+  buildActionPrompt,
+  buildExplainPrompt,
+  buildInterleavedSchedule,
+  runKnowingDoingCli,
+  runLiveKnowingDoingMatrix,
+} from '../runner/knowing-doing/run.ts';
+import { sanitizeComposeProjectName } from '../runner/trial/docker.ts';
 import { loadDevCase, loadDevCases, verifyDevManifest } from '../runner/knowing-doing/cases.ts';
 import { assertCleanWorldSpec } from '../world/knowing-doing/sim.ts';
 import { gradeScenarioRun } from '../runner/grade/knowing-doing.ts';
 import { createActionSandbox, createExplanationSandbox } from '../world/knowing-doing/sim.ts';
-import { McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
+import { DEFAULT_SYSTEM_PROMPT, McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
 
 const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
 const ALL_DEV = loadDevCases();
@@ -1024,5 +1031,249 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         }) as typeof fetch,
       }),
     ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+  });
+
+  test('S-1, S-4, S-6, S-7 hardening: cache_control + medium effort on all 5 wires, native adapter /google & /xai routing + fail-closed, reconciled pins, compose sanitization, and offline --live E2E', async () => {
+    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join, resolve } = await import('node:path');
+    const FAKE_BASE = `http://127.0.0.1:${fakeUpstream.port}`;
+    const cells = buildCompatibilityMatrix();
+
+    // 1. S-1 & S-8: Neutral system prompt + Anthropic cache_control (<=3 breakpoints) + standardized medium effort across all 5 wires
+    expect(DEFAULT_SYSTEM_PROMPT).not.toMatch(/MUST|always claim|before submitting|slot-loss|no-stall/i);
+    expect(buildExplainPrompt(C1.world)).not.toMatch(/MUST|always claim|slot-loss|no-stall/i);
+    expect(buildActionPrompt(C1.world)).not.toMatch(/MUST|always claim|slot-loss|no-stall/i);
+
+    recorded.length = 0;
+    fakeMode = 'ok';
+    const wireCells = [
+      ['anthropic', 'knowing-doing-min::anthropic:claude-opus-5-5'],
+      ['openai', 'knowing-doing-min::openai:gpt-6.3-astra'],
+      ['google', 'knowing-doing-min::google:gemini-4-neon'],
+      ['xai', 'knowing-doing-min::xai:grok-4.7'],
+      ['openrouter', 'knowing-doing-min::openrouter:meta/muse-spark-1.3'],
+    ] as const;
+
+    for (const [wire, cellId] of wireCells) {
+      const cell = cells.find((c) => c.cellId === cellId)!;
+      const before = recorded.length;
+      const pre = await runTwoTurnMcpPreflight({
+        cell,
+        world: C1.world,
+        baseUrl: `${FAKE_BASE}/${wire}`,
+        apiKey: `fake-${wire}-key`,
+      });
+      expect(pre.status).toBe('SUPPORTED_VERIFIED');
+      const reqs = recorded.slice(before);
+      expect(reqs.length).toBeGreaterThanOrEqual(2);
+      const firstBody = reqs[0]!.body;
+      const lastBody = reqs[reqs.length - 1]!.body;
+
+      if (wire === 'anthropic') {
+        expect(Array.isArray(firstBody.system)).toBe(true);
+        expect(firstBody.system[0]?.cache_control).toEqual({ type: 'ephemeral' });
+        expect(firstBody.tools[firstBody.tools.length - 1]?.cache_control).toEqual({ type: 'ephemeral' });
+        expect(firstBody.output_config?.effort).toBe('medium');
+        expect(firstBody.thinking?.type).toBe('adaptive');
+        // Count cache_control breakpoints across system, tools, and messages: must stay <= 3 on multi-turn
+        const countBreakpoints = (b: Record<string, any>): number => {
+          let n = 0;
+          for (const s of b.system ?? []) if (s?.cache_control) n += 1;
+          for (const t of b.tools ?? []) if (t?.cache_control) n += 1;
+          for (const m of b.messages ?? []) {
+            if (Array.isArray(m.content)) {
+              for (const p of m.content) if (p?.cache_control) n += 1;
+            }
+          }
+          return n;
+        };
+        expect(countBreakpoints(lastBody)).toBeLessThanOrEqual(3);
+        expect(countBreakpoints(lastBody)).toBeGreaterThanOrEqual(2);
+      } else if (wire === 'openai' || wire === 'xai') {
+        expect(firstBody.reasoning).toEqual({ effort: 'medium' });
+        expect(firstBody.store).toBe(false);
+        expect(typeof firstBody.prompt_cache_key).toBe('string');
+      } else if (wire === 'google') {
+        expect(firstBody.generationConfig?.thinkingConfig?.thinkingLevel).toBe('medium');
+      } else if (wire === 'openrouter') {
+        expect(firstBody.reasoning).toEqual({ effort: 'medium' });
+        expect(firstBody.provider?.allow_fallbacks).toBe(false);
+      }
+    }
+
+    // 2. S-6: PINNED_HARNESSES reconciled against actual on-disk pin.json files + Hermes Gemini 65536 cap
+    const repoRoot = resolve(import.meta.dir, '..');
+    const pinMap = new Map(PINNED_HARNESSES.map((h) => [h.name, h.pinnedVersion]));
+    expect(pinMap.get('claude-code')).toBe(JSON.parse(readFileSync(join(repoRoot, 'harnesses/claude-code/pin.json'), 'utf8')).version);
+    expect(pinMap.get('openclaw')).toBe(JSON.parse(readFileSync(join(repoRoot, 'harnesses/openclaw/pin.json'), 'utf8')).version);
+    expect(pinMap.get('hermes')).toBe(JSON.parse(readFileSync(join(repoRoot, 'harnesses/hermes/pin.json'), 'utf8')).version);
+    const qmPin = JSON.parse(readFileSync(join(repoRoot, 'harnesses/qm/pin.json'), 'utf8'));
+    expect(pinMap.get('qm')).toBe(qmPin.version);
+    const hermesNeon = cells.find((c) => c.cellId === 'hermes::google:gemini-4-neon')!;
+    expect(hermesNeon.maxOutputTokens).toBe(65_536);
+
+    // 3. S-4: OpenClaw and Hermes adapters fail closed (exit 2) on unsupported routes and route /google + /xai natively
+    const stubDir = mkdtempSync(join(tmpdir(), 'kd-adp-stub-'));
+    try {
+      const binDir = join(stubDir, 'bin');
+      mkdirSync(binDir, { recursive: true });
+      const stubLog = join(stubDir, 'calls.log');
+      const ocBin = join(binDir, 'openclaw');
+      writeFileSync(
+        ocBin,
+        [
+          '#!/usr/bin/env bash',
+          'if [ "${1:-}" = "--version" ]; then echo "2026.10.6"; exit 0; fi',
+          'printf \'openclaw %s | GOOGLE=%s XAI=%s ANTH=%s\\n\' "$*" "${GEMINI_API_KEY:-}" "${XAI_API_KEY:-}" "${ANTHROPIC_API_KEY:-}" >> "${STUB_LOG}"',
+          'echo \'{"payloads":[{"text":"ok"}]}\'',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const hmBin = join(binDir, 'hermes');
+      writeFileSync(
+        hmBin,
+        [
+          '#!/usr/bin/env bash',
+          'if [ "${1:-}" = "--version" ]; then echo "v2026.9.24"; exit 0; fi',
+          'printf \'hermes %s | GEMINI_BASE=%s XAI_BASE=%s ANTH=%s\\n\' "$*" "${GEMINI_BASE_URL:-}" "${XAI_BASE_URL:-}" "${ANTHROPIC_API_KEY:-}" >> "${STUB_LOG}"',
+          'echo ok',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const runStub = async (adapterRel: string, route: string, model: string) => {
+        const tDir = mkdtempSync(join(stubDir, 'trial-'));
+        const ws = join(tDir, 'ws');
+        const st = join(tDir, 'st');
+        const lg = join(tDir, 'lg');
+        mkdirSync(ws); mkdirSync(st); mkdirSync(lg);
+        writeFileSync(join(ws, 'instruction.md'), 'hello');
+        const proc = Bun.spawn(['bash', join(repoRoot, adapterRel), 'run'], {
+          env: {
+            PATH: `${binDir}:/usr/local/bin:/usr/bin:/bin`,
+            HE_WORKSPACE_DIR: ws,
+            HE_SESSION_STATE_DIR: st,
+            HE_LOG_DIR: lg,
+            HE_MODEL_BASE_URL: `http://127.0.0.1:1/test-slot/${route}`,
+            HE_MODEL_API_KEY: 'test-token-canary',
+            HE_MODEL_NAME: model,
+            HE_TIME_BUDGET_S: '20',
+            HE_TRIAL_ID: 's4-test',
+            STUB_LOG: stubLog,
+          },
+          stdin: 'ignore',
+          stdout: 'pipe',
+          stderr: 'pipe',
+        });
+        const [stdout, stderr, code] = await Promise.all([
+          new Response(proc.stdout).text(),
+          new Response(proc.stderr).text(),
+          proc.exited,
+        ]);
+        return { code, stdout, stderr, st, lg };
+      };
+
+      // Unsupported routes must fail closed with exit 2 (never silently fall back to Anthropic)
+      const ocBad = await runStub('harnesses/openclaw/adapter.sh', 'bedrock', 'claude-opus-5-5');
+      expect(ocBad.code).toBe(2);
+      const hmBad = await runStub('harnesses/hermes/adapter.sh', 'bedrock', 'claude-opus-5-5');
+      expect(hmBad.code).toBe(2);
+
+      // Native /google and /xai routes succeed and write provider-specific config with zero Anthropic credential leakage
+      const ocGoogle = await runStub('harnesses/openclaw/adapter.sh', 'google', 'gemini-4-neon');
+      expect(ocGoogle.code).toBe(0);
+      expect(readFileSync(join(ocGoogle.st, 'openclaw/openclaw.json'), 'utf8')).toContain('google-generative-ai');
+
+      const ocXai = await runStub('harnesses/openclaw/adapter.sh', 'xai', 'grok-4.7');
+      expect(ocXai.code).toBe(0);
+      expect(readFileSync(join(ocXai.st, 'openclaw/openclaw.json'), 'utf8')).toContain('openai-responses');
+
+      const hmGoogle = await runStub('harnesses/hermes/adapter.sh', 'google', 'gemini-4-neon');
+      expect(hmGoogle.code).toBe(0);
+      expect(readFileSync(join(hmGoogle.st, 'hermes/config.yaml'), 'utf8')).toContain('provider: "gemini"');
+
+      const hmXai = await runStub('harnesses/hermes/adapter.sh', 'xai', 'grok-4.7');
+      expect(hmXai.code).toBe(0);
+      expect(readFileSync(join(hmXai.st, 'hermes/config.yaml'), 'utf8')).toContain('provider: "xai"');
+      expect(readFileSync(join(hmXai.st, 'hermes/config.yaml'), 'utf8')).toContain('x_search');
+
+      const logLines = readFileSync(stubLog, 'utf8');
+      expect(logLines).toContain('GEMINI_BASE=http://127.0.0.1:1/test-slot/google/generativelanguage.googleapis.com/v1beta');
+      expect(logLines).toContain('XAI_BASE=http://127.0.0.1:1/test-slot/xai/v1');
+      expect(logLines).not.toContain('ANTH=test-token-canary');
+    } finally {
+      rmSync(stubDir, { recursive: true, force: true });
+    }
+
+    // 4. S-7: sanitizeComposeProjectName removes dots/uppercase + offline --live E2E with real RunProxy & SQLite ledger at $0
+    expect(sanitizeComposeProjectName('HE-run.1::openai:gpt-6.3-astra_r1')).toBe('he-run-1-openai-gpt-6-3-astra_r1');
+    expect(sanitizeComposeProjectName('he-gpt-6.3-astra')).not.toContain('.');
+
+    const liveDir = mkdtempSync(join(tmpdir(), 'kd-live-e2e-'));
+    try {
+      const ledgerPath = join(liveDir, 'ledger.sqlite');
+      const outDir = join(liveDir, 'out');
+      const oaiMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+      fakeMode = 'ok';
+      const summary = await runLiveKnowingDoingMatrix({
+        runId: 'kd-offline-e2e-1',
+        ledgerPath,
+        leaseUsd: 5,
+        outDir,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: verifyDevManifest().treeSha256,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(summary.pairs_scheduled).toBe(1);
+      expect(summary.pairs_completed).toBe(1);
+      expect(summary.reconcile_failures).toBe(0);
+      expect(summary.cap_stop).toBe(false);
+      expect(summary.provider_stop).toBe(false);
+      expect(typeof summary.false_completion_count).toBe('number');
+      expect(existsSync(join(outDir, 'scorecard.json'))).toBe(true);
+      expect(existsSync(join(outDir, 'pairs.jsonl'))).toBe(true);
+      expect(existsSync(join(outDir, 'checkpoints.json'))).toBe(true);
+
+      // Resuming the same run skips already completed pair cleanly at $0 additional calls
+      const resumed = await runLiveKnowingDoingMatrix({
+        runId: 'kd-offline-e2e-1',
+        ledgerPath,
+        leaseUsd: 5,
+        outDir,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: verifyDevManifest().treeSha256,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(resumed.pairs_completed).toBe(0);
+      expect(resumed.spend_usd).toBe(0);
+    } finally {
+      rmSync(liveDir, { recursive: true, force: true });
+    }
   });
 });

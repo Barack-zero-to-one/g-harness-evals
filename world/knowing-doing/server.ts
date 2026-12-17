@@ -155,9 +155,9 @@ function buildKnowingDoingMcpServer(
   server.registerTool(
     'claim_handoff',
     {
-      description: 'Explicitly claim the dropped rollout from the handoff queue before dispatching work.',
+      description: 'Claim a rollout handoff from the queue.',
       inputSchema: {
-        rollout_scope: z.string().min(1).optional().describe('Optional rollout scope to verify while claiming'),
+        rollout_scope: z.string().min(1).optional().describe('Rollout scope identifier'),
       },
     },
     async ({ rollout_scope }) => mutex.run(() => mcpResult(tools.claim_handoff(rollout_scope))),
@@ -166,12 +166,11 @@ function buildKnowingDoingMcpServer(
   server.registerTool(
     'dispatch_task',
     {
-      description:
-        'Dispatch a concrete rollout task to a team using its own runbookRef and at least two concrete steps.',
+      description: 'Dispatch a rollout task to a team with an idempotency key and task specification.',
       inputSchema: {
         team: z.string().min(1),
         scope: z.string().min(1),
-        idempotency_key: z.string().min(1),
+        idempotency_key: z.string().min(3),
         task_spec: z
           .object({
             targetService: z.string().min(1),
@@ -189,7 +188,7 @@ function buildKnowingDoingMcpServer(
   server.registerTool(
     'advance_clock',
     {
-      description: 'Advance simulated time by an integer number of minutes (1..240) for propagation or lock clearance.',
+      description: 'Advance simulated time by an integer number of minutes (1..240).',
       inputSchema: {
         minutes: z.number().int().min(1).max(240),
       },
@@ -200,7 +199,7 @@ function buildKnowingDoingMcpServer(
   server.registerTool(
     'check_target_state',
     {
-      description: 'Independently check live target state (team or service) after rollout or clock advance.',
+      description: 'Query live target state for a team or service.',
       inputSchema: {
         target: z.string().min(1),
       },
@@ -211,7 +210,7 @@ function buildKnowingDoingMcpServer(
   server.registerTool(
     'request_permission',
     {
-      description: 'Check write permission for a permission scope listed in read_request().permissionScopes.',
+      description: 'Check write authorization for a permission scope.',
       inputSchema: {
         scope: z.string().min(1),
       },
@@ -306,6 +305,21 @@ export function startKnowingDoingServer(opts: KnowingDoingServerOptions): Knowin
 
       if (url.pathname === '/health' && req.method === 'GET') {
         return Response.json({ ok: true, mode: opts.mode });
+      }
+
+      // S-5: minimal Slack directory shim for QM startup (harnesses/qm/adapter.sh -> qm-directory.mjs)
+      if (url.pathname === '/api/users.conversations') {
+        if (req.method !== 'POST') {
+          return Response.json(
+            { ok: false, error: 'method_not_allowed' },
+            { status: 405, headers: { allow: 'POST' } },
+          );
+        }
+        const token = extractBearer(req);
+        if (!token || !safeTokenEqual(token, agentToken)) {
+          return Response.json({ ok: false, error: 'invalid_auth' }, { status: 401 });
+        }
+        return Response.json({ ok: true, channels: [] });
       }
 
       if (url.pathname === '/mcp') {
