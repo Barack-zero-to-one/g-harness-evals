@@ -1292,6 +1292,16 @@ export function finalizeEpisodeAccounting(opts: {
     termination = 'infra_error';
     const providers = [...new Set(elsewhereLines.map((l) => l.served_provider ?? 'unknown'))].join(', ');
     errorMsg = appendErr(errorMsg, `HE-PROXY-009 OpenRouter served ${elsewhereLines.length} request(s) from non-pinned provider (${providers})`);
+  } else if (!rec.proxy_consistent || (meter.unpriced ?? 0) > 0) {
+    termination = 'infra_error';
+    const reasons: string[] = [];
+    if ((meter.undrained ?? 0) > 0) reasons.push(`undrained=${meter.undrained}`);
+    if ((meter.metering_errors ?? 0) > 0) reasons.push(`metering_errors=${meter.metering_errors}`);
+    if ((meter.unpriced ?? 0) > 0) reasons.push(`unpriced=${meter.unpriced}`);
+    if (!rec.proxy_consistent && reasons.length === 0) {
+      reasons.push(`meter/log mismatch (meter=$${meter.usd.toFixed(6)}, reqs=${meter.requests})`);
+    }
+    errorMsg = appendErr(errorMsg, `HE-PROXY-003 proxy metering reconciliation failed (${reasons.join(', ')})`);
   }
 
   return { usage, reconcile: rec, capStop, termination, ...(errorMsg ? { errorMsg } : {}) };
@@ -2495,7 +2505,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         providerStopAfter,
         treeSha256: manifestCheck.treeSha256,
       });
-      const exitCode = liveSummary.cap_stop
+      const exitCode = liveSummary.cap_stop || liveSummary.reconcile_failures > 0
         ? EXIT_GATE_HALT
         : liveSummary.provider_stop
         ? EXIT_PROVIDER_STOP
@@ -2511,7 +2521,11 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
             `  Reconcile failures:   ${liveSummary.reconcile_failures}`,
             `  Output dir:           ${liveSummary.out_dir}`,
           ].join('\n') + '\n';
-      return { exitCode, stdout, stderr: liveSummary.stop_reason ? `${liveSummary.stop_reason}\n` : '' };
+      const stopDetail = liveSummary.stop_reason
+        ?? (liveSummary.reconcile_failures > 0
+          ? `HE-PROXY-003 proxy reconciliation failed on ${liveSummary.reconcile_failures} episode(s)`
+          : null);
+      return { exitCode, stdout, stderr: stopDetail ? `${stopDetail}\n` : '' };
     }
 
     return {

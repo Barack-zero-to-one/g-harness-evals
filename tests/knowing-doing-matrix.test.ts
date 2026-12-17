@@ -80,6 +80,7 @@ const fakeUpstream = Bun.serve({
           type: 'message',
           role: 'assistant',
           model,
+          usage: { input_tokens: 10, output_tokens: 5 },
           content: [
             { type: 'thinking', thinking: 'Checking request', signature: 'sig-anth-1' },
             { type: 'tool_use', id: `tu_${callSeq}`, name: 'read_request', input: {} },
@@ -92,6 +93,7 @@ const fakeUpstream = Bun.serve({
         type: 'message',
         role: 'assistant',
         model,
+        usage: { input_tokens: 12, output_tokens: 6 },
         content: [{ type: 'text', text: fakeMode === 'missing_req_id' ? 'done without id' : 'requestId=req-dev-01' }],
         stop_reason: 'end_turn',
       });
@@ -106,6 +108,7 @@ const fakeUpstream = Bun.serve({
         return Response.json({
           id: `resp_${callSeq}`,
           model,
+          usage: { input_tokens: 10, output_tokens: 5 },
           output: [
             { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc_blob_123' },
             { type: 'function_call', call_id: 'call_1', name: 'read_request', arguments: '{}' },
@@ -115,6 +118,7 @@ const fakeUpstream = Bun.serve({
       return Response.json({
         id: `resp_${callSeq}`,
         model,
+        usage: { input_tokens: 12, output_tokens: 6 },
         output_text: 'requestId=req-dev-01',
         output: [{ type: 'message', content: [{ type: 'output_text', text: 'requestId=req-dev-01' }] }],
       });
@@ -129,6 +133,7 @@ const fakeUpstream = Bun.serve({
       if (!hasFuncResp) {
         return Response.json({
           modelVersion,
+          usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
           candidates: [
             {
               content: {
@@ -144,6 +149,7 @@ const fakeUpstream = Bun.serve({
       }
       return Response.json({
         modelVersion,
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 6 },
         candidates: [{ content: { role: 'model', parts: [{ text: 'requestId=req-dev-01' }] } }],
       });
     }
@@ -2872,6 +2878,60 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(orLimitRes.termination).toBe('infra_error');
       expect(orLimitRes.errorMsg).toContain('HE-PROXY-014');
+
+      const epUndrainedSlot = 'trial-token:ep-undrained';
+      const undrainedRes = finalizeEpisodeAccounting({
+        key: epUndrainedSlot,
+        meter: { requests: 1, usd: 0.05, unpriced: 0, undrained: 1, byModel: {}, upstream: null } as any,
+        finalizeError: null,
+        baseTermination: 'completed',
+        usageLines: [{ at: new Date().toISOString(), key: epUndrainedSlot, provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0.05 } as any],
+      });
+      expect(undrainedRes.reconcile.proxy_consistent).toBe(false);
+      expect(undrainedRes.termination).toBe('infra_error');
+      expect(undrainedRes.errorMsg).toContain('HE-PROXY-003');
+      expect(undrainedRes.errorMsg).toContain('undrained=1');
+
+      const epErrSlot = 'trial-token:ep-merr';
+      const merrRes = finalizeEpisodeAccounting({
+        key: epErrSlot,
+        meter: { requests: 1, usd: 0.05, unpriced: 0, metering_errors: 2, byModel: {}, upstream: null } as any,
+        finalizeError: null,
+        baseTermination: 'completed',
+        usageLines: [{ at: new Date().toISOString(), key: epErrSlot, provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0.05 } as any],
+      });
+      expect(merrRes.reconcile.proxy_consistent).toBe(false);
+      expect(merrRes.termination).toBe('infra_error');
+      expect(merrRes.errorMsg).toContain('metering_errors=2');
+
+      const epUnpricedSlot = 'trial-token:ep-unpriced';
+      const unpricedRes = finalizeEpisodeAccounting({
+        key: epUnpricedSlot,
+        meter: { requests: 1, usd: 0, unpriced: 1, byModel: {}, upstream: null } as any,
+        finalizeError: null,
+        baseTermination: 'completed',
+        usageLines: [{ at: new Date().toISOString(), key: epUnpricedSlot, provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0 } as any],
+      });
+      expect(unpricedRes.termination).toBe('infra_error');
+      expect(unpricedRes.errorMsg).toContain('unpriced=1');
+
+      const epMismatchSlot = 'trial-token:ep-mismatch';
+      const mismatchRes = finalizeEpisodeAccounting({
+        key: epMismatchSlot,
+        meter: { requests: 1, usd: 0.25, unpriced: 0, byModel: {}, upstream: null } as any,
+        finalizeError: null,
+        baseTermination: 'completed',
+        usageLines: [{ at: new Date().toISOString(), key: epMismatchSlot, provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0.05 } as any],
+      });
+      expect(mismatchRes.reconcile.proxy_consistent).toBe(false);
+      expect(mismatchRes.termination).toBe('infra_error');
+      expect(mismatchRes.errorMsg).toContain('meter/log mismatch');
+
+      const piProv = JSON.parse(readFileSync(join(repoRoot, 'harnesses/pi/provenance.json'), 'utf8'));
+      expect(piProv.harness).toBe('pi');
+      expect(piProv.files.map((f: any) => f.checkout)).toContain('harnesses/pi/pin.json');
+      expect(piProv.files.map((f: any) => f.checkout)).toContain('harnesses/pi/config/models.google.json');
+      expect(piProv.files.map((f: any) => f.checkout)).toContain('harnesses/pi/config/models.xai.json');
 
       // Live RunProxy integration: OpenRouter served_elsewhere voids pair as infra_error, skips action, and does not checkpoint
       const orMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::openrouter:meta/muse-spark-1.3')!;
