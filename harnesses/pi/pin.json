@@ -68,7 +68,7 @@
     "model": "the cell HE_MODEL_NAME (gemini-4-neon or gemini-4-carbon)",
     "api": "google-generative-ai: POST <HE_MODEL_BASE_URL>/v1beta/models/<model>:streamGenerateContent?alt=sse",
     "base_url": "HE_MODEL_BASE_URL + /v1beta",
-    "api_key": "x-goog-api-key: HE_MODEL_API_KEY",
+    "auth_header": "x-goog-api-key (resolved from HE_MODEL_API_KEY)",
     "max_tokens": 24576,
     "thinking": "--thinking medium mapped via thinkingLevelMap to thinkingConfig.thinkingLevel medium",
     "config_path": "config/models.google.json"

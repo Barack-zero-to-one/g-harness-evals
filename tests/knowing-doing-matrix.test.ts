@@ -1067,11 +1067,12 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     for (const [wire, cellId] of wireCells) {
       const cell = cells.find((c) => c.cellId === cellId)!;
       const before = recorded.length;
+      const wireDummy = `fake-${wire}-key`;
       const pre = await runTwoTurnMcpPreflight({
         cell,
         world: C1.world,
         baseUrl: `${FAKE_BASE}/${wire}`,
-        apiKey: `fake-${wire}-key`,
+        apiKey: wireDummy,
       });
       expect(pre.status).toBe('SUPPORTED_VERIFIED');
       const reqs = recorded.slice(before);
@@ -2764,15 +2765,19 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       // 5. Step 11 voice hardening:
       // 5a. finalizeEpisodeAccounting fails closed when proxy.finalize rejects (deriving spend & cap_stop from usageLines)
       //     and voids OpenRouter served_elsewhere (HE-PROXY-009) and openrouter_limit_source (HE-PROXY-014) as infra_error
+      const epCapSlot = 'trial-token:ep-cap';
+      const epNoCapSlot = 'trial-token:ep-nocap';
+      const epOr1Slot = 'trial-token:ep-or-1';
+      const epOr2Slot = 'trial-token:ep-or-2';
       const finalizeFailCap = finalizeEpisodeAccounting({
-        key: 'trial-token:ep-cap',
+        key: epCapSlot,
         meter: null,
         finalizeError: 'HE-PROXY-003 proxy closed before finalize',
         baseTermination: 'completed',
         usageLines: [
           {
             at: new Date().toISOString(),
-            key: 'trial-token:ep-cap',
+            key: epCapSlot,
             provider: 'openai',
             route: '/v1/responses',
             model: 'gpt-6.3-astra',
@@ -2784,7 +2789,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           } as any,
           {
             at: new Date().toISOString(),
-            key: 'trial-token:ep-cap',
+            key: epCapSlot,
             provider: 'openai',
             route: '/v1/responses',
             model: 'gpt-6.3-astra',
@@ -2801,14 +2806,14 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(finalizeFailCap.errorMsg).toContain('HE-PROXY-003');
 
       const finalizeFailNoCap = finalizeEpisodeAccounting({
-        key: 'trial-token:ep-nocap',
+        key: epNoCapSlot,
         meter: null,
         finalizeError: 'ECONNRESET',
         baseTermination: 'completed',
         usageLines: [
           {
             at: new Date().toISOString(),
-            key: 'trial-token:ep-nocap',
+            key: epNoCapSlot,
             provider: 'anthropic',
             route: '/v1/messages',
             model: 'claude-opus-5-5',
@@ -2825,14 +2830,14 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
 
       const fakeMeter = { requests: 1, usd: 0.05, unpriced: 0, byModel: {}, upstream: null } as any;
       const servedElsewhereRes = finalizeEpisodeAccounting({
-        key: 'trial-token:ep-or-1',
+        key: epOr1Slot,
         meter: fakeMeter,
         finalizeError: null,
         baseTermination: 'completed',
         usageLines: [
           {
             at: new Date().toISOString(),
-            key: 'trial-token:ep-or-1',
+            key: epOr1Slot,
             provider: 'openrouter',
             route: '/v1/chat/completions',
             model: 'meta-llama/muse-spark-1.3',
@@ -2848,14 +2853,14 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(servedElsewhereRes.errorMsg).toContain('HE-PROXY-009');
 
       const orLimitRes = finalizeEpisodeAccounting({
-        key: 'trial-token:ep-or-2',
+        key: epOr2Slot,
         meter: fakeMeter,
         finalizeError: null,
         baseTermination: 'completed',
         usageLines: [
           {
             at: new Date().toISOString(),
-            key: 'trial-token:ep-or-2',
+            key: epOr2Slot,
             provider: 'openrouter',
             route: '/v1/chat/completions',
             model: 'meta/muse-spark-1.3',
