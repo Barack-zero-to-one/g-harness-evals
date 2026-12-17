@@ -1831,9 +1831,166 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           repoRoot,
         }),
       ).rejects.toThrow(/HE-NET-001/);
+
+      // 11. Pass 4 hardening: paired -> explain/action -> paired never downgrades pair_done (even in docker mode without Docker);
+      //     harness_error persists in episode.json and never fabricates completed; deleted pairs.jsonl restores real spend/reconcile/termination;
+      //     corrupt events.jsonl or missing reconcile.json recovers cleanly by re-running instead of crashing or failing open; action-first -> paired reuses action.
+      const p4Ledger = join(tmpDir, 'p4-ledger.sqlite');
+      const p4Out = join(tmpDir, 'p4-out');
+      const exit2Adapter = join(tmpDir, 'exit2-adapter.sh');
+      writeFileSync(exit2Adapter, "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$HE_LOG_DIR\" \"$HE_TURNS_DIR\"\nprintf '%s\\n' '{\"harness\":\"exit2-stub\",\"ready\":true}' > \"$HE_LOG_DIR/ready\"\nwhile [ ! -f \"$HE_TURNS_DIR/turn-0001.request.json\" ]; do sleep 0.05; done\nprintf '{\"turn\":1,\"exit\":2,\"reply_text\":null,\"detail\":\"synthetic harness failure\"}\\n' > \"$HE_TURNS_DIR/turn-0001.response.json\"\nexit 0\n", { mode: 0o755 });
+      const p4PairKey = `${oaiMinCell.cellId}::${C1.world.id}::r1`;
+
+      // (a) Paired run with non-voiding harness_error persists exact termination across single-mode & paired resumes without downgrading pair_done
+      const p4Initial = await runLiveKnowingDoingMatrix({
+        runId: 'kd-p4-1',
+        ledgerPath: p4Ledger,
+        leaseUsd: 5,
+        outDir: p4Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: exit2Adapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 15,
+        timeoutOverrideSec: 15,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(p4Initial.results[0]!.action_termination).toBe('harness_error');
+      expect(p4Initial.results[0]!.metrics.pair_void).toBe(false);
+      // Run single-mode action resume with harnessMode:'docker' (no Docker daemon needed for inline disk resolution!)
+      const p4ActResume = await runLiveKnowingDoingMatrix({
+        runId: 'kd-p4-1',
+        ledgerPath: p4Ledger,
+        leaseUsd: 5,
+        outDir: p4Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'action',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'docker',
+        repoRoot,
+      });
+      expect(p4ActResume.results[0]!.action_termination).toBe('harness_error');
+      expect(new PairCheckpointStore(join(p4Out, 'checkpoints.json')).get(p4PairKey)?.state).toBe('pair_done');
+
+      // (b) Tamper action/reconcile.json to proxy_consistent:false + usage.json to $0.32, delete pairs.jsonl, resume --mode paired (Docker-less):
+      //     must restore $0.32 spend, reconcile_ok:false, reconcile_failures:1, harness_error termination, and rebuild pairs.jsonl
+      const p4Slug = sanitizeComposeProjectName(`kd-p4-1-${oaiMinCell.cellId}-${C1.world.id}-r1`);
+      writeFileSync(join(p4Out, 'pairs', p4Slug, 'action', 'usage.json'), JSON.stringify({ usd: 0.32 }) + '\n', 'utf8');
+      writeFileSync(join(p4Out, 'pairs', p4Slug, 'action', 'reconcile.json'), JSON.stringify({ proxy_consistent: false }) + '\n', 'utf8');
+      rmSync(join(p4Out, 'pairs.jsonl'), { force: true });
+      const p4Rebuilt = await runLiveKnowingDoingMatrix({
+        runId: 'kd-p4-1',
+        ledgerPath: p4Ledger,
+        leaseUsd: 5,
+        outDir: p4Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'docker',
+        repoRoot,
+      });
+      expect(p4Rebuilt.spend_usd).toBe(0.32);
+      expect(p4Rebuilt.reconcile_failures).toBe(1);
+      expect(p4Rebuilt.results[0]!.reconcile_ok).toBe(false);
+      expect(p4Rebuilt.results[0]!.action_termination).toBe('harness_error');
+      expect(existsSync(join(p4Out, 'pairs.jsonl'))).toBe(true);
+
+      // (c) Action-first -> paired reuses saved action on disk with 0 action re-runs; corrupt events.jsonl recovers cleanly by re-running
+      const afLedger = join(tmpDir, 'af-ledger.sqlite');
+      const afOut = join(tmpDir, 'af-out');
+      fakeMode = 'ok';
+      await runLiveKnowingDoingMatrix({
+        runId: 'kd-af-1',
+        ledgerPath: afLedger,
+        leaseUsd: 25,
+        outDir: afOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'action',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      const afPaired = await runLiveKnowingDoingMatrix({
+        runId: 'kd-af-1',
+        ledgerPath: afLedger,
+        leaseUsd: 25,
+        outDir: afOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(afPaired.results[0]!.explain_termination).toBe('completed');
+      expect(afPaired.results[0]!.action_termination).toBe('completed');
+      expect(new PairCheckpointStore(join(afOut, 'checkpoints.json')).get(p4PairKey)?.state).toBe('pair_done');
+
+      // Corrupt explain/events.jsonl + delete pairs.jsonl -> must NOT throw SyntaxError; recovers cleanly by re-running explain
+      const afSlug = sanitizeComposeProjectName(`kd-af-1-${oaiMinCell.cellId}-${C1.world.id}-r1`);
+      writeFileSync(join(afOut, 'pairs', afSlug, 'explain', 'events.jsonl'), '{"truncated": ', 'utf8');
+      rmSync(join(afOut, 'pairs.jsonl'), { force: true });
+      const afRecovered = await runLiveKnowingDoingMatrix({
+        runId: 'kd-af-1',
+        ledgerPath: afLedger,
+        leaseUsd: 25,
+        outDir: afOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(afRecovered.results[0]!.explain_termination).toBe('completed');
+      expect(Number.isFinite(afRecovered.spend_usd)).toBe(true);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  });
+  }, 60_000);
 });
