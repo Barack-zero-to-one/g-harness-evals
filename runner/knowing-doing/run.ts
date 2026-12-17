@@ -3195,7 +3195,7 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
           );
           const isGenerationRoute = (route: string | undefined): boolean =>
             typeof route === 'string' &&
-            /^\/v1(?:beta)?\/(?:messages$|chat\/completions$|responses$|models\/[^/]+:(?:stream)?generateContent$)/.test(
+            /^\/v1(?:beta)?\/(?:messages$|chat\/completions$|responses$|models\/[^/]+:(?:generateContent|streamGenerateContent)$)/.test(
               route,
             );
           const proxyRefusedLine = usageLines.find(

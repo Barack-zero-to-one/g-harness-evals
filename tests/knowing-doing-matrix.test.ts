@@ -5001,6 +5001,54 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(disallowedReceipt.provider_gate?.hardStop).toBe(false);
       expect(disallowedReceipt.preflight_proxy_ledger).toBeUndefined();
 
+      // Model-less proxy refusal (HTTP 400 non-JSON body) on Gemini :streamGenerateContent is caught as HARNESS_BUG
+      const piGoogleCell = cells.find((c) => c.cellId === 'pi::google:gemini-4-neon')!;
+      const googleStreamBadAdapter = join(tmpDir, 'google-stream-bad-adapter.sh');
+      writeFileSync(
+        googleStreamBadAdapter,
+        [
+          '#!/usr/bin/env bash',
+          'set -euo pipefail',
+          'if [ "${1:-}" = "serve" ]; then',
+          '  curl -s -o /dev/null -X POST -H "x-goog-api-key: ${HE_MODEL_API_KEY}" -H "Content-Type: application/json" -d "not-json" "${HE_MODEL_BASE_URL}/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse" || true',
+          'fi',
+          'exec "' + minAdapter + '" "$@"',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const googleStreamDir = join(tmpDir, 'pf-google-stream-bad');
+      mkdirSync(googleStreamDir, { recursive: true });
+      const googleProbeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return unguardedFetch(input, init);
+        return Response.json({
+          candidates: [{ content: { role: 'model', parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          modelVersion: 'gemini-4-neon',
+          usageMetadata: { promptTokenCount: 6, candidatesTokenCount: 1 },
+        });
+      }) as typeof fetch;
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [piGoogleCell],
+          world: C1.world,
+          ledgerPath: join(googleStreamDir, 'eval-lease.sqlite'),
+          receiptOutPath: join(googleStreamDir, 'receipt.json'),
+          maxProgramCapUsd: 15,
+          treeSha256: treeSha,
+          repoRoot,
+          harnessMode: 'process',
+          adapter: googleStreamBadAdapter,
+          env: { GEMINI_API_KEY: 'offline-fake-gemini-key' },
+          upstream: { google: FAKE_BASE + '/google' },
+          fetchImpl: googleProbeFetch,
+          rawFetch: googleProbeFetch,
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*status=HARNESS_BUG/);
+
       // authoritativeRefusalCheck suppresses regex-inferred HTTP 403 hardStop while preserving explicit HE-KD-PROVIDER-002 hardStop
       const authSuppress = await runTwoTurnMcpPreflight({
         cell: oaiMinCell,
