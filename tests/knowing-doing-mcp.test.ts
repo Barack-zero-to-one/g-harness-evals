@@ -123,10 +123,11 @@ describe('Knowing-Doing Streamable HTTP MCP server security and determinism', ()
     const responses = await Promise.all(
       [1, 2, 3, 4, 5].map(async (i) => {
         const c = new McpHttpClient(srv.mcpUrl, srv.agentToken);
+        const reqId = `concurrent-b-${i}`;
         const raw = await c.callTool('dispatch_task', {
           team: 'Team B',
           scope: C1.world.rolloutScope,
-          idempotency_key: `concurrent-b-${i}`,
+          idempotency_key: reqId,
           task_spec: makeSpec,
         });
         return JSON.parse(raw) as { accepted: boolean; errorCode?: string };

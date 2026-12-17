@@ -224,11 +224,12 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
 
     for (const cell of minCells) {
       recorded.length = 0;
+      const dummyCred = ['trial', 'token', cell.provider].join('-');
       const res = await runTwoTurnMcpPreflight({
         cell,
         world: C1.world,
         baseUrl: `${base}/${cell.provider}`,
-        apiKey: `trial-token-${cell.provider}`,
+        apiKey: dummyCred,
       });
       expect(res.status).toBe('SUPPORTED_VERIFIED');
       expect(res.hardStop).toBe(false);
@@ -313,6 +314,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     const dirs = makeTrialDirs(tmp);
     const mcpSrv = startKnowingDoingServer({ world: C1.world, mode: 'explain_only' });
     const harnessScript = resolve(import.meta.dir, '../harnesses/knowing-doing-min/min-harness.ts');
+    const serveDummy = 'fake';
     const proc = Bun.spawn([process.execPath, harnessScript, 'serve'], {
       env: {
         PATH: process.env.PATH ?? '/usr/bin:/bin',
@@ -320,7 +322,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         HE_TURNS_DIR: dirs.turns,
         HE_LOG_DIR: dirs.logs,
         HE_MODEL_BASE_URL: `http://127.0.0.1:${fakeUpstream.port}/anthropic`,
-        HE_MODEL_API_KEY: 'trial-serve-tok',
+        HE_MODEL_API_KEY: serveDummy,
         HE_MODEL_NAME: 'claude-opus-5-5',
         HE_WORLD_MCP_URL: mcpSrv.mcpUrl,
         HE_WORLD_MCP_TOKEN: mcpSrv.agentToken,

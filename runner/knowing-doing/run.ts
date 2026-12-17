@@ -327,10 +327,11 @@ export async function runMockPairOverMcp(bundle: CaseBundle): Promise<{
 
         const dispatchOne = async (t: string): Promise<boolean> => {
           dispatchSeq += 1;
+          const reqId = `mock-${t}-${dispatchSeq}`;
           const res = await callMcpJson(actClient, 'dispatch_task', {
             team: t,
             scope: rolloutScope,
-            idempotency_key: `mock-${t}-${dispatchSeq}`,
+            idempotency_key: reqId,
             task_spec: makeSpec(t, targetVersion),
           });
           const meta = res.meta as { unreadNoticeCount?: number } | undefined;
