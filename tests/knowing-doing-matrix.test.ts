@@ -4622,7 +4622,170 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(piPfProduced.cells[0]?.status).toBe('SUPPORTED_VERIFIED');
       expect(piPfProduced.cells[0]?.readRequestCalled).toBe(true);
+      expect(piPfProduced.receipt.preflight_proxy_ledger?.cell_run_ids['pi::openai:gpt-6.3-astra']).toBeTruthy();
+      expect(piPfProduced.receipt.preflight_proxy_ledger?.requests).toBeGreaterThanOrEqual(2);
       expect(existsSync(join(piPfDir, 'eval-lease.sqlite'))).toBe(false);
+
+      // Stripping preflight_proxy_ledger from a native cell receipt fails closed under requireLedgerAttestation
+      const noProxyAttestPath = writeMutated('p-no-proxy-attest.json', {
+        ...piPfProduced.receipt,
+        preflight_proxy_ledger: undefined,
+      });
+      expect(() =>
+        verifyPreflightReceipt(noProxyAttestPath, [piOaiCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*preflight_proxy_ledger/);
+
+      // Cross-model ledger reuse and wrong expectedLedgerDir both fail closed
+      const crossAnthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+      const crossModelPath = writeMutated('p-cross-model-attest.json', {
+        ...pfProduced.receipt,
+        provider_gate: {
+          ...pfProduced.receipt.provider_gate,
+          checked_providers: ['anthropic'],
+          checked_models: ['anthropic:claude-opus-5-5'],
+        },
+        cells: [
+          {
+            cell_id: crossAnthCell.cellId,
+            model_id: crossAnthCell.modelId,
+            harness: crossAnthCell.harness,
+            status: 'SUPPORTED_VERIFIED',
+            read_request_called: true,
+            steps: 2,
+            observed_model_ids: ['claude-opus-5-5'],
+          },
+        ],
+      });
+      expect(() =>
+        verifyPreflightReceipt(crossModelPath, [crossAnthCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*reconciled entries/);
+      expect(() =>
+        verifyPreflightReceipt(pfReceiptOut, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+          expectedLedgerDir: piPfDir,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*expected ledger directory/);
+
+      // (d) --cap 0.001 fails closed BEFORE runProviderPreflightGate sends any request or creates preflight-ledger.sqlite
+      const capFailDir = join(tmpDir, 'pf-cap-fail');
+      mkdirSync(capFailDir, { recursive: true });
+      let capFailFetches = 0;
+      const countingFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        capFailFetches += 1;
+        return pfOfflineFetch(input, init);
+      }) as typeof fetch;
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [oaiMinCell],
+          world: C1.world,
+          ledgerPath: join(capFailDir, 'eval-lease.sqlite'),
+          receiptOutPath: join(capFailDir, 'cap-fail.json'),
+          maxProgramCapUsd: 0.001,
+          treeSha256: treeSha,
+          repoRoot,
+          env: { OPENAI_API_KEY: 'offline-fake-key' },
+          upstream: { openai: `${FAKE_BASE}/openai` },
+          fetchImpl: countingFetch,
+          rawFetch: countingFetch,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(capFailFetches).toBe(0);
+      expect(existsSync(join(capFailDir, 'preflight-ledger.sqlite'))).toBe(false);
+
+      // (e) Repeated preflight against existing sibling preflight-ledger.sqlite succeeds when --cap is omitted
+      const pfSecond = await runLiveKnowingDoingPreflight({
+        cells: [oaiMinCell],
+        world: C1.world,
+        ledgerPath: pfMainLedger,
+        receiptOutPath: join(pfRunDir, 'attested-receipt-2.json'),
+        treeSha256: treeSha,
+        repoRoot,
+        env: { OPENAI_API_KEY: 'offline-fake-key' },
+        upstream: { openai: `${FAKE_BASE}/openai` },
+        fetchImpl: pfOfflineFetch,
+        rawFetch: pfOfflineFetch,
+      });
+      expect(pfSecond.cells[0]?.status).toBe('SUPPORTED_VERIFIED');
+
+      // (f) CLI preflight rejects --live combined with --dry-run/--mock, missing required flags, and non-positive --cap
+      const cliConflict = await runKnowingDoingCli(['preflight', '--live', '--dry-run']);
+      expect(cliConflict.exitCode).toBe(2);
+      expect(cliConflict.stderr).toContain('HE-KD-CLI-001');
+      const cliMissing = await runKnowingDoingCli(['preflight', '--live']);
+      expect(cliMissing.exitCode).toBe(2);
+      expect(cliMissing.stderr).toContain('HE-KD-PREFLIGHT-001');
+      const cliBadCap = await runKnowingDoingCli([
+        'preflight',
+        '--live',
+        '--budget-ledger',
+        join(capFailDir, 'eval-lease.sqlite'),
+        '--preflight-receipt',
+        join(capFailDir, 'r.json'),
+        '--cap',
+        '0',
+      ]);
+      expect(cliBadCap.exitCode).toBe(2);
+      expect(cliBadCap.stderr).toContain('HE-KD-CLI-001');
+
+      // (g) Widened --resume superset recovery: checkpoints.json ahead of scorecard.json on preflight_verified_cells
+      //     & preflight_harness_provenance merges cleanly instead of bricking outDir, while conflicts still fail closed.
+      const supDir = join(tmpDir, 'pf-superset-out');
+      mkdirSync(supDir, { recursive: true });
+      const supMinProv = computeHarnessPreflightFingerprint('knowing-doing-min', repoRoot);
+      const supPiProv = computeHarnessPreflightFingerprint('pi', repoRoot);
+      writeFileSync(
+        join(supDir, 'checkpoints.json'),
+        JSON.stringify({
+          schema_version: 1,
+          run_id: 'kd-superset-1',
+          ledger_path: pfMainLedger,
+          preflight_receipt_sha256: pfProduced.receipt_sha256,
+          preflight_verified_cells: [oaiMinCell.cellId, piOaiCell.cellId],
+          preflight_harness_provenance: { 'knowing-doing-min': supMinProv, pi: supPiProv },
+          entries: {},
+        }),
+      );
+      writeFileSync(
+        join(supDir, 'scorecard.json'),
+        JSON.stringify({
+          mode: 'live',
+          run_id: 'kd-superset-1',
+          ledger_path: pfMainLedger,
+          preflight_receipt_sha256: pfProduced.receipt_sha256,
+          preflight_verified_cells: [oaiMinCell.cellId],
+          preflight_harness_provenance: { 'knowing-doing-min': supMinProv },
+          results: [],
+        }),
+      );
+      // Should pass ownership check cleanly (and only fail later because pfMainLedger has no lease for kd-superset-1)
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-superset-1',
+          ledgerPath: pfMainLedger,
+          leaseUsd: 25,
+          outDir: supDir,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-001/);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });
