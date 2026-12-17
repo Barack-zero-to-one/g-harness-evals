@@ -442,7 +442,13 @@ function parseCli(argv: string[]): ParsedCli {
       values.set(tok.slice(0, eq), tok.slice(eq + 1));
     } else if (VALUE_FLAGS.has(tok)) {
       const val = argv[++i];
-      if (val === undefined) throw new RunnerError('HE-KD-CLI-001', `${tok} requires a value`);
+      const valEq = val?.indexOf('=') ?? -1;
+      const isKnownFlag =
+        val !== undefined &&
+        (VALUE_FLAGS.has(val) || BOOL_FLAGS.has(val) || (valEq > 0 && VALUE_FLAGS.has(val.slice(0, valEq))));
+      if (val === undefined || isKnownFlag) {
+        throw new RunnerError('HE-KD-CLI-001', `${tok} requires a value`);
+      }
       values.set(tok, val);
     } else if (BOOL_FLAGS.has(tok)) {
       flags.add(tok);

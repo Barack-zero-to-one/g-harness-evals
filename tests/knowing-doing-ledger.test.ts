@@ -320,6 +320,20 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     expect((await runKnowingDoingCli(['run', '--dry-run', '--models='])).exitCode).toBe(2);
     expect((await runKnowingDoingCli(['run', '--dry-run', '--harnesses='])).exitCode).toBe(2);
     expect((await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--out='])).exitCode).toBe(2);
+    // Missing value before safety flag must fail closed instead of consuming --require-existing-ledger
+    const swallowedFlag = await runKnowingDoingCli([
+      'run',
+      '--out',
+      '--require-existing-ledger',
+      '--budget-ledger',
+      freshLedger,
+      '--run-id',
+      'kd-1',
+      '--cap',
+      '25',
+    ]);
+    expect(swallowedFlag.exitCode).toBe(2);
+    expect(swallowedFlag.stderr).toContain('HE-KD-CLI-001');
     expect((await runKnowingDoingCli(['run', '--dry-run', '--mode', 'bogus'])).exitCode).toBe(2);
     expect(
       (await runKnowingDoingCli(['run', '--budget-ledger', freshLedger, '--run-id', 'kd-cap0', '--cap', '0'])).exitCode,

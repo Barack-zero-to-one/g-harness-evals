@@ -81,6 +81,10 @@ export function redactSecrets(input: string, extraSecrets: readonly string[] = [
   return out;
 }
 
+function redactSnippet(text: string, secrets: readonly string[], maxLen = 400): string {
+  return redactSecrets(text, secrets).slice(0, maxLen);
+}
+
 export function detectProviderFromBaseUrl(baseUrl: string): MinProvider {
   const seg = baseUrl.replace(/\/+$/, '').split('/').pop()?.toLowerCase();
   if (seg === 'anthropic' || seg === 'openai' || seg === 'google' || seg === 'xai' || seg === 'openrouter') {
@@ -391,7 +395,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: cls.errorCode,
-          errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`HTTP ${resp.status}: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       const parsed = safeParseProviderJson(resp.text);
@@ -423,7 +427,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
-          errorMessage: redactSecrets(`Anthropic 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`Anthropic 2xx error envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       if (data.model) observedModelIds.add(data.model);
@@ -441,7 +445,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
             toolCalls,
             observedModelIds: [...observedModelIds],
             errorCode: 'HE-KD-PROVIDER-001',
-            errorMessage: redactSecrets(`Anthropic ${data.stop_reason} envelope: ${resp.text.slice(0, 400)}`, secrets),
+            errorMessage: redactSecrets(`Anthropic ${data.stop_reason} envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
           };
         }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
@@ -509,7 +513,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: cls.errorCode,
-          errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`HTTP ${resp.status}: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       const parsed = safeParseProviderJson(resp.text);
@@ -547,7 +551,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
-          errorMessage: redactSecrets(`OpenAI 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`OpenAI 2xx error envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       if (data.model) observedModelIds.add(data.model);
@@ -579,7 +583,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
             toolCalls,
             observedModelIds: [...observedModelIds],
             errorCode: 'HE-KD-PROVIDER-001',
-            errorMessage: redactSecrets(`OpenAI refusal/incomplete envelope: ${resp.text.slice(0, 400)}`, secrets),
+            errorMessage: redactSecrets(`OpenAI refusal/incomplete envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
           };
         }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
@@ -647,7 +651,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: cls.errorCode,
-          errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`HTTP ${resp.status}: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       const parsed = safeParseProviderJson(resp.text);
@@ -684,7 +688,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
-          errorMessage: redactSecrets(`Google 2xx error/blocked envelope: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`Google 2xx error/blocked envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       if (data.modelVersion) observedModelIds.add(data.modelVersion);
@@ -706,7 +710,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
             toolCalls,
             observedModelIds: [...observedModelIds],
             errorCode: 'HE-KD-PROVIDER-001',
-            errorMessage: redactSecrets(`Google MAX_TOKENS with empty output (increase maxOutputTokens): ${resp.text.slice(0, 400)}`, secrets),
+            errorMessage: redactSecrets(`Google MAX_TOKENS with empty output (increase maxOutputTokens): ${redactSnippet(resp.text, secrets)}`, secrets),
           };
         }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
@@ -802,7 +806,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         toolCalls,
         observedModelIds: [...observedModelIds],
         errorCode: cls.errorCode,
-        errorMessage: redactSecrets(`HTTP ${resp.status}: ${resp.text.slice(0, 400)}`, secrets),
+        errorMessage: redactSecrets(`HTTP ${resp.status}: ${redactSnippet(resp.text, secrets)}`, secrets),
       };
     }
     const parsed = safeParseProviderJson(resp.text);
@@ -833,7 +837,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         toolCalls,
         observedModelIds: [...observedModelIds],
         errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
-        errorMessage: redactSecrets(`${opts.provider} 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
+        errorMessage: redactSecrets(`${opts.provider} 2xx error envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
       };
     }
     if (data.model) observedModelIds.add(data.model);
@@ -857,7 +861,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           toolCalls,
           observedModelIds: [...observedModelIds],
           errorCode: 'HE-KD-PROVIDER-001',
-          errorMessage: redactSecrets(`${opts.provider} ${choice0.finish_reason} envelope: ${resp.text.slice(0, 400)}`, secrets),
+          errorMessage: redactSecrets(`${opts.provider} ${choice0.finish_reason} envelope: ${redactSnippet(resp.text, secrets)}`, secrets),
         };
       }
       return {

@@ -714,8 +714,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         }),
       ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
 
-      // Reusing an existing smaller preflight ledger expands program_cap_usd cleanly instead of crashing,
-      // and cleans up paidGuard + paidRun on failure (tested by throwing inside custom world validation via invalid world)
+      // Invalid world fails closed BEFORE mutating existing ledger; existing cap refuses unbounded auto-expansion
       const { initLedger: initL, ledgerStatus: lStat, BudgetRun: BR, installPaidRequestGuard: instG } = await import('../runner/ledger/budget-ledger.ts');
       initL({ ledgerPath: prePath, programCapUsd: 0.25, reason: 'launch preflight provider probes' });
       const badWorld = structuredClone(C1.world) as unknown as typeof C1.world & { extra?: unknown };
@@ -729,12 +728,41 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           preflightLedgerPath: prePath,
         }),
       ).rejects.toThrow(/forbidden rubric key/);
-      expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBeGreaterThan(0.25);
-      // Subsequent paid-request guard install succeeds, proving paidGuard + paidRun were released in finally
+      expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBe(0.25);
+
+      // Without maxProgramCapUsd, insufficient remaining cap fails closed with HE-KD-PREFLIGHT-001 and leaves cap unchanged
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: C1.world,
+          baseUrl: 'https://api.openai.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBe(0.25);
+
+      // Clean ledger still opens and releases paidGuard cleanly
       const checkRun = BR.open({ runner: 'launch-preflight', budgetUsd: 0.1, ledgerPath: prePath });
       const checkGuard = instG(checkRun);
       checkGuard.uninstall();
       checkRun.close();
+
+      // Secret straddling byte 400 in provider error body is redacted BEFORE slicing (zero leaked prefix)
+      const boundaryKey = ['kd-live-', 'S'.repeat(32)].join('');
+      const boundaryRes = await runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'http://fake.local/openai',
+        apiKey: boundaryKey,
+        fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          if (!url.includes('/v1/responses')) return fetch(input, init);
+          return new Response('x'.repeat(388) + boundaryKey + ' trailing', { status: 401 });
+        }) as typeof fetch,
+      });
+      expect(boundaryRes.hardStop).toBe(true);
+      expect(boundaryRes.reason).not.toContain('kd-live-');
     } finally {
       rm(preLedgerDir, { recursive: true, force: true });
     }

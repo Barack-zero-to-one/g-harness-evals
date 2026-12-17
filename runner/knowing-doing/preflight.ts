@@ -26,6 +26,7 @@ import {
 import { canonicalLookup, priceOnDate } from '../pricing/model-pricing.ts';
 import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
 import { creditRefusal } from '../cost/provider-stop.ts';
+import { assertCleanWorldSpec } from '../../world/knowing-doing/sim.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
 import type { WorldSpec } from '../../world/knowing-doing/types.ts';
 import {
@@ -223,6 +224,8 @@ export interface TwoTurnPreflightOptions {
   /** Dedicated preflight ledger required when baseUrl is non-loopback and fetchImpl/customLoopRunner are omitted. */
   preflightLedgerPath?: string;
   leaseUsd?: number;
+  /** Optional explicit aggregate ceiling when expanding an existing preflight ledger; omitted fails closed. */
+  maxProgramCapUsd?: number;
   fetchImpl?: typeof fetch;
   /** Optional override for non-minimal native harness dispatch in tests/containers. */
   customLoopRunner?: (params: {
@@ -302,6 +305,9 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     return { prompt: rates.input, completion: rates.output };
   })();
 
+  // Fail closed on invalid/contaminated world specs BEFORE touching any budget ledger.
+  assertCleanWorldSpec(opts.world);
+
   // Direct non-loopback network calls without a mock fetchImpl or customLoopRunner MUST be
   // metered through a local metering proxy or a dedicated preflight BudgetRun + PaidRequestGuard.
   const needsPaidGuard = !opts.customLoopRunner && !opts.fetchImpl && !isLoopbackBaseUrl(opts.baseUrl);
@@ -359,11 +365,23 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
       } else {
         const s = ledgerStatus({ ledgerPath: safeLedger });
         const committed = s.totals.committed_usd;
-        if ((s.totals.program_cap_usd ?? 0) - committed < lease) {
+        const cap = s.totals.program_cap_usd ?? 0;
+        if (cap - committed < lease) {
+          const neededCap = Math.ceil((committed + lease) * 100) / 100;
+          if (
+            typeof opts.maxProgramCapUsd !== 'number' ||
+            !Number.isFinite(opts.maxProgramCapUsd) ||
+            neededCap > opts.maxProgramCapUsd
+          ) {
+            throw new RunnerError(
+              'HE-KD-PREFLIGHT-001',
+              `preflight ledger ${safeLedger} has $${Math.max(0, cap - committed).toFixed(2)} remaining below the $${lease.toFixed(2)} lease (needed cap $${neededCap.toFixed(2)}); raise the cap explicitly with set-cap or pass maxProgramCapUsd`,
+            );
+          }
           setProgramCap({
             ledgerPath: safeLedger,
-            programCapUsd: Math.ceil((committed + lease) * 100) / 100,
-            reason: 'launch preflight provider probes: room for two-turn preflight',
+            programCapUsd: neededCap,
+            reason: `launch preflight provider probes: bounded expansion within maxProgramCapUsd ($${opts.maxProgramCapUsd.toFixed(2)})`,
           });
         }
       }
