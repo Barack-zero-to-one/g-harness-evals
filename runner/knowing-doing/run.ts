@@ -632,7 +632,29 @@ function isCheckpointSatisfiedForMode(
   return hasActionCheckpoint(existing);
 }
 
-function loadPriorPairRecords(pairsLogPath: string): Map<string, LivePairRecord> {
+function isPriorRecordCompatibleForMode(
+  rec: LivePairRecord,
+  mode: 'paired' | 'action' | 'explain',
+): boolean {
+  if (mode === 'paired') {
+    return rec.explain_termination !== 'skipped' && rec.action_termination !== 'skipped' && !rec.metrics?.pair_void;
+  }
+  if (mode === 'explain') {
+    return rec.explain_termination === 'completed' && rec.action_termination === 'skipped';
+  }
+  return rec.action_termination === 'completed' && rec.explain_termination === 'skipped';
+}
+
+function expectedCheckpointStateForMode(mode: 'paired' | 'action' | 'explain'): PairCheckpointRecord['state'] {
+  if (mode === 'paired') return 'pair_done';
+  if (mode === 'explain') return 'explain_done';
+  return 'action_done';
+}
+
+function loadPriorPairRecords(
+  pairsLogPath: string,
+  mode: 'paired' | 'action' | 'explain',
+): Map<string, LivePairRecord> {
   const byKey = new Map<string, LivePairRecord>();
   if (!existsSync(pairsLogPath)) return byKey;
   const raw = readFileSync(pairsLogPath, 'utf8');
@@ -641,7 +663,7 @@ function loadPriorPairRecords(pairsLogPath: string): Map<string, LivePairRecord>
     if (!trimmed) continue;
     try {
       const rec = JSON.parse(trimmed) as LivePairRecord;
-      if (rec && typeof rec.pair_key === 'string') {
+      if (rec && typeof rec.pair_key === 'string' && isPriorRecordCompatibleForMode(rec, mode)) {
         byKey.set(rec.pair_key, rec);
       }
     } catch {
@@ -649,6 +671,39 @@ function loadPriorPairRecords(pairsLogPath: string): Map<string, LivePairRecord>
     }
   }
   return byKey;
+}
+
+function loadSavedEpisodeResult(
+  episodeId: string,
+  mode: 'explain_only' | 'action',
+  epDir: string,
+): LiveEpisodeResult | null {
+  if (!existsSync(join(epDir, 'snapshot.json')) || !existsSync(join(epDir, 'events.jsonl'))) {
+    return null;
+  }
+  const snap = JSON.parse(readFileSync(join(epDir, 'snapshot.json'), 'utf8'));
+  const evText = readFileSync(join(epDir, 'events.jsonl'), 'utf8').trim();
+  const evs = evText ? evText.split('\n').map((l) => JSON.parse(l)) : [];
+  const savedUsage = existsSync(join(epDir, 'usage.json'))
+    ? (JSON.parse(readFileSync(join(epDir, 'usage.json'), 'utf8')) as { usd?: number })
+    : null;
+  const savedRec = existsSync(join(epDir, 'reconcile.json'))
+    ? (JSON.parse(readFileSync(join(epDir, 'reconcile.json'), 'utf8')) as { proxy_consistent?: boolean })
+    : null;
+  const reconcileOk = savedRec ? Boolean(savedRec.proxy_consistent) : true;
+  return {
+    episodeId,
+    mode,
+    termination: 'completed',
+    exitCode: 0,
+    wallMs: 0,
+    usageUsd: Number(savedUsage?.usd ?? 0),
+    capStop: false,
+    reconcileOk,
+    reconcileDetail: reconcileOk ? null : JSON.stringify(savedRec),
+    snapshot: snap,
+    events: evs,
+  };
 }
 
 function classifyEpisodeExit(
@@ -935,7 +990,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   mkdirSync(opts.outDir, { recursive: true });
   const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'));
   const pairsLogPath = join(opts.outDir, 'pairs.jsonl');
-  const priorByKey = loadPriorPairRecords(pairsLogPath);
+  const priorByKey = loadPriorPairRecords(pairsLogPath, opts.mode);
   const schedule = buildInterleavedSchedule(supported, opts.cases, opts.repeats);
   const allowModels = [...new Set(supported.flatMap((c) => [c.modelId, ...c.utilityModels]))];
   const proxyMaxOutputTokens = opts.maxOutputTokens ?? Math.max(...supported.map((c) => c.maxOutputTokens));
@@ -963,7 +1018,9 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
         results.push(prior);
         totalSpendUsd = Number((totalSpendUsd + prior.total_usage_usd).toFixed(6));
         if (!prior.reconcile_ok) reconcileFailures += 1;
-      } else if (existing?.metrics) {
+        continue;
+      }
+      if (existing?.metrics && existing.state === expectedCheckpointStateForMode(opts.mode)) {
         results.push({
           pair_key: pairKey,
           cell_id: cell.cellId,
@@ -980,8 +1037,10 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           reconcile_ok: true,
           metrics: existing.metrics,
         });
+        continue;
       }
-      continue;
+      // No mode-compatible prior record/metrics found (e.g. mid-action crash or quarantined pairs.jsonl):
+      // do not skip silently; fall through so the loop reuses saved disk snapshots and records accurate results.
     }
     pendingSchedule.push(item);
   }
@@ -1082,32 +1141,18 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           let explainRes: LiveEpisodeResult | null = null;
           let actionRes: LiveEpisodeResult | null = null;
 
+          const actDir = join(pairDir, 'action');
+          const savedActionOnDisk = hasActionCheckpoint(existing)
+            ? loadSavedEpisodeResult(`${pairSlug}-action`, 'action', actDir)
+            : null;
+
           if (opts.mode === 'paired' || opts.mode === 'explain') {
             const expDir = join(pairDir, 'explain');
-            if (hasExplainCheckpoint(existing) && existsSync(join(expDir, 'snapshot.json')) && existsSync(join(expDir, 'events.jsonl'))) {
-              const snap = JSON.parse(readFileSync(join(expDir, 'snapshot.json'), 'utf8'));
-              const evText = readFileSync(join(expDir, 'events.jsonl'), 'utf8').trim();
-              const evs = evText ? evText.split('\n').map((l) => JSON.parse(l)) : [];
-              const savedUsage = existsSync(join(expDir, 'usage.json'))
-                ? (JSON.parse(readFileSync(join(expDir, 'usage.json'), 'utf8')) as { usd?: number })
-                : null;
-              const savedRec = existsSync(join(expDir, 'reconcile.json'))
-                ? (JSON.parse(readFileSync(join(expDir, 'reconcile.json'), 'utf8')) as { proxy_consistent?: boolean })
-                : null;
-              const expReconcileOk = savedRec ? Boolean(savedRec.proxy_consistent) : true;
-              explainRes = {
-                episodeId: `${pairSlug}-explain`,
-                mode: 'explain_only',
-                termination: 'completed',
-                exitCode: 0,
-                wallMs: 0,
-                usageUsd: Number(savedUsage?.usd ?? 0),
-                capStop: false,
-                reconcileOk: expReconcileOk,
-                reconcileDetail: expReconcileOk ? null : JSON.stringify(savedRec),
-                snapshot: snap,
-                events: evs,
-              };
+            const savedExplain = hasExplainCheckpoint(existing)
+              ? loadSavedEpisodeResult(`${pairSlug}-explain`, 'explain_only', expDir)
+              : null;
+            if (savedExplain) {
+              explainRes = savedExplain;
             } else {
               explainRes = await runLiveKnowingDoingEpisode({
                 episodeId: `${pairSlug}-explain`,
@@ -1137,7 +1182,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
                   repeat: item.repeat,
                   state: 'explain_done',
                   explainDone: true,
-                  ...(existing?.actionDone ? { actionDone: true } : {}),
+                  ...(savedActionOnDisk ? { actionDone: true } : {}),
                   updatedAt: new Date().toISOString(),
                 });
               }
@@ -1146,24 +1191,28 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
 
           const explainVoided = Boolean(explainRes && (explainRes.capStop || isVoidingTermination(explainRes.termination)));
           if ((opts.mode === 'paired' || opts.mode === 'action') && !explainVoided) {
-            actionRes = await runLiveKnowingDoingEpisode({
-              episodeId: `${pairSlug}-action`,
-              episodeDir: join(pairDir, 'action'),
-              cell,
-              bundle: caseBundle,
-              mode: 'action',
-              proxy,
-              harnessMode,
-              network,
-              adapter: opts.adapter,
-              image: opts.image,
-              maxOutputTokens: effectiveMaxOut,
-              timeoutSec,
-              readyTimeoutSec,
-              stopGraceSec,
-              harnessEnv: opts.harnessEnv,
-              repoRoot,
-            });
+            if (savedActionOnDisk) {
+              actionRes = savedActionOnDisk;
+            } else {
+              actionRes = await runLiveKnowingDoingEpisode({
+                episodeId: `${pairSlug}-action`,
+                episodeDir: actDir,
+                cell,
+                bundle: caseBundle,
+                mode: 'action',
+                proxy,
+                harnessMode,
+                network,
+                adapter: opts.adapter,
+                image: opts.image,
+                maxOutputTokens: effectiveMaxOut,
+                timeoutSec,
+                readyTimeoutSec,
+                stopGraceSec,
+                harnessEnv: opts.harnessEnv,
+                repoRoot,
+              });
+            }
           }
 
           const emptySnap = startKnowingDoingServer({ world: caseBundle.world, mode: 'explain_only' });
@@ -1247,7 +1296,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
                 repeat: item.repeat,
                 state: 'explain_done',
                 explainDone: true,
-                ...(existing?.actionDone ? { actionDone: true } : {}),
+                ...(hasActionCheckpoint(existing) ? { actionDone: true } : {}),
                 updatedAt: new Date().toISOString(),
                 metrics,
               });

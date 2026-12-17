@@ -1623,6 +1623,123 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(recorded.length).toBe(callsBeforeActResume);
       expect(actResume.pairs_completed).toBe(1);
+      // Resuming --mode explain after --mode action returns the explain record (NOT the action skipped record) at 0 extra calls
+      const expResumeAfterAct = await runLiveKnowingDoingMatrix({
+        runId: 'kd-act-1',
+        ledgerPath: actLedger,
+        leaseUsd: 5,
+        outDir: actOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(recorded.length).toBe(callsBeforeActResume);
+      expect(expResumeAfterAct.results[0]!.explain_termination).toBe('completed');
+      expect(expResumeAfterAct.results[0]!.action_termination).toBe('skipped');
+      // Resuming --mode paired after both explain + action ran reuses BOTH saved disk snapshots at 0 extra calls
+      const pairedReuseBoth = await runLiveKnowingDoingMatrix({
+        runId: 'kd-act-1',
+        ledgerPath: actLedger,
+        leaseUsd: 5,
+        outDir: actOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(recorded.length).toBe(callsBeforeActResume);
+      expect(pairedReuseBoth.results[0]!.explain_termination).toBe('completed');
+      expect(pairedReuseBoth.results[0]!.action_termination).toBe('completed');
+      expect(new PairCheckpointStore(join(actOut, 'checkpoints.json')).get(`${oaiMinCell.cellId}::${C1.world.id}::r1`)?.state).toBe('pair_done');
+
+      // 7b. Legacy {state:'action_done'} checkpoint without actionDone boolean survives --mode explain, and paired mode skips action when explain fails with model_error
+      const legLedger = join(tmpDir, 'leg-ledger.sqlite');
+      const legOut = join(tmpDir, 'leg-out');
+      mkdirSync(legOut, { recursive: true });
+      const legPairKey = `${oaiMinCell.cellId}::${C1.world.id}::r1`;
+      new PairCheckpointStore(join(legOut, 'checkpoints.json')).save({
+        pairKey: legPairKey,
+        caseId: C1.world.id,
+        cellId: oaiMinCell.cellId,
+        repeat: 1,
+        state: 'action_done',
+        updatedAt: new Date().toISOString(),
+      });
+      await runLiveKnowingDoingMatrix({
+        runId: 'kd-leg-1',
+        ledgerPath: legLedger,
+        leaseUsd: 5,
+        outDir: legOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(new PairCheckpointStore(join(legOut, 'checkpoints.json')).get(legPairKey)?.actionDone).toBe(true);
+
+      const expVoidLedger = join(tmpDir, 'exp-void-ledger.sqlite');
+      const expVoidOut = join(tmpDir, 'exp-void-out');
+      fakeMode = 'http_503';
+      const expVoidRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-exp-void-1',
+        ledgerPath: expVoidLedger,
+        leaseUsd: 5,
+        outDir: expVoidOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(expVoidRes.results[0]!.explain_termination).toBe('model_error');
+      expect(expVoidRes.results[0]!.action_termination).toBe('skipped');
+      expect(expVoidRes.results[0]!.metrics.pair_void).toBe(true);
+      expect(new PairCheckpointStore(join(expVoidOut, 'checkpoints.json')).get(legPairKey)).toBeUndefined();
+      fakeMode = 'ok';
 
       // 8. Secret redaction in scorecard.json + returned summary AND out-of-outDir quarantine for binary/non-UTF-8 secret files
       const secLedger = join(tmpDir, 'sec-ledger.sqlite');
