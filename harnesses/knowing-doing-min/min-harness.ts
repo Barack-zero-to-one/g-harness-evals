@@ -230,8 +230,12 @@ function classifyHttpStatus(status: number, text = ''): { exitCode: 2 | 3; error
 function classifyEnvelopeError(errObj: unknown, rawText: string): string {
   const rec = errObj && typeof errObj === 'object' ? (errObj as Record<string, unknown>) : null;
   const embedded = Number(rec?.code ?? rec?.status);
-  if (embedded === 401 || embedded === 402 || embedded === 403) return 'HE-KD-PROVIDER-002';
-  if (Number.isFinite(embedded) && isCreditRefusal(embedded, rawText)) return 'HE-KD-PROVIDER-002';
+  if (Number.isInteger(embedded) && embedded >= 100 && embedded <= 599) {
+    if (embedded === 401 || embedded === 402 || embedded === 403 || isCreditRefusal(embedded, rawText)) {
+      return 'HE-KD-PROVIDER-002';
+    }
+    return 'HE-KD-PROVIDER-001';
+  }
   if (isCreditRefusal(400, rawText)) return 'HE-KD-PROVIDER-002';
   return 'HE-KD-PROVIDER-001';
 }
@@ -418,7 +422,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           steps,
           toolCalls,
           observedModelIds: [...observedModelIds],
-          errorCode: classifyEnvelopeError(data.error, resp.text),
+          errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
           errorMessage: redactSecrets(`Anthropic 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
@@ -542,7 +546,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           steps,
           toolCalls,
           observedModelIds: [...observedModelIds],
-          errorCode: classifyEnvelopeError(data.error, resp.text),
+          errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
           errorMessage: redactSecrets(`OpenAI 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
         };
       }

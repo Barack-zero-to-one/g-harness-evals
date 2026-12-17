@@ -811,6 +811,82 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     });
     expect(or200Credit.hardStop).toBe(true);
 
+    // 2xx 429 RESOURCE_EXHAUSTED rate-limit envelope must NOT hard-stop (HE-KD-PROVIDER-001)
+    const or200RateLimit = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(
+          JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details.' } }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(or200RateLimit.status).toBe('UNAVAILABLE');
+    expect(or200RateLimit.hardStop).toBe(false);
+
+    // OpenAI cancelled without error does not hard-stop; Chat Completions msg.refusal returns UNAVAILABLE;
+    // HE-KD-HARNESS-004 on HTTP 400 credit refusal still hard-stops
+    const oaiCancelled = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/responses')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'gpt-6.3-astra', status: 'cancelled', error: null, output_text: 'balance check' }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(oaiCancelled.status).toBe('UNAVAILABLE');
+    expect(oaiCancelled.hardStop).toBe(false);
+
+    const chatRefusal = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'meta/muse-spark-1.3', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '', refusal: 'policy refusal' } }] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(chatRefusal.status).toBe('UNAVAILABLE');
+
+    const harness004Credit = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1/openai',
+      apiKey: 'fake',
+      customLoopRunner: async () => ({
+        ok: false,
+        exitCode: 2,
+        finalText: '',
+        steps: 1,
+        toolCalls: [],
+        observedModelIds: [],
+        errorCode: 'HE-KD-HARNESS-004',
+        errorMessage: 'HTTP 400: credit balance too low',
+      }),
+    });
+    expect(harness004Credit.hardStop).toBe(true);
+
+    // Invalid non-loopback baseUrl / priceRequest error wraps as HE-KD-PREFLIGHT-001
+    await expect(
+      runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'not-a-valid-url',
+        apiKey: 'fake',
+        preflightLedgerPath: j(td(), 'unused-invalid-url.sqlite'),
+      }),
+    ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
     const anthCell2 = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
     const anthRefusal = await runTwoTurnMcpPreflight({
       cell: anthCell2,
