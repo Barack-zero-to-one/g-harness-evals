@@ -797,8 +797,13 @@ function appendPairRecord(pairsLogPath: string, record: LivePairRecord): void {
   appendFileSync(pairsLogPath, `${prefix}${JSON.stringify(record)}\n`, 'utf8');
 }
 
-function assertOutDirRunOwnership(outDir: string, runId: string, ckpt: PairCheckpointStore): void {
-  if (!existsSync(outDir)) return;
+function assertOutDirRunOwnership(
+  outDir: string,
+  runId: string,
+  treeSha256: string,
+  ckpt: PairCheckpointStore,
+): Record<string, HarnessProvenance> {
+  if (!existsSync(outDir)) return {};
 
   // Reject mock checkpoint files reused as live output directories.
   if (ckpt.existedOnLoad && ckpt.all().some((rec) => rec.cellId === 'mock::offline')) {
@@ -809,11 +814,17 @@ function assertOutDirRunOwnership(outDir: string, runId: string, ckpt: PairCheck
   }
 
   let scorecardRunId: string | null = null;
+  const priorProvenance: Record<string, HarnessProvenance> = {};
   const scorecardPath = join(outDir, 'scorecard.json');
   if (existsSync(scorecardPath)) {
-    let parsed: { mode?: unknown; run_id?: unknown };
+    let parsed: { mode?: unknown; run_id?: unknown; tree_sha256?: unknown; image_provenance?: unknown };
     try {
-      parsed = JSON.parse(readFileSync(scorecardPath, 'utf8')) as { mode?: unknown; run_id?: unknown };
+      parsed = JSON.parse(readFileSync(scorecardPath, 'utf8')) as {
+        mode?: unknown;
+        run_id?: unknown;
+        tree_sha256?: unknown;
+        image_provenance?: unknown;
+      };
     } catch (err) {
       throw new RunnerError(
         'HE-RUN-003',
@@ -834,6 +845,24 @@ function assertOutDirRunOwnership(outDir: string, runId: string, ckpt: PairCheck
         'HE-RUN-003',
         `output directory scorecard (${scorecardPath}) belongs to run_id ${JSON.stringify(parsed.run_id ?? null)}, not ${JSON.stringify(runId)}; use a separate --out directory for a new run`,
       );
+    }
+    if (parsed.tree_sha256 !== undefined) {
+      if (typeof parsed.tree_sha256 !== 'string' || parsed.tree_sha256.length === 0) {
+        throw new RunnerError('HE-RUN-003', `output directory scorecard (${scorecardPath}) has invalid tree_sha256`);
+      }
+      if (parsed.tree_sha256 !== treeSha256) {
+        throw new RunnerError(
+          'HE-RUN-003',
+          `output directory scorecard (${scorecardPath}) was created at tree_sha256 ${parsed.tree_sha256.slice(0, 12)}, not ${treeSha256.slice(0, 12)}; refusing to mix benchmark versions under one run_id`,
+        );
+      }
+    }
+    if (isPlainRecord(parsed.image_provenance)) {
+      for (const [harnessName, rec] of Object.entries(parsed.image_provenance)) {
+        if (isPlainRecord(rec) && typeof rec.digest === 'string' && rec.digest.length > 0) {
+          priorProvenance[harnessName] = rec as unknown as HarnessProvenance;
+        }
+      }
     }
     scorecardRunId = parsed.run_id;
   }
@@ -867,6 +896,43 @@ function assertOutDirRunOwnership(outDir: string, runId: string, ckpt: PairCheck
       }
     }
   }
+  return priorProvenance;
+}
+
+/**
+ * Resolve the proxy/lease maxOutputTokens cap for a live run or --resume:
+ *   - Explicit --max-output-tokens always wins.
+ *   - On --resume without an explicit cap, inherit the persisted lease cap ONLY when it is >= the
+ *     scheduled cells' required maxOutputTokens (strictly narrowed-filter resume); widened or lower-cap
+ *     resumes fall back to requiredMaxOut so openKnowingDoingLease fails closed unless overridden.
+ */
+function resolveProxyMaxOutputTokens(opts: {
+  ledgerPath: string;
+  runId: string;
+  supported: readonly MatrixCell[];
+  resume: boolean;
+  explicitMaxOut?: number;
+}): number | null {
+  if (opts.explicitMaxOut !== undefined) return opts.explicitMaxOut;
+  if (opts.supported.length === 0) return null;
+  const requiredMaxOut = Math.max(...opts.supported.map((c) => c.maxOutputTokens));
+  if (opts.resume) {
+    const resolvedLedger = resolve(opts.ledgerPath);
+    const sqliteCandidate = resolvedLedger.endsWith('.json')
+      ? resolvedLedger.replace(/\.json$/, '.sqlite')
+      : resolvedLedger;
+    if (existsSync(resolvedLedger) || existsSync(sqliteCandidate)) {
+      try {
+        const persisted = BudgetRun.leaseMaxOutputTokens(resolvedLedger, opts.runId);
+        if (persisted !== null && persisted >= requiredMaxOut) {
+          return persisted;
+        }
+      } catch {
+        // Fall through to requiredMaxOut so openKnowingDoingLease surfaces the real ledger error.
+      }
+    }
+  }
+  return requiredMaxOut;
 }
 
 function loadPriorPairRecords(
@@ -1476,25 +1542,19 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   }
 
   const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'), opts.runId, opts.treeSha256);
-  assertOutDirRunOwnership(opts.outDir, opts.runId, ckpt);
+  const priorProvenance = assertOutDirRunOwnership(opts.outDir, opts.runId, opts.treeSha256, ckpt);
   const pairsLogPath = join(opts.outDir, 'pairs.jsonl');
   const priorByKey = loadPriorPairRecords(pairsLogPath, opts.mode);
   const schedule = buildInterleavedSchedule(supported, opts.cases, opts.repeats);
   const allowModels = [...new Set(supported.flatMap((c) => [c.modelId, ...c.utilityModels]))];
-  const readExistingLeaseMaxOut = (): number | null => {
-    if (!opts.resume) return null;
-    const sqliteCandidate = opts.ledgerPath.endsWith('.json')
-      ? opts.ledgerPath.replace(/\.json$/, '.sqlite')
-      : opts.ledgerPath;
-    if (!existsSync(opts.ledgerPath) && !existsSync(sqliteCandidate)) return null;
-    try {
-      return BudgetRun.leaseMaxOutputTokens(opts.ledgerPath, opts.runId);
-    } catch {
-      return null;
-    }
-  };
   const proxyMaxOutputTokens =
-    opts.maxOutputTokens ?? readExistingLeaseMaxOut() ?? Math.max(...supported.map((c) => c.maxOutputTokens));
+    resolveProxyMaxOutputTokens({
+      ledgerPath: opts.ledgerPath,
+      runId: opts.runId,
+      supported,
+      resume: opts.resume,
+      explicitMaxOut: opts.maxOutputTokens,
+    }) ?? Math.max(...supported.map((c) => c.maxOutputTokens));
 
   const results: LivePairRecord[] = [];
   const consecutiveModelErrors = new Map<string, number>();
@@ -1620,7 +1680,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     phases.push({ useInternalNetwork: false, items: pendingSchedule });
   }
 
-  const imageProvenanceReceipts: Record<string, HarnessProvenance> = {};
+  const imageProvenanceReceipts: Record<string, HarnessProvenance> = { ...priorProvenance };
   const buildSummary = (sanitizedFilesScanned: number): LiveMatrixSummary => ({
     mode: 'live',
     run_id: opts.runId,
@@ -1656,9 +1716,16 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       const cell = cellById.get(item.cellId)!;
       if (checkedHarnesses.has(cell.harness)) continue;
       checkedHarnesses.add(cell.harness);
-      if (existsSync(join(repoRoot, 'harnesses', cell.harness, 'compose.yaml'))) continue;
       const image = opts.image ?? `harness-eval/${cell.harness}:dev`;
-      imageProvenanceReceipts[cell.harness] = await harnessProvenance(cell.harness, image, repoRoot);
+      const verified = await harnessProvenance(cell.harness, image, repoRoot);
+      const prior = imageProvenanceReceipts[cell.harness];
+      if (prior && prior.digest !== verified.digest) {
+        throw new RunnerError(
+          'HE-ADAPTER-005',
+          `harness ${cell.harness} image provenance digest changed during --resume (prior ${prior.digest.slice(0, 12)}, current ${verified.digest.slice(0, 12)}); refusing to mix two harness builds under run_id ${JSON.stringify(opts.runId)}`,
+        );
+      }
+      imageProvenanceReceipts[cell.harness] = verified;
     }
   }
 
@@ -1734,9 +1801,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           const pairDir = join(opts.outDir, 'pairs', pairSlug);
           mkdirSync(pairDir, { recursive: true });
 
-          const effectiveMaxOut = opts.maxOutputTokens !== undefined
-            ? Math.min(opts.maxOutputTokens, cell.maxOutputTokens)
-            : cell.maxOutputTokens;
+          const effectiveMaxOut = Math.min(proxyMaxOutputTokens, cell.maxOutputTokens);
           const timeoutSec = opts.timeoutOverrideSec ?? cell.timeoutSec;
           const readyTimeoutSec = opts.readyTimeoutSec ?? 180;
           const stopGraceSec = opts.stopGraceSec ?? 30;
@@ -2319,26 +2384,15 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       // default --live run (without --max-output-tokens) succeeds against its persisted output cap.
       if (isResume) {
         const supportedForLease = cells.filter((c) => c.supported);
-        const resolvedLedger = resolve(ledgerPath);
-        const sqliteCandidate = resolvedLedger.endsWith('.json')
-          ? resolvedLedger.replace(/\.json$/, '.sqlite')
-          : resolvedLedger;
-        let persistedMaxOut: number | null = null;
-        if (maxOutputTokens === undefined && (existsSync(resolvedLedger) || existsSync(sqliteCandidate))) {
-          try {
-            persistedMaxOut = BudgetRun.leaseMaxOutputTokens(resolvedLedger, runId);
-          } catch {
-            persistedMaxOut = null;
-          }
-        }
-        const resumeMaxOut =
-          maxOutputTokens !== undefined
-            ? maxOutputTokens
-            : persistedMaxOut !== null
-            ? persistedMaxOut
-            : isLive && supportedForLease.length > 0
-            ? Math.max(...supportedForLease.map((c) => c.maxOutputTokens))
-            : null;
+        const resumeMaxOut = isLive
+          ? resolveProxyMaxOutputTokens({
+              ledgerPath,
+              runId,
+              supported: supportedForLease,
+              resume: true,
+              explicitMaxOut: maxOutputTokens,
+            })
+          : maxOutputTokens ?? null;
         openKnowingDoingLease({
           ledgerPath,
           runId,

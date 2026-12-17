@@ -42,7 +42,7 @@ interface RecordedRequest {
 }
 
 const recorded: RecordedRequest[] = [];
-let fakeMode: 'ok' | 'foreign_model' | 'http_401' | 'http_503' | 'http_400_unsupported' | 'loop_forever' | 'missing_req_id' = 'ok';
+let fakeMode: 'ok' | 'foreign_model' | 'http_401' | 'http_503' | 'http_400_unsupported' | 'loop_forever' | 'missing_req_id' | 'or_served_elsewhere' = 'ok';
 let callSeq = 0;
 
 const fakeUpstream = Bun.serve({
@@ -153,10 +153,13 @@ const fakeUpstream = Bun.serve({
       const msgs = (body.messages ?? []) as Array<{ role: string }>;
       const hasTool = msgs.some((m) => m.role === 'tool');
       const model = fakeMode === 'foreign_model' ? 'wrong-fallback-model' : String(body.model);
+      const orProviderField = fakeMode === 'or_served_elsewhere' ? { provider: 'OtherProvider' } : {};
       if (!hasTool) {
         return Response.json({
           id: `cmpl_${callSeq}`,
           model,
+          ...orProviderField,
+          usage: { prompt_tokens: 10, completion_tokens: 5 },
           choices: [
             {
               message: {
@@ -171,6 +174,8 @@ const fakeUpstream = Bun.serve({
       return Response.json({
         id: `cmpl_${callSeq}`,
         model,
+        ...orProviderField,
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
         choices: [{ message: { role: 'assistant', content: 'requestId=req-dev-01' } }],
       });
     }
@@ -2853,15 +2858,51 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             key: 'trial-token:ep-or-2',
             provider: 'openrouter',
             route: '/v1/chat/completions',
-            model: 'meta-llama/muse-spark-1.3',
-            outcome: 'refused',
-            status: 402,
-            openrouter_limit_source: 'key_limit',
+            model: 'meta/muse-spark-1.3',
+            outcome: 'forwarded',
+            status: 403,
+            openrouter_limit_source: 'openrouter_key_limit',
           } as any,
         ],
       });
       expect(orLimitRes.termination).toBe('infra_error');
       expect(orLimitRes.errorMsg).toContain('HE-PROXY-014');
+
+      // Live RunProxy integration: OpenRouter served_elsewhere voids pair as infra_error, skips action, and does not checkpoint
+      const orMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::openrouter:meta/muse-spark-1.3')!;
+      const orElseLedger = join(tmpDir, 'or-elsewhere-ledger.sqlite');
+      const orElseOut = join(tmpDir, 'or-elsewhere-out');
+      fakeMode = 'or_served_elsewhere';
+      try {
+        const orElseRes = await runLiveKnowingDoingMatrix({
+          runId: 'kd-or-else-1',
+          ledgerPath: orElseLedger,
+          leaseUsd: 25,
+          outDir: orElseOut,
+          cells: [orMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'paired',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openrouter: `${FAKE_BASE}/openrouter` },
+          proxyEnv: { OPENROUTER_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(orElseRes.results[0]!.explain_termination).toBe('infra_error');
+        expect(orElseRes.results[0]!.action_termination).toBe('skipped');
+        expect(orElseRes.results[0]!.metrics.pair_void).toBe(true);
+        expect(orElseRes.results[0]!.error).toContain('HE-PROXY-009');
+        expect(new PairCheckpointStore(join(orElseOut, 'checkpoints.json'), 'kd-or-else-1', treeSha).all()).toHaveLength(0);
+      } finally {
+        fakeMode = 'ok';
+      }
 
       // 5b. PairCheckpointStore enforces tree_sha256 match (HE-RUN-003) to prevent mixing benchmark versions on --resume
       const treeCkptPath = join(tmpDir, 'tree-checkpoints.json');
@@ -2895,7 +2936,62 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(subResumeRes.results[0]!.explain_termination).toBe('completed');
 
-      // 5d. OpenClaw Google cells project 65536 maxOutputTokens for wire parity and knowing-doing-min provenance.json validates cleanly
+      // 5c-2. Widening --resume (persisted lease cap 8192 < required 24576) fails closed without --max-output-tokens,
+      //       and explicit --max-output-tokens: 8192 clamps effectiveMaxOut to 8192 so knowing-doing-min completes cleanly
+      const lowCapLedger = join(tmpDir, 'low-cap-ledger.sqlite');
+      const lowCapOut = join(tmpDir, 'low-cap-out');
+      openKnowingDoingLease({ ledgerPath: lowCapLedger, runId: 'kd-low-1', leaseUsd: 25, resume: false, maxOutputTokens: 8192 });
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-low-1',
+          ledgerPath: lowCapLedger,
+          leaseUsd: 25,
+          outDir: lowCapOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-001/);
+
+      const lowCapExplicitRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-low-1',
+        ledgerPath: lowCapLedger,
+        leaseUsd: 25,
+        outDir: lowCapOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        maxOutputTokens: 8192,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(lowCapExplicitRes.results[0]!.explain_termination).toBe('completed');
+
+      // 5d. OpenClaw Google cells project 65536 maxOutputTokens for wire parity, knowing-doing-min provenance.json validates cleanly,
+      //     scorecard.json tree_sha256 mismatch throws HE-RUN-003, image_provenance persists across all-cached --resume,
+      //     and Docker HE-ADAPTER-005 rejects an absent image before creating a ledger
       const ocGoogleCell = cells.find((c) => c.cellId === 'openclaw::google:gemini-4-neon')!;
       expect(ocGoogleCell.maxOutputTokens).toBe(65536);
       const { checkoutProvenance } = await import('../runner/trial/provenance.ts');
@@ -2903,6 +2999,89 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(kdProv).not.toBeNull();
       expect(kdProv!.files.map((f) => f.image)).toContain('/opt/harness/min-harness.ts');
       expect(kdProv!.files.map((f) => f.image)).toContain('/opt/harness/adapter.sh');
+
+      // scorecard.json tree_sha256 mismatch fails closed with HE-RUN-003 even when checkpoints.json lacks tree_sha256
+      const scTreeOut = join(tmpDir, 'sc-tree-mismatch-out');
+      mkdirSync(scTreeOut, { recursive: true });
+      writeFileSync(join(scTreeOut, 'scorecard.json'), JSON.stringify({ mode: 'live', run_id: 'kd-sctree-1', tree_sha256: 'c'.repeat(64) }) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-sctree-1',
+          ledgerPath: join(tmpDir, 'sctree-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: scTreeOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: 'd'.repeat(64),
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // Prior image_provenance in scorecard.json is preserved across an all-cached (phases.length === 0) --resume
+      const scProv = JSON.parse(readFileSync(join(subResumeOut, 'scorecard.json'), 'utf8')) as Record<string, unknown>;
+      scProv.image_provenance = {
+        'knowing-doing-min': {
+          harness: 'knowing-doing-min',
+          image: 'harness-eval/knowing-doing-min:dev',
+          image_id: 'sha256:' + '1'.repeat(64),
+          check: 'manifest',
+          files: kdProv!.files,
+          digest: kdProv!.digest,
+        },
+      };
+      writeFileSync(join(subResumeOut, 'scorecard.json'), JSON.stringify(scProv, null, 2) + '\n', 'utf8');
+      const cachedProvResume = await runLiveKnowingDoingMatrix({
+        runId: 'kd-sub-1',
+        ledgerPath: subResumeLedger,
+        leaseUsd: 25,
+        outDir: subResumeOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'docker',
+        repoRoot,
+      });
+      expect(cachedProvResume.image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
+      expect(JSON.parse(readFileSync(join(subResumeOut, 'scorecard.json'), 'utf8')).image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
+
+      const { dockerAvailable } = await import('../runner/trial/docker.ts');
+      if (dockerAvailable()) {
+        const absentImgLedger = join(tmpDir, 'absent-img-ledger.sqlite');
+        await expect(
+          runLiveKnowingDoingMatrix({
+            runId: 'kd-prov-absent',
+            ledgerPath: absentImgLedger,
+            leaseUsd: 10,
+            outDir: join(tmpDir, 'absent-img-out'),
+            cells: [oaiMinCell],
+            cases: [C1],
+            repeats: 1,
+            mode: 'explain',
+            resume: false,
+            providerStopAfter: 3,
+            treeSha256: treeSha,
+            harnessMode: 'docker',
+            image: 'harness-eval/knowing-doing-min:nonexistent-test-tag',
+            repoRoot,
+          }),
+        ).rejects.toThrow(/HE-ADAPTER-005/);
+        expect(existsSync(absentImgLedger)).toBe(false);
+      }
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });
