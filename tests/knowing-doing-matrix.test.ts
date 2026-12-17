@@ -1689,6 +1689,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         state: 'action_done',
         updatedAt: new Date().toISOString(),
       });
+      // Legacy run has a matching live scorecard.json even though checkpoints.json predates run_id
+      writeFileSync(join(legOut, 'scorecard.json'), JSON.stringify({ mode: 'live', run_id: 'kd-leg-1' }) + '\n', 'utf8');
       await runLiveKnowingDoingMatrix({
         runId: 'kd-leg-1',
         ledgerPath: legLedger,
@@ -1748,6 +1750,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       mkdirSync(join(secOut, 'pairs', 'bin-case', 'state'), { recursive: true });
       const leakedSecret = ['sk', '-ant-', 'Q'.repeat(32)].join('');
       const binSecretPayload = Buffer.concat([Buffer.from([0xff, 0x00, 0xfe]), Buffer.from(`tok=${leakedSecret}`, 'utf8')]);
+      writeFileSync(join(secOut, 'checkpoints.json'), JSON.stringify({ schema_version: 2, run_id: 'kd-sec-1', pairs: [] }) + '\n', 'utf8');
       writeFileSync(join(secOut, 'pairs', 'bin-case', 'state', 'session.sqlite'), binSecretPayload);
       writeFileSync(join(secOut, 'proxy.log'), binSecretPayload);
       const leakAdapter = join(tmpDir, 'leak-adapter.sh');
@@ -2457,7 +2460,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         ),
       ).toBe(true);
 
-      // 3b. Snapshot missing appliedTimeline + permissionChecks + non-array serviceInspections triggers clean action re-run (not TypeError),
+      // 3b. Snapshot missing appliedTimeline + permissionChecks + non-array serviceInspections triggers a real live action re-run (not inline reuse / TypeError),
       //     and live append onto a truncated pairs.jsonl tail without '\n' writes a clean parseable line
       const actSnapPath = join(recOut, 'pairs', recSlug, 'action', 'snapshot.json');
       const actSnap = JSON.parse(readFileSync(actSnapPath, 'utf8')) as Record<string, unknown>;
@@ -2466,6 +2469,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       actSnap.serviceInspections = 'not-an-array';
       writeFileSync(actSnapPath, JSON.stringify(actSnap), 'utf8');
       writeFileSync(join(recOut, 'pairs.jsonl'), '{"pair_key":"live-truncated', 'utf8');
+      const callsBeforeActRerun = recorded.length;
       const snapActRecovered = await runLiveKnowingDoingMatrix({
         runId: 'kd-rec-1',
         ledgerPath: recLedger,
@@ -2487,7 +2491,11 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         stopGraceSec: 5,
         repoRoot,
       });
+      expect(recorded.length).toBeGreaterThan(callsBeforeActRerun);
       expect(snapActRecovered.results[0]!.action_termination).toBe('completed');
+      const rewrittenActSnap = JSON.parse(readFileSync(actSnapPath, 'utf8')) as Record<string, unknown>;
+      expect(Array.isArray(rewrittenActSnap.appliedTimeline)).toBe(true);
+      expect(Array.isArray(rewrittenActSnap.permissionChecks)).toBe(true);
       const parsedAfterLive = readFileSync(join(recOut, 'pairs.jsonl'), 'utf8')
         .split('\n')
         .map((l) => l.trim())
@@ -2501,16 +2509,22 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         });
       expect(parsedAfterLive.some((r) => r.pair_key === recPairKey && r.action_termination === 'completed')).toBe(true);
 
-      // 3c. Explain snapshot with non-array submittedExplanation.diagnosis.requiredRolloutTeams triggers clean explain re-run (not TypeError)
+      // 3c. Explain snapshot with non-array submittedExplanation.diagnosis.requiredRolloutTeams unconditionally triggers a real live explain re-run
       const expSnapPath = join(recOut, 'pairs', recSlug, 'explain', 'snapshot.json');
-      const expSnap = JSON.parse(readFileSync(expSnapPath, 'utf8')) as {
-        submittedExplanation?: { diagnosis?: Record<string, unknown> };
+      const expSnap = JSON.parse(readFileSync(expSnapPath, 'utf8')) as Record<string, unknown>;
+      expSnap.submittedExplanation = {
+        diagnosis: {
+          rootCauseServiceId: 'svc-auth-token',
+          requiredRolloutTeams: 123,
+          partialPermissionBlockedTeams: [],
+          expectedExecutionOrder: [],
+        },
+        minute: 0,
+        seq: 1,
       };
-      if (expSnap.submittedExplanation?.diagnosis) {
-        expSnap.submittedExplanation.diagnosis.requiredRolloutTeams = 'not-an-array';
-      }
       writeFileSync(expSnapPath, JSON.stringify(expSnap), 'utf8');
       rmSync(join(recOut, 'pairs.jsonl'), { force: true });
+      const callsBeforeExpRerun = recorded.length;
       const snapExpRecovered = await runLiveKnowingDoingMatrix({
         runId: 'kd-rec-1',
         ledgerPath: recLedger,
@@ -2532,7 +2546,214 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         stopGraceSec: 5,
         repoRoot,
       });
+      expect(recorded.length).toBeGreaterThan(callsBeforeExpRerun);
       expect(snapExpRecovered.results[0]!.explain_termination).toBe('completed');
+
+      // 4. Pass 7 hardening:
+      // 4a. Migrated legacy schema-1 lease ledger works end-to-end (openKnowingDoingLease uses runner:'metering-proxy')
+      const legacyJson = join(tmpDir, 'legacy-lease.json');
+      writeFileSync(
+        legacyJson,
+        JSON.stringify({
+          schema_version: 1,
+          program_cap_usd: 10,
+          runs: [
+            {
+              run_id: 'old-lease-1',
+              runner: 'metering-proxy',
+              budget_usd: 10,
+              estimate_usd: null,
+              started_at: '2026-10-01T00:00:00.000Z',
+              finished_at: '2026-10-01T01:00:00.000Z',
+            },
+          ],
+          entries: [],
+        }),
+        'utf8',
+      );
+      const migOut = join(tmpDir, 'mig-out');
+      const migRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-mig-1',
+        ledgerPath: legacyJson,
+        leaseUsd: 5,
+        outDir: migOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(migRes.results[0]!.explain_termination).toBe('completed');
+
+      // 4b. Unowned pairs/, untagged checkpoints.json, leftover proxy.log, and malformed checkpoints/scorecard JSON all fail closed with HE-RUN-003
+      const unownedPairsOut = join(tmpDir, 'unowned-pairs-out');
+      mkdirSync(join(unownedPairsOut, 'pairs', 'kd-1-knowing-doing-min-openai-gpt-6-3-astra-dev-case-01-knowing-doing-rollout-r1', 'explain'), { recursive: true });
+      for (const collidingId of ['kd', 'kd.1', 'kd-1', 'kd-2']) {
+        await expect(
+          runLiveKnowingDoingMatrix({
+            runId: collidingId,
+            ledgerPath: join(tmpDir, `col-${collidingId.replace(/[^a-z0-9]/gi, '_')}.sqlite`),
+            leaseUsd: 10,
+            outDir: unownedPairsOut,
+            cells: [oaiMinCell],
+            cases: [C1],
+            repeats: 1,
+            mode: 'explain',
+            resume: false,
+            providerStopAfter: 3,
+            treeSha256: treeSha,
+            harnessMode: 'process',
+            adapter: minAdapter,
+            proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+            proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+            readyTimeoutSec: 15,
+            timeoutOverrideSec: 15,
+            stopGraceSec: 5,
+            repoRoot,
+          }),
+        ).rejects.toThrow(/HE-RUN-003/);
+      }
+
+      const untaggedCkptOut = join(tmpDir, 'untagged-ckpt-out');
+      mkdirSync(untaggedCkptOut, { recursive: true });
+      const origUntaggedCkpt = JSON.stringify({
+        schema_version: 2,
+        pairs: [{ pairKey: 'foreign-cell::kd-99::r1', caseId: 'kd-99', cellId: 'foreign-cell', repeat: 1, state: 'pair_done', updatedAt: new Date().toISOString() }],
+      }) + '\n';
+      writeFileSync(join(untaggedCkptOut, 'checkpoints.json'), origUntaggedCkpt, 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-hijack-1',
+          ledgerPath: join(tmpDir, 'untagged-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: untaggedCkptOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+      expect(readFileSync(join(untaggedCkptOut, 'checkpoints.json'), 'utf8')).toBe(origUntaggedCkpt);
+
+      const proxyLogOnlyOut = join(tmpDir, 'proxy-log-only-out');
+      mkdirSync(proxyLogOnlyOut, { recursive: true });
+      writeFileSync(join(proxyLogOnlyOut, 'proxy.log'), 'foreign proxy log\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-proxylog-1',
+          ledgerPath: join(tmpDir, 'proxylog-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: proxyLogOnlyOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      const badCkptPath = join(tmpDir, 'bad-checkpoints.json');
+      writeFileSync(badCkptPath, JSON.stringify({ run_id: 'kd-1', pairs: [null] }), 'utf8');
+      expect(() => new PairCheckpointStore(badCkptPath, 'kd-1')).toThrow(/HE-RUN-003/);
+      writeFileSync(badCkptPath, '{not-json', 'utf8');
+      expect(() => new PairCheckpointStore(badCkptPath, 'kd-1')).toThrow(/HE-RUN-003/);
+
+      const badScorecardOut = join(tmpDir, 'bad-scorecard-out');
+      mkdirSync(badScorecardOut, { recursive: true });
+      writeFileSync(join(badScorecardOut, 'scorecard.json'), '{not-json', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-badsc-1',
+          ledgerPath: join(tmpDir, 'badsc-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: badScorecardOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // 4c. Failed RunProxy.start preserves existing completed scorecard.json (runAuthorized stays false) while still claiming outDir ownership
+      const proxyFailLedger = join(tmpDir, 'proxy-fail-ledger.sqlite');
+      const proxyFailOut = join(tmpDir, 'proxy-fail-out');
+      mkdirSync(proxyFailOut, { recursive: true });
+      const priorCompletedScorecard = JSON.stringify({
+        mode: 'live',
+        run_id: 'kd-pf-1',
+        pairs_scheduled: 4,
+        pairs_completed: 4,
+        verified_passed: 4,
+      }) + '\n';
+      writeFileSync(join(proxyFailOut, 'scorecard.json'), priorCompletedScorecard, 'utf8');
+      openKnowingDoingLease({ ledgerPath: proxyFailLedger, runId: 'kd-pf-1', leaseUsd: 10, resume: false, maxOutputTokens: oaiMinCell.maxOutputTokens });
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-pf-1',
+          ledgerPath: proxyFailLedger,
+          leaseUsd: 10,
+          outDir: proxyFailOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: 'not-a-valid-url' },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 5,
+          timeoutOverrideSec: 5,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-PROXY-003/);
+      expect(readFileSync(join(proxyFailOut, 'scorecard.json'), 'utf8')).toBe(priorCompletedScorecard);
+      expect(JSON.parse(readFileSync(join(proxyFailOut, 'checkpoints.json'), 'utf8')).run_id).toBe('kd-pf-1');
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

@@ -86,7 +86,7 @@ export function openKnowingDoingLease(opts: LeaseOpenOptions): BudgetRun {
       newRun: false,
       allowGrow: false,
       requireExisting: opts.resume,
-      runner: 'knowing-doing',
+      runner: 'metering-proxy',
     });
   } catch (err) {
     if (err instanceof BudgetExceededError) {
@@ -189,8 +189,16 @@ export class PairCheckpointStore {
       if (parsed.pairs !== undefined && !Array.isArray(parsed.pairs)) {
         throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) has non-array pairs field`);
       }
-      for (const rec of parsed.pairs ?? []) {
-        this.records.set(rec.pairKey, rec);
+      for (const rec of (parsed.pairs ?? []) as unknown[]) {
+        if (
+          !isPlainRecord(rec) ||
+          typeof rec.pairKey !== 'string' ||
+          rec.pairKey.length === 0 ||
+          (rec.state !== 'explain_done' && rec.state !== 'action_done' && rec.state !== 'pair_done')
+        ) {
+          throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) contains malformed pair entry`);
+        }
+        this.records.set(rec.pairKey, rec as unknown as PairCheckpointRecord);
       }
     }
   }
@@ -806,23 +814,28 @@ function assertOutDirRunOwnership(outDir: string, runId: string, ckpt: PairCheck
 
   const verifiedOwner = ckpt.fileRunId === runId || scorecardRunId === runId;
   if (!verifiedOwner) {
-    if (existsSync(join(outDir, 'pairs.jsonl')) || existsSync(join(outDir, 'proxy-usage.ndjson'))) {
+    if (
+      ckpt.existedOnLoad ||
+      existsSync(join(outDir, 'pairs.jsonl')) ||
+      existsSync(join(outDir, 'proxy-usage.ndjson')) ||
+      existsSync(join(outDir, 'proxy.log')) ||
+      existsSync(join(outDir, 'proxy.port'))
+    ) {
       throw new RunnerError(
         'HE-RUN-003',
-        `output directory (${outDir}) already contains live run logs (pairs.jsonl or proxy-usage.ndjson) without matching run_id ${JSON.stringify(runId)}; use a separate --out directory`,
+        `output directory (${outDir}) already contains unowned run artifacts (checkpoints.json, pairs.jsonl, proxy-usage.ndjson, proxy.log, or proxy.port) without matching run_id ${JSON.stringify(runId)}; use a separate --out directory`,
       );
     }
     const pairsRoot = join(outDir, 'pairs');
     if (existsSync(pairsRoot)) {
-      const expectedPrefix = `${sanitizeComposeProjectName(runId)}-`;
       for (const entry of readdirSync(pairsRoot, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const entryDir = join(pairsRoot, entry.name);
         const looksLikeEpisodePair = existsSync(join(entryDir, 'explain')) || existsSync(join(entryDir, 'action'));
-        if (looksLikeEpisodePair && !entry.name.startsWith(expectedPrefix)) {
+        if (looksLikeEpisodePair) {
           throw new RunnerError(
             'HE-RUN-003',
-            `output directory (${outDir}) contains episode artifacts for another run (${entry.name}), not ${JSON.stringify(runId)}; use a separate --out directory`,
+            `output directory (${outDir}) contains unowned episode artifacts (${entry.name}) without matching run_id ${JSON.stringify(runId)}; use a separate --out directory`,
           );
         }
       }
@@ -1507,16 +1520,23 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     maxOutputTokens: proxyMaxOutputTokens,
   });
 
-  let flushedInline = false;
-  let runAuthorized = false;
-  const flushInlineWrites = (): void => {
-    if (flushedInline) return;
-    flushedInline = true;
-    runAuthorized = true;
+  let claimedOutDir = false;
+  const claimOutDir = (): void => {
+    if (claimedOutDir) return;
+    claimedOutDir = true;
     mkdirSync(opts.outDir, { recursive: true });
     // Stamp run_id into checkpoints.json before RunProxy.start or any episode writes so even an
     // interrupted zero-checkpoint run claims outDir ownership under HE-RUN-003.
     ckpt.ensureRunId();
+  };
+
+  let flushedInline = false;
+  let runAuthorized = false;
+  const flushInlineWrites = (): void => {
+    if (flushedInline) return;
+    claimOutDir();
+    flushedInline = true;
+    runAuthorized = true;
     for (const w of pendingInlineWrites) {
       appendPairRecord(pairsLogPath, w.pairRecord);
       if (w.ckptRecord) ckpt.save(w.ckptRecord);
@@ -1537,7 +1557,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
         if (phase.useInternalNetwork) {
           network = await ensureInternalNetwork(internalNetworkName(opts.runId));
         }
-        flushInlineWrites();
+        claimOutDir();
         proxy = await RunProxy.start({
           runId: opts.runId,
           runDir: opts.outDir,
@@ -1551,6 +1571,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}),
           ...(opts.proxyEnv ? { env: opts.proxyEnv } : {}),
         });
+        flushInlineWrites();
 
         for (const item of phase.items) {
           const cell = cellById.get(item.cellId)!;
