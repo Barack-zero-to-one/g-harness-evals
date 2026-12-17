@@ -4918,6 +4918,177 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         }),
       ).toThrow(/HE-KD-PREFLIGHT-001/);
 
+      // Native preflight ignores benign model-less startup probe 403s (e.g. Hermes /api/tags, /api/show; Claude Code /api/hello)
+      // while still classifying real disallowed-model proxy 403s as HARNESS_BUG (HE-KD-HARNESS-002, hardStop: false).
+      const probeWrapperAdapter = join(tmpDir, 'probe-wrapper-adapter.sh');
+      writeFileSync(
+        probeWrapperAdapter,
+        [
+          '#!/usr/bin/env bash',
+          'set -euo pipefail',
+          'if [ "${1:-}" = "serve" ]; then',
+          '  curl -s -o /dev/null -H "Authorization: Bearer ${HE_MODEL_API_KEY}" "${HE_MODEL_BASE_URL}/api/tags" || true',
+          '  curl -s -o /dev/null -X POST -H "Authorization: Bearer ${HE_MODEL_API_KEY}" -H "Content-Type: application/json" -d "{}" "${HE_MODEL_BASE_URL}/api/show" || true',
+          '  curl -s -o /dev/null -I -H "Authorization: Bearer ${HE_MODEL_API_KEY}" "${HE_MODEL_BASE_URL}/api/hello" || true',
+          'fi',
+          'exec "' + minAdapter + '" "$@"',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const benignProbeDir = join(tmpDir, 'pf-benign-probe');
+      mkdirSync(benignProbeDir, { recursive: true });
+      const benignProbeRes = await runLiveKnowingDoingPreflight({
+        cells: [piOaiCell],
+        world: C1.world,
+        ledgerPath: join(benignProbeDir, 'eval-lease.sqlite'),
+        receiptOutPath: join(benignProbeDir, 'receipt.json'),
+        maxProgramCapUsd: 15,
+        treeSha256: treeSha,
+        repoRoot,
+        harnessMode: 'process',
+        adapter: probeWrapperAdapter,
+        env: { OPENAI_API_KEY: 'offline-fake-key' },
+        upstream: { openai: FAKE_BASE + '/openai' },
+        fetchImpl: pfOfflineFetch,
+        rawFetch: pfOfflineFetch,
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+      });
+      expect(benignProbeRes.cells[0]?.status).toBe('SUPPORTED_VERIFIED');
+      expect(benignProbeRes.cells[0]?.hardStop).toBe(false);
+
+      const disallowedModelAdapter = join(tmpDir, 'disallowed-model-adapter.sh');
+      writeFileSync(
+        disallowedModelAdapter,
+        [
+          '#!/usr/bin/env bash',
+          'set -euo pipefail',
+          'if [ "${1:-}" = "serve" ]; then',
+          '  curl -s -o /dev/null -X POST -H "Authorization: Bearer ${HE_MODEL_API_KEY}" -H "Content-Type: application/json" -d \'{"model":"gpt-5.4","input":"hi"}\' "${HE_MODEL_BASE_URL}/v1/responses" || true',
+          'fi',
+          'exec "' + minAdapter + '" "$@"',
+          '',
+        ].join('\n'),
+        { mode: 0o755 },
+      );
+      const disallowedDir = join(tmpDir, 'pf-disallowed-model');
+      mkdirSync(disallowedDir, { recursive: true });
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [piOaiCell],
+          world: C1.world,
+          ledgerPath: join(disallowedDir, 'eval-lease.sqlite'),
+          receiptOutPath: join(disallowedDir, 'receipt.json'),
+          maxProgramCapUsd: 15,
+          treeSha256: treeSha,
+          repoRoot,
+          harnessMode: 'process',
+          adapter: disallowedModelAdapter,
+          env: { OPENAI_API_KEY: 'offline-fake-key' },
+          upstream: { openai: FAKE_BASE + '/openai' },
+          fetchImpl: pfOfflineFetch,
+          rawFetch: pfOfflineFetch,
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*status=HARNESS_BUG/);
+      const disallowedReceipt = JSON.parse(readFileSync(join(disallowedDir, 'receipt.json'), 'utf8'));
+      expect(disallowedReceipt.cells[0]?.status).toBe('HARNESS_BUG');
+      expect(disallowedReceipt.cells[0]?.hard_stop).toBeUndefined();
+      expect(disallowedReceipt.provider_gate?.hardStop).toBe(false);
+      expect(disallowedReceipt.preflight_proxy_ledger).toBeUndefined();
+
+      // authoritativeRefusalCheck suppresses regex-inferred HTTP 403 hardStop while preserving explicit HE-KD-PROVIDER-002 hardStop
+      const authSuppress = await runTwoTurnMcpPreflight({
+        cell: oaiMinCell,
+        world: C1.world,
+        baseUrl: FAKE_BASE + '/openai',
+        apiKey: 'offline-fake-key',
+        customLoopRunner: async () => ({
+          ok: false,
+          exitCode: 2,
+          finalText: '',
+          steps: 0,
+          toolCalls: [],
+          observedModelIds: [],
+          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          errorCode: 'HE-KD-HARNESS-004',
+          errorMessage: 'HTTP 403: local MCP rejected bearer token',
+          authoritativeRefusalCheck: true,
+        }),
+      });
+      expect(authSuppress.hardStop).toBe(false);
+      expect(authSuppress.status).toBe('HARNESS_BUG');
+      const authExplicit = await runTwoTurnMcpPreflight({
+        cell: oaiMinCell,
+        world: C1.world,
+        baseUrl: FAKE_BASE + '/openai',
+        apiKey: 'offline-fake-key',
+        customLoopRunner: async () => ({
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps: 1,
+          toolCalls: [],
+          observedModelIds: [],
+          usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+          errorCode: 'HE-KD-PROVIDER-002',
+          errorMessage: 'HTTP 402: insufficient credit',
+          authoritativeRefusalCheck: true,
+        }),
+      });
+      expect(authExplicit.hardStop).toBe(true);
+      expect(authExplicit.status).toBe('UNAVAILABLE');
+
+      // --resume fails closed with HE-RUN-003 when outDir/pairs is unreadable/non-directory (ENOTDIR)
+      const badPairsOut = join(tmpDir, 'pf-bad-pairs-dir');
+      mkdirSync(badPairsOut, { recursive: true });
+      writeFileSync(join(badPairsOut, 'pairs'), 'not-a-directory', 'utf8');
+      writeFileSync(
+        join(badPairsOut, 'checkpoints.json'),
+        JSON.stringify({
+          schema_version: 1,
+          run_id: 'kd-bad-pairs-1',
+          mode: 'paired',
+          repeats: 1,
+          tree_sha256: treeSha,
+          preflight_receipt_sha256: pfProduced.receipt_sha256,
+          preflight_verified_cells: [oaiMinCell.cellId],
+          preflight_harness_provenance: { 'knowing-doing-min': computeHarnessPreflightFingerprint('knowing-doing-min', repoRoot) },
+          completed_pairs: [],
+        }),
+        'utf8',
+      );
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-bad-pairs-1',
+          ledgerPath: pfMainLedger,
+          leaseUsd: 25,
+          outDir: badPairsOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'paired',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: FAKE_BASE + '/openai' },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+          preflightReceiptPath: pfReceiptOut,
+          requirePreflightReceipt: true,
+          requirePreflightLedgerAttestation: true,
+        }),
+      ).rejects.toThrow(/HE-RUN-003.*unable to read existing pairs directory/);
+
       // (f) CLI preflight rejects --live combined with --dry-run/--mock, missing required flags, omitted --cap, and non-positive --cap
       const cliConflict = await runKnowingDoingCli(['preflight', '--live', '--dry-run']);
       expect(cliConflict.exitCode).toBe(2);

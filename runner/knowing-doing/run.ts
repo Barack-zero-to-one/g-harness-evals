@@ -3193,7 +3193,14 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
               u.status === 403 ||
               creditRefusal(u.status ?? null, usageErrorWording(u)),
           );
-          const proxyRefusedLine = usageLines.find((u) => u.outcome === 'refused' && !isCapRefusal(u));
+          const isGenerationRoute = (route: string | undefined): boolean =>
+            typeof route === 'string' &&
+            /^\/v1(?:beta)?\/(?:messages$|chat\/completions$|responses$|models\/[^/]+:(?:stream)?generateContent$)/.test(
+              route,
+            );
+          const proxyRefusedLine = usageLines.find(
+            (u) => u.outcome === 'refused' && !isCapRefusal(u) && (u.model !== null || isGenerationRoute(u.route)),
+          );
           const accountingOk =
             !finalizeError &&
             Boolean(rec?.proxy_consistent) &&
@@ -3249,7 +3256,7 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
           const rawExit = launchErr ? (goneExit ?? 2) : resp === null ? 124 : ok ? 0 : resp.exit || 2;
           const mappedExit: 0 | 2 | 3 | 124 = ok
             ? 0
-            : proxyRefusedLine
+            : errorCode === 'HE-KD-HARNESS-002'
               ? 2
               : rawExit === 3
                 ? 3
