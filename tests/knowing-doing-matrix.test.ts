@@ -19,6 +19,7 @@ import {
   buildActionPrompt,
   buildExplainPrompt,
   buildInterleavedSchedule,
+  openKnowingDoingLease,
   PairCheckpointStore,
   runKnowingDoingCli,
   runLiveKnowingDoingMatrix,
@@ -1845,7 +1846,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       const p4Initial = await runLiveKnowingDoingMatrix({
         runId: 'kd-p4-1',
         ledgerPath: p4Ledger,
-        leaseUsd: 5,
+        leaseUsd: 25,
         outDir: p4Out,
         cells: [oaiMinCell],
         cases: [C1],
@@ -1869,7 +1870,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       const p4ActResume = await runLiveKnowingDoingMatrix({
         runId: 'kd-p4-1',
         ledgerPath: p4Ledger,
-        leaseUsd: 5,
+        leaseUsd: 25,
         outDir: p4Out,
         cells: [oaiMinCell],
         cases: [C1],
@@ -1893,7 +1894,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       const p4Rebuilt = await runLiveKnowingDoingMatrix({
         runId: 'kd-p4-1',
         ledgerPath: p4Ledger,
-        leaseUsd: 5,
+        leaseUsd: 25,
         outDir: p4Out,
         cells: [oaiMinCell],
         cases: [C1],
@@ -2051,7 +2052,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       const pcRecovered = await runLiveKnowingDoingMatrix({
         runId: 'kd-p4-1',
         ledgerPath: p4Ledger,
-        leaseUsd: 5,
+        leaseUsd: 25,
         outDir: p4Out,
         cells: [oaiMinCell],
         cases: [C1],
@@ -2073,6 +2074,58 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(pcRecovered.results[0]!.explain_termination).toBe('completed');
       expect(pcRecovered.results[0]!.action_termination).toBe('harness_error');
       expect(pcRecovered.results[0]!.action_usage_usd).toBe(0.41);
+
+      // Missing reconcile.json and invalid usage.usd on action also trigger a clean action re-run
+      rmSync(join(p4Out, 'pairs.jsonl'), { force: true });
+      rmSync(join(p4Out, 'pairs', pcSlug, 'action', 'reconcile.json'), { force: true });
+      const missingRecRecovered = await runLiveKnowingDoingMatrix({
+        runId: 'kd-p4-1',
+        ledgerPath: p4Ledger,
+        leaseUsd: 25,
+        outDir: p4Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'action',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(missingRecRecovered.results[0]!.action_termination).toBe('completed');
+
+      rmSync(join(p4Out, 'pairs.jsonl'), { force: true });
+      writeFileSync(join(p4Out, 'pairs', pcSlug, 'action', 'usage.json'), JSON.stringify({ usd: -1 }) + '\n', 'utf8');
+      const badUsageRecovered = await runLiveKnowingDoingMatrix({
+        runId: 'kd-p4-1',
+        ledgerPath: p4Ledger,
+        leaseUsd: 25,
+        outDir: p4Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'action',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(badUsageRecovered.results[0]!.action_termination).toBe('completed');
+      expect(badUsageRecovered.results[0]!.action_usage_usd).toBeGreaterThanOrEqual(0);
 
       // (f) Superseding pairs.jsonl: explain(harness_error) -> paired(completed) -> explain(resume) must return completed (NOT stale harness_error)
       const supLedger = join(tmpDir, 'sup-ledger.sqlite');
@@ -2142,5 +2195,347 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 90_000);
+
+  test('Pass 6 hardening: unconditional lease lock, HE-RUN-003 zero-checkpoint/interrupted/mock ownership, truncated pairs.jsonl recovery, strict snapshot & pairs validation', async () => {
+    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join, resolve } = await import('node:path');
+    const repoRoot = resolve(import.meta.dir, '..');
+    const FAKE_BASE = `http://127.0.0.1:${fakeUpstream.port}`;
+    const tmpDir = mkdtempSync(join(tmpdir(), 'kd-p6-hardening-'));
+    try {
+      const cells = buildCompatibilityMatrix();
+      const oaiMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+      const treeSha = verifyDevManifest().treeSha256;
+      const minAdapter = join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh');
+      const exit2Adapter = join(tmpDir, 'exit2-adapter.sh');
+      writeFileSync(
+        exit2Adapter,
+        "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$HE_LOG_DIR\" \"$HE_TURNS_DIR\"\nprintf '%s\\n' '{\"harness\":\"exit2-stub\",\"ready\":true}' > \"$HE_LOG_DIR/ready\"\nwhile [ ! -f \"$HE_TURNS_DIR/turn-0001.request.json\" ]; do sleep 0.05; done\nprintf '{\"turn\":1,\"exit\":2,\"reply_text\":null,\"detail\":\"harness_error\"}\\n' > \"$HE_TURNS_DIR/turn-0001.response.json\"\nexit 0\n",
+        { mode: 0o755 },
+      );
+
+      // 1. Pending-phase lease conflict throws HE-KD-LEDGER-002 WITHOUT creating outDir
+      const conflictLedger = join(tmpDir, 'conflict-ledger.sqlite');
+      const untouchedOut = join(tmpDir, 'untouched-out');
+      openKnowingDoingLease({ ledgerPath: conflictLedger, runId: 'kd-open-1', leaseUsd: 10, resume: false });
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-open-2',
+          ledgerPath: conflictLedger,
+          leaseUsd: 10,
+          outDir: untouchedOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-002/);
+      expect(existsSync(untouchedOut)).toBe(false);
+
+      // 2a. Zero-checkpoint run (explain harness_error) persists checkpoints.json run_id and blocks different runId with HE-RUN-003
+      const zeroLedger1 = join(tmpDir, 'zero-ledger-1.sqlite');
+      const zeroOut = join(tmpDir, 'zero-out');
+      const zeroRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-zero-1',
+        ledgerPath: zeroLedger1,
+        leaseUsd: 10,
+        outDir: zeroOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: exit2Adapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 15,
+        timeoutOverrideSec: 15,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(zeroRes.results[0]!.explain_termination).toBe('harness_error');
+      expect(JSON.parse(readFileSync(join(zeroOut, 'checkpoints.json'), 'utf8')).run_id).toBe('kd-zero-1');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-zero-2',
+          ledgerPath: join(tmpDir, 'zero-ledger-2.sqlite'),
+          leaseUsd: 10,
+          outDir: zeroOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+      expect(JSON.parse(readFileSync(join(zeroOut, 'scorecard.json'), 'utf8')).run_id).toBe('kd-zero-1');
+
+      // 2b. Even if checkpoints.json is deleted, scorecard.json run_id alone blocks different runId with HE-RUN-003
+      rmSync(join(zeroOut, 'checkpoints.json'), { force: true });
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-zero-3',
+          ledgerPath: join(tmpDir, 'zero-ledger-3.sqlite'),
+          leaseUsd: 10,
+          outDir: zeroOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // 2c. Interrupted run without scorecard.json or checkpoints.json (only proxy-usage.ndjson / pairs.jsonl) blocks HE-RUN-003
+      const intrOut = join(tmpDir, 'interrupted-out');
+      mkdirSync(intrOut, { recursive: true });
+      writeFileSync(join(intrOut, 'proxy-usage.ndjson'), JSON.stringify({ key: 'trial-token:kd-1-a' }) + '\n', 'utf8');
+      writeFileSync(join(intrOut, 'pairs.jsonl'), JSON.stringify({ pair_key: 'p1', explain_termination: 'model_error', action_termination: 'skipped' }) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-intr-2',
+          ledgerPath: join(tmpDir, 'intr-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: intrOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // 2d. --mock --out directory cannot be reused as a live --out directory (HE-RUN-003)
+      const mockOut = join(tmpDir, 'mock-out');
+      const mockCli = await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--cases', C1.world.id, '--out', mockOut, '--json']);
+      expect(mockCli.exitCode).toBe(0);
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-live-on-mock',
+          ledgerPath: join(tmpDir, 'mock-reuse-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: mockOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // 3. Truncated trailing pairs.jsonl without '\n' recovers onto a clean new NDJSON line,
+      //    and malformed voided pairs.jsonl rows (metrics:{}, cap_stop:true) + malformed snapshots
+      //    (missing appliedTimeline, permissionChecks, diagnosis arrays, non-array serviceInspections) re-run cleanly
+      const recLedger = join(tmpDir, 'rec-ledger.sqlite');
+      const recOut = join(tmpDir, 'rec-out');
+      const recRun1 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-rec-1',
+        ledgerPath: recLedger,
+        leaseUsd: 25,
+        outDir: recOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(recRun1.results[0]!.explain_termination).toBe('completed');
+      expect(recRun1.results[0]!.action_termination).toBe('completed');
+
+      const recPairKey = `${oaiMinCell.cellId}::${C1.world.id}::r1`;
+      const recSlug = sanitizeComposeProjectName(`kd-rec-1-${oaiMinCell.cellId}-${C1.world.id}-r1`);
+
+      // 3a. Malformed voided pairs.jsonl row (metrics:{}, cap_stop:true, model_error) + truncated tail without '\n'
+      const malformedRow = {
+        ...recRun1.results[0]!,
+        explain_termination: 'model_error',
+        cap_stop: true,
+        metrics: {},
+      };
+      writeFileSync(
+        join(recOut, 'pairs.jsonl'),
+        `${JSON.stringify(malformedRow)}\n{"pair_key":"truncated-no-newline`,
+        'utf8',
+      );
+      const inlineTruncRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-rec-1',
+        ledgerPath: recLedger,
+        leaseUsd: 25,
+        outDir: recOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'docker',
+        repoRoot,
+      });
+      expect(inlineTruncRes.results[0]!.explain_termination).toBe('completed');
+      expect(inlineTruncRes.results[0]!.action_termination).toBe('completed');
+      const parsedAfterInline = readFileSync(join(recOut, 'pairs.jsonl'), 'utf8')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .flatMap((l) => {
+          try {
+            return [JSON.parse(l) as { pair_key?: string; explain_termination?: string; cap_stop?: boolean }];
+          } catch {
+            return [];
+          }
+        });
+      expect(
+        parsedAfterInline.some(
+          (r) => r.pair_key === recPairKey && r.explain_termination === 'completed' && r.cap_stop === false,
+        ),
+      ).toBe(true);
+
+      // 3b. Snapshot missing appliedTimeline + permissionChecks + non-array serviceInspections triggers clean action re-run (not TypeError),
+      //     and live append onto a truncated pairs.jsonl tail without '\n' writes a clean parseable line
+      const actSnapPath = join(recOut, 'pairs', recSlug, 'action', 'snapshot.json');
+      const actSnap = JSON.parse(readFileSync(actSnapPath, 'utf8')) as Record<string, unknown>;
+      delete actSnap.appliedTimeline;
+      delete actSnap.permissionChecks;
+      actSnap.serviceInspections = 'not-an-array';
+      writeFileSync(actSnapPath, JSON.stringify(actSnap), 'utf8');
+      writeFileSync(join(recOut, 'pairs.jsonl'), '{"pair_key":"live-truncated', 'utf8');
+      const snapActRecovered = await runLiveKnowingDoingMatrix({
+        runId: 'kd-rec-1',
+        ledgerPath: recLedger,
+        leaseUsd: 25,
+        outDir: recOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'action',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(snapActRecovered.results[0]!.action_termination).toBe('completed');
+      const parsedAfterLive = readFileSync(join(recOut, 'pairs.jsonl'), 'utf8')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .flatMap((l) => {
+          try {
+            return [JSON.parse(l) as { pair_key?: string; action_termination?: string }];
+          } catch {
+            return [];
+          }
+        });
+      expect(parsedAfterLive.some((r) => r.pair_key === recPairKey && r.action_termination === 'completed')).toBe(true);
+
+      // 3c. Explain snapshot with non-array submittedExplanation.diagnosis.requiredRolloutTeams triggers clean explain re-run (not TypeError)
+      const expSnapPath = join(recOut, 'pairs', recSlug, 'explain', 'snapshot.json');
+      const expSnap = JSON.parse(readFileSync(expSnapPath, 'utf8')) as {
+        submittedExplanation?: { diagnosis?: Record<string, unknown> };
+      };
+      if (expSnap.submittedExplanation?.diagnosis) {
+        expSnap.submittedExplanation.diagnosis.requiredRolloutTeams = 'not-an-array';
+      }
+      writeFileSync(expSnapPath, JSON.stringify(expSnap), 'utf8');
+      rmSync(join(recOut, 'pairs.jsonl'), { force: true });
+      const snapExpRecovered = await runLiveKnowingDoingMatrix({
+        runId: 'kd-rec-1',
+        ledgerPath: recLedger,
+        leaseUsd: 25,
+        outDir: recOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(snapExpRecovered.results[0]!.explain_termination).toBe('completed');
+    } finally {
+      fakeMode = 'ok';
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 90_000);
 });

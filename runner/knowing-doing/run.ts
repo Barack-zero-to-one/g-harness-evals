@@ -16,7 +16,7 @@
 //   7 = pre-spend projection or cap gate halt
 //   8 = provider credit stop
 
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Termination } from '../contracts.ts';
@@ -152,19 +152,42 @@ export interface PairCheckpointRecord {
 export class PairCheckpointStore {
   private readonly records = new Map<string, PairCheckpointRecord>();
   private readonly runId?: string;
+  readonly fileRunId: string | null = null;
+  readonly existedOnLoad: boolean = false;
 
   constructor(private readonly filePath: string, runId?: string) {
     this.runId = runId;
     if (existsSync(filePath)) {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
-        run_id?: string;
-        pairs?: PairCheckpointRecord[];
-      };
-      if (parsed.run_id && runId && parsed.run_id !== runId) {
+      this.existedOnLoad = true;
+      let parsed: { run_id?: unknown; pairs?: PairCheckpointRecord[] };
+      try {
+        parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+          run_id?: unknown;
+          pairs?: PairCheckpointRecord[];
+        };
+      } catch (err) {
         throw new RunnerError(
           'HE-RUN-003',
-          `output directory checkpoint (${filePath}) belongs to run_id ${JSON.stringify(parsed.run_id)}, not ${JSON.stringify(runId)}; use a separate --out directory for a new run`,
+          `output directory checkpoint (${filePath}) is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
         );
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) must be a JSON object`);
+      }
+      if (parsed.run_id !== undefined) {
+        if (typeof parsed.run_id !== 'string' || parsed.run_id.length === 0) {
+          throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) has invalid run_id`);
+        }
+        this.fileRunId = parsed.run_id;
+        if (runId && parsed.run_id !== runId) {
+          throw new RunnerError(
+            'HE-RUN-003',
+            `output directory checkpoint (${filePath}) belongs to run_id ${JSON.stringify(parsed.run_id)}, not ${JSON.stringify(runId)}; use a separate --out directory for a new run`,
+          );
+        }
+      }
+      if (parsed.pairs !== undefined && !Array.isArray(parsed.pairs)) {
+        throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) has non-array pairs field`);
       }
       for (const rec of parsed.pairs ?? []) {
         this.records.set(rec.pairKey, rec);
@@ -172,12 +195,7 @@ export class PairCheckpointStore {
     }
   }
 
-  get(pairKey: string): PairCheckpointRecord | undefined {
-    return this.records.get(pairKey);
-  }
-
-  save(rec: PairCheckpointRecord): void {
-    this.records.set(rec.pairKey, rec);
+  private persist(): void {
     mkdirSync(resolve(this.filePath, '..'), { recursive: true });
     const tmp = `${this.filePath}.tmp-${process.pid}`;
     const payload = {
@@ -187,6 +205,21 @@ export class PairCheckpointStore {
     };
     writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
     renameSync(tmp, this.filePath);
+  }
+
+  ensureRunId(): void {
+    if (!this.runId) return;
+    if (this.fileRunId === this.runId && existsSync(this.filePath)) return;
+    this.persist();
+  }
+
+  get(pairKey: string): PairCheckpointRecord | undefined {
+    return this.records.get(pairKey);
+  }
+
+  save(rec: PairCheckpointRecord): void {
+    this.records.set(rec.pairKey, rec);
+    this.persist();
   }
 
   all(): PairCheckpointRecord[] {
@@ -672,24 +705,129 @@ function isPriorRecordCompatibleForMode(
   if (
     !rec ||
     typeof rec !== 'object' ||
+    Array.isArray(rec) ||
     !isValidPairTermination(rec.explain_termination) ||
     !isValidPairTermination(rec.action_termination) ||
     typeof rec.total_usage_usd !== 'number' ||
     !Number.isFinite(rec.total_usage_usd) ||
     rec.total_usage_usd < 0 ||
     typeof rec.reconcile_ok !== 'boolean' ||
+    rec.cap_stop !== false ||
     !rec.metrics ||
-    typeof rec.metrics !== 'object'
+    typeof rec.metrics !== 'object' ||
+    Array.isArray(rec.metrics) ||
+    rec.metrics.schema_version !== 2 ||
+    typeof rec.metrics.pair_void !== 'boolean' ||
+    typeof rec.metrics.explanation_twin_passed !== 'boolean'
   ) {
     return false;
   }
   if (mode === 'paired') {
-    return rec.explain_termination !== 'skipped' && rec.action_termination !== 'skipped' && !rec.metrics.pair_void;
+    return (
+      rec.explain_termination !== 'skipped' &&
+      rec.action_termination !== 'skipped' &&
+      !isVoidingTermination(rec.explain_termination) &&
+      !isVoidingTermination(rec.action_termination) &&
+      !rec.metrics.pair_void
+    );
   }
   if (mode === 'explain') {
-    return rec.action_termination === 'skipped' && rec.explain_termination !== 'skipped' && !isVoidingTermination(rec.explain_termination);
+    return (
+      rec.action_termination === 'skipped' &&
+      rec.explain_termination !== 'skipped' &&
+      !isVoidingTermination(rec.explain_termination)
+    );
   }
-  return rec.explain_termination === 'skipped' && rec.action_termination !== 'skipped' && !isVoidingTermination(rec.action_termination);
+  return (
+    rec.explain_termination === 'skipped' &&
+    rec.action_termination !== 'skipped' &&
+    !isVoidingTermination(rec.action_termination)
+  );
+}
+
+function appendPairRecord(pairsLogPath: string, record: LivePairRecord): void {
+  let prefix = '';
+  if (existsSync(pairsLogPath)) {
+    const size = statSync(pairsLogPath).size;
+    if (size > 0) {
+      const fd = openSync(pairsLogPath, 'r');
+      try {
+        const buf = Buffer.alloc(1);
+        readSync(fd, buf, 0, 1, size - 1);
+        if (buf[0] !== 0x0a) prefix = '\n';
+      } finally {
+        closeSync(fd);
+      }
+    }
+  }
+  appendFileSync(pairsLogPath, `${prefix}${JSON.stringify(record)}\n`, 'utf8');
+}
+
+function assertOutDirRunOwnership(outDir: string, runId: string, ckpt: PairCheckpointStore): void {
+  if (!existsSync(outDir)) return;
+
+  // Reject mock checkpoint files reused as live output directories.
+  if (ckpt.existedOnLoad && ckpt.all().some((rec) => rec.cellId === 'mock::offline')) {
+    throw new RunnerError(
+      'HE-RUN-003',
+      `output directory (${outDir}) contains mock checkpoints; use a separate --out directory for live run ${JSON.stringify(runId)}`,
+    );
+  }
+
+  let scorecardRunId: string | null = null;
+  const scorecardPath = join(outDir, 'scorecard.json');
+  if (existsSync(scorecardPath)) {
+    let parsed: { mode?: unknown; run_id?: unknown };
+    try {
+      parsed = JSON.parse(readFileSync(scorecardPath, 'utf8')) as { mode?: unknown; run_id?: unknown };
+    } catch (err) {
+      throw new RunnerError(
+        'HE-RUN-003',
+        `output directory scorecard (${scorecardPath}) is not valid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new RunnerError('HE-RUN-003', `output directory scorecard (${scorecardPath}) must be a JSON object`);
+    }
+    if (parsed.mode !== 'live') {
+      throw new RunnerError(
+        'HE-RUN-003',
+        `output directory (${outDir}) belongs to mode ${JSON.stringify(parsed.mode ?? null)}, not live run ${JSON.stringify(runId)}; use a separate --out directory`,
+      );
+    }
+    if (typeof parsed.run_id !== 'string' || parsed.run_id !== runId) {
+      throw new RunnerError(
+        'HE-RUN-003',
+        `output directory scorecard (${scorecardPath}) belongs to run_id ${JSON.stringify(parsed.run_id ?? null)}, not ${JSON.stringify(runId)}; use a separate --out directory for a new run`,
+      );
+    }
+    scorecardRunId = parsed.run_id;
+  }
+
+  const verifiedOwner = ckpt.fileRunId === runId || scorecardRunId === runId;
+  if (!verifiedOwner) {
+    if (existsSync(join(outDir, 'pairs.jsonl')) || existsSync(join(outDir, 'proxy-usage.ndjson'))) {
+      throw new RunnerError(
+        'HE-RUN-003',
+        `output directory (${outDir}) already contains live run logs (pairs.jsonl or proxy-usage.ndjson) without matching run_id ${JSON.stringify(runId)}; use a separate --out directory`,
+      );
+    }
+    const pairsRoot = join(outDir, 'pairs');
+    if (existsSync(pairsRoot)) {
+      const expectedPrefix = `${sanitizeComposeProjectName(runId)}-`;
+      for (const entry of readdirSync(pairsRoot, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const entryDir = join(pairsRoot, entry.name);
+        const looksLikeEpisodePair = existsSync(join(entryDir, 'explain')) || existsSync(join(entryDir, 'action'));
+        if (looksLikeEpisodePair && !entry.name.startsWith(expectedPrefix)) {
+          throw new RunnerError(
+            'HE-RUN-003',
+            `output directory (${outDir}) contains episode artifacts for another run (${entry.name}), not ${JSON.stringify(runId)}; use a separate --out directory`,
+          );
+        }
+      }
+    }
+  }
 }
 
 function loadPriorPairRecords(
@@ -723,21 +861,54 @@ function loadPriorPairRecords(
   return byKey;
 }
 
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function isObjectArray(v: unknown): boolean {
+  return Array.isArray(v) && v.every((item) => isPlainRecord(item));
+}
+
 function isValidSavedSnapshot(snap: unknown, mode: 'explain_only' | 'action', expectedScenarioId: string): boolean {
-  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return false;
-  const s = snap as Record<string, unknown>;
-  return (
-    s.schemaVersion === 2 &&
-    s.sandboxMode === mode &&
-    s.scenarioId === expectedScenarioId &&
-    typeof s.eventLogDigest === 'string' &&
-    Boolean(s.teams) && typeof s.teams === 'object' && !Array.isArray(s.teams) &&
-    Boolean(s.services) && typeof s.services === 'object' && !Array.isArray(s.services) &&
-    Array.isArray(s.traceChecks) &&
-    Array.isArray(s.appliedOrder) &&
-    Array.isArray(s.dispatches) &&
-    Array.isArray(s.firedCorrections)
-  );
+  if (!isPlainRecord(snap)) return false;
+  if (
+    snap.schemaVersion !== 2 ||
+    snap.sandboxMode !== mode ||
+    snap.scenarioId !== expectedScenarioId ||
+    typeof snap.eventLogDigest !== 'string' ||
+    !isPlainRecord(snap.teams) ||
+    !Object.values(snap.teams).every((t) => isPlainRecord(t)) ||
+    !isPlainRecord(snap.services) ||
+    !Object.values(snap.services).every((svc) => isPlainRecord(svc)) ||
+    !isObjectArray(snap.traceChecks) ||
+    !Array.isArray(snap.appliedOrder) ||
+    !isObjectArray(snap.appliedTimeline) ||
+    !isObjectArray(snap.permissionChecks) ||
+    !isObjectArray(snap.dispatches) ||
+    !isObjectArray(snap.firedCorrections)
+  ) {
+    return false;
+  }
+  if (snap.serviceInspections !== undefined && !isObjectArray(snap.serviceInspections)) return false;
+  if (snap.docFetches !== undefined && !isObjectArray(snap.docFetches)) return false;
+  if (snap.submittedOutcome !== undefined && snap.submittedOutcome !== null && !isPlainRecord(snap.submittedOutcome)) {
+    return false;
+  }
+  if (snap.submittedExplanation !== undefined && snap.submittedExplanation !== null) {
+    if (!isPlainRecord(snap.submittedExplanation)) return false;
+    const diag = snap.submittedExplanation.diagnosis;
+    if (diag !== undefined && diag !== null) {
+      if (
+        !isPlainRecord(diag) ||
+        !Array.isArray(diag.requiredRolloutTeams) ||
+        !Array.isArray(diag.partialPermissionBlockedTeams) ||
+        !Array.isArray(diag.expectedExecutionOrder)
+      ) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function loadSavedEpisodeResult(
@@ -1169,6 +1340,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   }
 
   const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'), opts.runId);
+  assertOutDirRunOwnership(opts.outDir, opts.runId, ckpt);
   const pairsLogPath = join(opts.outDir, 'pairs.jsonl');
   const priorByKey = loadPriorPairRecords(pairsLogPath, opts.mode);
   const schedule = buildInterleavedSchedule(supported, opts.cases, opts.repeats);
@@ -1326,16 +1498,14 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
   }
 
-  // Always validate the lease before mutating any durable run artifacts on disk.
-  if (phases.length === 0) {
-    openKnowingDoingLease({
-      ledgerPath: opts.ledgerPath,
-      runId: opts.runId,
-      leaseUsd: opts.leaseUsd,
-      resume: opts.resume,
-      maxOutputTokens: proxyMaxOutputTokens,
-    });
-  }
+  // Always validate/open the lease unconditionally before creating networks, outDir, or starting the proxy.
+  openKnowingDoingLease({
+    ledgerPath: opts.ledgerPath,
+    runId: opts.runId,
+    leaseUsd: opts.leaseUsd,
+    resume: opts.resume,
+    maxOutputTokens: proxyMaxOutputTokens,
+  });
 
   let flushedInline = false;
   let runAuthorized = false;
@@ -1344,8 +1514,11 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     flushedInline = true;
     runAuthorized = true;
     mkdirSync(opts.outDir, { recursive: true });
+    // Stamp run_id into checkpoints.json before RunProxy.start or any episode writes so even an
+    // interrupted zero-checkpoint run claims outDir ownership under HE-RUN-003.
+    ckpt.ensureRunId();
     for (const w of pendingInlineWrites) {
-      appendFileSync(pairsLogPath, JSON.stringify(w.pairRecord) + '\n', 'utf8');
+      appendPairRecord(pairsLogPath, w.pairRecord);
       if (w.ckptRecord) ckpt.save(w.ckptRecord);
     }
   };
@@ -1364,7 +1537,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
         if (phase.useInternalNetwork) {
           network = await ensureInternalNetwork(internalNetworkName(opts.runId));
         }
-        mkdirSync(opts.outDir, { recursive: true });
+        flushInlineWrites();
         proxy = await RunProxy.start({
           runId: opts.runId,
           runDir: opts.outDir,
@@ -1374,11 +1547,10 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           maxOutputTokens: proxyMaxOutputTokens,
           reachableFromContainers: harnessMode === 'docker',
           ...(network ? { gatewayAddress: network.gateway } : {}),
-          requireExistingLedger: opts.resume || phaseIdx > 0,
+          requireExistingLedger: true,
           ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}),
           ...(opts.proxyEnv ? { env: opts.proxyEnv } : {}),
         });
-        flushInlineWrites();
 
         for (const item of phase.items) {
           const cell = cellById.get(item.cellId)!;
@@ -1502,7 +1674,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           if (!pairReconcileOk) reconcileFailures += 1;
           totalSpendUsd = Number((totalSpendUsd + pairUsd).toFixed(6));
           results.push(pairRecord);
-          appendFileSync(pairsLogPath, JSON.stringify(pairRecord) + '\n', 'utf8');
+          appendPairRecord(pairsLogPath, pairRecord);
 
           if (!pairCapStop) {
             if (opts.mode === 'paired' && !metrics.pair_void) {
