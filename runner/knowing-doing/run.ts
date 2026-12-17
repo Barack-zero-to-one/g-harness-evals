@@ -1010,6 +1010,35 @@ function loadPriorPairRecords(
   return byKey;
 }
 
+function loadUnresolvedReconcileFailures(pairsLogPath: string): LivePairRecord[] {
+  if (!existsSync(pairsLogPath)) return [];
+  const unresolvedByKey = new Map<string, LivePairRecord>();
+  const raw = readFileSync(pairsLogPath, 'utf8');
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const rec = JSON.parse(trimmed) as LivePairRecord;
+      if (!rec || typeof rec.pair_key !== 'string' || typeof rec.reconcile_ok !== 'boolean') continue;
+      if (!rec.reconcile_ok) {
+        unresolvedByKey.set(rec.pair_key, rec);
+      } else {
+        const prior = unresolvedByKey.get(rec.pair_key);
+        if (
+          prior &&
+          (prior.explain_termination === 'skipped' || rec.explain_termination !== 'skipped') &&
+          (prior.action_termination === 'skipped' || rec.action_termination !== 'skipped')
+        ) {
+          unresolvedByKey.delete(rec.pair_key);
+        }
+      }
+    } catch {
+      // Ignore truncated trailing line from a previous crash
+    }
+  }
+  return [...unresolvedByKey.values()];
+}
+
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
@@ -1238,7 +1267,11 @@ export function finalizeEpisodeAccounting(opts: {
   if (meter) {
     const s = summarizeUsage(key, meter, usageLines);
     usage = s.usage as unknown as Record<string, unknown> & { usd: number };
-    rec = reconcile(key, meter, usageLines) as unknown as Record<string, unknown> & { proxy_consistent: boolean };
+    const rawRec = reconcile(key, meter, usageLines) as unknown as Record<string, unknown> & { proxy_consistent: boolean };
+    rec = {
+      ...rawRec,
+      proxy_consistent: Boolean(rawRec.proxy_consistent) && (meter.unpriced ?? 0) === 0 && finalizeError === null,
+    };
     capStop = Boolean(s.cap_stop || usageLines.some(isCapRefusal));
   } else {
     const forwarded = usageLines.filter((l) => l.outcome === 'forwarded');
@@ -1293,7 +1326,7 @@ export function finalizeEpisodeAccounting(opts: {
     const providers = [...new Set(elsewhereLines.map((l) => l.served_provider ?? 'unknown'))].join(', ');
     errorMsg = appendErr(errorMsg, `HE-PROXY-009 OpenRouter served ${elsewhereLines.length} request(s) from non-pinned provider (${providers})`);
   } else if (!rec.proxy_consistent || (meter.unpriced ?? 0) > 0) {
-    termination = 'infra_error';
+    termination = baseTermination === 'model_error' ? 'model_error' : 'infra_error';
     const reasons: string[] = [];
     if ((meter.undrained ?? 0) > 0) reasons.push(`undrained=${meter.undrained}`);
     if ((meter.metering_errors ?? 0) > 0) reasons.push(`metering_errors=${meter.metering_errors}`);
@@ -1739,6 +1772,24 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     pendingSchedule.push(item);
   }
 
+  // Fail closed on --resume if pairs.jsonl already recorded an unresolved HE-PROXY-003
+  // reconciliation failure (including uncheckpointed voided pairs or pairs from another mode
+  // or filter subset), so a broken accounting run never silently erases reconcile_failures
+  // or launches additional live pairs on resume.
+  const loadedPairKeys = new Set(results.map((r) => r.pair_key));
+  const schedulePairKeys = new Set(
+    schedule.map((item) => `${cellById.get(item.cellId)!.cellId}::${caseById.get(item.caseId)!.world.id}::r${item.repeat}`),
+  );
+  for (const failedRec of loadUnresolvedReconcileFailures(pairsLogPath)) {
+    if (loadedPairKeys.has(failedRec.pair_key)) continue;
+    reconcileFailures += 1;
+    if (schedulePairKeys.has(failedRec.pair_key)) {
+      results.push(failedRec);
+      const usd = Number.isFinite(failedRec.total_usage_usd) ? failedRec.total_usage_usd : 0;
+      totalSpendUsd = Number((totalSpendUsd + usd).toFixed(6));
+    }
+  }
+
   // Partition pending pairs by Docker network topology: non-compose internal-network cells run on an
   // isolated --internal Docker network (HE-NET-001), while compose/egress_allowlist cells (e.g. QM)
   // run on the default bridge gateway in their own phase sharing the same open budget lease.
@@ -1777,7 +1828,11 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     results,
   });
 
-  if (harnessMode === 'docker' && phases.length > 0) {
+  if (reconcileFailures > 0 && !stopReason) {
+    stopReason = `HE-PROXY-003 proxy reconciliation failed on ${reconcileFailures} pair(s)`;
+  }
+
+  if (harnessMode === 'docker' && phases.length > 0 && reconcileFailures === 0) {
     if (!dockerAvailable()) {
       throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
     }
@@ -1838,11 +1893,11 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
 
   let finalSummary: LiveMatrixSummary | null = null;
   try {
-    if (phases.length === 0) {
+    if (phases.length === 0 || reconcileFailures > 0) {
       flushInlineWrites();
     }
     for (let phaseIdx = 0; phaseIdx < phases.length; phaseIdx += 1) {
-      if (capStop || providerStop) break;
+      if (capStop || providerStop || reconcileFailures > 0) break;
       const phase = phases[phaseIdx]!;
       let network: InternalNetwork | null = null;
       let proxy: RunProxy | null = null;
@@ -2050,6 +2105,11 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
             } else {
               consecutiveModelErrors.set(provider, 0);
             }
+          }
+
+          if (!pairReconcileOk) {
+            stopReason = `HE-PROXY-003 proxy reconciliation failed on ${pairKey}`;
+            break;
           }
         }
       } finally {
@@ -2523,7 +2583,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
           ].join('\n') + '\n';
       const stopDetail = liveSummary.stop_reason
         ?? (liveSummary.reconcile_failures > 0
-          ? `HE-PROXY-003 proxy reconciliation failed on ${liveSummary.reconcile_failures} episode(s)`
+          ? `HE-PROXY-003 proxy reconciliation failed on ${liveSummary.reconcile_failures} pair(s)`
           : null);
       return { exitCode, stdout, stderr: stopDetail ? `${stopDetail}\n` : '' };
     }

@@ -19,6 +19,7 @@ import {
   buildActionPrompt,
   buildExplainPrompt,
   buildInterleavedSchedule,
+  EXIT_GATE_HALT,
   finalizeEpisodeAccounting,
   openKnowingDoingLease,
   PairCheckpointStore,
@@ -2912,8 +2913,21 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         baseTermination: 'completed',
         usageLines: [{ at: new Date().toISOString(), key: epUnpricedSlot, provider: 'openai', route: '/v1/responses', model: 'gpt-6.3-astra', outcome: 'forwarded', status: 200, actual_usd: 0 } as any],
       });
+      expect(unpricedRes.reconcile.proxy_consistent).toBe(false);
       expect(unpricedRes.termination).toBe('infra_error');
       expect(unpricedRes.errorMsg).toContain('unpriced=1');
+
+      const epUnpricedModelErrSlot = 'trial-token:ep-unpriced-merr';
+      const unpricedModelErrRes = finalizeEpisodeAccounting({
+        key: epUnpricedModelErrSlot,
+        meter: { requests: 1, usd: 0.42, unpriced: 1, byModel: {}, upstream: null } as any,
+        finalizeError: null,
+        baseTermination: 'model_error',
+        usageLines: [{ at: new Date().toISOString(), key: epUnpricedModelErrSlot, provider: 'google', route: '/v1beta/models/gemini-4-neon:generateContent', model: 'gemini-4-neon', outcome: 'failed', status: 503, actual_usd: 0.42 } as any],
+      });
+      expect(unpricedModelErrRes.reconcile.proxy_consistent).toBe(false);
+      expect(unpricedModelErrRes.termination).toBe('model_error');
+      expect(unpricedModelErrRes.errorMsg).toContain('HE-PROXY-003');
 
       const epMismatchSlot = 'trial-token:ep-mismatch';
       const mismatchRes = finalizeEpisodeAccounting({
@@ -2927,11 +2941,145 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(mismatchRes.termination).toBe('infra_error');
       expect(mismatchRes.errorMsg).toContain('meter/log mismatch');
 
-      const piProv = JSON.parse(readFileSync(join(repoRoot, 'harnesses/pi/provenance.json'), 'utf8'));
-      expect(piProv.harness).toBe('pi');
-      expect(piProv.files.map((f: any) => f.checkout)).toContain('harnesses/pi/pin.json');
-      expect(piProv.files.map((f: any) => f.checkout)).toContain('harnesses/pi/config/models.google.json');
-      expect(piProv.files.map((f: any) => f.checkout)).toContain('harnesses/pi/config/models.xai.json');
+      const { checkoutProvenance: checkoutProvenancePi } = await import('../runner/trial/provenance.ts');
+      const piProv = checkoutProvenancePi('pi', repoRoot);
+      expect(piProv).not.toBeNull();
+      expect(piProv!.files.length).toBe(11);
+      expect(piProv!.digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(piProv!.files.map((f) => f.checkout)).toEqual(expect.arrayContaining([
+        'harnesses/pi/adapter.sh',
+        'harnesses/pi/config/models.anthropic.json',
+        'harnesses/pi/config/models.google.json',
+        'harnesses/pi/config/models.openai.json',
+        'harnesses/pi/config/models.openrouter.json',
+        'harnesses/pi/config/models.particle.json',
+        'harnesses/pi/config/models.xai.json',
+        'harnesses/pi/extension/world-mcp.ts',
+        'harnesses/pi/package-lock.json',
+        'harnesses/pi/package.json',
+        'harnesses/pi/pin.json',
+      ]));
+
+      // 5a-cli. runKnowingDoingCli exits EXIT_GATE_HALT (7) and halts before pair 2 when reconcile_failures > 0
+      const recHaltLedger = join(tmpDir, 'rec-halt-ledger.sqlite');
+      const recHaltOut = join(tmpDir, 'rec-halt-out');
+      let unpricedCalls = 0;
+      const unpricedUpstream = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(req) {
+          unpricedCalls += 1;
+          const body = (await req.json().catch(() => ({}))) as Record<string, any>;
+          return Response.json({
+            id: `resp_u_${unpricedCalls}`,
+            model: String(body.model ?? 'gpt-6.3-astra'),
+            output: [{ type: 'message', content: [{ type: 'output_text', text: 'done' }] }],
+          });
+        },
+      });
+      try {
+        const recHaltSummary = await runLiveKnowingDoingMatrix({
+          runId: 'kd-rec-halt-1',
+          ledgerPath: recHaltLedger,
+          leaseUsd: 25,
+          outDir: recHaltOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${unpricedUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(recHaltSummary.pairs_completed).toBe(1);
+        expect(recHaltSummary.reconcile_failures).toBe(1);
+        expect(recHaltSummary.stop_reason).toContain('HE-PROXY-003');
+        expect(unpricedCalls).toBe(1);
+      } finally {
+        unpricedUpstream.stop(true);
+      }
+
+      // Pre-loaded reconcile_ok:false (uncheckpointed in pairs.jsonl) on --resume halts CLI with EXIT_GATE_HALT (7)
+      // and zero new pairs — even when --cases tries to skip past the tainted pair — with all real provider keys cleared.
+      const pairsLinesBeforeResume = readFileSync(join(recHaltOut, 'pairs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).length;
+      const providerKeyNames = ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'XAI_API_KEY', 'OPENROUTER_API_KEY', 'PARTICLE_API_KEY'] as const;
+      const savedProviderKeys = new Map<string, string | undefined>();
+      for (const k of providerKeyNames) {
+        savedProviderKeys.set(k, process.env[k]);
+        delete process.env[k];
+      }
+      try {
+        const cliRecHalt = await runKnowingDoingCli([
+          'run',
+          '--live',
+          '--resume',
+          '--budget-ledger',
+          recHaltLedger,
+          '--run-id',
+          'kd-rec-halt-1',
+          '--cap',
+          '25',
+          '--models',
+          'openai:gpt-6.3-astra',
+          '--harnesses',
+          'knowing-doing-min',
+          '--cases',
+          `${ALL_DEV[0]!.world.id},${ALL_DEV[1]!.world.id}`,
+          '--mode',
+          'explain',
+          '--out',
+          recHaltOut,
+        ]);
+        expect(cliRecHalt.exitCode).toBe(EXIT_GATE_HALT);
+        expect(cliRecHalt.stdout).toContain('STOPPED');
+        expect(cliRecHalt.stderr).toContain('HE-PROXY-003');
+        expect(readFileSync(join(recHaltOut, 'pairs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).length).toBe(pairsLinesBeforeResume);
+        const resumedRecCard = JSON.parse(readFileSync(join(recHaltOut, 'scorecard.json'), 'utf8')) as {
+          reconcile_failures: number;
+          pairs_completed: number;
+        };
+        expect(resumedRecCard.reconcile_failures).toBe(1);
+        expect(resumedRecCard.pairs_completed).toBe(1);
+
+        // Even narrowing --cases to skip the failed pair still halts fail-closed on HE-PROXY-003
+        const cliRecHaltSubset = await runKnowingDoingCli([
+          'run',
+          '--live',
+          '--resume',
+          '--budget-ledger',
+          recHaltLedger,
+          '--run-id',
+          'kd-rec-halt-1',
+          '--cap',
+          '25',
+          '--models',
+          'openai:gpt-6.3-astra',
+          '--harnesses',
+          'knowing-doing-min',
+          '--cases',
+          ALL_DEV[1]!.world.id,
+          '--mode',
+          'explain',
+          '--out',
+          recHaltOut,
+        ]);
+        expect(cliRecHaltSubset.exitCode).toBe(EXIT_GATE_HALT);
+        expect(cliRecHaltSubset.stderr).toContain('HE-PROXY-003');
+        expect(readFileSync(join(recHaltOut, 'pairs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).length).toBe(pairsLinesBeforeResume);
+      } finally {
+        for (const [k, v] of savedProviderKeys) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
 
       // Live RunProxy integration: OpenRouter served_elsewhere voids pair as infra_error, skips action, and does not checkpoint
       const orMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::openrouter:meta/muse-spark-1.3')!;
