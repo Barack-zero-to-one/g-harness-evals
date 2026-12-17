@@ -2933,6 +2933,13 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
   const postProbeCommitted =
     readLedgerTotalsSafe(preflightLedgerPath).committed + readLedgerTotalsSafe(preflightProxyLedger).committed;
   if (postProbeCommitted + maxSingleCellLease > explicitAggregateCap + 1e-9) {
+    const pfRunIds = collectNewPfRunIds();
+    writePreflightReceipt(opts.receiptOutPath, providerGate, [], {
+      treeSha256: opts.treeSha256,
+      repoRoot,
+      preflightLedgerPath,
+      ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
+    });
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
       `preflight --cap ($${explicitAggregateCap.toFixed(2)}) is below settled preflight spend ($${postProbeCommitted.toFixed(2)}) + required cell lease ($${maxSingleCellLease.toFixed(2)})`,

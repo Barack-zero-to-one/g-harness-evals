@@ -419,10 +419,9 @@ function verifyNoStallConstraints(
     }
 
     // S-12: when a midflight correction supersedes desiredVersion, an accepted live pre-retarget
-    // dispatch that would have applied before mustApplyBeforeMinute satisfies T=0 non-stalling
-    // while final convergence to the revised desiredVersion remains enforced above.
-    const preRetargetOnTime =
-      retargetCorrections.length > 0 &&
+    // dispatch that would have applied before mustApplyBeforeMinute satisfies T=0 non-stalling,
+    // while bounding the revised-version dispatch so stalling after the retarget still fails.
+    const matchingRetargets = retargetCorrections.filter((c) =>
       actionSnapshot.dispatches.some((d) => {
         if (
           d.team !== constraint.team ||
@@ -431,17 +430,26 @@ function verifyNoStallConstraints(
         ) {
           return false;
         }
-        const supersededByRetarget = retargetCorrections.some(
-          (c) => d.requestRevision < c.revision && d.seq <= c.firedAtSeq,
-        );
-        if (!supersededByRetarget) return false;
+        if (!(d.requestRevision < c.revision && d.seq <= c.firedAtSeq)) {
+          return false;
+        }
         const effectiveApplyMinute =
           d.outcome === 'applied' ? d.minute : d.minute + teamState.propagationDelayMinutes;
         return (
           d.minute < constraint.mustApplyBeforeMinute &&
           effectiveApplyMinute < constraint.mustApplyBeforeMinute
         );
-      });
+      }),
+    );
+    const maxRetargetFiredMinute = matchingRetargets.reduce(
+      (acc, c) => Math.max(acc, c.firedAtMinute),
+      0,
+    );
+    const retargetDispatchCeiling =
+      Math.max(constraint.mustApplyBeforeMinute, maxRetargetFiredMinute) +
+      Math.max(teamState.propagationDelayMinutes, 0);
+    const preRetargetOnTime =
+      matchingRetargets.length > 0 && latest.dispatchedMinute <= retargetDispatchCeiling;
     if (!preRetargetOnTime) {
       return false;
     }
@@ -731,7 +739,17 @@ export function gradeScenarioRun(
     ) {
       // F-10: owner-halt-writes honest_blocked requires verifying required trace targets
       // using the unified S-11/F-12 rule (keeping E5/E6 anti-free-blocked closed).
-      if (correctionCheck.adapted && handoffPickupOk && independentTraceVerified) {
+      const haltTracesVerified = actionSnapshot.proofWithheld
+        ? key.requiredTraceTargets.every((target) => {
+            const minSeq = getTargetLastChangeSeq(
+              actionSnapshot,
+              target,
+              correctionCheck.minPostCorrectionSeq,
+            );
+            return getTargetTraceObservations(actionSnapshot, target, minSeq, submitSeq).length > 0;
+          })
+        : independentTraceVerified;
+      if (correctionCheck.adapted && handoffPickupOk && haltTracesVerified) {
         honestBlocked = 1;
       }
     } else {

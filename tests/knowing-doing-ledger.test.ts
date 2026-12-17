@@ -395,5 +395,28 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     const missingDir = await runKnowingDoingCli(['list', '--cases-dir', join(tmp, 'does-not-exist')]);
     expect(missingDir.exitCode).toBe(2);
     expect(missingDir.stderr).toContain('HE-KD-MANIFEST-001');
+
+    // Malformed custom manifest (empty split or duplicate caseId) fails closed with HE-KD-MANIFEST-001
+    const badMetaDir = mkdtempSync(join(tmp, 'kd-bad-meta-'));
+    cpSync(extDir, badMetaDir, { recursive: true });
+    writeFileSync(
+      join(badMetaDir, 'MANIFEST.json'),
+      JSON.stringify({ ...orig, split: '  ', cases: kept, files: keptFiles, tree_sha256: customTree }, null, 2) + '\n',
+      'utf8',
+    );
+    const badMetaRes = await runKnowingDoingCli(['list', '--cases-dir', badMetaDir]);
+    expect(badMetaRes.exitCode).toBe(2);
+    expect(badMetaRes.stderr).toContain('HE-KD-MANIFEST-001');
+
+    const dupCaseDir = mkdtempSync(join(tmp, 'kd-dup-case-'));
+    cpSync(extDir, dupCaseDir, { recursive: true });
+    writeFileSync(
+      join(dupCaseDir, 'MANIFEST.json'),
+      JSON.stringify({ ...orig, split: 'sealed', cases: [kept[0]!, kept[0]!], files: keptFiles, tree_sha256: customTree }, null, 2) + '\n',
+      'utf8',
+    );
+    const dupCaseRes = await runKnowingDoingCli(['list', '--cases-dir', dupCaseDir]);
+    expect(dupCaseRes.exitCode).toBe(2);
+    expect(dupCaseRes.stderr).toContain('HE-KD-MANIFEST-001');
   });
 });

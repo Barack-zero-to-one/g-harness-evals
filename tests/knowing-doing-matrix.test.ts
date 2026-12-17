@@ -5432,6 +5432,10 @@ describe('Pre-C1 pilot regressions (S-9, S-10)', () => {
         }),
       ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*settled preflight spend/);
       expect(turnCount).toBe(0);
+      const tightReceiptPath = join(tightDir, 'receipt.json');
+      expect(existsSync(tightReceiptPath)).toBe(true);
+      const tightReceipt = JSON.parse(await Bun.file(tightReceiptPath).text()) as { preflight_ledger?: { run_ids: string[] } };
+      expect((tightReceipt.preflight_ledger?.run_ids ?? []).length).toBeGreaterThan(0);
     } finally {
       closeLedgers();
       rmSync(dir, { recursive: true, force: true });
