@@ -461,7 +461,7 @@ function filterMatrix(cli: ParsedCli): MatrixCell[] {
   const validHarnesses = new Set<string>(PINNED_HARNESSES.map((h) => h.name));
 
   const modelsArg = cli.values.get('--models');
-  if (modelsArg) {
+  if (modelsArg !== undefined) {
     const tokens = modelsArg.split(',').map((s) => s.trim()).filter(Boolean);
     const unknown = tokens.filter((t) => !validModels.has(t));
     if (unknown.length > 0 || tokens.length === 0) {
@@ -471,7 +471,7 @@ function filterMatrix(cli: ParsedCli): MatrixCell[] {
     cells = cells.filter((c) => wanted.has(c.modelId));
   }
   const harnessesArg = cli.values.get('--harnesses');
-  if (harnessesArg) {
+  if (harnessesArg !== undefined) {
     const tokens = harnessesArg.split(',').map((s) => s.trim()).filter(Boolean);
     const unknown = tokens.filter((t) => !validHarnesses.has(t));
     if (unknown.length > 0 || tokens.length === 0) {
@@ -664,7 +664,11 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         if (!Number.isFinite(capVal) || capVal < 0) {
           return { exitCode: EXIT_CONFIG_OR_LEDGER, stdout: '', stderr: '--cap must be a non-negative number\n' };
         }
-        const requestedOut = cli.values.get('--out') ? resolve(cli.values.get('--out')!) : null;
+        const outRaw = cli.values.get('--out');
+        if (outRaw !== undefined && outRaw.trim() === '') {
+          throw new RunnerError('HE-KD-CLI-001', '--out must be a non-empty directory path');
+        }
+        const requestedOut = outRaw !== undefined ? resolve(outRaw) : null;
         // Always stage artifacts into a fresh isolated scratch dir so sanitizeWorkspace NEVER touches
         // unrelated files if a caller passes --out . or another shared directory.
         const stageDir = mkdtempSync(join(tmpdir(), 'knowing-doing-mock-stage-'));

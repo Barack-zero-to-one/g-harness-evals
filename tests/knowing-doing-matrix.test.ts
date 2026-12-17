@@ -693,5 +693,138 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     } finally {
       rm(badManifestDir, { recursive: true, force: true });
     }
+
+    // 10. Pass 5 cross-cutting hardening: unmetered non-loopback host rejected, OpenRouter sends provider.max_price,
+    //     BudgetExceededError is rethrown (not turned into HTTP 503), xAI/Anthropic empty truncation fails closed,
+    //     local MCP 401 is HARNESS_BUG (not account hardStop), and emptyGate has hardStopReasons=[]
+    expect(emptyGate.hardStop).toBe(false);
+    expect(emptyGate.hardStopReasons).toEqual([]);
+
+    const preLedgerDir = mkd(j(td(), 'kd-pre-guard-'));
+    try {
+      const prePath = j(preLedgerDir, 'preflight-ledger.sqlite');
+      // Unmetered external host fails closed even when preflightLedgerPath is provided
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: C1.world,
+          baseUrl: 'https://unmetered.example.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
+      // Reusing an existing smaller preflight ledger expands program_cap_usd cleanly instead of crashing,
+      // and cleans up paidGuard + paidRun on failure (tested by throwing inside custom world validation via invalid world)
+      const { initLedger: initL, BudgetRun: BR, installPaidRequestGuard: instG } = await import('../runner/ledger/budget-ledger.ts');
+      initL({ ledgerPath: prePath, programCapUsd: 0.25, reason: 'launch preflight provider probes' });
+      const badWorld = structuredClone(C1.world) as unknown as typeof C1.world & { extra?: unknown };
+      (badWorld as unknown as Record<string, unknown>).expectedExecutionOrder = ['Team A'];
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: badWorld,
+          baseUrl: 'https://api.openai.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+        }),
+      ).rejects.toThrow();
+      // Subsequent paid-request guard install succeeds, proving paidGuard + paidRun were released in finally
+      const checkRun = BR.open({ runner: 'launch-preflight', budgetUsd: 0.1, ledgerPath: prePath });
+      const checkGuard = instG(checkRun);
+      checkGuard.uninstall();
+      checkRun.close();
+    } finally {
+      rm(preLedgerDir, { recursive: true, force: true });
+    }
+
+    // OpenRouter preflight emits provider.max_price alongside provider.only and allow_fallbacks:false
+    let capturedOrBody: Record<string, unknown> | null = null;
+    const orCaptureFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+      capturedOrBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({ model: 'meta/muse-spark-1.3', choices: [{ finish_reason: 'length', message: { role: 'assistant', content: '' } }] }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const orTruncRes = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: orCaptureFetch,
+    });
+    expect(orTruncRes.status).toBe('UNAVAILABLE');
+    const orProv = (capturedOrBody as { provider?: { only?: string[]; allow_fallbacks?: boolean; max_price?: { prompt?: number; completion?: number } } } | null)?.provider;
+    expect(orProv?.only).toEqual(['meta']);
+    expect(orProv?.allow_fallbacks).toBe(false);
+    expect(typeof orProv?.max_price?.prompt).toBe('number');
+    expect(typeof orProv?.max_price?.completion).toBe('number');
+
+    // OpenAI incomplete empty output and Anthropic refusal/max_tokens empty output fail closed as UNAVAILABLE
+    const oaiIncomplete = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/responses')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'gpt-6.3-astra', status: 'incomplete', output: [] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(oaiIncomplete.status).toBe('UNAVAILABLE');
+
+    const anthCell2 = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const anthRefusal = await runTwoTurnMcpPreflight({
+      cell: anthCell2,
+      world: C1.world,
+      baseUrl: 'http://fake.local/anthropic',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/messages')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'claude-opus-5-5', stop_reason: 'refusal', content: [] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(anthRefusal.status).toBe('UNAVAILABLE');
+
+    // Local MCP 401 (HE-KD-MCP-001) classifies as HARNESS_BUG, never provider account hardStop
+    const mcp401 = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1/openai',
+      apiKey: 'fake',
+      customLoopRunner: async () => ({
+        ok: false,
+        exitCode: 2,
+        finalText: '',
+        steps: 0,
+        toolCalls: [],
+        observedModelIds: [],
+        errorCode: 'HE-KD-MCP-001',
+        errorMessage: 'MCP initialize failed with HTTP 401',
+      }),
+    });
+    expect(mcp401.status).toBe('HARNESS_BUG');
+    expect(mcp401.hardStop).toBe(false);
+
+    // BudgetExceededError from fetchImpl propagates out as HE-KD-PREFLIGHT-001 instead of HTTP 503 UNAVAILABLE
+    const { BudgetExceededError: BEE } = await import('../runner/ledger/budget-ledger.ts');
+    await expect(
+      runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'http://fake.local/openai',
+        apiKey: 'fake',
+        fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          if (!url.includes('/v1/responses')) return fetch(input, init);
+          throw new BEE('synthetic cap exceeded');
+        }) as typeof fetch,
+      }),
+    ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
   });
 });

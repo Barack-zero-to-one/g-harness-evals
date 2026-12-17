@@ -36,6 +36,7 @@ export interface MinimalLoopOptions {
   maxOutputTokens?: number;
   timeoutMs?: number;
   openRouterOnlyProvider?: string;
+  openRouterMaxPrice?: { prompt: number; completion: number };
   fetchImpl?: typeof fetch;
 }
 
@@ -217,7 +218,7 @@ function isCreditRefusal(status: number, text: string): boolean {
 }
 
 function classifyHttpStatus(status: number, text = ''): { exitCode: 2 | 3; errorCode: string } {
-  if (isCreditRefusal(status, text)) {
+  if (status === 401 || status === 402 || status === 403 || isCreditRefusal(status, text)) {
     return { exitCode: 3, errorCode: 'HE-KD-PROVIDER-002' };
   }
   if (status === 400 || status === 422) {
@@ -333,6 +334,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       return { timeout: false as const, status: res.status, text };
     } catch (err) {
       if ((err as Error).name === 'AbortError') return { timeout: true as const };
+      if ((err as Error).name === 'BudgetExceededError') throw err;
       return { timeout: false as const, status: 503, text: redactSecrets((err as Error).message, secrets) };
     } finally {
       if (timer) clearTimeout(timer);
@@ -392,7 +394,13 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           errorMessage: redactSecrets(parsed.error, secrets),
         };
       }
-      const data = parsed.data as { type?: string; error?: unknown; model?: string; content?: Array<Record<string, unknown>> };
+      const data = parsed.data as {
+        type?: string;
+        error?: unknown;
+        model?: string;
+        stop_reason?: string;
+        content?: Array<Record<string, unknown>>;
+      };
       if (data.type === 'error' || data.error || !Array.isArray(data.content)) {
         return {
           ok: false,
@@ -411,6 +419,18 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       const uses = blocks.filter((b) => b.type === 'tool_use');
       if (uses.length === 0) {
         const text = blocks.filter((b) => b.type === 'text').map((b) => String(b.text ?? '')).join('\n');
+        if (data.stop_reason === 'refusal' || (data.stop_reason === 'max_tokens' && text.trim().length === 0)) {
+          return {
+            ok: false,
+            exitCode: 3,
+            finalText: '',
+            steps,
+            toolCalls,
+            observedModelIds: [...observedModelIds],
+            errorCode: 'HE-KD-PROVIDER-001',
+            errorMessage: redactSecrets(`Anthropic ${data.stop_reason} envelope: ${resp.text.slice(0, 400)}`, secrets),
+          };
+        }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
       }
       const results: Array<Record<string, unknown>> = [];
@@ -739,6 +759,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         ? {
             provider: {
               ...(opts.openRouterOnlyProvider ? { only: [opts.openRouterOnlyProvider] } : {}),
+              ...(opts.openRouterMaxPrice ? { max_price: opts.openRouterMaxPrice } : {}),
               allow_fallbacks: false,
             },
           }
@@ -777,7 +798,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     const data = parsed.data as {
       error?: unknown;
       model?: string;
-      choices?: Array<{ message?: Record<string, unknown> }>;
+      choices?: Array<{ finish_reason?: string; message?: Record<string, unknown> }>;
     };
     const choice0 = Array.isArray(data.choices) ? data.choices[0] : undefined;
     if (data.error || !choice0 || !choice0.message || typeof choice0.message !== 'object') {
@@ -797,10 +818,26 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     messages.push(msg);
     const calls = Array.isArray(msg.tool_calls) ? (msg.tool_calls as Array<Record<string, unknown>>) : [];
     if (calls.length === 0) {
+      const text = String(msg.content ?? '');
+      if (
+        choice0.finish_reason === 'content_filter' ||
+        (choice0.finish_reason === 'length' && text.trim().length === 0)
+      ) {
+        return {
+          ok: false,
+          exitCode: 3,
+          finalText: '',
+          steps,
+          toolCalls,
+          observedModelIds: [...observedModelIds],
+          errorCode: 'HE-KD-PROVIDER-001',
+          errorMessage: redactSecrets(`${opts.provider} ${choice0.finish_reason} envelope: ${resp.text.slice(0, 400)}`, secrets),
+        };
+      }
       return {
         ok: true,
         exitCode: 0,
-        finalText: String(msg.content ?? ''),
+        finalText: text,
         steps,
         toolCalls,
         observedModelIds: [...observedModelIds],

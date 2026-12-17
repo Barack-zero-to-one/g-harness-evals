@@ -315,5 +315,14 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     const badTokens = await runKnowingDoingCli(['run', '--dry-run', '--max-output-tokens', 'not-a-number']);
     expect(badTokens.exitCode).toBe(2);
     expect(badTokens.stderr).toContain('HE-KD-CLI-001');
+
+    // Empty --models=, --harnesses=, --out=, invalid --mode, and non-positive live --cap all fail closed with exit 2
+    expect((await runKnowingDoingCli(['run', '--dry-run', '--models='])).exitCode).toBe(2);
+    expect((await runKnowingDoingCli(['run', '--dry-run', '--harnesses='])).exitCode).toBe(2);
+    expect((await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--out='])).exitCode).toBe(2);
+    expect((await runKnowingDoingCli(['run', '--dry-run', '--mode', 'bogus'])).exitCode).toBe(2);
+    expect(
+      (await runKnowingDoingCli(['run', '--budget-ledger', freshLedger, '--run-id', 'kd-cap0', '--cap', '0'])).exitCode,
+    ).toBe(2);
   });
 });

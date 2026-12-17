@@ -13,7 +13,17 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { RunnerError } from '../errors.ts';
-import { BudgetRun, initLedger, installPaidRequestGuard, ledgerPaths } from '../ledger/budget-ledger.ts';
+import {
+  BudgetExceededError,
+  BudgetRun,
+  initLedger,
+  installPaidRequestGuard,
+  ledgerPaths,
+  ledgerStatus,
+  priceRequest,
+  setProgramCap,
+} from '../ledger/budget-ledger.ts';
+import { canonicalLookup, priceOnDate } from '../pricing/model-pricing.ts';
 import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
 import { creditRefusal } from '../cost/provider-stop.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
@@ -135,7 +145,7 @@ export async function runProviderPreflightGate(
       hardStop: false,
       answers: [],
       keyLimit: null,
-      hardStopReasons: ['no models provided to provider preflight gate'],
+      hardStopReasons: [],
     };
   }
   let answers: ProbeAnswer[];
@@ -284,11 +294,19 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     };
   }
 
+  const openRouterMaxPrice = (() => {
+    if (cell.provider !== 'openrouter') return undefined;
+    const row = canonicalLookup(cell.modelId);
+    if (!row) return undefined;
+    const rates = priceOnDate(row, new Date());
+    return { prompt: rates.input, completion: rates.output };
+  })();
+
   // Direct non-loopback network calls without a mock fetchImpl or customLoopRunner MUST be
   // metered through a local metering proxy or a dedicated preflight BudgetRun + PaidRequestGuard.
   const needsPaidGuard = !opts.customLoopRunner && !opts.fetchImpl && !isLoopbackBaseUrl(opts.baseUrl);
-  let paidRun: BudgetRun | null = null;
-  let paidGuard: ReturnType<typeof installPaidRequestGuard> | null = null;
+  let safeLedger: string | null = null;
+  let lease = 0;
   if (needsPaidGuard) {
     if (!opts.preflightLedgerPath) {
       throw new RunnerError(
@@ -296,22 +314,63 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         `refusing unguarded direct two-turn preflight to non-loopback ${opts.baseUrl}; route through the local metering proxy or pass a dedicated preflightLedgerPath`,
       );
     }
-    const safeLedger = resolvePreflightLedgerPath({ preflightLedgerPath: opts.preflightLedgerPath });
-    const lease = opts.leaseUsd ?? Math.max(0.25, Math.ceil(cell.worstCaseReservationUsd * 2 * 100) / 100);
-    if (!existsSync(safeLedger)) {
-      initLedger({ ledgerPath: safeLedger, programCapUsd: lease, reason: 'launch preflight provider probes' });
+    const baseClean = opts.baseUrl.replace(/\/+$/, '');
+    const probeUrl =
+      cell.provider === 'google'
+        ? `${baseClean}/v1beta/models/${cell.model}:generateContent`
+        : cell.provider === 'anthropic'
+          ? `${baseClean}/v1/messages`
+          : cell.provider === 'openai'
+            ? `${baseClean}/v1/responses`
+            : `${baseClean}/v1/chat/completions`;
+    const probeBody =
+      cell.provider === 'google'
+        ? { contents: [{ role: 'user', parts: [{ text: 'ok' }] }], generationConfig: { maxOutputTokens: 16 } }
+        : {
+            model: cell.model,
+            messages: [{ role: 'user', content: 'ok' }],
+            max_tokens: 16,
+            ...(openRouterMaxPrice ? { provider: { max_price: openRouterMaxPrice } } : {}),
+          };
+    if (!priceRequest(probeUrl, probeBody)) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `the budget ledger does not meter ${opts.baseUrl}; route through the local metering proxy or a metered provider host`,
+      );
     }
-    paidRun = BudgetRun.open({ runner: 'launch-preflight', budgetUsd: lease, ledgerPath: safeLedger });
-    paidGuard = installPaidRequestGuard(paidRun);
+    safeLedger = resolvePreflightLedgerPath({ preflightLedgerPath: opts.preflightLedgerPath });
+    lease = opts.leaseUsd ?? Math.max(0.25, Math.ceil(cell.worstCaseReservationUsd * 2 * 100) / 100);
   }
 
-  const srv = startKnowingDoingServer({
-    world: opts.world,
-    mode: 'explain_only',
-    trialId: `preflight:${cell.cellId}`,
-  });
+  let paidRun: BudgetRun | null = null;
+  let paidGuard: ReturnType<typeof installPaidRequestGuard> | null = null;
+  let srv: ReturnType<typeof startKnowingDoingServer> | null = null;
 
   try {
+    if (safeLedger) {
+      if (!existsSync(safeLedger)) {
+        initLedger({ ledgerPath: safeLedger, programCapUsd: lease, reason: 'launch preflight provider probes' });
+      } else {
+        const s = ledgerStatus({ ledgerPath: safeLedger });
+        const committed = s.totals.committed_usd;
+        if ((s.totals.program_cap_usd ?? 0) - committed < lease) {
+          setProgramCap({
+            ledgerPath: safeLedger,
+            programCapUsd: Math.ceil((committed + lease) * 100) / 100,
+            reason: 'launch preflight provider probes: room for two-turn preflight',
+          });
+        }
+      }
+      paidRun = BudgetRun.open({ runner: 'launch-preflight', budgetUsd: lease, ledgerPath: safeLedger });
+      paidGuard = installPaidRequestGuard(paidRun);
+    }
+
+    srv = startKnowingDoingServer({
+      world: opts.world,
+      mode: 'explain_only',
+      trialId: `preflight:${cell.cellId}`,
+    });
+
     const loopRes: MinimalLoopResult = opts.customLoopRunner
       ? await opts.customLoopRunner({
           cell,
@@ -332,18 +391,27 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
           maxOutputTokens: cell.maxOutputTokens,
           timeoutMs: opts.timeoutMs ?? cell.timeoutSec * 1000,
           openRouterOnlyProvider: opts.openRouterOnlyProvider ?? cell.openRouterOnlyProvider,
+          openRouterMaxPrice,
           fetchImpl: opts.fetchImpl,
         });
+
+    if (paidGuard?.exhausted) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight budget guard exhausted for ${cell.cellId}`);
+    }
 
     const events = srv.harness.getEvents();
     const readRequestCalled = events.some((e) => e.tool === 'read_request' && e.outcome === 'ok');
     const cleanErr = redactSecrets(loopRes.errorMessage ?? '', [opts.apiKey, srv.agentToken]);
 
-    // Check account-level hard stop (401/402/403 + provider creditRefusal on 400/429 + HE-PROVIDER-001/002/HE-KD-PROVIDER-002)
+    // Check account-level hard stop (provider 401/402/403 + creditRefusal + HE-PROVIDER-001/002/HE-KD-PROVIDER-002),
+    // excluding local harness/MCP setup errors (HE-KD-MCP-001, HE-KD-HARNESS-*).
+    const isLocalHarnessError =
+      loopRes.errorCode === 'HE-KD-MCP-001' || Boolean(loopRes.errorCode?.startsWith('HE-KD-HARNESS-'));
     const statusMatch = /(?:\bHTTP\s+|\bstatus[=:\s]+)(\d{3})\b/i.exec(cleanErr);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
     if (
       !loopRes.ok &&
+      !isLocalHarnessError &&
       (httpStatus === 401 ||
         httpStatus === 402 ||
         httpStatus === 403 ||
@@ -366,7 +434,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     }
 
     // Provider explicitly rejects tool schema / unsupported parameter -> UNSUPPORTED
-    if (!loopRes.ok && /\bHTTP\s+(400|422)\b/.test(cleanErr) && /unsupported_parameter|tools?\s+not\s+supported/i.test(cleanErr)) {
+    if (!loopRes.ok && (httpStatus === 400 || httpStatus === 422) && /unsupported_parameter|tools?\s+not\s+supported/i.test(cleanErr)) {
       return {
         cellId: cell.cellId,
         modelId: cell.modelId,
@@ -476,8 +544,13 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
       observedModelIds: loopRes.observedModelIds,
       reason: '2-turn MCP tool-result round trip verified with exact model ID',
     };
+  } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight budget guard refused request: ${err.message}`);
+    }
+    throw err;
   } finally {
-    srv.stop();
+    srv?.stop();
     paidGuard?.uninstall();
     paidRun?.close();
   }
