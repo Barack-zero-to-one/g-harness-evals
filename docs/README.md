@@ -103,6 +103,7 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [glossary.md](glossary.md): plain meanings for the verdict words (KEEP, FIX-METHOD, CUT-CANDIDATE), the calls on a comparison, the metric names and the run terms, with a table mapping older reports' words to these.
 - [grader-audit.md](grader-audit.md): the step every results PR runs before it is ready: a random sample of each arm's failed trials, read by a model from another family, that fails the PR when too many failures are the grader's or the task's fault, and how to clear a false alarm.
 - [install-canary.md](install-canary.md): the gbrain install canary: how every gbrain release's install guide is followed in Claude Code, Codex, OpenClaw and Hermes with each harness's own guard on, the verdicts, where results go, the commit status gbrain's stable channel waits for, the error codes and how to run it by hand.
+- [knowing-doing.md](knowing-doing.md): the clean-room Knowing-Doing Gap Benchmark: paired read-only explanation twins against live execution sandboxes, deterministic world-state grading, 34/49 compatibility matrix, fail-closed restart ledger locks, and zero-Docker `--mock --cap 0` quickstart.
 - [methodology.md](methodology.md): the trial contract, the normative copy of the plan's contract section: isolation, metering, grading, termination and grade as separate fields, metrics, budget, artifacts, with its amendments in the changelog.
 - [methods.md](methods.md): the fine print behind the README's plain summaries: how to read the numbers (intervals, paired differences, sign-flip tests, Holm, the openings ledger), the complete harness and gbrain comparison text, the complete limits, how every harness runs, the world and the tasks, what paid work costs, and what a results directory holds. Moved word for word from the README on 2026-10-28.
 - plans/: the approved plan (v2), its review record, decisions D1 to D10, findings, open tasks and every reviewer file, one folder per plan.
@@ -133,6 +134,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [verify.md](verify.md): `bun run verify`, which rebuilds every published run's analysis files from its committed receipts and fails when a published value differs: what it checks and does not check, how to read its output, the per-run recipes under `scripts/verify/runs/`, and how it keeps keys and receipts safe.
 
 ## Changelog
+
+### 2026-12-16: knowing-doing.md listed
+
+Added [knowing-doing.md](knowing-doing.md) to the Pages index. Why: the Knowing-Doing Gap Benchmark guide is new on this branch and belongs in the directory index.
 
 ### 2026-12-16: Research Journal hub linked
 

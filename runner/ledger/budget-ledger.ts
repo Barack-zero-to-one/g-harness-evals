@@ -1077,13 +1077,19 @@ export class BudgetRun {
    * ledger, and a new lease while another lease in the file is still open,
    * unless `newRun` closes the open ones first (they are never reopened).
    */
-  static openLease(options: { runId: string; leaseUsd: number; ledgerPath: string; maxOutputTokens?: number | null; newRun?: boolean; allowGrow?: boolean; runner?: string; log?: (line: string) => void }): BudgetRun {
+  static openLease(options: { runId: string; leaseUsd: number; ledgerPath: string; maxOutputTokens?: number | null; newRun?: boolean; allowGrow?: boolean; requireExisting?: boolean; runner?: string; log?: (line: string) => void }): BudgetRun {
     if (!Number.isFinite(options.leaseUsd) || options.leaseUsd <= 0) throw new BudgetExceededError('--lease-usd must be a positive number of dollars');
     if (!/^[A-Za-z0-9._:-]{1,128}$/.test(options.runId)) throw new BudgetExceededError(`lease run id ${JSON.stringify(options.runId)} must be 1-128 characters of [A-Za-z0-9._:-]`);
     const maxOut = options.maxOutputTokens ?? null;
     if (maxOut !== null && !(Number.isInteger(maxOut) && maxOut > 0)) throw new BudgetExceededError('--max-output-tokens must be a positive integer');
+    if (options.requireExisting && options.newRun) {
+      throw new BudgetExceededError('--require-existing-ledger cannot be combined with --new-run; a restart must resume an existing lease without creating new spending authority');
+    }
     const paths = ledgerPaths(options.ledgerPath);
     const fresh = !existsSync(paths.ledger);
+    if (options.requireExisting && fresh) {
+      throw new BudgetExceededError(missingLedgerMessage(paths.ledger));
+    }
     // A legacy ledger.json with existing runs always migrates at its recorded lease sum (never the caller's requested
     // amount), so a non-allowGrow mismatch, a refused shrink, or a pre-set-cap growth attempt leaves the migrated cap untouched.
     const migrateCapUsd = (file: LegacyLedgerFile): number => {
@@ -1097,7 +1103,7 @@ export class BudgetRun {
       }
       return recorded;
     };
-    ensureLedger(paths, { migrateCapUsd, create: { capUsd: options.leaseUsd, reason: `lease ${options.runId}` }, log: options.log });
+    ensureLedger(paths, { migrateCapUsd, create: options.requireExisting ? null : { capUsd: options.leaseUsd, reason: `lease ${options.runId}` }, log: options.log });
     let effectiveBudgetUsd = options.leaseUsd;
     write(paths.ledger, `lease ${options.runId}`, db => {
       const meta = (key: string) => (db.query('SELECT value FROM ledger_meta WHERE key = ?').get(key) as { value: string } | null)?.value ?? null;
@@ -1145,6 +1151,9 @@ export class BudgetRun {
           .run(options.runId, run.budget_usd, options.leaseUsd, cap, run.committed_usd, whoami(), now());
         options.log?.(`[budget] extended lease ${options.runId} from $${fmtUsd(run.budget_usd)} to $${fmtUsd(options.leaseUsd)} (program cap $${fmtUsd(cap)}, committed $${run.committed_usd.toFixed(6)})`);
         return;
+      }
+      if (options.requireExisting) {
+        throw new BudgetExceededError(`lease ${options.runId} does not exist in ${paths.ledger}; --require-existing-ledger refuses opening a new lease on restart`);
       }
       const open = runs.filter(r => r.finished_at === null);
       if (open.length && !options.newRun) throw new BudgetExceededError(`${paths.ledger} still holds open lease ${open[0].run_id}; pass --new-run to close it and open ${options.runId}`);

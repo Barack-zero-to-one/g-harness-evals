@@ -94,6 +94,7 @@ Local `quick-eval` stages lightweight stub fixtures to verify wiring, metering, 
 ## 4. Full replication, recipes, and contributor guides
 
 - **[docs/test-your-harness.md](test-your-harness.md):** complete `quick-eval` adapter contract, environment variables, and grading rules.
+- **[docs/knowing-doing.md](knowing-doing.md):** clean-room Knowing-Doing Gap Benchmark (`bun run knowing-doing run --mock --cap 0`), split task layout, and 34/49 compatibility matrix.
 - **[docs/verify.md](verify.md):** how `bun run verify` rebuilds analysis files from receipts without API keys.
 - **[docs/replicate.md](replicate.md):** isolated Docker container replication and single-cell replication bands from GitHub release bundles.
 - **[docs/raw-archive.md](raw-archive.md):** manifest verification and archive layout for stripped raw trial data.
@@ -101,6 +102,10 @@ Local `quick-eval` stages lightweight stub fixtures to verify wiring, metering, 
 - **[CONTRIBUTING.md](../CONTRIBUTING.md):** contribution policy and pre-PR checks.
 
 ## Changelog
+
+### 2026-12-16: link Knowing-Doing Gap Benchmark quickstart
+
+Added a link to [docs/knowing-doing.md](knowing-doing.md) under replication and contributor guides so practitioners can run the zero-Docker offline `knowing-doing --mock --cap 0` check directly.
 
 ### 2026-12-14: separate practitioner quickstart from researcher-first README
 

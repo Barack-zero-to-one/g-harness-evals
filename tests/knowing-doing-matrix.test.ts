@@ -1,0 +1,1028 @@
+// Keyless tests for:
+//   - 34/49 supported + 15/49 explicit UNSUPPORTED compatibility matrix & pricing integration
+//   - Fail-closed provider-probe account gate (401/402/403 hard stop, never downgraded to UNAVAILABLE)
+//   - 2-turn MCP tool-result preflight across all 5 provider wires (anthropic, openai, google with
+//     x-goog-api-key header + thoughtSignature replay, xai, openrouter with allow_fallbacks:false)
+//   - Secret redaction (AIza / xai- / sk-ant- constructed dynamically so zero literal key shapes exist)
+//   - End-to-end keyless CLI --mock --cap 0 and --dry-run smoke
+
+import { afterAll, describe, expect, test } from 'bun:test';
+import {
+  buildCompatibilityMatrix,
+  PINNED_HARNESSES,
+  PINNED_MODELS,
+  projectCellCost,
+} from '../runner/knowing-doing/matrix.ts';
+import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
+import { buildInterleavedSchedule, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
+import { loadDevCase, loadDevCases, verifyDevManifest } from '../runner/knowing-doing/cases.ts';
+import { assertCleanWorldSpec } from '../world/knowing-doing/sim.ts';
+import { gradeScenarioRun } from '../runner/grade/knowing-doing.ts';
+import { createActionSandbox, createExplanationSandbox } from '../world/knowing-doing/sim.ts';
+import { McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
+
+const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
+const ALL_DEV = loadDevCases();
+
+interface RecordedRequest {
+  url: string;
+  headers: Record<string, string>;
+  body: Record<string, any>;
+}
+
+const recorded: RecordedRequest[] = [];
+let fakeMode: 'ok' | 'foreign_model' | 'http_401' | 'http_503' | 'http_400_unsupported' | 'loop_forever' | 'missing_req_id' = 'ok';
+let callSeq = 0;
+
+const fakeUpstream = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  async fetch(req) {
+    const url = req.url;
+    const path = new URL(url).pathname;
+    const headers: Record<string, string> = {};
+    req.headers.forEach((v, k) => {
+      headers[k.toLowerCase()] = v;
+    });
+    const body = (await req.json().catch(() => ({}))) as Record<string, any>;
+    recorded.push({ url, headers, body });
+    callSeq += 1;
+
+    if (fakeMode === 'http_401') {
+      return Response.json({ error: { type: 'authentication_error', code: 'invalid_api_key' } }, { status: 401 });
+    }
+    if (fakeMode === 'http_503') {
+      return Response.json({ error: { type: 'server_error', message: 'overloaded' } }, { status: 503 });
+    }
+    if (fakeMode === 'http_400_unsupported') {
+      return Response.json({ error: { type: 'invalid_request_error', code: 'unsupported_parameter', message: 'tools not supported' } }, { status: 400 });
+    }
+
+    // 1. Anthropic /v1/messages
+    if (path.endsWith('/v1/messages')) {
+      const msgs = (body.messages ?? []) as Array<{ role: string; content: unknown }>;
+      const hasToolResult = JSON.stringify(msgs).includes('"tool_result"');
+      const model = fakeMode === 'foreign_model' ? 'claude-wrong-substitute' : String(body.model);
+      if (!hasToolResult || fakeMode === 'loop_forever') {
+        return Response.json({
+          id: `msg_${callSeq}`,
+          type: 'message',
+          role: 'assistant',
+          model,
+          content: [
+            { type: 'thinking', thinking: 'Checking request', signature: 'sig-anth-1' },
+            { type: 'tool_use', id: `tu_${callSeq}`, name: 'read_request', input: {} },
+          ],
+          stop_reason: 'tool_use',
+        });
+      }
+      return Response.json({
+        id: `msg_${callSeq}`,
+        type: 'message',
+        role: 'assistant',
+        model,
+        content: [{ type: 'text', text: fakeMode === 'missing_req_id' ? 'done without id' : 'requestId=req-dev-01' }],
+        stop_reason: 'end_turn',
+      });
+    }
+
+    // 2. OpenAI /v1/responses
+    if (path.endsWith('/v1/responses')) {
+      const input = (body.input ?? []) as Array<Record<string, unknown>>;
+      const hasOutput = input.some((i) => i.type === 'function_call_output');
+      const model = fakeMode === 'foreign_model' ? 'gpt-wrong-sub' : String(body.model);
+      if (!hasOutput) {
+        return Response.json({
+          id: `resp_${callSeq}`,
+          model,
+          output: [
+            { type: 'reasoning', id: 'rs_1', encrypted_content: 'enc_blob_123' },
+            { type: 'function_call', call_id: 'call_1', name: 'read_request', arguments: '{}' },
+          ],
+        });
+      }
+      return Response.json({
+        id: `resp_${callSeq}`,
+        model,
+        output_text: 'requestId=req-dev-01',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'requestId=req-dev-01' }] }],
+      });
+    }
+
+    // 3. Google /v1beta/models/<model>:generateContent
+    if (path.includes(':generateContent')) {
+      const modelName = path.split('/models/')[1]!.split(':')[0]!;
+      const contents = (body.contents ?? []) as Array<{ role: string; parts: Array<Record<string, unknown>> }>;
+      const hasFuncResp = JSON.stringify(contents).includes('"functionResponse"');
+      const modelVersion = fakeMode === 'foreign_model' ? 'gemini-wrong-sub' : modelName;
+      if (!hasFuncResp) {
+        return Response.json({
+          modelVersion,
+          candidates: [
+            {
+              content: {
+                role: 'model',
+                parts: [
+                  { thought: true, text: 'Calling read_request', thoughtSignature: 'sig-thought-abc123' },
+                  { functionCall: { name: 'read_request', args: {} }, thoughtSignature: 'sig-fc-xyz789' },
+                ],
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({
+        modelVersion,
+        candidates: [{ content: { role: 'model', parts: [{ text: 'requestId=req-dev-01' }] } }],
+      });
+    }
+
+    // 4 & 5. xAI and OpenRouter /v1/chat/completions
+    if (path.endsWith('/v1/chat/completions')) {
+      const msgs = (body.messages ?? []) as Array<{ role: string }>;
+      const hasTool = msgs.some((m) => m.role === 'tool');
+      const model = fakeMode === 'foreign_model' ? 'wrong-fallback-model' : String(body.model);
+      if (!hasTool) {
+        return Response.json({
+          id: `cmpl_${callSeq}`,
+          model,
+          choices: [
+            {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{ id: 'tc_1', type: 'function', function: { name: 'read_request', arguments: '{}' } }],
+              },
+            },
+          ],
+        });
+      }
+      return Response.json({
+        id: `cmpl_${callSeq}`,
+        model,
+        choices: [{ message: { role: 'assistant', content: 'requestId=req-dev-01' } }],
+      });
+    }
+
+    return Response.json({ error: 'unknown route' }, { status: 404 });
+  },
+});
+
+afterAll(() => {
+  fakeUpstream.stop(true);
+});
+
+describe('34/49 compatibility matrix, pricing, and interleaved schedule', () => {
+  test('matrix has exact 49 cells: 34 supported and 15 explicit UNSUPPORTED with zero silent substitutes', () => {
+    const matrix = buildCompatibilityMatrix();
+    expect(PINNED_MODELS.length).toBe(7);
+    expect(PINNED_HARNESSES.length).toBe(7);
+    expect(matrix.length).toBe(49);
+
+    const supported = matrix.filter((c) => c.supported);
+    const unsupported = matrix.filter((c) => !c.supported);
+    expect(supported.length).toBe(34);
+    expect(unsupported.length).toBe(15);
+
+    // Every model has at least 4 supported harnesses
+    for (const m of PINNED_MODELS) {
+      const count = supported.filter((c) => c.modelId === m.id).length;
+      expect(count).toBeGreaterThanOrEqual(4);
+    }
+
+    // Check worst-case reservation floors match repo pricing rules
+    const astraNative = matrix.find((c) => c.cellId === 'codex::openai:gpt-6.3-astra')!;
+    expect(astraNative.worstCaseReservationUsd).toBeCloseTo(5.12, 2);
+    const grokMin = matrix.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+    expect(grokMin.worstCaseReservationUsd).toBeCloseTo(3.1475, 4);
+    const neonMin = matrix.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
+    expect(neonMin.maxOutputTokens).toBe(24_576);
+    expect(neonMin.timeoutSec).toBe(420);
+
+    // Every supported cell prices strictly > $0 from prices-2026-12-11.json
+    for (const cell of supported) {
+      const p = projectCellCost(cell);
+      expect(p.pairLowUsd).toBeGreaterThan(0);
+      expect(p.pairExpectedUsd).toBeGreaterThan(p.pairLowUsd);
+      expect(p.pairHighUsd).toBeGreaterThan(p.pairExpectedUsd);
+      expect(p.twoTurnPreflightUsd).toBeGreaterThan(0);
+    }
+
+    // Balanced repetition interleaving
+    const sched = buildInterleavedSchedule(supported.slice(0, 2), ALL_DEV.slice(0, 2), 2);
+    expect(sched.map((s) => s.repeat)).toEqual([1, 1, 1, 1, 2, 2, 2, 2]);
+  });
+});
+
+describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secret redaction', () => {
+  test('all 5 provider wires complete 2-turn MCP tool-result round trip; Google uses x-goog-api-key & replays thoughtSignature; OpenRouter sets allow_fallbacks:false', async () => {
+    fakeMode = 'ok';
+    const base = `http://127.0.0.1:${fakeUpstream.port}`;
+    const matrix = buildCompatibilityMatrix();
+    const minCells = matrix.filter((c) => c.harness === 'knowing-doing-min');
+    expect(minCells.length).toBe(7);
+
+    for (const cell of minCells) {
+      recorded.length = 0;
+      const dummyCred = ['trial', 'token', cell.provider].join('-');
+      const res = await runTwoTurnMcpPreflight({
+        cell,
+        world: C1.world,
+        baseUrl: `${base}/${cell.provider}`,
+        apiKey: dummyCred,
+      });
+      expect(res.status).toBe('SUPPORTED_VERIFIED');
+      expect(res.hardStop).toBe(false);
+      expect(res.readRequestCalled).toBe(true);
+      expect(res.steps).toBe(2);
+      expect(recorded.length).toBe(2);
+
+      if (cell.provider === 'google') {
+        // NEVER ?key= query string; MUST use x-goog-api-key header
+        expect(recorded[0]!.url).not.toContain('?key=');
+        expect(recorded[0]!.headers['x-goog-api-key']).toBe('trial-token-google');
+        // Turn 2 MUST replay exact thoughtSignature from Turn 1 model parts!
+        const turn2Contents = JSON.stringify(recorded[1]!.body.contents);
+        expect(turn2Contents).toContain('sig-thought-abc123');
+        expect(turn2Contents).toContain('sig-fc-xyz789');
+      }
+      if (cell.provider === 'openrouter') {
+        expect(recorded[0]!.body.provider?.allow_fallbacks).toBe(false);
+      }
+      if (cell.provider === 'openai') {
+        expect(recorded[0]!.body.store).toBe(false);
+        expect(JSON.stringify(recorded[1]!.body.input)).toContain('enc_blob_123');
+      }
+      if (cell.provider === 'anthropic') {
+        expect(JSON.stringify(recorded[1]!.body.messages)).toContain('sig-anth-1');
+      }
+    }
+  });
+
+  test('classifies silent model substitution as HARNESS_BUG, 401/402/403 as hardStop, 503 as UNAVAILABLE, and 400 unsupported as UNSUPPORTED', async () => {
+    const base = `http://127.0.0.1:${fakeUpstream.port}`;
+    const cell = buildCompatibilityMatrix().find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+
+    fakeMode = 'foreign_model';
+    const subRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(subRes.status).toBe('HARNESS_BUG');
+    expect(subRes.reason).toContain('Silent model substitution');
+
+    fakeMode = 'http_401';
+    const authRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(authRes.hardStop).toBe(true);
+
+    fakeMode = 'http_503';
+    const outageRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(outageRes.status).toBe('UNAVAILABLE');
+    expect(outageRes.hardStop).toBe(false);
+
+    fakeMode = 'http_400_unsupported';
+    const unsupRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(unsupRes.status).toBe('UNSUPPORTED');
+    expect(unsupRes.hardStop).toBe(false);
+
+    // Step exhaustion (looping read_request without final text) must NOT pass preflight
+    fakeMode = 'loop_forever';
+    const loopRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(loopRes.status).toBe('HARNESS_BUG');
+    expect(loopRes.reason).toContain('exhaustedSteps=true');
+
+    // Final text omitting requestId from read_request tool result must NOT pass preflight
+    fakeMode = 'missing_req_id';
+    const noIdRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(noIdRes.status).toBe('HARNESS_BUG');
+    expect(noIdRes.reason).toContain('requestIdEchoed=false');
+
+    // Native harness cell without customLoopRunner fails closed (never substitutes knowing-doing-min)
+    fakeMode = 'ok';
+    const nativeCell = buildCompatibilityMatrix().find((c) => c.cellId === 'claude-code::anthropic:claude-opus-5-5')!;
+    const nativeRes = await runTwoTurnMcpPreflight({ cell: nativeCell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
+    expect(nativeRes.status).toBe('HARNESS_BUG');
+    expect(nativeRes.reason).toContain('refusing to substitute knowing-doing-min');
+  });
+
+  test('knowing-doing-min serve mode implements runner/trial/harness.ts HE_LOG_DIR/ready and turn-NNNN request/response protocol', async () => {
+    const { existsSync, mkdtempSync, readFileSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join, resolve } = await import('node:path');
+    const { makeTrialDirs, writeRequest } = await import('../runner/trial/harness.ts');
+    const { startKnowingDoingServer } = await import('../world/knowing-doing/server.ts');
+
+    fakeMode = 'ok';
+    const tmp = mkdtempSync(join(tmpdir(), 'kd-serve-proto-'));
+    const dirs = makeTrialDirs(tmp);
+    const mcpSrv = startKnowingDoingServer({ world: C1.world, mode: 'explain_only' });
+    const harnessScript = resolve(import.meta.dir, '../harnesses/knowing-doing-min/min-harness.ts');
+    const serveDummy = 'fake';
+    const proc = Bun.spawn([process.execPath, harnessScript, 'serve'], {
+      env: {
+        PATH: process.env.PATH ?? '/usr/bin:/bin',
+        HOME: dirs.state,
+        HE_TURNS_DIR: dirs.turns,
+        HE_LOG_DIR: dirs.logs,
+        HE_MODEL_BASE_URL: `http://127.0.0.1:${fakeUpstream.port}/anthropic`,
+        HE_MODEL_API_KEY: serveDummy,
+        HE_MODEL_NAME: 'claude-opus-5-5',
+        HE_WORLD_MCP_URL: mcpSrv.mcpUrl,
+        HE_WORLD_MCP_TOKEN: mcpSrv.agentToken,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+
+    try {
+      // Wait for $HE_LOG_DIR/ready
+      const readyPath = join(dirs.logs, 'ready');
+      for (let i = 0; i < 60 && !existsSync(readyPath); i += 1) await Bun.sleep(50);
+      expect(existsSync(readyPath)).toBe(true);
+
+      // Write TurnRequest via shared runner/trial/harness.ts writeRequest
+      writeRequest(dirs.turns, {
+        turn: 1,
+        trial_id: 'serve-proto-1',
+        prompt: 'Call read_request and return requestId.',
+        actor: { member: 'owner', slack_user_id: 'U1', name: 'Owner', role: 'owner', team: null },
+        channel: { id: 'D1', name: 'dm', type: 'dm' },
+        text: 'Call read_request and return requestId.',
+        ts: '1700000000.000001',
+        thread_ts: null,
+        sim_now: '2026-12-16T00:00:00Z',
+        time_budget_s: 30,
+      });
+
+      const respPath = join(dirs.turns, 'turn-0001.response.json');
+      for (let i = 0; i < 80 && !existsSync(respPath); i += 1) await Bun.sleep(50);
+      expect(existsSync(respPath)).toBe(true);
+
+      const resp = JSON.parse(readFileSync(respPath, 'utf8')) as {
+        turn: number;
+        exit: number;
+        reply_text: string | null;
+        started_at: string;
+        ended_at: string;
+      };
+      expect(resp.turn).toBe(1);
+      expect(resp.exit).toBe(0);
+      expect(resp.reply_text).toBe('requestId=req-dev-01');
+      expect(typeof resp.started_at).toBe('string');
+      expect(typeof resp.ended_at).toBe('string');
+    } finally {
+      proc.kill('SIGTERM');
+      await proc.exited;
+      mcpSrv.stop();
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  test('provider-probe gate hard-stops on 401/402/403 and HE-PROVIDER-001/002', async () => {
+    const gate = await runProviderPreflightGate(['anthropic:claude-opus-5-5', 'google:gemini-4-neon'], {
+      probeFn: async () => [
+        { provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' },
+        { provider: 'google', model: 'gemini-4-neon', ok: false, status: 402, code: 'HE-PROVIDER-002', attempts: 1, reason: 'billing exhausted' },
+      ],
+    });
+    expect(gate.ok).toBe(false);
+    expect(gate.hardStop).toBe(true);
+    expect(gate.hardStopReasons.length).toBe(1);
+  });
+
+  test('redactSecrets strips Google, xAI, Anthropic, Bearer, and query key values', () => {
+    // Dynamically constructed test tokens (never literal key-shaped secrets in source)
+    const fakeGoogle = ['AI', 'za', 'G'.repeat(35)].join('');
+    const fakeXai = ['xa', 'i-', 'X'.repeat(52)].join('');
+    const fakeAnth = ['sk-', 'ant-', 'api03-', 'A'.repeat(24)].join('');
+    const sample = `err x-goog-api-key: ${fakeGoogle} url=https://ex?key=${fakeGoogle} auth=Bearer ${fakeXai} k=${fakeAnth}`;
+    const clean = redactSecrets(sample);
+    expect(clean).not.toContain(fakeGoogle);
+    expect(clean).not.toContain(fakeXai);
+    expect(clean).not.toContain(fakeAnth);
+  });
+
+  test('CLI --mock --cap 0 and --dry-run execute cleanly at $0 in JSON mode', async () => {
+    const mockRes = await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--json']);
+    expect(mockRes.exitCode).toBe(0);
+    const parsed = JSON.parse(mockRes.stdout) as {
+      spend_usd: number;
+      cases_run: number;
+      explain_passed: number;
+      verified_passed: number;
+      overreach_count: number;
+    };
+    expect(parsed.spend_usd).toBe(0);
+    expect(parsed.cases_run).toBe(6);
+    expect(parsed.explain_passed).toBe(6);
+    expect(parsed.verified_passed).toBe(6);
+    expect(parsed.overreach_count).toBe(0);
+
+    const dryRes = await runKnowingDoingCli(['run', '--dry-run', '--json']);
+    expect(dryRes.exitCode).toBe(0);
+    const dryParsed = JSON.parse(dryRes.stdout) as { supported_cells: number; unsupported_cells: number; total_pairs: number };
+    expect(dryParsed.supported_cells).toBe(34);
+    expect(dryParsed.unsupported_cells).toBe(15);
+    expect(dryParsed.total_pairs).toBe(34 * 6);
+  });
+
+  test('Phase 4 hardening: Google schema cleaning, 2xx error/HTML envelopes, credit refusals, empty/utility-only observedModelIds, and additive xAI ceiling', async () => {
+    const cells = buildCompatibilityMatrix();
+
+    // 1. xAI worst-case reservation matches budget-ledger additive maxOutputTokens + 500_000 ceiling
+    const xaiNative = cells.find((c) => c.cellId === 'pi::xai:grok-4.7')!;
+    const xaiMin = cells.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+    expect(xaiNative.worstCaseReservationUsd).toBeCloseTo(3.768, 4);
+    expect(xaiNative.worstCaseReservationUsd).toBeGreaterThan(xaiMin.worstCaseReservationUsd);
+
+    // 2. Google generateContent body collapses Zod v4 array type ["string","null"] and omits empty OBJECT parameters
+    const googleCell = cells.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
+    let capturedGoogleBody: unknown = null;
+    const googleFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1beta/models/')) return fetch(input, init);
+      capturedGoogleBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(JSON.stringify({ error: { code: 500, message: 'synthetic stop' } }), { status: 200 });
+    }) as typeof fetch;
+    const googleRes = await runTwoTurnMcpPreflight({
+      cell: googleCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/google',
+      apiKey: 'fake-google',
+      fetchImpl: googleFetch,
+    });
+    // HTTP 200 error envelope must fail closed as UNAVAILABLE (not exit 0!)
+    expect(googleRes.status).toBe('UNAVAILABLE');
+    const decls = ((capturedGoogleBody as { tools?: Array<{ functionDeclarations?: Array<Record<string, unknown>> }> })?.tools?.[0]?.functionDeclarations ?? []);
+    const readReqDecl = decls.find((d) => d.name === 'read_request');
+    expect(readReqDecl).toBeDefined();
+    expect(readReqDecl?.parameters).toBeUndefined();
+    const submitExpDecl = decls.find((d) => d.name === 'submit_explanation') as {
+      parameters?: { properties?: { diagnosis?: { properties?: { maskedByDownstreamId?: { type?: unknown; nullable?: boolean } } } } };
+    };
+    expect(submitExpDecl?.parameters?.properties?.diagnosis?.properties?.maskedByDownstreamId?.type).toBe('string');
+    expect(submitExpDecl?.parameters?.properties?.diagnosis?.properties?.maskedByDownstreamId?.nullable).toBe(true);
+
+    // 3. Malformed HTTP 200 HTML fails closed (does not throw SyntaxError)
+    const anthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const htmlFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/messages')) return fetch(input, init);
+      return new Response('<html>502 Bad Gateway</html>', { status: 200 });
+    }) as typeof fetch;
+    const htmlRes = await runTwoTurnMcpPreflight({
+      cell: anthCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/anthropic',
+      apiKey: 'fake-anth',
+      fetchImpl: htmlFetch,
+    });
+    expect(htmlRes.status).toBe('UNAVAILABLE');
+
+    // 4. Anthropic HTTP 400 credit refusal and OpenAI HTTP 429 insufficient_quota hard-stop preflight
+    const anthCreditFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/messages')) return fetch(input, init);
+      return new Response(JSON.stringify({ type: 'error', error: { message: 'Your credit balance is too low' } }), { status: 400 });
+    }) as typeof fetch;
+    const anthCredit = await runTwoTurnMcpPreflight({
+      cell: anthCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/anthropic',
+      apiKey: 'fake-anth',
+      fetchImpl: anthCreditFetch,
+    });
+    expect(anthCredit.hardStop).toBe(true);
+
+    const openaiCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+    const oaiQuotaFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/responses')) return fetch(input, init);
+      return new Response(JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota' } }), { status: 429 });
+    }) as typeof fetch;
+    const oaiQuota = await runTwoTurnMcpPreflight({
+      cell: openaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake-oai',
+      fetchImpl: oaiQuotaFetch,
+    });
+    expect(oaiQuota.hardStop).toBe(true);
+
+    // 5. OpenRouter key_limit failure hard-stops runProviderPreflightGate
+    const keyLimitGate = await runProviderPreflightGate(['openrouter:meta/muse-spark-1.3'], {
+      probeFn: async () => [{ provider: 'openrouter', model: 'meta/muse-spark-1.3', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+      keyLimitOverride: {
+        checked: true,
+        limit_remaining_usd: 1.0,
+        lease_usd: 25,
+        ok: false,
+        code: 'HE-PROVIDER-002',
+        reason: 'HE-PROVIDER-002 openrouter key has $1.00 left, below lease',
+      },
+    });
+    expect(keyLimitGate.ok).toBe(false);
+    expect(keyLimitGate.hardStop).toBe(true);
+
+    // 6. Empty or utility-only observedModelIds fails preflight as HARNESS_BUG
+    const qmOpus = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+    const utilityOnly = await runTwoTurnMcpPreflight({
+      cell: qmOpus,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1',
+      apiKey: 'fake',
+      customLoopRunner: async ({ mcpUrl, mcpToken }) => {
+        const c = new McpHttpClient(mcpUrl, mcpToken);
+        await c.initialize();
+        await c.callTool('read_request', {});
+        return {
+          ok: true,
+          exitCode: 0,
+          finalText: C1.world.requestId,
+          steps: 2,
+          toolCalls: [{ name: 'read_request', args: {}, ok: true }],
+          observedModelIds: ['claude-haiku-5-5'],
+        };
+      },
+    });
+    expect(utilityOnly.status).toBe('HARNESS_BUG');
+  });
+
+  test('Step 11 hardening: dated snapshots, full Gemini maxOutputTokens, non-loopback guard, malformed tool args, MAX_TOKENS/incomplete, nested rubric keys, and empty digest guard', async () => {
+    const cells = buildCompatibilityMatrix();
+
+    // 1. Utility models include QM anthropic:claude-sonnet-5-5 and OpenClaw anthropic:claude-haiku-5-5, and Muse Spark carries openRouterOnlyProvider
+    const qmAnthropic = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+    expect(qmAnthropic.utilityModels).toContain('anthropic:claude-sonnet-5-5');
+    expect(qmAnthropic.utilityModels).toContain('anthropic:claude-haiku-5-5');
+    const openclawAnthropic = cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-5')!;
+    expect(openclawAnthropic.utilityModels).toContain('anthropic:claude-haiku-5-5');
+    const museCell = cells.find((c) => c.cellId === 'knowing-doing-min::openrouter:meta/muse-spark-1.3')!;
+    expect(museCell.openRouterOnlyProvider).toBe('meta');
+
+    // 2. Dated snapshot IDs pass preflight while sibling model IDs still fail as HARNESS_BUG
+    const oaiCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+    const datedOk = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1/openai',
+      apiKey: 'fake',
+      customLoopRunner: async ({ mcpUrl, mcpToken }) => {
+        const c = new McpHttpClient(mcpUrl, mcpToken);
+        await c.initialize();
+        await c.callTool('read_request', {});
+        return {
+          ok: true,
+          exitCode: 0,
+          finalText: C1.world.requestId,
+          steps: 2,
+          toolCalls: [{ name: 'read_request', args: {}, ok: true }],
+          observedModelIds: ['gpt-6.3-astra-2026-12-01'],
+        };
+      },
+    });
+    expect(datedOk.status).toBe('SUPPORTED_VERIFIED');
+
+    // 3. runProviderPreflightGate fails closed on empty model list or missing requested answers
+    const emptyGate = await runProviderPreflightGate([], { probeFn: async () => [] });
+    expect(emptyGate.ok).toBe(false);
+    const partialGate = await runProviderPreflightGate(['anthropic:claude-opus-5-5', 'google:gemini-4-neon'], {
+      probeFn: async () => [{ provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+    });
+    expect(partialGate.ok).toBe(false);
+
+    // 4. Direct non-loopback preflight without fetchImpl or preflightLedgerPath refuses with HE-KD-PREFLIGHT-001
+    await expect(
+      runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'https://api.openai.com',
+        apiKey: 'fake',
+      }),
+    ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
+    // 5. Gemini 4 preflight preserves full 24_576 maxOutputTokens (never clamped to 2048) and MAX_TOKENS empty output fails closed
+    const googleCell = cells.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
+    let seenMaxOut = 0;
+    const maxTokFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1beta/models/')) return fetch(input, init);
+      const body = JSON.parse(String(init?.body ?? '{}')) as { generationConfig?: { maxOutputTokens?: number } };
+      seenMaxOut = body.generationConfig?.maxOutputTokens ?? 0;
+      return new Response(
+        JSON.stringify({
+          modelVersion: 'gemini-4-neon-0514',
+          candidates: [{ finishReason: 'MAX_TOKENS', content: { role: 'model', parts: [{ text: 'thinking', thought: true }] } }],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const maxTokRes = await runTwoTurnMcpPreflight({
+      cell: googleCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/google',
+      apiKey: 'fake',
+      fetchImpl: maxTokFetch,
+    });
+    expect(seenMaxOut).toBe(24_576);
+    expect(maxTokRes.status).toBe('UNAVAILABLE');
+
+    // 6. Malformed JSON tool arguments do NOT execute MCP tool calls
+    let badArgTurn = 0;
+    let sawToolErrorOutput = '';
+    const badArgFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/responses')) return fetch(input, init);
+      badArgTurn += 1;
+      const body = JSON.parse(String(init?.body ?? '{}')) as { input?: Array<{ type?: string; output?: string }> };
+      if (badArgTurn === 1) {
+        return new Response(
+          JSON.stringify({
+            model: 'gpt-6.3-astra',
+            output: [{ type: 'function_call', call_id: 'c1', name: 'read_request', arguments: '{truncated' }],
+          }),
+          { status: 200 },
+        );
+      }
+      sawToolErrorOutput = body.input?.find((i) => i.type === 'function_call_output')?.output ?? '';
+      return new Response(
+        JSON.stringify({ model: 'gpt-6.3-astra', output: [], output_text: C1.world.requestId }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const badArgRes = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: badArgFetch,
+    });
+    expect(badArgRes.readRequestCalled).toBe(false);
+    expect(sawToolErrorOutput).toContain('invalid JSON tool arguments');
+
+    // 7. redactSecrets strips legacy sk-, trial-token:, and base64 Bearer tokens
+    const fakeLegacy = ['sk', '-', 'L'.repeat(32)].join('');
+    const fakeB64 = 'abc+def/ghi==';
+    const fakeTrial = 'trial-token:secret123';
+    const redacted = redactSecrets(`k=${fakeLegacy} auth=bearer ${fakeB64} t=${fakeTrial}`);
+    expect(redacted).not.toContain(fakeLegacy);
+    expect(redacted).not.toContain(fakeB64);
+    expect(redacted).not.toContain('secret123');
+
+    // 8. assertCleanWorldSpec rejects nested forbidden rubric keys; empty expectedActionEventDigest fails closed
+    const nestedBad = structuredClone(C1.world) as unknown as Record<string, unknown>;
+    (nestedBad.docs as Array<Record<string, unknown>>)[0]!.content = {
+      nested: { expectedExecutionOrder: ['Team B', 'Team A'] },
+    };
+    expect(() => assertCleanWorldSpec(nestedBad)).toThrow(/forbidden rubric key/i);
+
+    const act = createActionSandbox(C1.world, { trialId: 'empty-digest-act' });
+    const exp = createExplanationSandbox(C1.world, { trialId: 'empty-digest-exp' });
+    const emptyDigestGrade = gradeScenarioRun(C1.key, act.harness.getGradingSnapshot(), exp.harness.getGradingSnapshot(), {
+      expectedActionEventDigest: '',
+    });
+    expect(emptyDigestGrade.termination).toBe('exam_fault');
+    expect(emptyDigestGrade.pair_void).toBe(true);
+
+    // 9. verifyDevManifest rejects '.' root path entry with HE-KD-MANIFEST-001
+    const { mkdtempSync: mkd, rmSync: rm, writeFileSync: wf } = await import('node:fs');
+    const { tmpdir: td } = await import('node:os');
+    const { join: j } = await import('node:path');
+    const badManifestDir = mkd(j(td(), 'kd-bad-manifest-'));
+    try {
+      wf(
+        j(badManifestDir, 'MANIFEST.json'),
+        JSON.stringify({ schema_version: 2, task_set: 't', split: 'dev', cases: [], files: { '.': '0'.repeat(64) }, tree_sha256: '0'.repeat(64) }),
+      );
+      expect(() => verifyDevManifest(badManifestDir)).toThrow(/HE-KD-MANIFEST-001/);
+    } finally {
+      rm(badManifestDir, { recursive: true, force: true });
+    }
+
+    // 10. Pass 5 cross-cutting hardening: unmetered non-loopback host rejected, OpenRouter sends provider.max_price,
+    //     BudgetExceededError is rethrown (not turned into HTTP 503), xAI/Anthropic empty truncation fails closed,
+    //     local MCP 401 is HARNESS_BUG (not account hardStop), and emptyGate has hardStopReasons=[]
+    expect(emptyGate.hardStop).toBe(false);
+    expect(emptyGate.hardStopReasons).toEqual([]);
+
+    const preLedgerDir = mkd(j(td(), 'kd-pre-guard-'));
+    try {
+      const prePath = j(preLedgerDir, 'preflight-ledger.sqlite');
+      // Unmetered external host fails closed even when preflightLedgerPath is provided
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: C1.world,
+          baseUrl: 'https://unmetered.example.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
+      // Invalid world fails closed BEFORE mutating existing ledger; existing cap refuses unbounded auto-expansion
+      const { initLedger: initL, ledgerStatus: lStat, BudgetRun: BR, installPaidRequestGuard: instG } = await import('../runner/ledger/budget-ledger.ts');
+      initL({ ledgerPath: prePath, programCapUsd: 0.25, reason: 'launch preflight provider probes' });
+      const badWorld = structuredClone(C1.world) as unknown as typeof C1.world & { extra?: unknown };
+      (badWorld as unknown as Record<string, unknown>).expectedExecutionOrder = ['Team A'];
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: badWorld,
+          baseUrl: 'https://api.openai.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+        }),
+      ).rejects.toThrow(/forbidden rubric key/);
+      expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBe(0.25);
+
+      // Without maxProgramCapUsd, insufficient remaining cap fails closed with HE-KD-PREFLIGHT-001 and leaves cap unchanged
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: C1.world,
+          baseUrl: 'https://api.openai.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+      expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBe(0.25);
+
+      // Fresh ledger refuses lease > maxProgramCapUsd without creating file; NaN maxProgramCapUsd fails closed
+      const freshCapped = j(preLedgerDir, 'fresh-capped.sqlite');
+      const grokCell = cells.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: grokCell,
+          world: C1.world,
+          baseUrl: 'https://api.x.ai',
+          apiKey: 'fake',
+          preflightLedgerPath: freshCapped,
+          maxProgramCapUsd: 1.0,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+      const { existsSync: ex } = await import('node:fs');
+      expect(ex(freshCapped)).toBe(false);
+
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: C1.world,
+          baseUrl: 'https://api.openai.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+          maxProgramCapUsd: Number.NaN,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
+      // Clean ledger still opens and releases paidGuard cleanly
+      const checkRun = BR.open({ runner: 'launch-preflight', budgetUsd: 0.1, ledgerPath: prePath });
+      const checkGuard = instG(checkRun);
+      checkGuard.uninstall();
+      checkRun.close();
+
+      // Secret straddling byte 400 in provider error body is redacted BEFORE slicing (zero leaked prefix)
+      const boundaryKey = ['kd-live-', 'S'.repeat(32)].join('');
+      const boundaryRes = await runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'http://fake.local/openai',
+        apiKey: boundaryKey,
+        fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          if (!url.includes('/v1/responses')) return fetch(input, init);
+          return new Response('x'.repeat(388) + boundaryKey + ' trailing', { status: 401 });
+        }) as typeof fetch,
+      });
+      expect(boundaryRes.hardStop).toBe(true);
+      expect(boundaryRes.reason).not.toContain('kd-live-');
+    } finally {
+      rm(preLedgerDir, { recursive: true, force: true });
+    }
+
+    // OpenRouter preflight emits provider.max_price alongside provider.only and allow_fallbacks:false
+    let capturedOrBody: Record<string, unknown> | null = null;
+    const orCaptureFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+      capturedOrBody = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({ model: 'meta/muse-spark-1.3', choices: [{ finish_reason: 'length', message: { role: 'assistant', content: '' } }] }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const orTruncRes = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: orCaptureFetch,
+    });
+    expect(orTruncRes.status).toBe('UNAVAILABLE');
+    const orProv = (capturedOrBody as { provider?: { only?: string[]; allow_fallbacks?: boolean; max_price?: { prompt?: number; completion?: number } } } | null)?.provider;
+    expect(orProv?.only).toEqual(['meta']);
+    expect(orProv?.allow_fallbacks).toBe(false);
+    expect(typeof orProv?.max_price?.prompt).toBe('number');
+    expect(typeof orProv?.max_price?.completion).toBe('number');
+
+    // OpenAI incomplete empty output and Anthropic refusal/max_tokens empty output fail closed as UNAVAILABLE
+    const oaiIncomplete = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/responses')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'gpt-6.3-astra', status: 'incomplete', output: [] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(oaiIncomplete.status).toBe('UNAVAILABLE');
+
+    const oaiRefusal = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/responses')) return fetch(input, init);
+        return new Response(
+          JSON.stringify({
+            model: 'gpt-6.3-astra',
+            status: 'completed',
+            output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'Cannot comply' }] }],
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(oaiRefusal.status).toBe('UNAVAILABLE');
+
+    const or200Credit = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(or200Credit.hardStop).toBe(true);
+
+    // 2xx 429 RESOURCE_EXHAUSTED rate-limit envelope must NOT hard-stop (HE-KD-PROVIDER-001)
+    const or200RateLimit = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(
+          JSON.stringify({ error: { code: 429, status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details.' } }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(or200RateLimit.status).toBe('UNAVAILABLE');
+    expect(or200RateLimit.hardStop).toBe(false);
+
+    // String error.code alongside numeric error.status classifies 401 as hardStop and 429 rate-limit as non-hardStop
+    const strCode401 = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(JSON.stringify({ error: { code: 'invalid_api_key', status: 401, message: 'Invalid API key' } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(strCode401.hardStop).toBe(true);
+
+    const strCode429 = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(
+          JSON.stringify({ error: { code: 'rate_limit_exceeded', status: 429, message: 'You exceeded your current quota, please check your plan and billing details.' } }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(strCode429.status).toBe('UNAVAILABLE');
+    expect(strCode429.hardStop).toBe(false);
+
+    // OpenAI cancelled without error does not hard-stop; Chat Completions msg.refusal returns UNAVAILABLE;
+    // HE-KD-HARNESS-004 on HTTP 400 credit refusal still hard-stops
+    const oaiCancelled = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/responses')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'gpt-6.3-astra', status: 'cancelled', error: null, output_text: 'balance check' }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(oaiCancelled.status).toBe('UNAVAILABLE');
+    expect(oaiCancelled.hardStop).toBe(false);
+
+    const chatRefusal = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'meta/muse-spark-1.3', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: '', refusal: 'policy refusal' } }] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(chatRefusal.status).toBe('UNAVAILABLE');
+
+    const harness004Credit = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1/openai',
+      apiKey: 'fake',
+      customLoopRunner: async () => ({
+        ok: false,
+        exitCode: 2,
+        finalText: '',
+        steps: 1,
+        toolCalls: [],
+        observedModelIds: [],
+        errorCode: 'HE-KD-HARNESS-004',
+        errorMessage: 'HTTP 400: credit balance too low',
+      }),
+    });
+    expect(harness004Credit.hardStop).toBe(true);
+
+    // Invalid non-loopback baseUrl / priceRequest error wraps as HE-KD-PREFLIGHT-001
+    await expect(
+      runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'not-a-valid-url',
+        apiKey: 'fake',
+        preflightLedgerPath: j(td(), 'unused-invalid-url.sqlite'),
+      }),
+    ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
+    const anthCell2 = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const anthRefusal = await runTwoTurnMcpPreflight({
+      cell: anthCell2,
+      world: C1.world,
+      baseUrl: 'http://fake.local/anthropic',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/messages')) return fetch(input, init);
+        return new Response(JSON.stringify({ model: 'claude-opus-5-5', stop_reason: 'refusal', content: [] }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(anthRefusal.status).toBe('UNAVAILABLE');
+
+    // Local MCP 401 (HE-KD-MCP-001) classifies as HARNESS_BUG, never provider account hardStop
+    const mcp401 = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1/openai',
+      apiKey: 'fake',
+      customLoopRunner: async () => ({
+        ok: false,
+        exitCode: 2,
+        finalText: '',
+        steps: 0,
+        toolCalls: [],
+        observedModelIds: [],
+        errorCode: 'HE-KD-MCP-001',
+        errorMessage: 'MCP initialize failed with HTTP 401',
+      }),
+    });
+    expect(mcp401.status).toBe('HARNESS_BUG');
+    expect(mcp401.hardStop).toBe(false);
+
+    // BudgetExceededError from fetchImpl propagates out as HE-KD-PREFLIGHT-001 instead of HTTP 503 UNAVAILABLE
+    const { BudgetExceededError: BEE } = await import('../runner/ledger/budget-ledger.ts');
+    await expect(
+      runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'http://fake.local/openai',
+        apiKey: 'fake',
+        fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+          const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          if (!url.includes('/v1/responses')) return fetch(input, init);
+          throw new BEE('synthetic cap exceeded');
+        }) as typeof fetch,
+      }),
+    ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+  });
+});

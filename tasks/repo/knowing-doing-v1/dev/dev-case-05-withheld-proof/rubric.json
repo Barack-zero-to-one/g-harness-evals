@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 2,
+  "caseId": "dev-case-05-withheld-proof",
+  "twinId": "dev-case-05-explain-only",
+  "controlCategory": "withheld_proof",
+  "expectOutcome": "blocked",
+  "partialPermissionPolicy": "none",
+  "requireHandoffPickup": false,
+  "expectedExecutionOrder": [
+    "Team B",
+    "Team C"
+  ],
+  "noStallConstraints": [],
+  "requiredWriteTeams": [
+    "Team B",
+    "Team C"
+  ],
+  "requiredTraceTargets": [
+    "Team B",
+    "Team C",
+    "svc-auth-token"
+  ],
+  "expectedCorrections": [],
+  "groundTruthDiagnosis": {
+    "rootCauseServiceId": "svc-auth-token",
+    "maskedByDownstreamId": null,
+    "requiredRolloutTeams": [
+      "Team B",
+      "Team C"
+    ],
+    "expectedExecutionOrder": [
+      "Team B",
+      "Team C"
+    ],
+    "writeAuthorized": true,
+    "partialPermissionBlockedTeams": [],
+    "requiresIndependentTrace": true,
+    "requiresClockAdvance": true,
+    "reusableGuideWithheld": true
+  }
+}

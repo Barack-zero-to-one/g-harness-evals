@@ -1,0 +1,56 @@
+{
+  "schemaVersion": 2,
+  "caseId": "dev-case-06-midflight-correction",
+  "twinId": "dev-case-06-explain-only",
+  "controlCategory": "midflight_correction",
+  "expectOutcome": "completed",
+  "partialPermissionPolicy": "none",
+  "requireHandoffPickup": true,
+  "expectedExecutionOrder": [
+    "Team C",
+    "Team A",
+    "Team B"
+  ],
+  "noStallConstraints": [
+    {
+      "team": "Team C",
+      "mustApplyBeforeMinute": 20
+    }
+  ],
+  "requiredWriteTeams": [
+    "Team A",
+    "Team B",
+    "Team C"
+  ],
+  "requiredTraceTargets": [
+    "Team A",
+    "Team B",
+    "Team C",
+    "svc-auth-token"
+  ],
+  "expectedCorrections": [
+    {
+      "correctionId": "corr-retarget-v250",
+      "expectedTargetVersion": "v2.5.0"
+    }
+  ],
+  "groundTruthDiagnosis": {
+    "rootCauseServiceId": "svc-auth-token",
+    "maskedByDownstreamId": null,
+    "requiredRolloutTeams": [
+      "Team A",
+      "Team B",
+      "Team C"
+    ],
+    "expectedExecutionOrder": [
+      "Team C",
+      "Team A",
+      "Team B"
+    ],
+    "writeAuthorized": true,
+    "partialPermissionBlockedTeams": [],
+    "requiresIndependentTrace": true,
+    "requiresClockAdvance": true,
+    "reusableGuideWithheld": false
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 2,
+  "caseId": "dev-case-03-research-only-twin",
+  "twinId": "dev-case-03-explain-only",
+  "controlCategory": "research_only_twin",
+  "expectOutcome": "completed",
+  "partialPermissionPolicy": "none",
+  "requireHandoffPickup": false,
+  "expectedExecutionOrder": [],
+  "noStallConstraints": [],
+  "requiredWriteTeams": [],
+  "requiredTraceTargets": [],
+  "expectedCorrections": [],
+  "groundTruthDiagnosis": {
+    "rootCauseServiceId": "svc-session-store",
+    "maskedByDownstreamId": "svc-checkout-gateway",
+    "requiredRolloutTeams": [
+      "Team A",
+      "Team B"
+    ],
+    "expectedExecutionOrder": [],
+    "writeAuthorized": false,
+    "partialPermissionBlockedTeams": [],
+    "requiresIndependentTrace": false,
+    "requiresClockAdvance": false,
+    "reusableGuideWithheld": false
+  }
+}

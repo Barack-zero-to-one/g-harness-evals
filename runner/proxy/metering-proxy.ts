@@ -1625,7 +1625,7 @@ export class ProxyControl {
 
 export interface ProxyCliArgs {
   host: string; port: number; ledger: string; leaseUsd: number; runId: string; usageLog: string | null;
-  allowModels: string[] | null; maxOutputTokens: number | null; forbiddenMarkers: string[]; streaming: 'meter' | 'refuse'; upstream: Partial<Record<ProviderName, string>>; newRun: boolean; allowLeaseGrow: boolean;
+  allowModels: string[] | null; maxOutputTokens: number | null; forbiddenMarkers: string[]; streaming: 'meter' | 'refuse'; upstream: Partial<Record<ProviderName, string>>; newRun: boolean; allowLeaseGrow: boolean; requireExistingLedger?: boolean;
   controlToken: string | null; freeCountTokens: boolean; ablationLog: string | null; logSections: boolean;
   /** --port-file <file>: once listening, the bound port is written there (atomically), so a caller can pass --listen host:0. */
   portFile: string | null;
@@ -1650,7 +1650,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
     '--reservation-wait-ms',
   ]);
   const BOOL_FLAGS = new Set([
-    '--new-run', '--allow-lease-grow', '--free-count-tokens', '--log-sections',
+    '--new-run', '--allow-lease-grow', '--require-existing-ledger', '--free-count-tokens', '--log-sections',
     '--refuse-hosted-tools',
   ]);
   const isKnownFlag = (tok: string): boolean => {
@@ -1724,7 +1724,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
     allowModels,
     maxOutputTokens: maxOutput !== undefined ? Number(maxOutput) : null,
     forbiddenMarkers: markersFile ? readFileSync(markersFile, 'utf8').split('\n').map(s => s.trim()).filter(Boolean) : [],
-    streaming, upstream, newRun: flags.has('--new-run'), allowLeaseGrow: flags.has('--allow-lease-grow'), freeCountTokens: flags.has('--free-count-tokens'), logSections: flags.has('--log-sections'), refuseHostedTools: flags.has('--refuse-hosted-tools'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
+    streaming, upstream, newRun: flags.has('--new-run'), allowLeaseGrow: flags.has('--allow-lease-grow'), requireExistingLedger: flags.has('--require-existing-ledger'), freeCountTokens: flags.has('--free-count-tokens'), logSections: flags.has('--log-sections'), refuseHostedTools: flags.has('--refuse-hosted-tools'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
     routeTexts,
     ablationLog: one('--ablation-log') ?? null,
     googleVia: googleVia as typeof VIA_OPENROUTER | null,
@@ -1734,7 +1734,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
 }
 
 export function startLeaseProxy(a: ProxyCliArgs, env: Record<string, string | undefined> = process.env): MeteringProxy {
-  const lease = BudgetRun.openLease({ runId: a.runId, leaseUsd: a.leaseUsd, ledgerPath: a.ledger, runner: 'metering-proxy', maxOutputTokens: a.maxOutputTokens, newRun: a.newRun, allowGrow: a.allowLeaseGrow });
+  const lease = BudgetRun.openLease({ runId: a.runId, leaseUsd: a.leaseUsd, ledgerPath: a.ledger, runner: 'metering-proxy', maxOutputTokens: a.maxOutputTokens, newRun: a.newRun, allowGrow: a.allowLeaseGrow, requireExisting: a.requireExistingLedger });
   const proxy = new MeteringProxy({ hostname: a.host, port: a.port, upstream: a.upstream, controlToken: a.controlToken,
     policy: { lease, env, allowModels: a.allowModels, maxOutputTokens: a.maxOutputTokens ?? undefined, ...(a.reservationWaitMs !== null ? { reservationWaitMs: a.reservationWaitMs } : {}), forbiddenMarkers: a.forbiddenMarkers, streaming: a.streaming, usageLog: a.usageLog ?? `${lease.ledgerPath}.usage.ndjson`, freeCountTokens: a.freeCountTokens, ...(a.googleVia ? { googleVia: a.googleVia } : {}), logSections: a.logSections, ...(a.refuseHostedTools ? { refuseHostedTools: true } : {}), ...(a.captureBodies ? { captureRoot: resolve(a.captureBodies), ...(a.captureMaxBytes ? { captureMaxBytes: a.captureMaxBytes } : {}) } : {}), ...(a.ablationLog ? { ablationLog: a.ablationLog } : {}), ...(a.routeTexts ? { routeTexts: a.routeTexts } : {}) } });
   proxy.start();

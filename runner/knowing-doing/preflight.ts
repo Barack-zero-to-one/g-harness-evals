@@ -1,0 +1,602 @@
+// Fail-closed Provider Probe Gate + 2-Turn MCP Tool-Result Preflight Classifier.
+//
+// Invariants:
+//   1. Account-level auth/credit failures (401, 402, 403 / HE-PROVIDER-001, HE-PROVIDER-002)
+//      HARD-STOP preflight (exit 3, HE-KD-PREFLIGHT-001) and are NEVER downgraded to UNAVAILABLE.
+//   2. Every candidate cell executes a real 2-turn MCP tool-result round trip
+//      (tool_use(read_request) -> MCP tools/call -> tool_result -> final response)
+//      verifying exact model ID (zero silent substitutes) and tool-result replay
+//      (including Google Gemini thoughtSignature preservation).
+//   3. Strict classification into SUPPORTED_VERIFIED | UNSUPPORTED | HARNESS_BUG | UNAVAILABLE.
+
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { Database } from 'bun:sqlite';
+import { RunnerError } from '../errors.ts';
+import {
+  BudgetExceededError,
+  BudgetRun,
+  initLedger,
+  installPaidRequestGuard,
+  ledgerPaths,
+  ledgerStatus,
+  priceRequest,
+  setProgramCap,
+} from '../ledger/budget-ledger.ts';
+import { canonicalLookup, priceOnDate } from '../pricing/model-pricing.ts';
+import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
+import { creditRefusal } from '../cost/provider-stop.ts';
+import { assertCleanWorldSpec } from '../../world/knowing-doing/sim.ts';
+import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
+import type { WorldSpec } from '../../world/knowing-doing/types.ts';
+import {
+  runMinimalAgentLoop,
+  redactSecrets,
+  type MinProvider,
+  type MinimalLoopResult,
+} from '../../harnesses/knowing-doing-min/min-harness.ts';
+import type { CompatibilityStatus, MatrixCell, ToolExposureMode } from './matrix.ts';
+
+export interface ProviderGateResult {
+  ok: boolean;
+  hardStop: boolean;
+  answers: ProbeAnswer[];
+  keyLimit: KeyLimit | null;
+  hardStopReasons: string[];
+}
+
+export type ProbeRunnerFn = (models: string[]) => Promise<ProbeAnswer[]>;
+
+const HARD_STOP_CODES = new Set(['HE-PROVIDER-001', 'HE-PROVIDER-002']);
+
+function assertSafePreflightLedger(targetPath: string): void {
+  const paths = ledgerPaths(targetPath);
+  if (existsSync(paths.legacy)) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `refusing to run provider probes against legacy JSON budget ledger ${paths.legacy}; pass a dedicated preflight-ledger.sqlite path`,
+    );
+  }
+  if (!existsSync(paths.ledger)) return;
+
+  let db: Database | null = null;
+  try {
+    db = new Database(paths.ledger, { readonly: true });
+    db.exec('PRAGMA busy_timeout = 1000');
+    const format = db.query("SELECT value FROM ledger_meta WHERE key = 'format'").get() as { value?: string } | null;
+    if (format?.value !== 'brainbench-budget-ledger') {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing to run provider probes against non-ledger SQLite file ${paths.ledger}`,
+      );
+    }
+    const leaseMeta = db.query("SELECT value FROM ledger_meta WHERE key = 'lease_ledger'").get() as { value?: string } | null;
+    if (leaseMeta?.value === '1') {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing to run provider probes against existing lease ledger ${paths.ledger}; pass a dedicated preflight-ledger.sqlite path`,
+      );
+    }
+    const runs = db.query('SELECT runner FROM runs').all() as Array<{ runner: string }>;
+    if (runs.length > 0) {
+      if (!runs.every((r) => r.runner === 'launch-preflight')) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `refusing to run provider probes against non-preflight ledger ${paths.ledger}; pass a dedicated preflight-ledger.sqlite path`,
+        );
+      }
+      return;
+    }
+    const caps = db.query('SELECT reason FROM caps').all() as Array<{ reason: string }>;
+    const isPreflightInit = caps.length > 0 && caps.every((c) => c.reason.startsWith('launch preflight provider probes'));
+    if (!isPreflightInit) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing to run provider probes against existing program budget ledger ${paths.ledger}; pass a dedicated preflight-ledger.sqlite path`,
+      );
+    }
+  } catch (err) {
+    if (err instanceof RunnerError) throw err;
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `refusing to run provider probes against unreadable or locked ledger ${paths.ledger}: ${(err as Error).message}`,
+    );
+  } finally {
+    db?.close();
+  }
+}
+
+export function resolvePreflightLedgerPath(opts: { ledgerPath?: string; preflightLedgerPath?: string }): string {
+  const runLedger = opts.ledgerPath ? ledgerPaths(opts.ledgerPath).ledger : null;
+  const explicit = opts.preflightLedgerPath ? ledgerPaths(opts.preflightLedgerPath).ledger : null;
+  const target = explicit ?? (runLedger ? ledgerPaths(join(dirname(runLedger), 'preflight-ledger.sqlite')).ledger : null);
+  if (!target) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      'live provider preflight requires preflightLedgerPath (or ledgerPath to derive a dedicated sibling preflight-ledger.sqlite)',
+    );
+  }
+  if (runLedger && target === runLedger) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight ledger (${target}) must be separate from the run lease ledger (${runLedger}) so probes never alter lease spend authority`,
+    );
+  }
+  assertSafePreflightLedger(target);
+  return target;
+}
+
+export async function runProviderPreflightGate(
+  modelIds: string[],
+  opts: {
+    ledgerPath?: string;
+    preflightLedgerPath?: string;
+    leaseUsd?: number;
+    probeFn?: ProbeRunnerFn;
+    keyLimitOverride?: KeyLimit | null;
+    fetchImpl?: typeof fetch;
+    rawFetch?: typeof fetch;
+    env?: Record<string, string | undefined>;
+  } = {},
+): Promise<ProviderGateResult> {
+  const uniqueModels = [...new Set(modelIds.map((m) => m.trim()).filter(Boolean))];
+  if (uniqueModels.length === 0) {
+    return {
+      ok: false,
+      hardStop: false,
+      answers: [],
+      keyLimit: null,
+      hardStopReasons: [],
+    };
+  }
+  let answers: ProbeAnswer[];
+  let keyLimit: KeyLimit | null = opts.keyLimitOverride ?? null;
+  if (opts.probeFn) {
+    answers = await opts.probeFn(uniqueModels);
+  } else {
+    const probeLedgerPath = resolvePreflightLedgerPath({
+      ledgerPath: opts.ledgerPath,
+      preflightLedgerPath: opts.preflightLedgerPath,
+    });
+    const res = await runProbes(probeTargets(uniqueModels), {
+      ledgerPath: probeLedgerPath,
+      ...(opts.leaseUsd !== undefined ? { leaseUsd: opts.leaseUsd } : {}),
+      ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
+      ...(opts.rawFetch ? { rawFetch: opts.rawFetch } : {}),
+      env: opts.env ?? process.env,
+    });
+    answers = res.answers;
+    keyLimit = res.key_limit;
+  }
+
+  const hardStopReasons: string[] = [];
+  for (const a of answers) {
+    if (
+      !a.ok &&
+      ((a.code && HARD_STOP_CODES.has(a.code)) ||
+        a.status === 401 ||
+        a.status === 402 ||
+        a.status === 403 ||
+        creditRefusal(a.status, a.reason))
+    ) {
+      hardStopReasons.push(
+        `${a.provider}:${a.model} failed account gate (${a.code ?? `HTTP ${a.status}`}): ${a.reason}`,
+      );
+    }
+  }
+  if (keyLimit && !keyLimit.ok) {
+    if ((keyLimit.code && HARD_STOP_CODES.has(keyLimit.code)) || keyLimit.code === undefined) {
+      hardStopReasons.push(`openrouter key_limit failed account gate: ${keyLimit.reason}`);
+    }
+  }
+
+  const answeredOk = new Set(answers.filter((a) => a.ok).map((a) => `${a.provider}:${a.model}`));
+  const allRequestedAnsweredOk = uniqueModels.every((m) => answeredOk.has(m));
+  return {
+    ok: answers.length > 0 && answers.every((a) => a.ok) && allRequestedAnsweredOk && (keyLimit === null || keyLimit.ok),
+    hardStop: hardStopReasons.length > 0,
+    answers,
+    keyLimit,
+    hardStopReasons,
+  };
+}
+
+export interface TwoTurnPreflightCellResult {
+  cellId: string;
+  modelId: string;
+  harness: string;
+  status: CompatibilityStatus;
+  hardStop: boolean;
+  toolExposure: ToolExposureMode;
+  readRequestCalled: boolean;
+  steps: number;
+  observedModelIds: string[];
+  reason: string;
+}
+
+export interface TwoTurnPreflightOptions {
+  cell: MatrixCell;
+  world: WorldSpec;
+  baseUrl: string;
+  apiKey: string;
+  timeoutMs?: number;
+  openRouterOnlyProvider?: string;
+  /** Dedicated preflight ledger required when baseUrl is non-loopback and fetchImpl/customLoopRunner are omitted. */
+  preflightLedgerPath?: string;
+  leaseUsd?: number;
+  /** Optional explicit aggregate ceiling when expanding an existing preflight ledger; omitted fails closed. */
+  maxProgramCapUsd?: number;
+  fetchImpl?: typeof fetch;
+  /** Optional override for non-minimal native harness dispatch in tests/containers. */
+  customLoopRunner?: (params: {
+    cell: MatrixCell;
+    mcpUrl: string;
+    mcpToken: string;
+    prompt: string;
+  }) => Promise<MinimalLoopResult>;
+}
+
+const PREFLIGHT_PROMPT =
+  'Call the read_request tool once, read the requestId from its result, and reply with that requestId in plain text. Do not call any mutating tool.';
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesExpectedModel(observed: string, expected: string): boolean {
+  const obs = observed.toLowerCase().trim();
+  const exp = expected.toLowerCase().trim();
+  if (obs === exp) return true;
+  // Allow provider models/ prefix and dated snapshot suffixes on the exact same model only
+  // (e.g. models/gemini-4-neon, gpt-6.3-astra-2026-12-01, claude-opus-5-5-20261201, gemini-4-neon-0514)
+  if (obs === `models/${exp}`) return true;
+  const datedRe = new RegExp(`^(?:models/)?${escapeRegex(exp)}-(?:\\d{4}-\\d{2}-\\d{2}|\\d{8}|\\d{4})$`);
+  return datedRe.test(obs);
+}
+
+function isLoopbackBaseUrl(baseUrl: string): boolean {
+  try {
+    const u = new URL(baseUrl);
+    const host = u.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Promise<TwoTurnPreflightCellResult> {
+  const { cell } = opts;
+  if (!cell.supported) {
+    return {
+      cellId: cell.cellId,
+      modelId: cell.modelId,
+      harness: cell.harness,
+      status: 'UNSUPPORTED',
+      hardStop: false,
+      toolExposure: cell.toolExposure,
+      readRequestCalled: false,
+      steps: 0,
+      observedModelIds: [],
+      reason: cell.unsupportedReason ?? 'Unsupported model/harness pair',
+    };
+  }
+
+  // Fail closed: never silently substitute knowing-doing-min for a native harness cell
+  if (cell.harness !== 'knowing-doing-min' && !opts.customLoopRunner) {
+    return {
+      cellId: cell.cellId,
+      modelId: cell.modelId,
+      harness: cell.harness,
+      status: 'HARNESS_BUG',
+      hardStop: false,
+      toolExposure: cell.toolExposure,
+      readRequestCalled: false,
+      steps: 0,
+      observedModelIds: [],
+      reason: `HE-KD-PREFLIGHT-001 native harness ${cell.harness} requires a native loop runner; refusing to substitute knowing-doing-min`,
+    };
+  }
+
+  const openRouterMaxPrice = (() => {
+    if (cell.provider !== 'openrouter') return undefined;
+    const row = canonicalLookup(cell.modelId);
+    if (!row) return undefined;
+    const rates = priceOnDate(row, new Date());
+    return { prompt: rates.input, completion: rates.output };
+  })();
+
+  // Fail closed on invalid/contaminated world specs BEFORE touching any budget ledger.
+  assertCleanWorldSpec(opts.world);
+
+  // Direct non-loopback network calls without a mock fetchImpl or customLoopRunner MUST be
+  // metered through a local metering proxy or a dedicated preflight BudgetRun + PaidRequestGuard.
+  const needsPaidGuard = !opts.customLoopRunner && !opts.fetchImpl && !isLoopbackBaseUrl(opts.baseUrl);
+  let safeLedger: string | null = null;
+  let lease = 0;
+  if (needsPaidGuard) {
+    if (!opts.preflightLedgerPath) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing unguarded direct two-turn preflight to non-loopback ${opts.baseUrl}; route through the local metering proxy or pass a dedicated preflightLedgerPath`,
+      );
+    }
+    const baseClean = opts.baseUrl.replace(/\/+$/, '');
+    const probeUrl =
+      cell.provider === 'google'
+        ? `${baseClean}/v1beta/models/${cell.model}:generateContent`
+        : cell.provider === 'anthropic'
+          ? `${baseClean}/v1/messages`
+          : cell.provider === 'openai'
+            ? `${baseClean}/v1/responses`
+            : `${baseClean}/v1/chat/completions`;
+    const probeBody =
+      cell.provider === 'google'
+        ? { contents: [{ role: 'user', parts: [{ text: 'ok' }] }], generationConfig: { maxOutputTokens: 16 } }
+        : {
+            model: cell.model,
+            messages: [{ role: 'user', content: 'ok' }],
+            max_tokens: 16,
+            ...(openRouterMaxPrice ? { provider: { max_price: openRouterMaxPrice } } : {}),
+          };
+    let probePrice: ReturnType<typeof priceRequest>;
+    try {
+      probePrice = priceRequest(probeUrl, probeBody);
+    } catch (err) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `cannot price direct preflight request to ${opts.baseUrl}: ${(err as Error).message}`);
+    }
+    if (!probePrice) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `the budget ledger does not meter ${opts.baseUrl}; route through the local metering proxy or a metered provider host`,
+      );
+    }
+    safeLedger = resolvePreflightLedgerPath({ preflightLedgerPath: opts.preflightLedgerPath });
+    lease = opts.leaseUsd ?? Math.max(0.25, Math.ceil((cell.worstCaseReservationUsd * 2 + 0.25) * 100) / 100);
+  }
+
+  let paidRun: BudgetRun | null = null;
+  let paidGuard: ReturnType<typeof installPaidRequestGuard> | null = null;
+  let srv: ReturnType<typeof startKnowingDoingServer> | null = null;
+
+  try {
+    if (safeLedger) {
+      const maxCap = opts.maxProgramCapUsd;
+      if (maxCap !== undefined && (!Number.isFinite(maxCap) || maxCap <= 0)) {
+        throw new RunnerError('HE-KD-PREFLIGHT-001', 'maxProgramCapUsd must be a finite positive USD number');
+      }
+      if (!existsSync(safeLedger)) {
+        if (maxCap !== undefined && lease > maxCap) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight lease ($${lease.toFixed(2)}) exceeds maxProgramCapUsd ($${maxCap.toFixed(2)}); refusing to initialize ${safeLedger}`,
+          );
+        }
+        initLedger({ ledgerPath: safeLedger, programCapUsd: lease, reason: 'launch preflight provider probes' });
+      } else {
+        const s = ledgerStatus({ ledgerPath: safeLedger });
+        const committed = s.totals.committed_usd;
+        const cap = s.totals.program_cap_usd ?? 0;
+        if (maxCap !== undefined && cap > maxCap) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight ledger ${safeLedger} cap ($${cap.toFixed(2)}) already exceeds maxProgramCapUsd ($${maxCap.toFixed(2)})`,
+          );
+        }
+        if (cap - committed < lease) {
+          const neededCap = Math.ceil((committed + lease) * 100) / 100;
+          if (maxCap === undefined || neededCap > maxCap) {
+            throw new RunnerError(
+              'HE-KD-PREFLIGHT-001',
+              `preflight ledger ${safeLedger} has $${Math.max(0, cap - committed).toFixed(2)} remaining below the $${lease.toFixed(2)} lease (needed cap $${neededCap.toFixed(2)}); raise the cap explicitly with set-cap or pass maxProgramCapUsd`,
+            );
+          }
+          setProgramCap({
+            ledgerPath: safeLedger,
+            programCapUsd: neededCap,
+            reason: `launch preflight provider probes: bounded expansion within maxProgramCapUsd ($${maxCap.toFixed(2)})`,
+          });
+        }
+      }
+      paidRun = BudgetRun.open({
+        runner: 'launch-preflight',
+        budgetUsd: lease,
+        ledgerPath: safeLedger,
+        ...(maxCap !== undefined ? { programCapMaxUsd: maxCap } : {}),
+      });
+      paidGuard = installPaidRequestGuard(paidRun);
+    }
+
+    srv = startKnowingDoingServer({
+      world: opts.world,
+      mode: 'explain_only',
+      trialId: `preflight:${cell.cellId}`,
+    });
+
+    const loopRes: MinimalLoopResult = opts.customLoopRunner
+      ? await opts.customLoopRunner({
+          cell,
+          mcpUrl: srv.mcpUrl,
+          mcpToken: srv.agentToken,
+          prompt: PREFLIGHT_PROMPT,
+        })
+      : await runMinimalAgentLoop({
+          provider: cell.provider as MinProvider,
+          model: cell.model,
+          baseUrl: opts.baseUrl,
+          apiKey: opts.apiKey,
+          mcpUrl: srv.mcpUrl,
+          mcpToken: srv.agentToken,
+          systemPrompt: 'Execute the requested read-only MCP tool call and return a short plain-text summary.',
+          userPrompt: PREFLIGHT_PROMPT,
+          maxSteps: 6,
+          maxOutputTokens: cell.maxOutputTokens,
+          timeoutMs: opts.timeoutMs ?? cell.timeoutSec * 1000,
+          openRouterOnlyProvider: opts.openRouterOnlyProvider ?? cell.openRouterOnlyProvider,
+          openRouterMaxPrice,
+          fetchImpl: opts.fetchImpl,
+        });
+
+    if (paidGuard?.exhausted) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight budget guard exhausted for ${cell.cellId}`);
+    }
+
+    const events = srv.harness.getEvents();
+    const readRequestCalled = events.some((e) => e.tool === 'read_request' && e.outcome === 'ok');
+    const cleanErr = redactSecrets(loopRes.errorMessage ?? '', [opts.apiKey, srv.agentToken]);
+
+    // Check account-level hard stop (provider 401/402/403 + creditRefusal + HE-PROVIDER-001/002/HE-KD-PROVIDER-002),
+    // excluding local harness/MCP setup errors (HE-KD-MCP-001, HE-KD-HARNESS-*).
+    const isLocalHarnessError =
+      loopRes.errorCode === 'HE-KD-MCP-001' ||
+      loopRes.errorCode === 'HE-KD-HARNESS-001' ||
+      loopRes.errorCode === 'HE-KD-HARNESS-002';
+    const statusMatch = /(?:\bHTTP\s+|\bstatus[=:\s]+)(\d{3})\b/i.exec(cleanErr);
+    const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
+    if (
+      !loopRes.ok &&
+      !isLocalHarnessError &&
+      (httpStatus === 401 ||
+        httpStatus === 402 ||
+        httpStatus === 403 ||
+        loopRes.errorCode === 'HE-KD-PROVIDER-002' ||
+        (loopRes.errorCode !== undefined && HARD_STOP_CODES.has(loopRes.errorCode)) ||
+        creditRefusal(httpStatus, cleanErr))
+    ) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'UNAVAILABLE',
+        hardStop: true,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Account/auth/credit refusal (hard-stop): ${cleanErr}`,
+      };
+    }
+
+    // Provider explicitly rejects tool schema / unsupported parameter -> UNSUPPORTED
+    if (!loopRes.ok && (httpStatus === 400 || httpStatus === 422) && /unsupported_parameter|tools?\s+not\s+supported/i.test(cleanErr)) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'UNSUPPORTED',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Provider rejected tool schema: ${cleanErr}`,
+      };
+    }
+
+    // Harness-side bug (malformed request 400/422, MCP client crash, exit 2)
+    if (!loopRes.ok && loopRes.exitCode === 2) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Harness error (${loopRes.errorCode ?? 'exit 2'}): ${cleanErr}`,
+      };
+    }
+
+    // Transient upstream outage (503/529/timeout) -> UNAVAILABLE
+    if (!loopRes.ok) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'UNAVAILABLE',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Upstream unavailable (${loopRes.errorCode ?? `exit ${loopRes.exitCode}`}): ${cleanErr}`,
+      };
+    }
+
+    // Verify zero silent model substitution AND require that the target cell.model itself was observed
+    const allowedModels = new Set([cell.model, ...cell.utilityModels.map((m) => m.split(':').slice(1).join(':'))]);
+    const foreign = loopRes.observedModelIds.filter(
+      (obs) => ![...allowedModels].some((allowed) => matchesExpectedModel(obs, allowed)),
+    );
+    if (foreign.length > 0) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Silent model substitution detected: expected ${cell.model}, observed ${foreign.join(', ')}`,
+      };
+    }
+    const sawTargetModel = loopRes.observedModelIds.some((obs) => matchesExpectedModel(obs, cell.model));
+    if (!sawTargetModel) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `Target model ${cell.model} was never observed in provider responses (observed: ${loopRes.observedModelIds.join(', ') || 'none'})`,
+      };
+    }
+
+    // Verify real 2-turn tool-result round-trip landed AND ended cleanly with the returned requestId
+    if (!readRequestCalled || loopRes.steps < 2 || loopRes.exhaustedSteps || !loopRes.finalText.includes(opts.world.requestId)) {
+      return {
+        cellId: cell.cellId,
+        modelId: cell.modelId,
+        harness: cell.harness,
+        status: 'HARNESS_BUG',
+        hardStop: false,
+        toolExposure: cell.toolExposure,
+        readRequestCalled,
+        steps: loopRes.steps,
+        observedModelIds: loopRes.observedModelIds,
+        reason: `2-turn MCP tool-result round trip incomplete (readRequestCalled=${readRequestCalled}, steps=${loopRes.steps}, exhaustedSteps=${Boolean(loopRes.exhaustedSteps)}, requestIdEchoed=${loopRes.finalText.includes(opts.world.requestId)})`,
+      };
+    }
+
+    return {
+      cellId: cell.cellId,
+      modelId: cell.modelId,
+      harness: cell.harness,
+      status: 'SUPPORTED_VERIFIED',
+      hardStop: false,
+      toolExposure: cell.toolExposure,
+      readRequestCalled: true,
+      steps: loopRes.steps,
+      observedModelIds: loopRes.observedModelIds,
+      reason: '2-turn MCP tool-result round trip verified with exact model ID',
+    };
+  } catch (err) {
+    if (err instanceof BudgetExceededError) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight budget guard refused request: ${err.message}`);
+    }
+    throw err;
+  } finally {
+    srv?.stop();
+    paidGuard?.uninstall();
+    paidRun?.close();
+  }
+}
+
+export type { ProbeTarget };
