@@ -4536,6 +4536,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         ledgerPath: pfMainLedger,
         receiptOutPath: pfReceiptOut,
         leaseUsd: 2,
+        maxProgramCapUsd: 10,
         treeSha256: treeSha,
         repoRoot,
         env: { OPENAI_API_KEY: 'offline-fake-key' },
@@ -4545,8 +4546,9 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(existsSync(pfMainLedger)).toBe(false); // Never touches main evaluation lease ledger!
       expect(existsSync(pfProduced.preflight_ledger_path)).toBe(true);
-      expect(pfProduced.receipt.preflight_ledger?.requests).toBeGreaterThanOrEqual(1);
+      expect(pfProduced.receipt.preflight_ledger?.requests).toBeGreaterThanOrEqual(3);
       expect(pfProduced.receipt.preflight_ledger?.runners).toContain('launch-preflight');
+      expect(pfProduced.receipt.preflight_ledger?.cell_run_ids?.[oaiMinCell.cellId]).toBeTruthy();
       expect(pfProduced.receipt.cells[0]?.read_request_called).toBe(true);
       expect(pfProduced.receipt.cells[0]?.steps).toBeGreaterThanOrEqual(2);
 
@@ -4608,6 +4610,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         world: C1.world,
         ledgerPath: join(piPfDir, 'eval-lease.sqlite'),
         receiptOutPath: piPfReceipt,
+        maxProgramCapUsd: 15,
         treeSha256: treeSha,
         repoRoot,
         harnessMode: 'process',
@@ -4674,7 +4677,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           requireLedgerAttestation: true,
           expectedLedgerDir: piPfDir,
         }),
-      ).toThrow(/HE-KD-PREFLIGHT-001.*expected ledger directory/);
+      ).toThrow(/HE-KD-PREFLIGHT-001.*expected sibling preflight-ledger\.sqlite/);
 
       // (d) --cap 0.001 fails closed BEFORE runProviderPreflightGate sends any request or creates preflight-ledger.sqlite
       const capFailDir = join(tmpDir, 'pf-cap-fail');
@@ -4702,28 +4705,146 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(capFailFetches).toBe(0);
       expect(existsSync(join(capFailDir, 'preflight-ledger.sqlite'))).toBe(false);
 
-      // (e) Repeated preflight against existing sibling preflight-ledger.sqlite succeeds when --cap is omitted
-      const pfSecond = await runLiveKnowingDoingPreflight({
-        cells: [oaiMinCell],
+      // (e) Mixed knowing-doing-min + native pi preflight + rerun under a single fixed --cap succeeds without deadlock
+      const pfMixedDir = join(tmpDir, 'pf-mixed-e2e');
+      mkdirSync(pfMixedDir, { recursive: true });
+      const pfMixedMainLedger = join(pfMixedDir, 'eval-lease.sqlite');
+      const pfMixed1 = await runLiveKnowingDoingPreflight({
+        cells: [oaiMinCell, piOaiCell],
         world: C1.world,
-        ledgerPath: pfMainLedger,
-        receiptOutPath: join(pfRunDir, 'attested-receipt-2.json'),
+        ledgerPath: pfMixedMainLedger,
+        receiptOutPath: join(pfMixedDir, 'mixed-1.json'),
+        maxProgramCapUsd: 15,
         treeSha256: treeSha,
         repoRoot,
+        harnessMode: 'process',
+        adapter: minAdapter,
         env: { OPENAI_API_KEY: 'offline-fake-key' },
         upstream: { openai: `${FAKE_BASE}/openai` },
         fetchImpl: pfOfflineFetch,
         rawFetch: pfOfflineFetch,
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
       });
-      expect(pfSecond.cells[0]?.status).toBe('SUPPORTED_VERIFIED');
+      expect(pfMixed1.cells.every((c) => c.status === 'SUPPORTED_VERIFIED')).toBe(true);
+      expect(pfMixed1.receipt.preflight_ledger?.cell_run_ids?.[oaiMinCell.cellId]).toBeTruthy();
+      expect(pfMixed1.receipt.preflight_proxy_ledger?.cell_run_ids[piOaiCell.cellId]).toBeTruthy();
+      const pfMixed2 = await runLiveKnowingDoingPreflight({
+        cells: [oaiMinCell, piOaiCell],
+        world: C1.world,
+        ledgerPath: pfMixedMainLedger,
+        receiptOutPath: join(pfMixedDir, 'mixed-2.json'),
+        maxProgramCapUsd: 15,
+        treeSha256: treeSha,
+        repoRoot,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        env: { OPENAI_API_KEY: 'offline-fake-key' },
+        upstream: { openai: `${FAKE_BASE}/openai` },
+        fetchImpl: pfOfflineFetch,
+        rawFetch: pfOfflineFetch,
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+      });
+      expect(pfMixed2.cells.every((c) => c.status === 'SUPPORTED_VERIFIED')).toBe(true);
 
-      // (f) CLI preflight rejects --live combined with --dry-run/--mock, missing required flags, and non-positive --cap
+      // Probe-only / missing cell_run_ids for knowing-doing-min fails closed under requireLedgerAttestation
+      const noMinCellRunIdsPath = writeMutated('p-no-min-cell-run-ids.json', {
+        ...pfProduced.receipt,
+        preflight_ledger: {
+          ...pfProduced.receipt.preflight_ledger!,
+          cell_run_ids: undefined,
+        },
+      });
+      expect(() =>
+        verifyPreflightReceipt(noMinCellRunIdsPath, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*cell_run_ids/);
+
+      // Pointing a knowing-doing-min cell at the 1-call provider probe run_id fails closed (< 2 calls)
+      const probeOnlyRunId = pfProduced.receipt.preflight_ledger!.run_ids.find(
+        (id) => id !== pfProduced.receipt.preflight_ledger!.cell_run_ids?.[oaiMinCell.cellId],
+      );
+      expect(probeOnlyRunId).toBeTruthy();
+      const probeOnlyMinPath = writeMutated('p-probe-only-min.json', {
+        ...pfProduced.receipt,
+        preflight_ledger: {
+          ...pfProduced.receipt.preflight_ledger!,
+          cell_run_ids: { [oaiMinCell.cellId]: probeOnlyRunId! },
+        },
+      });
+      expect(() =>
+        verifyPreflightReceipt(probeOnlyMinPath, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*fewer than 2/);
+
+      // Cross-harness reuse of a native proxy run_id on the same model fails closed
+      const codexOaiCell = cells.find((c) => c.cellId === 'codex::openai:gpt-6.3-astra')!;
+      const crossHarnessProxyPath = writeMutated('p-cross-harness-proxy.json', {
+        ...piPfProduced.receipt,
+        harness_provenance: {
+          ...piPfProduced.receipt.harness_provenance,
+          codex: computeHarnessPreflightFingerprint('codex', repoRoot),
+        },
+        cells: [
+          {
+            ...piPfProduced.receipt.cells[0]!,
+            cell_id: codexOaiCell.cellId,
+            harness: 'codex',
+          },
+        ],
+        preflight_proxy_ledger: {
+          ...piPfProduced.receipt.preflight_proxy_ledger!,
+          cell_run_ids: {
+            [codexOaiCell.cellId]: piPfProduced.receipt.preflight_proxy_ledger!.cell_run_ids[piOaiCell.cellId]!,
+          },
+        },
+      });
+      expect(() =>
+        verifyPreflightReceipt(crossHarnessProxyPath, [codexOaiCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*cell-bound run_id/);
+
+      // Reusing the main evaluation lease ledger as preflight_proxy_ledger fails closed via excludeLedgerPath
+      expect(() =>
+        verifyPreflightReceipt(piPfReceipt, [piOaiCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+          excludeLedgerPath: piPfProduced.receipt.preflight_proxy_ledger!.path,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*main evaluation lease ledger/);
+
+      // (f) CLI preflight rejects --live combined with --dry-run/--mock, missing required flags, omitted --cap, and non-positive --cap
       const cliConflict = await runKnowingDoingCli(['preflight', '--live', '--dry-run']);
       expect(cliConflict.exitCode).toBe(2);
       expect(cliConflict.stderr).toContain('HE-KD-CLI-001');
       const cliMissing = await runKnowingDoingCli(['preflight', '--live']);
       expect(cliMissing.exitCode).toBe(2);
       expect(cliMissing.stderr).toContain('HE-KD-PREFLIGHT-001');
+      const cliMissingCap = await runKnowingDoingCli([
+        'preflight',
+        '--live',
+        '--budget-ledger',
+        join(capFailDir, 'eval-lease.sqlite'),
+        '--preflight-receipt',
+        join(capFailDir, 'r-no-cap.json'),
+      ]);
+      expect(cliMissingCap.exitCode).toBe(EXIT_GATE_HALT);
+      expect(cliMissingCap.stderr).toContain('HE-KD-PREFLIGHT-001');
+      expect(cliMissingCap.stderr).toContain('--cap');
+      expect(existsSync(join(capFailDir, 'preflight-ledger.sqlite'))).toBe(false);
       const cliBadCap = await runKnowingDoingCli([
         'preflight',
         '--live',

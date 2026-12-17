@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { RunnerError } from '../errors.ts';
 import {
@@ -38,6 +38,7 @@ import {
   type MinProvider,
   type MinimalLoopResult,
 } from '../../harnesses/knowing-doing-min/min-harness.ts';
+import { sanitizeComposeProjectName } from '../trial/docker.ts';
 import { checkoutProvenance } from '../trial/provenance.ts';
 import { PINNED_HARNESSES, type CompatibilityStatus, type MatrixCell, type ToolExposureMode } from './matrix.ts';
 
@@ -158,7 +159,7 @@ export function estimateProviderProbeLeaseUsd(
     }
     lease += 2 * reservationUsd(price);
   }
-  return plannedCount === 0 ? 0 : Math.ceil(lease * 100) / 100 + 0.01;
+  return Math.ceil(lease * 100) / 100 + 0.01;
 }
 
 export function listPreflightLedgerRunIds(ledgerPath: string): string[] {
@@ -170,8 +171,11 @@ export function listPreflightLedgerRunIds(ledgerPath: string): string[] {
     db.exec('PRAGMA busy_timeout = 20000');
     const rows = db.query('SELECT run_id FROM runs ORDER BY started_at, run_id').all() as Array<{ run_id: string }>;
     return rows.map((r) => r.run_id);
-  } catch {
-    return [];
+  } catch (err) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `failed to read preflight ledger runs from ${canonical}: ${err instanceof Error ? err.message : String(err)}`,
+    );
   } finally {
     db?.close();
   }
@@ -184,6 +188,7 @@ export async function runProviderPreflightGate(
     preflightLedgerPath?: string;
     leaseUsd?: number;
     maxProgramCapUsd?: number;
+    otherLedgerCommittedUsd?: number;
     probeFn?: ProbeRunnerFn;
     keyLimitOverride?: KeyLimit | null;
     fetchImpl?: typeof fetch;
@@ -211,16 +216,17 @@ export async function runProviderPreflightGate(
       preflightLedgerPath: opts.preflightLedgerPath,
     });
     const probeEnv = opts.env ?? process.env;
+    const otherCommitted = opts.otherLedgerCommittedUsd ?? 0;
     if (opts.maxProgramCapUsd !== undefined) {
       if (!Number.isFinite(opts.maxProgramCapUsd) || opts.maxProgramCapUsd <= 0) {
         throw new RunnerError('HE-KD-PREFLIGHT-001', 'maxProgramCapUsd must be a finite positive USD number');
       }
       const probeLease = estimateProviderProbeLeaseUsd(uniqueModels, probeEnv);
       if (!existsSync(probeLedgerPath)) {
-        if (probeLease > opts.maxProgramCapUsd + 1e-9) {
+        if (otherCommitted + probeLease > opts.maxProgramCapUsd + 1e-9) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
-            `provider probe lease ($${probeLease.toFixed(2)}) exceeds preflight --cap ($${opts.maxProgramCapUsd.toFixed(2)}); refusing to initialize ${probeLedgerPath} or send paid probes`,
+            `provider probe lease ($${probeLease.toFixed(2)}) plus prior preflight spend ($${otherCommitted.toFixed(2)}) exceeds preflight --cap ($${opts.maxProgramCapUsd.toFixed(2)}); refusing to initialize ${probeLedgerPath} or send paid probes`,
           );
         }
       } else {
@@ -233,12 +239,18 @@ export async function runProviderPreflightGate(
             `preflight ledger ${probeLedgerPath} cap ($${cap.toFixed(2)}) already exceeds preflight --cap ($${opts.maxProgramCapUsd.toFixed(2)})`,
           );
         }
+        if (committed + otherCommitted + probeLease > opts.maxProgramCapUsd + 1e-9) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `provider probe lease ($${probeLease.toFixed(2)}) plus prior preflight spend ($${(committed + otherCommitted).toFixed(2)}) exceeds preflight --cap ($${opts.maxProgramCapUsd.toFixed(2)})`,
+          );
+        }
         if (cap - committed < probeLease) {
           const needed = Math.ceil((committed + probeLease) * 100) / 100;
-          if (needed > opts.maxProgramCapUsd + 1e-9) {
+          if (needed + otherCommitted > opts.maxProgramCapUsd + 1e-9) {
             throw new RunnerError(
               'HE-KD-PREFLIGHT-001',
-              `provider probe lease ($${probeLease.toFixed(2)}) on ${probeLedgerPath} requires cap $${needed.toFixed(2)}, above preflight --cap ($${opts.maxProgramCapUsd.toFixed(2)})`,
+              `provider probe lease ($${probeLease.toFixed(2)}) on ${probeLedgerPath} requires cap $${needed.toFixed(2)} (with $${otherCommitted.toFixed(2)} sibling spend), above preflight --cap ($${opts.maxProgramCapUsd.toFixed(2)})`,
             );
           }
         }
@@ -312,6 +324,8 @@ export interface TwoTurnPreflightOptions {
   leaseUsd?: number;
   /** Optional explicit aggregate ceiling when expanding an existing preflight ledger; omitted fails closed. */
   maxProgramCapUsd?: number;
+  /** Committed spend already recorded in a sibling preflight proxy ledger counted against maxProgramCapUsd. */
+  otherLedgerCommittedUsd?: number;
   fetchImpl?: typeof fetch;
   /** Optional bind hostname for the ephemeral MCP server (default 127.0.0.1; pass 0.0.0.0 or gateway for Docker). */
   hostname?: string;
@@ -396,9 +410,13 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
   // Fail closed on invalid/contaminated world specs BEFORE touching any budget ledger.
   assertCleanWorldSpec(opts.world);
 
-  // Direct non-loopback network calls without a mock fetchImpl or customLoopRunner MUST be
-  // metered through a local metering proxy or a dedicated preflight BudgetRun + PaidRequestGuard.
-  const needsPaidGuard = !opts.customLoopRunner && !opts.fetchImpl && !isLoopbackBaseUrl(opts.baseUrl);
+  // Direct non-loopback network calls without customLoopRunner MUST be metered through a local
+  // metering proxy or a dedicated preflight BudgetRun + PaidRequestGuard (including offline
+  // fetchImpl tests when preflightLedgerPath is explicitly supplied).
+  const needsPaidGuard =
+    !opts.customLoopRunner &&
+    !isLoopbackBaseUrl(opts.baseUrl) &&
+    (!opts.fetchImpl || Boolean(opts.preflightLedgerPath));
   let safeLedger: string | null = null;
   let lease = 0;
   if (needsPaidGuard) {
@@ -449,14 +467,15 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
   try {
     if (safeLedger) {
       const maxCap = opts.maxProgramCapUsd;
+      const otherCommitted = opts.otherLedgerCommittedUsd ?? 0;
       if (maxCap !== undefined && (!Number.isFinite(maxCap) || maxCap <= 0)) {
         throw new RunnerError('HE-KD-PREFLIGHT-001', 'maxProgramCapUsd must be a finite positive USD number');
       }
       if (!existsSync(safeLedger)) {
-        if (maxCap !== undefined && lease > maxCap) {
+        if (maxCap !== undefined && otherCommitted + lease > maxCap + 1e-9) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
-            `preflight lease ($${lease.toFixed(2)}) exceeds maxProgramCapUsd ($${maxCap.toFixed(2)}); refusing to initialize ${safeLedger}`,
+            `preflight lease ($${lease.toFixed(2)}) plus prior spend ($${otherCommitted.toFixed(2)}) exceeds maxProgramCapUsd ($${maxCap.toFixed(2)}); refusing to initialize ${safeLedger}`,
           );
         }
         initLedger({ ledgerPath: safeLedger, programCapUsd: lease, reason: 'launch preflight provider probes' });
@@ -464,15 +483,21 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         const s = ledgerStatus({ ledgerPath: safeLedger });
         const committed = s.totals.committed_usd;
         const cap = s.totals.program_cap_usd ?? 0;
-        if (maxCap !== undefined && cap > maxCap) {
+        if (maxCap !== undefined && cap > maxCap + 1e-9) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
             `preflight ledger ${safeLedger} cap ($${cap.toFixed(2)}) already exceeds maxProgramCapUsd ($${maxCap.toFixed(2)})`,
           );
         }
+        if (maxCap !== undefined && committed + otherCommitted + lease > maxCap + 1e-9) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight lease ($${lease.toFixed(2)}) plus combined committed spend ($${(committed + otherCommitted).toFixed(2)}) exceeds maxProgramCapUsd ($${maxCap.toFixed(2)})`,
+          );
+        }
         if (cap - committed < lease) {
           const neededCap = Math.ceil((committed + lease) * 100) / 100;
-          if (maxCap === undefined || neededCap > maxCap) {
+          if (maxCap === undefined || neededCap + otherCommitted > maxCap + 1e-9) {
             throw new RunnerError(
               'HE-KD-PREFLIGHT-001',
               `preflight ledger ${safeLedger} has $${Math.max(0, cap - committed).toFixed(2)} remaining below the $${lease.toFixed(2)} lease (needed cap $${neededCap.toFixed(2)}); raise the cap explicitly with set-cap or pass maxProgramCapUsd`,
@@ -491,7 +516,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         ledgerPath: safeLedger,
         ...(maxCap !== undefined ? { programCapMaxUsd: maxCap } : {}),
       });
-      paidGuard = installPaidRequestGuard(paidRun);
+      paidGuard = installPaidRequestGuard(paidRun, opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {});
     }
 
     srv = startKnowingDoingServer({
@@ -522,7 +547,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
           timeoutMs: opts.timeoutMs ?? cell.timeoutSec * 1000,
           openRouterOnlyProvider: opts.openRouterOnlyProvider ?? cell.openRouterOnlyProvider,
           openRouterMaxPrice,
-          fetchImpl: opts.fetchImpl,
+          ...(paidGuard ? {} : opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
         });
 
     if (paidGuard?.exhausted) {
@@ -715,6 +740,7 @@ export interface PreflightLedgerAttestation {
   models: string[];
   latest_at: string;
   sha256: string;
+  cell_run_ids?: Record<string, string>;
 }
 
 export interface PreflightProxyLedgerAttestation extends PreflightLedgerAttestation {
@@ -757,6 +783,8 @@ export function computePreflightLedgerEvidence(
   models: string[];
   run_models: Record<string, string[]>;
   run_entry_counts: Record<string, number>;
+  run_latest_at: Record<string, string>;
+  model_latest_at: Record<string, string>;
   latest_at: string;
   sha256: string;
 } {
@@ -764,7 +792,7 @@ export function computePreflightLedgerEvidence(
   if (!existsSync(canonical)) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
-      `preflight ledger not found at ${canonical}; run "bun run knowing-doing preflight --live" to generate an attested receipt`,
+      `preflight ledger not found at ${canonical}; run "bun run knowing-doing preflight --live --budget-ledger <path> --preflight-receipt <path> --cap <usd>" to generate an attested receipt`,
     );
   }
   let db: Database | null = null;
@@ -789,18 +817,22 @@ export function computePreflightLedgerEvidence(
       run_id: string;
       description: string;
       status: string;
+      actual_usd: number | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
       created_at: string;
       settled_at: string | null;
     };
+    const tokenFilter = "status = 'reconciled' AND (COALESCE(input_tokens, 0) > 0 OR COALESCE(output_tokens, 0) > 0)";
     const entries: EntryRow[] = scopedRunIds
       ? (db
           .query(
-            `SELECT seq, run_id, description, status, created_at, settled_at FROM entries WHERE status = 'reconciled' AND run_id IN (${scopedRunIds.map(() => '?').join(', ')}) ORDER BY seq`,
+            `SELECT seq, run_id, description, status, actual_usd, input_tokens, output_tokens, created_at, settled_at FROM entries WHERE ${tokenFilter} AND run_id IN (${scopedRunIds.map(() => '?').join(', ')}) ORDER BY seq`,
           )
           .all(...scopedRunIds) as EntryRow[])
       : (db
           .query(
-            "SELECT seq, run_id, description, status, created_at, settled_at FROM entries WHERE status = 'reconciled' ORDER BY seq",
+            `SELECT seq, run_id, description, status, actual_usd, input_tokens, output_tokens, created_at, settled_at FROM entries WHERE ${tokenFilter} ORDER BY seq`,
           )
           .all() as EntryRow[]);
     const runIds = [...new Set(entries.map((e) => e.run_id))].sort();
@@ -814,12 +846,26 @@ export function computePreflightLedgerEvidence(
     }
     const runEntryCounts: Record<string, number> = {};
     const runModelSets = new Map<string, Set<string>>();
+    const runLatestMs = new Map<string, { ms: number; ts: string }>();
+    const modelLatestMs = new Map<string, { ms: number; ts: string }>();
     const allModels = new Set<string>();
     let latestMs = -1;
     let latestAt = '';
     for (const e of entries) {
       runEntryCounts[e.run_id] = (runEntryCounts[e.run_id] ?? 0) + 1;
       const norm = normalizeLedgerModelToken(e.description);
+      const ts = e.settled_at ?? e.created_at;
+      const ms = Date.parse(ts);
+      if (Number.isFinite(ms)) {
+        if (ms >= latestMs) {
+          latestMs = ms;
+          latestAt = ts;
+        }
+        const prevRun = runLatestMs.get(e.run_id);
+        if (!prevRun || ms >= prevRun.ms) {
+          runLatestMs.set(e.run_id, { ms, ts });
+        }
+      }
       if (norm) {
         allModels.add(norm);
         let s = runModelSets.get(e.run_id);
@@ -828,17 +874,25 @@ export function computePreflightLedgerEvidence(
           runModelSets.set(e.run_id, s);
         }
         s.add(norm);
-      }
-      const ts = e.settled_at ?? e.created_at;
-      const ms = Date.parse(ts);
-      if (Number.isFinite(ms) && ms >= latestMs) {
-        latestMs = ms;
-        latestAt = ts;
+        if (Number.isFinite(ms)) {
+          const prevMod = modelLatestMs.get(norm);
+          if (!prevMod || ms >= prevMod.ms) {
+            modelLatestMs.set(norm, { ms, ts });
+          }
+        }
       }
     }
     const runModels: Record<string, string[]> = {};
     for (const [rid, set] of runModelSets) {
       runModels[rid] = [...set].sort();
+    }
+    const runLatestAt: Record<string, string> = {};
+    for (const [rid, rec] of runLatestMs) {
+      runLatestAt[rid] = rec.ts;
+    }
+    const modelLatestAt: Record<string, string> = {};
+    for (const [mod, rec] of modelLatestMs) {
+      modelLatestAt[mod] = rec.ts;
     }
     const sha256 = createHash('sha256')
       .update(JSON.stringify({ runs, entries }), 'utf8')
@@ -851,6 +905,8 @@ export function computePreflightLedgerEvidence(
       models: [...allModels].sort(),
       run_models: runModels,
       run_entry_counts: runEntryCounts,
+      run_latest_at: runLatestAt,
+      model_latest_at: modelLatestAt,
       latest_at: latestAt,
       sha256,
     };
@@ -914,6 +970,7 @@ export function writePreflightReceipt(
     repoRoot?: string;
     preflightLedgerPath?: string;
     preflightRunIds?: string[];
+    preflightMinCellRunIds?: Record<string, string>;
     preflightProxyLedgerPath?: string;
     preflightProxyCellRunIds?: Record<string, string>;
   },
@@ -970,6 +1027,9 @@ export function writePreflightReceipt(
           models: ev.models,
           latest_at: ev.latest_at,
           sha256: ev.sha256,
+          ...(meta.preflightMinCellRunIds && Object.keys(meta.preflightMinCellRunIds).length > 0
+            ? { cell_run_ids: { ...meta.preflightMinCellRunIds } }
+            : {}),
         };
       }
     }
@@ -1045,6 +1105,7 @@ export function verifyPreflightReceipt(
     boundReceiptSha256?: string;
     requireLedgerAttestation?: boolean;
     expectedLedgerDir?: string;
+    excludeLedgerPath?: string;
   },
 ): {
   receipt: PreflightReceipt;
@@ -1236,6 +1297,15 @@ export function verifyPreflightReceipt(
     );
   }
   if (opts?.requireLedgerAttestation) {
+    const assertFreshTs = (ts: string | undefined, label: string): void => {
+      const ms = ts ? Date.parse(ts) : NaN;
+      if (!Number.isFinite(ms) || ms > nowMs + 60_000 || (!isBoundResumeReceipt && nowMs - ms > maxAgeMs)) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `preflight receipt (${resolved}) ${label} (${ts ?? 'missing'}) is outside the preflight freshness window; re-run "bun run knowing-doing preflight --live"`,
+        );
+      }
+    };
     const pl = obj.preflight_ledger as Record<string, unknown> | undefined;
     if (
       !pl ||
@@ -1250,7 +1320,8 @@ export function verifyPreflightReceipt(
       !Number.isInteger(pl.requests) ||
       pl.requests < 1 ||
       !Array.isArray(pl.runners) ||
-      !pl.runners.includes('launch-preflight') ||
+      pl.runners.length === 0 ||
+      !pl.runners.every((r) => r === 'launch-preflight') ||
       !Array.isArray(pl.models) ||
       pl.models.length === 0 ||
       !pl.models.every((m) => typeof m === 'string' && m.includes(':')) ||
@@ -1261,20 +1332,33 @@ export function verifyPreflightReceipt(
     ) {
       throw new RunnerError(
         'HE-KD-PREFLIGHT-001',
-        `preflight receipt (${resolved}) is missing verifiable preflight_ledger attestation; generate it via "bun run knowing-doing preflight --live --budget-ledger <path> --preflight-receipt <path>"`,
+        `preflight receipt (${resolved}) is missing verifiable preflight_ledger attestation; generate it via "bun run knowing-doing preflight --live --budget-ledger <path> --preflight-receipt <path> --cap <usd>"`,
       );
     }
-    if (opts.expectedLedgerDir && dirname(resolve(pl.path)) !== resolve(opts.expectedLedgerDir)) {
+    const resolvedPlPath = resolve(pl.path);
+    if (opts.excludeLedgerPath && resolvedPlPath === resolve(ledgerPaths(opts.excludeLedgerPath).ledger)) {
       throw new RunnerError(
         'HE-KD-PREFLIGHT-001',
-        `preflight receipt (${resolved}) preflight_ledger (${pl.path}) is not in the expected ledger directory (${resolve(opts.expectedLedgerDir)})`,
+        `preflight receipt (${resolved}) preflight_ledger (${pl.path}) cannot be the main evaluation lease ledger`,
       );
+    }
+    if (opts.expectedLedgerDir) {
+      if (
+        dirname(resolvedPlPath) !== resolve(opts.expectedLedgerDir) ||
+        basename(resolvedPlPath) !== 'preflight-ledger.sqlite'
+      ) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `preflight receipt (${resolved}) preflight_ledger (${pl.path}) is not the expected sibling preflight-ledger.sqlite in ${resolve(opts.expectedLedgerDir)}`,
+        );
+      }
     }
     const plRunIds = pl.run_ids as string[];
     const liveEvidence = computePreflightLedgerEvidence(pl.path, { runIds: plRunIds });
     if (
       liveEvidence.requests !== pl.requests ||
-      !liveEvidence.runners.includes('launch-preflight') ||
+      liveEvidence.runners.length === 0 ||
+      !liveEvidence.runners.every((r) => r === 'launch-preflight') ||
       liveEvidence.latest_at !== pl.latest_at ||
       liveEvidence.sha256 !== pl.sha256
     ) {
@@ -1283,13 +1367,7 @@ export function verifyPreflightReceipt(
         `preflight receipt (${resolved}) preflight_ledger attestation does not match settled SQLite ledger ${pl.path}; re-run "bun run knowing-doing preflight --live"`,
       );
     }
-    const latestMs = Date.parse(liveEvidence.latest_at);
-    if (!Number.isFinite(latestMs) || latestMs > nowMs + 60_000 || (!isBoundResumeReceipt && nowMs - latestMs > maxAgeMs)) {
-      throw new RunnerError(
-        'HE-KD-PREFLIGHT-001',
-        `preflight receipt (${resolved}) preflight_ledger settled entries (${liveEvidence.latest_at}) are outside the preflight freshness window; re-run "bun run knowing-doing preflight --live"`,
-      );
-    }
+    assertFreshTs(liveEvidence.latest_at, 'preflight_ledger settled entries');
     const attestedModels = new Set(liveEvidence.models);
     const missingAttestedModels = [...requiredModels].filter((m) => !attestedModels.has(m));
     if (missingAttestedModels.length > 0) {
@@ -1297,6 +1375,50 @@ export function verifyPreflightReceipt(
         'HE-KD-PREFLIGHT-001',
         `preflight receipt (${resolved}) preflight_ledger lacks settled reconciled entries for required model(s): ${missingAttestedModels.join(', ')}`,
       );
+    }
+    for (const m of requiredModels) {
+      assertFreshTs(liveEvidence.model_latest_at[m], `preflight_ledger settled entry for ${m}`);
+    }
+
+    const minCells = supportedCells.filter((c) => c.harness === 'knowing-doing-min');
+    if (minCells.length > 0) {
+      const minCellMap = pl.cell_run_ids as Record<string, unknown> | undefined;
+      if (!minCellMap || typeof minCellMap !== 'object' || Array.isArray(minCellMap)) {
+        throw new RunnerError(
+          'HE-KD-PREFLIGHT-001',
+          `preflight receipt (${resolved}) preflight_ledger is missing per-cell cell_run_ids for knowing-doing-min`,
+        );
+      }
+      const seenMinRunIds = new Set<string>();
+      for (const c of minCells) {
+        const rid = minCellMap[c.cellId];
+        if (typeof rid !== 'string' || !plRunIds.includes(rid)) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight receipt (${resolved}) preflight_ledger is missing attested 2-turn run_id for ${c.cellId}`,
+          );
+        }
+        if (seenMinRunIds.has(rid)) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight receipt (${resolved}) preflight_ledger reuses run_id ${rid} across multiple cells`,
+          );
+        }
+        seenMinRunIds.add(rid);
+        if ((liveEvidence.run_entry_counts[rid] ?? 0) < 2) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight receipt (${resolved}) preflight_ledger has fewer than 2 settled token-bearing calls for ${c.cellId}`,
+          );
+        }
+        if (!(liveEvidence.run_models[rid] ?? []).includes(c.modelId)) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight receipt (${resolved}) preflight_ledger run ${rid} lacks settled call for ${c.modelId}`,
+          );
+        }
+        assertFreshTs(liveEvidence.run_latest_at[rid], `preflight_ledger run ${rid} for ${c.cellId}`);
+      }
     }
 
     const nativeCells = supportedCells.filter((c) => c.harness !== 'knowing-doing-min');
@@ -1315,7 +1437,8 @@ export function verifyPreflightReceipt(
         !Number.isInteger(ppl.requests) ||
         ppl.requests < nativeCells.length * 2 ||
         !Array.isArray(ppl.runners) ||
-        !ppl.runners.includes('metering-proxy') ||
+        ppl.runners.length === 0 ||
+        !ppl.runners.every((r) => r === 'metering-proxy') ||
         typeof ppl.latest_at !== 'string' ||
         !Number.isFinite(Date.parse(ppl.latest_at)) ||
         typeof ppl.sha256 !== 'string' ||
@@ -1329,11 +1452,23 @@ export function verifyPreflightReceipt(
           `preflight receipt (${resolved}) is missing verifiable preflight_proxy_ledger attestation for native harness cell(s)`,
         );
       }
-      if (opts.expectedLedgerDir && dirname(resolve(ppl.path)) !== resolve(opts.expectedLedgerDir)) {
+      const resolvedPplPath = resolve(ppl.path);
+      if (opts.excludeLedgerPath && resolvedPplPath === resolve(ledgerPaths(opts.excludeLedgerPath).ledger)) {
         throw new RunnerError(
           'HE-KD-PREFLIGHT-001',
-          `preflight receipt (${resolved}) preflight_proxy_ledger (${ppl.path}) is not in the expected ledger directory (${resolve(opts.expectedLedgerDir)})`,
+          `preflight receipt (${resolved}) preflight_proxy_ledger (${ppl.path}) cannot be the main evaluation lease ledger`,
         );
+      }
+      if (opts.expectedLedgerDir) {
+        if (
+          dirname(resolvedPplPath) !== resolve(opts.expectedLedgerDir) ||
+          basename(resolvedPplPath) !== 'preflight-proxy-lease.sqlite'
+        ) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight receipt (${resolved}) preflight_proxy_ledger (${ppl.path}) is not the expected sibling preflight-proxy-lease.sqlite in ${resolve(opts.expectedLedgerDir)}`,
+          );
+        }
       }
       const pplRunIds = ppl.run_ids as string[];
       const liveProxy = computePreflightLedgerEvidence(ppl.path, {
@@ -1342,7 +1477,8 @@ export function verifyPreflightReceipt(
       });
       if (
         liveProxy.requests !== ppl.requests ||
-        !liveProxy.runners.includes('metering-proxy') ||
+        liveProxy.runners.length === 0 ||
+        !liveProxy.runners.every((r) => r === 'metering-proxy') ||
         liveProxy.latest_at !== ppl.latest_at ||
         liveProxy.sha256 !== ppl.sha256
       ) {
@@ -1351,30 +1487,29 @@ export function verifyPreflightReceipt(
           `preflight receipt (${resolved}) preflight_proxy_ledger attestation does not match settled SQLite ledger ${ppl.path}`,
         );
       }
-      const proxyLatestMs = Date.parse(liveProxy.latest_at);
-      if (
-        !Number.isFinite(proxyLatestMs) ||
-        proxyLatestMs > nowMs + 60_000 ||
-        (!isBoundResumeReceipt && nowMs - proxyLatestMs > maxAgeMs)
-      ) {
-        throw new RunnerError(
-          'HE-KD-PREFLIGHT-001',
-          `preflight receipt (${resolved}) preflight_proxy_ledger settled entries (${liveProxy.latest_at}) are outside the preflight freshness window`,
-        );
-      }
+      assertFreshTs(liveProxy.latest_at, 'preflight_proxy_ledger settled entries');
       const cellRunMap = ppl.cell_run_ids as Record<string, unknown>;
+      const seenNativeRunIds = new Set<string>();
       for (const c of nativeCells) {
         const rid = cellRunMap[c.cellId];
-        if (typeof rid !== 'string' || !pplRunIds.includes(rid)) {
+        const expectedPrefix = `${sanitizeComposeProjectName(`preflight-${c.cellId}`)}-`;
+        if (typeof rid !== 'string' || !pplRunIds.includes(rid) || !rid.startsWith(expectedPrefix)) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
-            `preflight receipt (${resolved}) preflight_proxy_ledger is missing attested run_id for native cell ${c.cellId}`,
+            `preflight receipt (${resolved}) preflight_proxy_ledger is missing cell-bound run_id for native cell ${c.cellId}`,
           );
         }
+        if (seenNativeRunIds.has(rid)) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight receipt (${resolved}) preflight_proxy_ledger reuses run_id ${rid} across multiple native cells`,
+          );
+        }
+        seenNativeRunIds.add(rid);
         if ((liveProxy.run_entry_counts[rid] ?? 0) < 2) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
-            `preflight receipt (${resolved}) preflight_proxy_ledger has fewer than 2 settled reconciled calls for native cell ${c.cellId}`,
+            `preflight receipt (${resolved}) preflight_proxy_ledger has fewer than 2 settled token-bearing calls for native cell ${c.cellId}`,
           );
         }
         if (!(liveProxy.run_models[rid] ?? []).includes(c.modelId)) {
@@ -1383,6 +1518,7 @@ export function verifyPreflightReceipt(
             `preflight receipt (${resolved}) preflight_proxy_ledger run ${rid} lacks settled call for ${c.modelId}`,
           );
         }
+        assertFreshTs(liveProxy.run_latest_at[rid], `preflight_proxy_ledger run ${rid} for ${c.cellId}`);
       }
     }
   }
