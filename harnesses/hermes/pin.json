@@ -98,7 +98,7 @@
     "api_key_env": "XAI_API_KEY (from HE_MODEL_API_KEY)",
     "config_path": "config/config.xai.yaml",
     "disabled_toolsets": ["web", "search", "x_search"],
-    "reasoning_effort": "medium",
+    "reasoning_effort": "medium (config/config.xai.yaml sets agent.reasoning_effort: medium; Hermes v2026.9.24 agent/transports/codex.py gates wire reasoning on grok_supports_reasoning_effort which returns False for grok-4.7, so wire /v1/responses omits reasoning)",
     "max_output_tokens": 128000
   },
   "state_paths": [

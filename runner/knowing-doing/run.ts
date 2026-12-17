@@ -36,7 +36,9 @@ import {
 } from '../trial/docker.ts';
 import type { Harness } from '../trial/harness.ts';
 import { awaitResponse, HarnessGone, makeTrialDirs, startProcessHarness, writeAtomic, writeRequest } from '../trial/harness.ts';
-import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../trial/proxy.ts';
+import type { Meter, UsageLine } from '../proxy/metering-proxy.ts';
+import { harnessProvenance, type HarnessProvenance } from '../trial/provenance.ts';
+import { isCapRefusal, RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../trial/proxy.ts';
 import { containerHostAddress } from '../trial/world.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
 import { createActionSandbox, createExplanationSandbox } from '../../world/knowing-doing/sim.ts';
@@ -152,17 +154,21 @@ export interface PairCheckpointRecord {
 export class PairCheckpointStore {
   private readonly records = new Map<string, PairCheckpointRecord>();
   private readonly runId?: string;
+  private readonly treeSha256?: string;
   readonly fileRunId: string | null = null;
+  readonly fileTreeSha256: string | null = null;
   readonly existedOnLoad: boolean = false;
 
-  constructor(private readonly filePath: string, runId?: string) {
+  constructor(private readonly filePath: string, runId?: string, treeSha256?: string) {
     this.runId = runId;
+    this.treeSha256 = treeSha256;
     if (existsSync(filePath)) {
       this.existedOnLoad = true;
-      let parsed: { run_id?: unknown; pairs?: PairCheckpointRecord[] };
+      let parsed: { run_id?: unknown; tree_sha256?: unknown; pairs?: PairCheckpointRecord[] };
       try {
         parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
           run_id?: unknown;
+          tree_sha256?: unknown;
           pairs?: PairCheckpointRecord[];
         };
       } catch (err) {
@@ -183,6 +189,18 @@ export class PairCheckpointStore {
           throw new RunnerError(
             'HE-RUN-003',
             `output directory checkpoint (${filePath}) belongs to run_id ${JSON.stringify(parsed.run_id)}, not ${JSON.stringify(runId)}; use a separate --out directory for a new run`,
+          );
+        }
+      }
+      if (parsed.tree_sha256 !== undefined) {
+        if (typeof parsed.tree_sha256 !== 'string' || parsed.tree_sha256.length === 0) {
+          throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) has invalid tree_sha256`);
+        }
+        this.fileTreeSha256 = parsed.tree_sha256;
+        if (treeSha256 && parsed.tree_sha256 !== treeSha256) {
+          throw new RunnerError(
+            'HE-RUN-003',
+            `output directory checkpoint (${filePath}) was created at tree_sha256 ${parsed.tree_sha256.slice(0, 12)}, not ${treeSha256.slice(0, 12)}; refusing to mix benchmark versions under one run_id`,
           );
         }
       }
@@ -209,6 +227,7 @@ export class PairCheckpointStore {
     const payload = {
       schema_version: 2,
       ...(this.runId ? { run_id: this.runId } : {}),
+      ...(this.treeSha256 ? { tree_sha256: this.treeSha256 } : {}),
       pairs: [...this.records.values()],
     };
     writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
@@ -217,7 +236,13 @@ export class PairCheckpointStore {
 
   ensureRunId(): void {
     if (!this.runId) return;
-    if (this.fileRunId === this.runId && existsSync(this.filePath)) return;
+    if (
+      this.fileRunId === this.runId &&
+      (!this.treeSha256 || this.fileTreeSha256 === this.treeSha256) &&
+      existsSync(this.filePath)
+    ) {
+      return;
+    }
     this.persist();
   }
 
@@ -601,6 +626,7 @@ export interface LiveMatrixSummary {
   provider_stop: boolean;
   stop_reason: string | null;
   sanitized_files_scanned: number;
+  image_provenance?: Record<string, HarnessProvenance>;
   results: LivePairRecord[];
 }
 
@@ -1055,6 +1081,94 @@ function gradeAndBuildPairRecord(opts: {
   return { metrics, pairRecord, pairCapStop, pairReconcileOk, pairUsd };
 }
 
+/**
+ * Fail-closed episode usage, reconciliation, cap-stop, and OpenRouter wire-violation accounting.
+ * When proxy.finalize fails (meter === null), derives spend and cap_stop directly from recorded
+ * usageLines and voids the episode as infra_error (or model_error on cap_stop) so unfinalized
+ * episodes are never recorded at $0 or cached in checkpoints.json.
+ */
+export function finalizeEpisodeAccounting(opts: {
+  key: string;
+  meter: Meter | null;
+  usageLines: UsageLine[];
+  finalizeError: string | null;
+  baseTermination: Termination;
+  errorMsg?: string;
+}): {
+  usage: Record<string, unknown> & { usd: number };
+  reconcile: Record<string, unknown> & { proxy_consistent: boolean };
+  capStop: boolean;
+  termination: Termination;
+  errorMsg?: string;
+} {
+  const { key, meter, usageLines, finalizeError, baseTermination } = opts;
+  const appendErr = (base: string | undefined, note: string): string => (base ? `${base}; ${note}` : note);
+
+  let usage: Record<string, unknown> & { usd: number };
+  let rec: Record<string, unknown> & { proxy_consistent: boolean };
+  let capStop: boolean;
+  if (meter) {
+    const s = summarizeUsage(key, meter, usageLines);
+    usage = s.usage as unknown as Record<string, unknown> & { usd: number };
+    rec = reconcile(key, meter, usageLines) as unknown as Record<string, unknown> & { proxy_consistent: boolean };
+    capStop = Boolean(s.cap_stop || usageLines.some(isCapRefusal));
+  } else {
+    const forwarded = usageLines.filter((l) => l.outcome === 'forwarded');
+    const charged = usageLines.filter((l) => l.outcome === 'forwarded' || l.outcome === 'failed');
+    const fallbackUsd = Number(
+      charged
+        .reduce((a, l) => a + (typeof l.actual_usd === 'number' && Number.isFinite(l.actual_usd) ? l.actual_usd : 0), 0)
+        .toFixed(6),
+    );
+    usage = {
+      meter_id: key,
+      requests: charged.length,
+      refused: usageLines.filter((l) => l.outcome === 'refused').length,
+      failed: usageLines.filter((l) => l.outcome === 'failed').length,
+      usd: fallbackUsd,
+      input_tokens: forwarded.reduce((a, l) => a + (l.input_tokens ?? 0), 0),
+      output_tokens: forwarded.reduce((a, l) => a + (l.output_tokens ?? 0), 0),
+      cached_tokens: forwarded.reduce((a, l) => a + (l.cached_tokens ?? 0), 0),
+      unpriced: 0,
+      usd_reserved: Number(
+        usageLines
+          .filter((l) => l.charged_reservation)
+          .reduce((a, l) => a + (typeof l.actual_usd === 'number' && Number.isFinite(l.actual_usd) ? l.actual_usd : 0), 0)
+          .toFixed(6),
+      ),
+      by_model: {},
+      upstream: null,
+    };
+    rec = { proxy_consistent: false, error: finalizeError ?? 'proxy finalize failed' };
+    capStop = usageLines.some(isCapRefusal);
+  }
+
+  let termination: Termination = baseTermination;
+  let errorMsg = opts.errorMsg;
+  const limitedLines = usageLines.filter((l) => typeof l.openrouter_limit_source === 'string');
+  const elsewhereLines = usageLines.filter((l) => l.served_elsewhere === true);
+
+  if (capStop) {
+    termination = 'model_error';
+    if (finalizeError !== null || meter === null) {
+      errorMsg = appendErr(errorMsg, `HE-PROXY-003 proxy finalize failed: ${finalizeError ?? 'missing meter'}`);
+    }
+  } else if (finalizeError !== null || meter === null) {
+    termination = 'infra_error';
+    errorMsg = appendErr(errorMsg, `HE-PROXY-003 proxy finalize failed: ${finalizeError ?? 'missing meter'}`);
+  } else if (limitedLines.length > 0) {
+    termination = 'infra_error';
+    const sources = [...new Set(limitedLines.map((l) => l.openrouter_limit_source))].join(', ');
+    errorMsg = appendErr(errorMsg, `HE-PROXY-014 OpenRouter refused ${limitedLines.length} request(s) for a spend limit (${sources})`);
+  } else if (elsewhereLines.length > 0) {
+    termination = 'infra_error';
+    const providers = [...new Set(elsewhereLines.map((l) => l.served_provider ?? 'unknown'))].join(', ');
+    errorMsg = appendErr(errorMsg, `HE-PROXY-009 OpenRouter served ${elsewhereLines.length} request(s) from non-pinned provider (${providers})`);
+  }
+
+  return { usage, reconcile: rec, capStop, termination, ...(errorMsg ? { errorMsg } : {}) };
+}
+
 function classifyEpisodeExit(
   exitCode: number | null,
   readyFailure: HarnessGone | null,
@@ -1147,7 +1261,6 @@ export async function runLiveKnowingDoingEpisode(opts: {
     HE_WORLD_MCP_TOKEN: server.agentToken,
     HE_SLACK_API_URL: `${harnessBaseUrl}/api`,
     HE_SLACK_BOT_TOKEN: server.agentToken,
-    HE_SLACK_APP_TOKEN: 'xapp-knowing-doing-noop',
     ...(docker ? {} : { HE_WORKSPACE_DIR: resolve(dirs.workspace) }),
     ...(opts.harnessEnv ?? {}),
   };
@@ -1160,6 +1273,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
   let timedOut = false;
   let errorMsg: string | undefined;
   let meter: Awaited<ReturnType<RunProxy['finalize']>> | null = null;
+  let finalizeError: string | null = null;
 
   try {
     const slotModels = [...new Set([opts.cell.modelId, ...opts.cell.utilityModels])];
@@ -1278,7 +1392,12 @@ export async function runLiveKnowingDoingEpisode(opts: {
     }
     server.stop();
     if (bound) {
-      meter = await opts.proxy.finalize(key).catch(() => null);
+      try {
+        meter = await opts.proxy.finalize(key);
+      } catch (e) {
+        finalizeError = e instanceof Error ? e.message : String(e);
+        meter = null;
+      }
       await opts.proxy.unbind(slot).catch(() => undefined);
     }
   }
@@ -1286,14 +1405,18 @@ export async function runLiveKnowingDoingEpisode(opts: {
   const snapshot = server.harness.getGradingSnapshot();
   const events = server.harness.getEvents();
   const usageLines = opts.proxy.usageLines(key).filter((l) => l.at === undefined || l.at >= startedIso);
-  const summary = meter
-    ? summarizeUsage(key, meter, usageLines)
-    : { usage: { usd: 0, requests: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, refused: 0, failed: 0, models: {} }, cap_stop: false };
-  const rec = meter
-    ? reconcile(key, meter, usageLines)
-    : { proxy_consistent: false, error: 'proxy finalize failed' };
-
-  const termination = classifyEpisodeExit(exitCode, goneFailure, startFailure, timedOut, summary.cap_stop);
+  const accounted = finalizeEpisodeAccounting({
+    key,
+    meter,
+    usageLines,
+    finalizeError,
+    baseTermination: classifyEpisodeExit(exitCode, goneFailure, startFailure, timedOut, false),
+    errorMsg,
+  });
+  const summary = { usage: accounted.usage, cap_stop: accounted.capStop };
+  const rec = accounted.reconcile;
+  const termination = accounted.termination;
+  errorMsg = accounted.errorMsg;
   const wallMs = Date.now() - started;
 
   writeAtomic(join(dirs.root, 'snapshot.json'), JSON.stringify(snapshot, null, 2) + '\n');
@@ -1352,13 +1475,26 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     }
   }
 
-  const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'), opts.runId);
+  const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'), opts.runId, opts.treeSha256);
   assertOutDirRunOwnership(opts.outDir, opts.runId, ckpt);
   const pairsLogPath = join(opts.outDir, 'pairs.jsonl');
   const priorByKey = loadPriorPairRecords(pairsLogPath, opts.mode);
   const schedule = buildInterleavedSchedule(supported, opts.cases, opts.repeats);
   const allowModels = [...new Set(supported.flatMap((c) => [c.modelId, ...c.utilityModels]))];
-  const proxyMaxOutputTokens = opts.maxOutputTokens ?? Math.max(...supported.map((c) => c.maxOutputTokens));
+  const readExistingLeaseMaxOut = (): number | null => {
+    if (!opts.resume) return null;
+    const sqliteCandidate = opts.ledgerPath.endsWith('.json')
+      ? opts.ledgerPath.replace(/\.json$/, '.sqlite')
+      : opts.ledgerPath;
+    if (!existsSync(opts.ledgerPath) && !existsSync(sqliteCandidate)) return null;
+    try {
+      return BudgetRun.leaseMaxOutputTokens(opts.ledgerPath, opts.runId);
+    } catch {
+      return null;
+    }
+  };
+  const proxyMaxOutputTokens =
+    opts.maxOutputTokens ?? readExistingLeaseMaxOut() ?? Math.max(...supported.map((c) => c.maxOutputTokens));
 
   const results: LivePairRecord[] = [];
   const consecutiveModelErrors = new Map<string, number>();
@@ -1484,6 +1620,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     phases.push({ useInternalNetwork: false, items: pendingSchedule });
   }
 
+  const imageProvenanceReceipts: Record<string, HarnessProvenance> = {};
   const buildSummary = (sanitizedFilesScanned: number): LiveMatrixSummary => ({
     mode: 'live',
     run_id: opts.runId,
@@ -1504,11 +1641,25 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     provider_stop: providerStop,
     stop_reason: stopReason,
     sanitized_files_scanned: sanitizedFilesScanned,
+    ...(Object.keys(imageProvenanceReceipts).length > 0 ? { image_provenance: imageProvenanceReceipts } : {}),
     results,
   });
 
-  if (harnessMode === 'docker' && phases.length > 0 && !dockerAvailable()) {
-    throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
+  if (harnessMode === 'docker' && phases.length > 0) {
+    if (!dockerAvailable()) {
+      throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
+    }
+    // Enforce HE-ADAPTER-005 provenance check before opening a lease or launching any container so a stale
+    // :dev image built before an adapter edit can never silently produce counted results.
+    const checkedHarnesses = new Set<string>();
+    for (const item of pendingSchedule) {
+      const cell = cellById.get(item.cellId)!;
+      if (checkedHarnesses.has(cell.harness)) continue;
+      checkedHarnesses.add(cell.harness);
+      if (existsSync(join(repoRoot, 'harnesses', cell.harness, 'compose.yaml'))) continue;
+      const image = opts.image ?? `harness-eval/${cell.harness}:dev`;
+      imageProvenanceReceipts[cell.harness] = await harnessProvenance(cell.harness, image, repoRoot);
+    }
   }
 
   // Always validate/open the lease unconditionally before creating networks, outDir, or starting the proxy.
@@ -1774,12 +1925,12 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     if (runAuthorized) {
       const scorecardPath = join(opts.outDir, 'scorecard.json');
       const initialSummary = buildSummary(0);
-      writeFileSync(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n', 'utf8');
+      writeAtomic(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n');
       const scanned = sanitizeLiveOutDir(opts.outDir);
       if (existsSync(scorecardPath)) {
         const sanitizedSummary = JSON.parse(readFileSync(scorecardPath, 'utf8')) as LiveMatrixSummary;
         sanitizedSummary.sanitized_files_scanned = scanned;
-        writeFileSync(scorecardPath, JSON.stringify(sanitizedSummary, null, 2) + '\n', 'utf8');
+        writeAtomic(scorecardPath, JSON.stringify(sanitizedSummary, null, 2) + '\n');
         finalSummary = sanitizedSummary;
       } else {
         const fallback = buildSummary(scanned);
@@ -2168,9 +2319,23 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       // default --live run (without --max-output-tokens) succeeds against its persisted output cap.
       if (isResume) {
         const supportedForLease = cells.filter((c) => c.supported);
+        const resolvedLedger = resolve(ledgerPath);
+        const sqliteCandidate = resolvedLedger.endsWith('.json')
+          ? resolvedLedger.replace(/\.json$/, '.sqlite')
+          : resolvedLedger;
+        let persistedMaxOut: number | null = null;
+        if (maxOutputTokens === undefined && (existsSync(resolvedLedger) || existsSync(sqliteCandidate))) {
+          try {
+            persistedMaxOut = BudgetRun.leaseMaxOutputTokens(resolvedLedger, runId);
+          } catch {
+            persistedMaxOut = null;
+          }
+        }
         const resumeMaxOut =
           maxOutputTokens !== undefined
             ? maxOutputTokens
+            : persistedMaxOut !== null
+            ? persistedMaxOut
             : isLive && supportedForLease.length > 0
             ? Math.max(...supportedForLease.map((c) => c.maxOutputTokens))
             : null;

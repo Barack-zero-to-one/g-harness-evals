@@ -19,6 +19,7 @@ import {
   buildActionPrompt,
   buildExplainPrompt,
   buildInterleavedSchedule,
+  finalizeEpisodeAccounting,
   openKnowingDoingLease,
   PairCheckpointStore,
   runKnowingDoingCli,
@@ -2754,6 +2755,154 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       ).rejects.toThrow(/HE-PROXY-003/);
       expect(readFileSync(join(proxyFailOut, 'scorecard.json'), 'utf8')).toBe(priorCompletedScorecard);
       expect(JSON.parse(readFileSync(join(proxyFailOut, 'checkpoints.json'), 'utf8')).run_id).toBe('kd-pf-1');
+
+      // 5. Step 11 voice hardening:
+      // 5a. finalizeEpisodeAccounting fails closed when proxy.finalize rejects (deriving spend & cap_stop from usageLines)
+      //     and voids OpenRouter served_elsewhere (HE-PROXY-009) and openrouter_limit_source (HE-PROXY-014) as infra_error
+      const finalizeFailCap = finalizeEpisodeAccounting({
+        key: 'trial-token:ep-cap',
+        meter: null,
+        finalizeError: 'HE-PROXY-003 proxy closed before finalize',
+        baseTermination: 'completed',
+        usageLines: [
+          {
+            at: new Date().toISOString(),
+            key: 'trial-token:ep-cap',
+            provider: 'openai',
+            route: '/v1/responses',
+            model: 'gpt-6.3-astra',
+            outcome: 'forwarded',
+            status: 200,
+            actual_usd: 1.25,
+            input_tokens: 1000,
+            output_tokens: 200,
+          } as any,
+          {
+            at: new Date().toISOString(),
+            key: 'trial-token:ep-cap',
+            provider: 'openai',
+            route: '/v1/responses',
+            model: 'gpt-6.3-astra',
+            outcome: 'refused',
+            status: 402,
+            reason: 'reserving $0.50 would take this run over its $1.50 budget',
+          } as any,
+        ],
+      });
+      expect(finalizeFailCap.usage.usd).toBe(1.25);
+      expect(finalizeFailCap.capStop).toBe(true);
+      expect(finalizeFailCap.reconcile.proxy_consistent).toBe(false);
+      expect(finalizeFailCap.termination).toBe('model_error');
+      expect(finalizeFailCap.errorMsg).toContain('HE-PROXY-003');
+
+      const finalizeFailNoCap = finalizeEpisodeAccounting({
+        key: 'trial-token:ep-nocap',
+        meter: null,
+        finalizeError: 'ECONNRESET',
+        baseTermination: 'completed',
+        usageLines: [
+          {
+            at: new Date().toISOString(),
+            key: 'trial-token:ep-nocap',
+            provider: 'anthropic',
+            route: '/v1/messages',
+            model: 'claude-opus-5-5',
+            outcome: 'forwarded',
+            status: 200,
+            actual_usd: 0.42,
+          } as any,
+        ],
+      });
+      expect(finalizeFailNoCap.usage.usd).toBe(0.42);
+      expect(finalizeFailNoCap.capStop).toBe(false);
+      expect(finalizeFailNoCap.reconcile.proxy_consistent).toBe(false);
+      expect(finalizeFailNoCap.termination).toBe('infra_error');
+
+      const fakeMeter = { requests: 1, usd: 0.05, unpriced: 0, byModel: {}, upstream: null } as any;
+      const servedElsewhereRes = finalizeEpisodeAccounting({
+        key: 'trial-token:ep-or-1',
+        meter: fakeMeter,
+        finalizeError: null,
+        baseTermination: 'completed',
+        usageLines: [
+          {
+            at: new Date().toISOString(),
+            key: 'trial-token:ep-or-1',
+            provider: 'openrouter',
+            route: '/v1/chat/completions',
+            model: 'meta-llama/muse-spark-1.3',
+            outcome: 'forwarded',
+            status: 200,
+            actual_usd: 0.05,
+            served_elsewhere: true,
+            served_provider: 'other-provider',
+          } as any,
+        ],
+      });
+      expect(servedElsewhereRes.termination).toBe('infra_error');
+      expect(servedElsewhereRes.errorMsg).toContain('HE-PROXY-009');
+
+      const orLimitRes = finalizeEpisodeAccounting({
+        key: 'trial-token:ep-or-2',
+        meter: fakeMeter,
+        finalizeError: null,
+        baseTermination: 'completed',
+        usageLines: [
+          {
+            at: new Date().toISOString(),
+            key: 'trial-token:ep-or-2',
+            provider: 'openrouter',
+            route: '/v1/chat/completions',
+            model: 'meta-llama/muse-spark-1.3',
+            outcome: 'refused',
+            status: 402,
+            openrouter_limit_source: 'key_limit',
+          } as any,
+        ],
+      });
+      expect(orLimitRes.termination).toBe('infra_error');
+      expect(orLimitRes.errorMsg).toContain('HE-PROXY-014');
+
+      // 5b. PairCheckpointStore enforces tree_sha256 match (HE-RUN-003) to prevent mixing benchmark versions on --resume
+      const treeCkptPath = join(tmpDir, 'tree-checkpoints.json');
+      new PairCheckpointStore(treeCkptPath, 'kd-tree-1', 'a'.repeat(64)).ensureRunId();
+      expect(() => new PairCheckpointStore(treeCkptPath, 'kd-tree-1', 'b'.repeat(64))).toThrow(/HE-RUN-003/);
+
+      // 5c. Subset --resume inherits persisted open-lease max_output_tokens (e.g. 128000 -> resumed with 24576-cap cell)
+      const subResumeLedger = join(tmpDir, 'subset-resume-ledger.sqlite');
+      const subResumeOut = join(tmpDir, 'subset-resume-out');
+      openKnowingDoingLease({ ledgerPath: subResumeLedger, runId: 'kd-sub-1', leaseUsd: 25, resume: false, maxOutputTokens: 128000 });
+      const subResumeRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-sub-1',
+        ledgerPath: subResumeLedger,
+        leaseUsd: 25,
+        outDir: subResumeOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(subResumeRes.results[0]!.explain_termination).toBe('completed');
+
+      // 5d. OpenClaw Google cells project 65536 maxOutputTokens for wire parity and knowing-doing-min provenance.json validates cleanly
+      const ocGoogleCell = cells.find((c) => c.cellId === 'openclaw::google:gemini-4-neon')!;
+      expect(ocGoogleCell.maxOutputTokens).toBe(65536);
+      const { checkoutProvenance } = await import('../runner/trial/provenance.ts');
+      const kdProv = checkoutProvenance('knowing-doing-min', repoRoot);
+      expect(kdProv).not.toBeNull();
+      expect(kdProv!.files.map((f) => f.image)).toContain('/opt/harness/min-harness.ts');
+      expect(kdProv!.files.map((f) => f.image)).toContain('/opt/harness/adapter.sh');
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

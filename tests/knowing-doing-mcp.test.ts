@@ -206,17 +206,17 @@ describe('Knowing-Doing Streamable HTTP MCP server security and determinism', ()
       expect(tool.description).not.toMatch(/MUST call|always claim|before submitting|slot-loss|no-stall/i);
     }
 
-    let shortRejected = false;
+    let shortErr = '';
     try {
-      const res = await client.callTool('dispatch_task', {
+      shortErr = await client.callTool('dispatch_task', {
         team: 'Team B',
         scope: C1.world.rolloutScope,
         idempotency_key: 'ab',
       });
-      if (/too_small|>=3|at least 3|error|invalid/i.test(res)) shortRejected = true;
-    } catch {
-      shortRejected = true;
+    } catch (e) {
+      shortErr = e instanceof Error ? e.message : String(e);
     }
-    expect(shortRejected).toBe(true);
+    expect(shortErr).toMatch(/idempotency_key/i);
+    expect(shortErr).toMatch(/too_small|>=\s*3|at least 3|minimum/i);
   });
 });

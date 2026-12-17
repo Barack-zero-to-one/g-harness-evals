@@ -25,7 +25,7 @@ import { RunnerError } from '../errors.ts';
 import { cellModels, type Cell } from '../run.ts';
 import { HarnessGone, type Harness, awaitResponse, makeTrialDirs, writeAtomic, writeRequest } from './harness.ts';
 import { buildTrialInfra } from '../infra.ts';
-import { RESTART_PORT_WAIT_MS, startComposeHarness, waitPortFree } from './docker.ts';
+import { RESTART_PORT_WAIT_MS, sanitizeComposeProjectName, startComposeHarness, waitPortFree } from './docker.ts';
 import { reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from './proxy.ts';
 import { type TrialContext, classify, foreignModels, gbrainUpstream, trialTermination } from './trial.ts';
 import { InstallLeak, canaryScan, scrubToken } from './install.ts';
@@ -111,7 +111,7 @@ export async function runFirstWowQmTrial(ctx: Omit<TrialContext, 'grade'> & { ke
   const gbrainDir = join(dirs.root, 'gbrain');
   mkdirSync(gbrainDir, { recursive: true, mode: 0o700 });
   const brainName = `he-fwbrain-${slot}`.toLowerCase().replace(/[^a-z0-9._-]+/g, '-');
-  const project = `he-${slot.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const project = sanitizeComposeProjectName(`he-${slot}`);
   let gbrainToken = '';
   let record: TrialRecord | null = null;
   let thrown: unknown = null;

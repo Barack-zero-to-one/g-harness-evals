@@ -36,7 +36,7 @@ request, so the per-trial token is never written to a file.
 | `/openai` | built-in `openai` | `POST <base>/v1/responses`, streamed, Bearer | `max_output_tokens` 128000 | `reasoning {effort: medium, summary: auto}` |
 | `/particle` | `particle`, added by models.json | `POST <base>/v1/chat/completions`, streamed with usage, Bearer | `max_completion_tokens` 128000 | `reasoning_effort` medium |
 | `/openrouter` | built-in `openrouter` | `POST <base>/v1/chat/completions`, streamed with usage, Bearer | `max_completion_tokens` 128000 | `reasoning {effort: high}` for DeepSeek (see Effort) |
-| `/google` | built-in `google` | `POST <base>/v1beta/models/<model>:streamGenerateContent?alt=sse`, `x-goog-api-key` | `maxOutputTokens` 65536 | `thinkingConfig.thinkingLevel` medium |
+| `/google` | built-in `google` | `POST <base>/v1beta/models/<model>:streamGenerateContent?alt=sse`, `x-goog-api-key` | `maxOutputTokens` 24576 | `thinkingConfig.thinkingLevel` medium |
 | `/xai` | built-in `xai` | `POST <base>/v1/responses`, streamed, Bearer | `max_output_tokens` 128000 | `reasoning {effort: medium}` |
 
 - **Any other route is exit 2 before any turn.**

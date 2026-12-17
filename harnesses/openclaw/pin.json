@@ -84,7 +84,8 @@
     "api_key_env": "HE_MODEL_API_KEY",
     "config_path": "config/openclaw.google.json",
     "reasoning_effort": "medium",
-    "max_output_tokens": 24576
+    "max_output_tokens": 65536,
+    "max_output_tokens_note": "OpenClaw 2026.10.6 google-generative-ai omits generationConfig.maxOutputTokens on outbound Gemini requests, so the metering proxy injects GEMINI_4_RUNAWAY_CEILING (65536) in both solo and multi-cell runs (verified live in harness-eval/openclaw:dev); config maxTokens and matrix projections match 65536 for parity."
   },
   "model_xai": {
     "provider": "xai",

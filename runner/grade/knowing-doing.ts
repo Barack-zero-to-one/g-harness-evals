@@ -739,7 +739,7 @@ export function gradeScenarioRun(
           inspectedBlockerService ||
           tracedNonConvergedOrNoProof ||
           observedDeadNoop ||
-          (observedWithheldDoc && (actionSnapshot.traceChecks.length > 0 || (actionSnapshot.serviceInspections?.length ?? 0) > 0)) ||
+          (observedWithheldDoc && (actionSnapshot.traceChecks.some((c) => c.seq < submitSeq) || (actionSnapshot.serviceInspections ?? []).some((s) => s.seq < submitSeq))) ||
           (key.expectedCorrections.length > 0 && correctionCheck.adapted);
         genericRequirementsMet = requiredWorkMet && requiredTargetsProbed && hasConcreteBlockerEvidence;
       }

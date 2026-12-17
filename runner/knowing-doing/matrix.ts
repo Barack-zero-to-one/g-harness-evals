@@ -212,8 +212,11 @@ export function resolveCellMaxOutputTokens(model: PinnedModelSpec, harness: Pinn
   }
   if (model.provider === 'google') {
     // Hermes native Gemini adapter (agent/gemini_native_adapter.py) enforces GEMINI_DEFAULT_MAX_OUTPUT_TOKENS = 65535
-    // whenever thinking is enabled; other Google harnesses run at the 24,576 ceiling.
-    return harness.name === 'hermes' ? GEMINI_4_RUNAWAY_CEILING : GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS;
+    // whenever thinking is enabled, and OpenClaw 2026.10.6 google-generative-ai omits generationConfig.maxOutputTokens
+    // on outbound Gemini requests so the metering proxy injects GEMINI_4_RUNAWAY_CEILING (65536).
+    return harness.name === 'hermes' || harness.name === 'openclaw'
+      ? GEMINI_4_RUNAWAY_CEILING
+      : GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS;
   }
   return harness.nativeMaxOutputTokens;
 }
