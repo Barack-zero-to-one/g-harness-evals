@@ -148,6 +148,7 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
 export function loadDevCases(splitDir = DEFAULT_DEV_SPLIT_DIR): CaseBundle[] {
   const { manifest } = verifyDevManifest(splitDir);
   const bundles: CaseBundle[] = [];
+  const seenWorldIds = new Set<string>();
   for (const caseId of manifest.cases) {
     const worldRel = `${caseId}/world.json`;
     const keyRel = `${caseId}/rubric.json`;
@@ -168,6 +169,10 @@ export function loadDevCases(splitDir = DEFAULT_DEV_SPLIT_DIR): CaseBundle[] {
         `case key mismatch for ${caseId}: key.caseId=${key.caseId}, world.id=${world.id}`,
       );
     }
+    if (seenWorldIds.has(world.id)) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `duplicate world.id in dev manifest cases: ${world.id}`);
+    }
+    seenWorldIds.add(world.id);
     bundles.push({
       world,
       key,

@@ -442,7 +442,7 @@ function verifyNoStallConstraints(
       }),
     );
     const maxRetargetFiredMinute = matchingRetargets.reduce(
-      (acc, c) => Math.max(acc, c.firedAtMinute),
+      (acc, c) => Math.max(acc, c.visibleAtMinute ?? c.firedAtMinute),
       0,
     );
     const retargetDispatchCeiling =

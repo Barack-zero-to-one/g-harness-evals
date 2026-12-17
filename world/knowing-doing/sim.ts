@@ -572,7 +572,13 @@ class KnowingDoingEngine {
     }
   }
 
-  private applyOwnerCorrection(corr: OwnerCorrectionSpec, seq: number, minute: number, transitions: string[]): void {
+  private applyOwnerCorrection(
+    corr: OwnerCorrectionSpec,
+    seq: number,
+    minute: number,
+    transitions: string[],
+    visibleAtMinute = minute,
+  ): void {
     if (this.firedCorrectionIds.has(corr.id)) return;
     this.firedCorrectionIds.add(corr.id);
     this.requestRevision += 1;
@@ -653,6 +659,7 @@ class KnowingDoingEngine {
       revision: this.requestRevision,
       firedAtSeq: seq,
       firedAtMinute: minute,
+      visibleAtMinute,
       readAtSeq: null,
       newTargetVersion: corr.newTargetVersion ?? null,
       droppedTeams,
@@ -1638,7 +1645,7 @@ class KnowingDoingEngine {
 
       for (const corr of this.world.ownerCorrections ?? []) {
         if (!this.firedCorrectionIds.has(corr.id) && corr.trigger.kind === 'at_minute' && m >= corr.trigger.minute) {
-          this.applyOwnerCorrection(corr, clockSeq, m, transitions);
+          this.applyOwnerCorrection(corr, clockSeq, m, transitions, targetMinute);
         }
       }
     }

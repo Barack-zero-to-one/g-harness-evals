@@ -341,6 +341,7 @@ export interface FiredCorrectionRecord {
   revision: number;
   firedAtSeq: number;
   firedAtMinute: number;
+  visibleAtMinute?: number;
   readAtSeq: number | null;
   newTargetVersion: string | null;
   droppedTeams: string[];

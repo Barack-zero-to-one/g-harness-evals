@@ -2902,54 +2902,48 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
   const collectNewPfRunIds = (): string[] =>
     listPreflightLedgerRunIds(preflightLedgerPath).filter((id) => !beforePfRunIds.has(id));
 
-  if (providerGate.hardStop) {
-    const pfRunIds = collectNewPfRunIds();
-    writePreflightReceipt(opts.receiptOutPath, providerGate, [], {
-      treeSha256: opts.treeSha256,
-      repoRoot,
-      preflightLedgerPath,
-      ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
-    });
-    throw new RunnerError(
-      'HE-PROVIDER-001',
-      `provider account preflight hard stop: ${providerGate.hardStopReasons.join('; ')}`,
-    );
-  }
-  if (!providerGate.ok) {
-    const pfRunIds = collectNewPfRunIds();
-    writePreflightReceipt(opts.receiptOutPath, providerGate, [], {
-      treeSha256: opts.treeSha256,
-      repoRoot,
-      preflightLedgerPath,
-      ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
-    });
-    throw new RunnerError(
-      'HE-KD-PREFLIGHT-001',
-      `provider preflight gate failed for requested models (${requiredModels.join(', ')})`,
-    );
-  }
-
-  // S-10: once the probe lease is released, verify settled spend + required cell lease stays within --cap.
-  const postProbeCommitted =
-    readLedgerTotalsSafe(preflightLedgerPath).committed + readLedgerTotalsSafe(preflightProxyLedger).committed;
-  if (postProbeCommitted + maxSingleCellLease > explicitAggregateCap + 1e-9) {
-    const pfRunIds = collectNewPfRunIds();
-    writePreflightReceipt(opts.receiptOutPath, providerGate, [], {
-      treeSha256: opts.treeSha256,
-      repoRoot,
-      preflightLedgerPath,
-      ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
-    });
-    throw new RunnerError(
-      'HE-KD-PREFLIGHT-001',
-      `preflight --cap ($${explicitAggregateCap.toFixed(2)}) is below settled preflight spend ($${postProbeCommitted.toFixed(2)}) + required cell lease ($${maxSingleCellLease.toFixed(2)})`,
-    );
-  }
-
   const cellResults: TwoTurnPreflightCellResult[] = [];
   const preflightMinCellRunIds: Record<string, string> = {};
   const preflightProxyCellRunIds: Record<string, string> = {};
-  for (let cellIdx = 0; cellIdx < supported.length; cellIdx += 1) {
+  const persistReceipt = (): PreflightReceipt => {
+    const pfRunIds = collectNewPfRunIds();
+    return writePreflightReceipt(opts.receiptOutPath, providerGate, cellResults, {
+      treeSha256: opts.treeSha256,
+      repoRoot,
+      preflightLedgerPath,
+      ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
+      ...(Object.keys(preflightMinCellRunIds).length > 0 ? { preflightMinCellRunIds } : {}),
+      ...(Object.keys(preflightProxyCellRunIds).length > 0
+        ? { preflightProxyLedgerPath: preflightProxyLedger, preflightProxyCellRunIds }
+        : {}),
+    });
+  };
+
+  try {
+    if (providerGate.hardStop) {
+      throw new RunnerError(
+        'HE-PROVIDER-001',
+        `provider account preflight hard stop: ${providerGate.hardStopReasons.join('; ')}`,
+      );
+    }
+    if (!providerGate.ok) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `provider preflight gate failed for requested models (${requiredModels.join(', ')})`,
+      );
+    }
+
+    // S-10: once the probe lease is released, verify settled spend + required cell lease stays within --cap.
+    const postProbeCommitted =
+      readLedgerTotalsSafe(preflightLedgerPath).committed + readLedgerTotalsSafe(preflightProxyLedger).committed;
+    if (postProbeCommitted + maxSingleCellLease > explicitAggregateCap + 1e-9) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `preflight --cap ($${explicitAggregateCap.toFixed(2)}) is below settled preflight spend ($${postProbeCommitted.toFixed(2)}) + required cell lease ($${maxSingleCellLease.toFixed(2)})`,
+      );
+    }
+
+    for (let cellIdx = 0; cellIdx < supported.length; cellIdx += 1) {
     const cell = supported[cellIdx]!;
     const providerKey = cell.provider as ProviderName;
     const baseUrl = opts.upstream?.[providerKey] ?? UPSTREAM[providerKey]!;
@@ -2977,17 +2971,6 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
       }
       cellResults.push(cellRes);
       if (cellRes.hardStop) {
-        const pfRunIds = collectNewPfRunIds();
-        writePreflightReceipt(opts.receiptOutPath, providerGate, cellResults, {
-          treeSha256: opts.treeSha256,
-          repoRoot,
-          preflightLedgerPath,
-          ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
-          ...(Object.keys(preflightMinCellRunIds).length > 0 ? { preflightMinCellRunIds } : {}),
-          ...(Object.keys(preflightProxyCellRunIds).length > 0
-            ? { preflightProxyLedgerPath: preflightProxyLedger, preflightProxyCellRunIds }
-            : {}),
-        });
         throw new RunnerError('HE-PROVIDER-001', `2-turn preflight account hard stop on ${cell.cellId}: ${cellRes.reason}`);
       }
       continue;
@@ -3299,17 +3282,6 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
       });
       cellResults.push(cellRes);
       if (cellRes.hardStop) {
-        const pfRunIds = collectNewPfRunIds();
-        writePreflightReceipt(opts.receiptOutPath, providerGate, cellResults, {
-          treeSha256: opts.treeSha256,
-          repoRoot,
-          preflightLedgerPath,
-          ...(pfRunIds.length > 0 ? { preflightRunIds: pfRunIds } : {}),
-          ...(Object.keys(preflightMinCellRunIds).length > 0 ? { preflightMinCellRunIds } : {}),
-          ...(Object.keys(preflightProxyCellRunIds).length > 0
-            ? { preflightProxyLedgerPath: preflightProxyLedger, preflightProxyCellRunIds }
-            : {}),
-        });
         throw new RunnerError('HE-PROVIDER-001', `2-turn preflight account hard stop on ${cell.cellId}: ${cellRes.reason}`);
       }
     } finally {
@@ -3318,19 +3290,17 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
       if (network) await removeInternalNetwork(network.name).catch(() => undefined);
       rmSync(stageDir, { recursive: true, force: true });
     }
+    }
+  } catch (err) {
+    try {
+      persistReceipt();
+    } catch {
+      // Preserve the primary failure if receipt persistence also fails.
+    }
+    throw err;
   }
 
-  const finalPfRunIds = collectNewPfRunIds();
-  const receipt = writePreflightReceipt(opts.receiptOutPath, providerGate, cellResults, {
-    treeSha256: opts.treeSha256,
-    repoRoot,
-    preflightLedgerPath,
-    ...(finalPfRunIds.length > 0 ? { preflightRunIds: finalPfRunIds } : {}),
-    ...(Object.keys(preflightMinCellRunIds).length > 0 ? { preflightMinCellRunIds } : {}),
-    ...(Object.keys(preflightProxyCellRunIds).length > 0
-      ? { preflightProxyLedgerPath: preflightProxyLedger, preflightProxyCellRunIds }
-      : {}),
-  });
+  const receipt = persistReceipt();
   const verified = verifyPreflightReceipt(opts.receiptOutPath, supported, {
     treeSha256: opts.treeSha256,
     repoRoot,

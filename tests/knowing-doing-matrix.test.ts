@@ -5436,6 +5436,34 @@ describe('Pre-C1 pilot regressions (S-9, S-10)', () => {
       expect(existsSync(tightReceiptPath)).toBe(true);
       const tightReceipt = JSON.parse(await Bun.file(tightReceiptPath).text()) as { preflight_ledger?: { run_ids: string[] } };
       expect((tightReceipt.preflight_ledger?.run_ids ?? []).length).toBeGreaterThan(0);
+
+      // 4. Cell-loop abort overwrites any stale green receipt at receiptOutPath and records committed probe spend
+      const staleDir = join(dir, 'stale');
+      mkdirSync(staleDir, { recursive: true });
+      const staleReceiptPath = join(staleDir, 'receipt.json');
+      await Bun.write(staleReceiptPath, JSON.stringify({ stale: true, cells: [{ cell_id: grokCell.cellId, status: 'SUPPORTED_VERIFIED' }] }));
+      const nativeGrokCell = buildCompatibilityMatrix().find((c) => c.cellId === 'pi::xai:grok-4.7')!;
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [nativeGrokCell],
+          world: C1.world,
+          ledgerPath: join(staleDir, 'eval-lease.sqlite'),
+          receiptOutPath: staleReceiptPath,
+          maxProgramCapUsd: 8.0,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          env: { XAI_API_KEY: 'offline-fake-xai-key' },
+          fetchImpl: grokFetch,
+        }),
+      ).rejects.toThrow();
+      const overwritten = JSON.parse(await Bun.file(staleReceiptPath).text()) as {
+        stale?: boolean;
+        cells: Array<{ status: string }>;
+        preflight_ledger?: { run_ids: string[] };
+      };
+      expect(overwritten.stale).toBeUndefined();
+      expect(overwritten.cells.every((c) => c.status !== 'SUPPORTED_VERIFIED')).toBe(true);
+      expect((overwritten.preflight_ledger?.run_ids ?? []).length).toBeGreaterThan(0);
     } finally {
       closeLedgers();
       rmSync(dir, { recursive: true, force: true });
