@@ -13,7 +13,12 @@ import {
   PINNED_MODELS,
   projectCellCost,
 } from '../runner/knowing-doing/matrix.ts';
-import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
+import {
+  runProviderPreflightGate,
+  runTwoTurnMcpPreflight,
+  verifyPreflightReceipt,
+  writePreflightReceipt,
+} from '../runner/knowing-doing/preflight.ts';
 import {
   assertSafeLiveOutDir,
   buildActionPrompt,
@@ -1703,7 +1708,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         state: 'action_done',
         updatedAt: new Date().toISOString(),
       });
-      // Legacy run has a matching live scorecard.json even though checkpoints.json predates run_id
+      // Legacy run has a matching live scorecard.json and open lease even though checkpoints.json predates run_id
+      openKnowingDoingLease({ ledgerPath: legLedger, runId: 'kd-leg-1', leaseUsd: 5, resume: false, maxOutputTokens: oaiMinCell.maxOutputTokens });
       writeFileSync(join(legOut, 'scorecard.json'), JSON.stringify({ mode: 'live', run_id: 'kd-leg-1' }) + '\n', 'utf8');
       await runLiveKnowingDoingMatrix({
         runId: 'kd-leg-1',
@@ -1714,7 +1720,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         cases: [C1],
         repeats: 1,
         mode: 'explain',
-        resume: false,
+        resume: true,
         providerStopAfter: 3,
         treeSha256: treeSha,
         harnessMode: 'process',
@@ -1764,6 +1770,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       mkdirSync(join(secOut, 'pairs', 'bin-case', 'state'), { recursive: true });
       const leakedSecret = ['sk', '-ant-', 'Q'.repeat(32)].join('');
       const binSecretPayload = Buffer.concat([Buffer.from([0xff, 0x00, 0xfe]), Buffer.from(`tok=${leakedSecret}`, 'utf8')]);
+      openKnowingDoingLease({ ledgerPath: secLedger, runId: 'kd-sec-1', leaseUsd: 5, resume: false, maxOutputTokens: oaiMinCell.maxOutputTokens });
       writeFileSync(join(secOut, 'checkpoints.json'), JSON.stringify({ schema_version: 2, run_id: 'kd-sec-1', pairs: [] }) + '\n', 'utf8');
       writeFileSync(join(secOut, 'pairs', 'bin-case', 'state', 'session.sqlite'), binSecretPayload);
       writeFileSync(join(secOut, 'proxy.log'), binSecretPayload);
@@ -1778,7 +1785,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         cases: [C1],
         repeats: 1,
         mode: 'explain',
-        resume: false,
+        resume: true,
         providerStopAfter: 3,
         treeSha256: treeSha,
         harnessMode: 'process',
@@ -3724,6 +3731,13 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         `#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p "\$HE_LOG_DIR" "\$HE_TURNS_DIR"\nprintf '%s\\n' '{"harness":"ckpt-check","ready":true}' > "\$HE_LOG_DIR/ready"\nwhile [ ! -f "\$HE_TURNS_DIR/turn-0001.request.json" ]; do sleep 0.05; done\ncp "${join(preEpOut, 'checkpoints.json')}" "${provSeenPath}"\nprintf '{"turn":1,"exit":0,"reply_text":"ok"}\\n' > "\$HE_TURNS_DIR/turn-0001.response.json"\nexit 0\n`,
         { mode: 0o755 },
       );
+      openKnowingDoingLease({
+        ledgerPath: preEpLedger,
+        runId: 'kd-pre-ep-1',
+        leaseUsd: 10,
+        resume: false,
+        maxOutputTokens: oaiMinCell.maxOutputTokens,
+      });
       const preEpRes = await runLiveKnowingDoingMatrix({
         runId: 'kd-pre-ep-1',
         ledgerPath: preEpLedger,
@@ -3733,7 +3747,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         cases: [C1],
         repeats: 1,
         mode: 'explain',
-        resume: false,
+        resume: true,
         providerStopAfter: 3,
         treeSha256: treeSha,
         harnessMode: 'process',
@@ -3747,6 +3761,395 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(preEpRes.results[0]!.explain_termination).toBe('completed');
       expect(JSON.parse(readFileSync(provSeenPath, 'utf8')).image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
+
+      // Capy Round 1 regression 1 (high): owned run outputs can NEVER receive a fresh lease on !resume,
+      // nor be reattached to a different or recreated ledger on --resume.
+      const f1LedgerA = join(tmpDir, 'f1-ledger-a.sqlite');
+      const f1LedgerB = join(tmpDir, 'f1-ledger-b.sqlite');
+      const f1Out = join(tmpDir, 'f1-out');
+      const f1Run1 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-f1-lock-1',
+        ledgerPath: f1LedgerA,
+        leaseUsd: 25,
+        outDir: f1Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(f1Run1.ledger_run_started_at).toBeTruthy();
+      expect(JSON.parse(readFileSync(join(f1Out, 'checkpoints.json'), 'utf8')).ledger_path).toBe(f1LedgerA);
+
+      // (1a) Rerunning without --resume against owned f1Out refuses with HE-KD-LEDGER-001 and never creates f1LedgerB
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-f1-lock-1',
+          ledgerPath: f1LedgerB,
+          leaseUsd: 25,
+          outDir: f1Out,
+          cells: [oaiMinCell],
+          cases: [C1, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-001/);
+      expect(existsSync(f1LedgerB)).toBe(false);
+
+      // (1b) Swapping to a different open ledger with --resume rejects with HE-KD-LEDGER-002
+      openKnowingDoingLease({
+        ledgerPath: f1LedgerB,
+        runId: 'kd-f1-lock-1',
+        leaseUsd: 25,
+        resume: false,
+        maxOutputTokens: oaiMinCell.maxOutputTokens,
+      });
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-f1-lock-1',
+          ledgerPath: f1LedgerB,
+          leaseUsd: 25,
+          outDir: f1Out,
+          cells: [oaiMinCell],
+          cases: [C1, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-002/);
+
+      // (1c) Deleting and recreating a fresh ledger at the EXACT same path with --resume rejects with HE-KD-LEDGER-002
+      rmSync(f1LedgerA, { force: true });
+      rmSync(`${f1LedgerA}-wal`, { force: true });
+      rmSync(`${f1LedgerA}-shm`, { force: true });
+      await new Promise((r) => setTimeout(r, 15));
+      openKnowingDoingLease({
+        ledgerPath: f1LedgerA,
+        runId: 'kd-f1-lock-1',
+        leaseUsd: 25,
+        resume: false,
+        maxOutputTokens: oaiMinCell.maxOutputTokens,
+      });
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-f1-lock-1',
+          ledgerPath: f1LedgerA,
+          leaseUsd: 25,
+          outDir: f1Out,
+          cells: [oaiMinCell],
+          cases: [C1, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-002/);
+
+      // Capy Round 1 regression 2 (medium): resumed scorecards include durable SQLite spend from earlier
+      // uncheckpointed failed attempts while keeping current-attempt usage separate.
+      const f2Ledger = join(tmpDir, 'f2-cum-spend-ledger.sqlite');
+      const f2Out = join(tmpDir, 'f2-cum-spend-out');
+      const f2ChargeThenFailAdapter = join(tmpDir, 'f2-charge-fail-adapter.sh');
+      writeFileSync(
+        f2ChargeThenFailAdapter,
+        "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$HE_LOG_DIR\" \"$HE_TURNS_DIR\"\nprintf '%s\\n' '{\"harness\":\"f2-stub\",\"ready\":true}' > \"$HE_LOG_DIR/ready\"\nwhile [ ! -f \"$HE_TURNS_DIR/turn-0001.request.json\" ]; do sleep 0.05; done\ncurl -sS -o /dev/null -X POST \"$HE_MODEL_BASE_URL/v1/responses\" -H \"Authorization: Bearer $HE_MODEL_API_KEY\" -H \"content-type: application/json\" -d '{\"model\":\"gpt-6.3-astra\",\"input\":[{\"role\":\"user\",\"content\":\"attempt-1\"}]}' || true\nprintf '{\"turn\":1,\"exit\":3,\"reply_text\":\"provider err after charge\"}\\n' > \"$HE_TURNS_DIR/turn-0001.response.json\"\nexit 0\n",
+        { encoding: 'utf8', mode: 0o755 },
+      );
+      const f2Run1 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-f2-cum-1',
+        ledgerPath: f2Ledger,
+        leaseUsd: 25,
+        outDir: f2Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: f2ChargeThenFailAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      const attempt1Usd = f2Run1.spend_usd;
+      expect(attempt1Usd).toBeGreaterThan(0);
+      expect(f2Run1.results[0]!.explain_termination).toBe('model_error');
+
+      const f2Run2 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-f2-cum-1',
+        ledgerPath: f2Ledger,
+        leaseUsd: 25,
+        outDir: f2Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      const attempt2Usd = f2Run2.results[0]!.total_usage_usd;
+      expect(attempt2Usd).toBeGreaterThan(0);
+      expect(f2Run2.current_attempt_spend_usd).toBeCloseTo(attempt2Usd, 6);
+      expect(f2Run2.ledger_spend_usd).toBeCloseTo(attempt1Usd + attempt2Usd, 6);
+      expect(f2Run2.spend_usd).toBeCloseTo(attempt1Usd + attempt2Usd, 6);
+      expect(f2Run2.spend_usd).toBeGreaterThan(attempt2Usd);
+      expect(f2Run2.results[0]!.cumulative_total_usage_usd).toBeCloseTo(attempt1Usd + attempt2Usd, 6);
+      const f2Card = JSON.parse(readFileSync(join(f2Out, 'scorecard.json'), 'utf8')) as {
+        spend_usd: number;
+        ledger_spend_usd: number;
+        current_attempt_spend_usd: number;
+      };
+      expect(f2Card.spend_usd).toBeCloseTo(attempt1Usd + attempt2Usd, 6);
+      expect(f2Card.ledger_spend_usd).toBeCloseTo(attempt1Usd + attempt2Usd, 6);
+      expect(f2Card.current_attempt_spend_usd).toBeCloseTo(attempt2Usd, 6);
+
+      // Capy Round 1 regression 3 (medium): fresh CLI --live requires a verified --preflight-receipt before
+      // creating any spend lease; missing/unverified receipts halt with EXIT_GATE_HALT (7) and provider hardStop
+      // halts with EXIT_PROVIDER_OR_MODEL (3).
+      const f3MissingLedger = join(tmpDir, 'f3-no-receipt-ledger.sqlite');
+      const f3NoReceiptCli = await runKnowingDoingCli([
+        'run',
+        '--live',
+        '--budget-ledger',
+        f3MissingLedger,
+        '--run-id',
+        'kd-f3-no-receipt',
+        '--cap',
+        '25',
+        '--models',
+        'openai:gpt-6.3-astra',
+        '--harnesses',
+        'knowing-doing-min',
+        '--cases',
+        C1.world.id,
+        '--out',
+        join(tmpDir, 'f3-no-receipt-out'),
+      ]);
+      expect(f3NoReceiptCli.exitCode).toBe(EXIT_GATE_HALT);
+      expect(f3NoReceiptCli.stderr).toContain('HE-KD-PREFLIGHT-001');
+      expect(existsSync(f3MissingLedger)).toBe(false);
+
+      // Even with a pre-created open lease and --resume, an empty outDir without owned artifacts
+      // cannot bypass the preflight receipt gate.
+      const f3PreLease = join(tmpDir, 'f3-prelease.sqlite');
+      openKnowingDoingLease({ ledgerPath: f3PreLease, runId: 'kd-f3-empty-resume', leaseUsd: 25, resume: false, maxOutputTokens: oaiMinCell.maxOutputTokens });
+      const f3EmptyResumeCli = await runKnowingDoingCli([
+        'run',
+        '--live',
+        '--resume',
+        '--budget-ledger',
+        f3PreLease,
+        '--run-id',
+        'kd-f3-empty-resume',
+        '--cap',
+        '25',
+        '--models',
+        'openai:gpt-6.3-astra',
+        '--harnesses',
+        'knowing-doing-min',
+        '--cases',
+        C1.world.id,
+        '--out',
+        join(tmpDir, 'f3-empty-resume-out'),
+      ]);
+      expect(f3EmptyResumeCli.exitCode).toBe(EXIT_GATE_HALT);
+      expect(f3EmptyResumeCli.stderr).toContain('HE-KD-PREFLIGHT-001');
+
+      // Unverified cell status in receipt -> EXIT_GATE_HALT (7), zero ledger created
+      const f3BadCellReceipt = join(tmpDir, 'f3-bad-cell-receipt.json');
+      writePreflightReceipt(
+        f3BadCellReceipt,
+        {
+          ok: true,
+          hardStop: false,
+          answers: [{ provider: 'openai', model: 'gpt-6.3-astra', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+          keyLimit: null,
+          hardStopReasons: [],
+        },
+        [
+          {
+            cellId: oaiMinCell.cellId,
+            modelId: oaiMinCell.modelId,
+            harness: oaiMinCell.harness,
+            status: 'HARNESS_BUG',
+            hardStop: false,
+            toolExposure: oaiMinCell.toolExposure,
+            readRequestCalled: false,
+            steps: 1,
+            observedModelIds: [],
+            reason: 'unverified',
+          },
+        ],
+      );
+      const f3BadCellCli = await runKnowingDoingCli([
+        'run',
+        '--live',
+        '--preflight-receipt',
+        f3BadCellReceipt,
+        '--budget-ledger',
+        f3MissingLedger,
+        '--run-id',
+        'kd-f3-bad-cell',
+        '--cap',
+        '25',
+        '--models',
+        'openai:gpt-6.3-astra',
+        '--harnesses',
+        'knowing-doing-min',
+        '--cases',
+        C1.world.id,
+        '--out',
+        join(tmpDir, 'f3-bad-cell-out'),
+      ]);
+      expect(f3BadCellCli.exitCode).toBe(EXIT_GATE_HALT);
+      expect(f3BadCellCli.stderr).toContain('HE-KD-PREFLIGHT-001');
+      expect(existsSync(f3MissingLedger)).toBe(false);
+
+      // Provider hardStop in receipt -> EXIT_PROVIDER_OR_MODEL (3), zero ledger created
+      const f3HardStopReceipt = join(tmpDir, 'f3-hardstop-receipt.json');
+      writePreflightReceipt(
+        f3HardStopReceipt,
+        {
+          ok: false,
+          hardStop: true,
+          answers: [{ provider: 'openai', model: 'gpt-6.3-astra', ok: false, status: 401, attempts: 1, reason: 'invalid key' }],
+          keyLimit: null,
+          hardStopReasons: ['openai HTTP 401 invalid key'],
+        },
+        [],
+      );
+      const f3HardStopCli = await runKnowingDoingCli([
+        'run',
+        '--live',
+        '--preflight-receipt',
+        f3HardStopReceipt,
+        '--budget-ledger',
+        f3MissingLedger,
+        '--run-id',
+        'kd-f3-hardstop',
+        '--cap',
+        '25',
+        '--models',
+        'openai:gpt-6.3-astra',
+        '--harnesses',
+        'knowing-doing-min',
+        '--cases',
+        C1.world.id,
+        '--out',
+        join(tmpDir, 'f3-hardstop-out'),
+      ]);
+      expect(f3HardStopCli.exitCode).toBe(3);
+      expect(f3HardStopCli.stderr).toContain('HE-PROVIDER-001');
+      expect(existsSync(f3MissingLedger)).toBe(false);
+
+      // Valid receipt round-trip stamps preflight_receipt_sha256 into checkpoints.json & scorecard.json
+      const f3GoodReceipt = join(tmpDir, 'f3-good-receipt.json');
+      writePreflightReceipt(
+        f3GoodReceipt,
+        {
+          ok: true,
+          hardStop: false,
+          answers: [{ provider: 'openai', model: 'gpt-6.3-astra', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+          keyLimit: null,
+          hardStopReasons: [],
+        },
+        [
+          {
+            cellId: oaiMinCell.cellId,
+            modelId: oaiMinCell.modelId,
+            harness: oaiMinCell.harness,
+            status: 'SUPPORTED_VERIFIED',
+            hardStop: false,
+            toolExposure: oaiMinCell.toolExposure,
+            readRequestCalled: true,
+            steps: 2,
+            observedModelIds: ['gpt-6.3-astra'],
+            reason: 'verified',
+          },
+        ],
+      );
+      const verifiedRec = verifyPreflightReceipt(f3GoodReceipt, [oaiMinCell]);
+      const f3GoodLedger = join(tmpDir, 'f3-good-ledger.sqlite');
+      const f3GoodOut = join(tmpDir, 'f3-good-out');
+      const f3GoodRun = await runLiveKnowingDoingMatrix({
+        runId: 'kd-f3-good-1',
+        ledgerPath: f3GoodLedger,
+        leaseUsd: 25,
+        outDir: f3GoodOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: minAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+        preflightReceiptPath: f3GoodReceipt,
+        requirePreflightReceipt: true,
+      });
+      expect(f3GoodRun.preflight_receipt_sha256).toBe(verifiedRec.sha256);
+      expect(JSON.parse(readFileSync(join(f3GoodOut, 'checkpoints.json'), 'utf8')).preflight_receipt_sha256).toBe(verifiedRec.sha256);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

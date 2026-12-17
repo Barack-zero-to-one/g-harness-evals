@@ -9,8 +9,9 @@
 //      (including Google Gemini thoughtSignature preservation).
 //   3. Strict classification into SUPPORTED_VERIFIED | UNSUPPORTED | HARNESS_BUG | UNAVAILABLE.
 
-import { existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { RunnerError } from '../errors.ts';
 import {
@@ -597,6 +598,174 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     paidGuard?.uninstall();
     paidRun?.close();
   }
+}
+
+export interface PreflightReceiptCell {
+  cell_id: string;
+  model_id: string;
+  harness: string;
+  status: CompatibilityStatus;
+}
+
+export interface PreflightReceipt {
+  schema_version: 1;
+  generated_at: string;
+  provider_gate: {
+    ok: boolean;
+    hardStop: boolean;
+    checked_providers: string[];
+    hardStopReasons: string[];
+  };
+  cells: PreflightReceiptCell[];
+}
+
+export function writePreflightReceipt(
+  outPath: string,
+  providerGate: ProviderGateResult,
+  cellResults: TwoTurnPreflightCellResult[],
+): PreflightReceipt {
+  const checkedProviders = [
+    ...new Set(
+      providerGate.answers
+        .filter((a) => a.ok)
+        .map((a) => String(a.provider ?? '').trim())
+        .filter((p) => p.length > 0),
+    ),
+  ].sort();
+  const receipt: PreflightReceipt = {
+    schema_version: 1,
+    generated_at: new Date().toISOString(),
+    provider_gate: {
+      ok: Boolean(providerGate.ok && !providerGate.hardStop),
+      hardStop: Boolean(providerGate.hardStop),
+      checked_providers: checkedProviders,
+      hardStopReasons: [...providerGate.hardStopReasons],
+    },
+    cells: cellResults.map((r) => ({
+      cell_id: r.cellId,
+      model_id: r.modelId,
+      harness: r.harness,
+      status: r.status,
+    })),
+  };
+  const resolved = resolve(outPath);
+  mkdirSync(dirname(resolved), { recursive: true });
+  const tmp = `${resolved}.tmp-${process.pid}-${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify(receipt, null, 2) + '\n', 'utf8');
+  renameSync(tmp, resolved);
+  return receipt;
+}
+
+export function verifyPreflightReceipt(
+  receiptPath: string,
+  supportedCells: MatrixCell[],
+): { receipt: PreflightReceipt; sha256: string } {
+  const resolved = resolve(receiptPath);
+  if (!existsSync(resolved)) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt not found at ${resolved}; run provider-probe and 2-turn MCP preflight first and pass --preflight-receipt <path>`,
+    );
+  }
+  let raw: string;
+  let parsed: unknown;
+  try {
+    raw = readFileSync(resolved, 'utf8');
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) is unreadable or invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) must be a JSON object`);
+  }
+  const obj = parsed as Record<string, unknown>;
+  if (obj.schema_version !== 1) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) has unsupported schema_version ${JSON.stringify(obj.schema_version)} (expected 1)`,
+    );
+  }
+  const pg = obj.provider_gate as Record<string, unknown> | undefined;
+  if (!pg || typeof pg !== 'object' || Array.isArray(pg)) {
+    throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) is missing provider_gate`);
+  }
+  if (pg.hardStop === true) {
+    const reasons = Array.isArray(pg.hardStopReasons) ? pg.hardStopReasons.map(String).join('; ') : 'provider account refusal';
+    throw new RunnerError(
+      'HE-PROVIDER-001',
+      `preflight receipt (${resolved}) recorded a provider account hard stop: ${reasons}`,
+    );
+  }
+  if (pg.ok !== true) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) provider_gate did not pass (ok=${JSON.stringify(pg.ok)})`,
+    );
+  }
+  if (!Array.isArray(pg.checked_providers) || !pg.checked_providers.every((p) => typeof p === 'string' && p.length > 0)) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) provider_gate.checked_providers must be a non-empty string array`,
+    );
+  }
+  const checkedProviders = new Set(pg.checked_providers as string[]);
+  const requiredProviders = new Set<string>();
+  for (const c of supportedCells) {
+    const primary = c.modelId.split(':')[0];
+    if (primary) requiredProviders.add(primary);
+    for (const u of c.utilityModels) {
+      const up = u.split(':')[0];
+      if (up) requiredProviders.add(up);
+    }
+  }
+  const missingProviders = [...requiredProviders].filter((p) => !checkedProviders.has(p));
+  if (missingProviders.length > 0) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) did not verify provider_gate for required provider(s): ${missingProviders.join(', ')}`,
+    );
+  }
+  if (!Array.isArray(obj.cells)) {
+    throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) is missing cells array`);
+  }
+  const cellById = new Map<string, PreflightReceiptCell>();
+  for (const rawCell of obj.cells) {
+    if (
+      !rawCell ||
+      typeof rawCell !== 'object' ||
+      Array.isArray(rawCell) ||
+      typeof (rawCell as Record<string, unknown>).cell_id !== 'string' ||
+      typeof (rawCell as Record<string, unknown>).model_id !== 'string' ||
+      typeof (rawCell as Record<string, unknown>).harness !== 'string' ||
+      typeof (rawCell as Record<string, unknown>).status !== 'string'
+    ) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `preflight receipt (${resolved}) contains a malformed cell record`);
+    }
+    const c = rawCell as PreflightReceiptCell;
+    cellById.set(c.cell_id, c);
+  }
+  const unverified: string[] = [];
+  for (const c of supportedCells) {
+    const rec = cellById.get(c.cellId);
+    if (!rec) {
+      unverified.push(`${c.cellId} (missing)`);
+    } else if (rec.model_id !== c.modelId || rec.harness !== c.harness) {
+      unverified.push(`${c.cellId} (mismatched model/harness)`);
+    } else if (rec.status !== 'SUPPORTED_VERIFIED') {
+      unverified.push(`${c.cellId} (status=${rec.status})`);
+    }
+  }
+  if (unverified.length > 0) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight receipt (${resolved}) lacks SUPPORTED_VERIFIED 2-turn MCP proof for: ${unverified.join(', ')}`,
+    );
+  }
+  const sha256 = createHash('sha256').update(raw, 'utf8').digest('hex');
+  return { receipt: parsed as PreflightReceipt, sha256 };
 }
 
 export type { ProbeTarget };
