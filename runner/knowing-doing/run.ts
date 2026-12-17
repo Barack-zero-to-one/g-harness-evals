@@ -3294,8 +3294,10 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
   } catch (err) {
     try {
       persistReceipt();
-    } catch {
-      // Preserve the primary failure if receipt persistence also fails.
+    } catch (persistErr) {
+      process.stderr.write(
+        `warning: failed to persist knowing-doing preflight receipt after error: ${persistErr instanceof Error ? persistErr.message : String(persistErr)}\n`,
+      );
     }
     throw err;
   }
