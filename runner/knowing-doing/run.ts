@@ -25,6 +25,11 @@ import { RunnerError } from '../errors.ts';
 import { sanitizeWorkspace } from '../sanitize-workspace.ts';
 import {
   dockerAvailable,
+  ensureInternalNetwork,
+  HarnessNotStarted,
+  type InternalNetwork,
+  internalNetworkName,
+  removeInternalNetwork,
   sanitizeComposeProjectName,
   startComposeHarness,
   startDockerHarness,
@@ -136,7 +141,7 @@ export interface PairCheckpointRecord {
   caseId: string;
   cellId: string;
   repeat: number;
-  state: 'explain_done' | 'pair_done';
+  state: 'explain_done' | 'action_done' | 'pair_done';
   updatedAt: string;
   metrics?: GradedMetrics;
 }
@@ -539,8 +544,90 @@ export interface LiveMatrixSummary {
   results: LivePairRecord[];
 }
 
-function classifyEpisodeExit(exitCode: number | null, readyFailure: HarnessGone | null, timedOut: boolean, capStop: boolean): Termination {
+const LIVE_TOP_LEVEL_RUN_FILES = [
+  'pairs.jsonl',
+  'checkpoints.json',
+  'scorecard.json',
+  'proxy.log',
+  'proxy-usage.ndjson',
+] as const;
+
+export function assertSafeLiveOutDir(outDir: string, repoRoot: string): void {
+  const resolvedOut = resolve(outDir);
+  const resolvedRepo = resolve(repoRoot);
+  if (resolvedOut === resolvedRepo || existsSync(join(resolvedOut, '.git'))) {
+    throw new RunnerError(
+      'HE-KD-CLI-001',
+      `--out (${resolvedOut}) must not point to the repository root or a git checkout; choose a dedicated run output directory`,
+    );
+  }
+}
+
+function sanitizeLiveOutDir(outDir: string): number {
+  let scanned = 0;
+  const pairsDir = join(outDir, 'pairs');
+  if (existsSync(pairsDir)) {
+    scanned += sanitizeWorkspace({ rootDir: pairsDir, mode: 'redact' }).scanned_files;
+  }
+  const existingTop = LIVE_TOP_LEVEL_RUN_FILES.filter((name) => existsSync(join(outDir, name)));
+  if (existingTop.length > 0) {
+    const stageDir = mkdtempSync(join(tmpdir(), 'knowing-doing-live-sanitize-'));
+    try {
+      for (const name of existingTop) {
+        copyFileSync(join(outDir, name), join(stageDir, name));
+      }
+      const report = sanitizeWorkspace({ rootDir: stageDir, mode: 'redact' });
+      scanned += report.scanned_files;
+      for (const finding of report.findings) {
+        if (finding.action === 'redacted' && existsSync(join(stageDir, finding.relPath))) {
+          copyFileSync(join(stageDir, finding.relPath), join(outDir, finding.relPath));
+        }
+      }
+    } finally {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
+  }
+  return scanned;
+}
+
+function isCheckpointSatisfiedForMode(
+  existing: PairCheckpointRecord | undefined,
+  mode: 'paired' | 'action' | 'explain',
+): boolean {
+  if (!existing) return false;
+  if (mode === 'paired') return existing.state === 'pair_done';
+  if (mode === 'explain') return existing.state === 'explain_done' || existing.state === 'pair_done';
+  return existing.state === 'action_done' || existing.state === 'pair_done';
+}
+
+function loadPriorPairRecords(pairsLogPath: string): Map<string, LivePairRecord> {
+  const byKey = new Map<string, LivePairRecord>();
+  if (!existsSync(pairsLogPath)) return byKey;
+  const raw = readFileSync(pairsLogPath, 'utf8');
+  for (const line of raw.split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      const rec = JSON.parse(trimmed) as LivePairRecord;
+      if (rec && typeof rec.pair_key === 'string') {
+        byKey.set(rec.pair_key, rec);
+      }
+    } catch {
+      // Ignore truncated trailing line from a previous crash
+    }
+  }
+  return byKey;
+}
+
+function classifyEpisodeExit(
+  exitCode: number | null,
+  readyFailure: HarnessGone | null,
+  startFailure: Error | null,
+  timedOut: boolean,
+  capStop: boolean,
+): Termination {
   if (capStop) return 'model_error';
+  if (startFailure) return 'infra_error';
   if (readyFailure) {
     if (readyFailure.fromDocker) return 'infra_error';
     if (readyFailure.exit === 2) return 'harness_error';
@@ -568,6 +655,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
   mode: 'explain_only' | 'action';
   proxy: RunProxy;
   harnessMode: 'docker' | 'process';
+  network?: InternalNetwork | null;
   adapter?: string;
   image?: string;
   maxOutputTokens: number;
@@ -591,7 +679,9 @@ export async function runLiveKnowingDoingEpisode(opts: {
   const token = trialToken(opts.episodeId);
   const slot = trialSlug(opts.episodeId);
 
-  const serverBindHost = docker ? containerHostAddress() : '127.0.0.1';
+  const serverBindHost = docker
+    ? (opts.network ? opts.network.gateway : containerHostAddress())
+    : '127.0.0.1';
   const server = startKnowingDoingServer({
     world: opts.bundle.world,
     mode: opts.mode,
@@ -627,70 +717,88 @@ export async function runLiveKnowingDoingEpisode(opts: {
   };
 
   let harness: Harness | null = null;
+  let bound = false;
+  let startFailure: Error | null = null;
   let readyFailure: HarnessGone | null = null;
   let exitCode: number | null = null;
   let timedOut = false;
   let errorMsg: string | undefined;
+  let meter: Awaited<ReturnType<RunProxy['finalize']>> | null = null;
 
   try {
-    await opts.proxy.bind(slot, key, token, [opts.cell.modelId]);
-    if (opts.harnessMode === 'process') {
-      const adapter = opts.adapter ?? join(opts.repoRoot, 'harnesses', opts.cell.harness, 'adapter.sh');
-      harness = startProcessHarness({ adapter, dirs, env });
-    } else {
-      const harnessDir = join(opts.repoRoot, 'harnesses', opts.cell.harness);
-      const image = opts.image ?? `harness-eval/${opts.cell.harness}:dev`;
-      const composeFile = join(harnessDir, 'compose.yaml');
-      if (existsSync(composeFile)) {
-        harness = await startComposeHarness({
-          harness: opts.cell.harness,
-          image,
-          trialSlug: sanitizeComposeProjectName(slot),
-          dirs,
-          env,
-          composeFile,
-          timeBudgetS: opts.timeoutSec,
-          repoRoot: opts.repoRoot,
-          stackEnv: {
-            TZ: 'UTC',
-            HE_MODEL_BASE_URL: env.HE_MODEL_BASE_URL!,
-            HE_MODEL_API_KEY: token,
-            HE_MODEL_NAME: modelName,
-            HE_TIME_BUDGET_S: env.HE_TIME_BUDGET_S!,
-            HE_TASK_SLICE: 'knowing-doing',
-            HE_TRIAL_ID: opts.episodeId,
-          },
-          coreEnv: {
-            ...(opts.cell.harness === 'qm'
-              ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: new URL(harnessBaseUrl).origin }
-              : {}),
-          },
-          modelProvider: provider,
-        });
-      } else {
-        harness = await startDockerHarness({
-          harness: opts.cell.harness,
-          image,
-          trialSlug: sanitizeComposeProjectName(slot),
-          dirs,
-          env,
-          repoRoot: opts.repoRoot,
-        });
-      }
-    }
+    const slotModels = [...new Set([opts.cell.modelId, ...opts.cell.utilityModels])];
+    await opts.proxy.bind(slot, key, token, slotModels);
+    bound = true;
 
     try {
-      await harness.waitReady(opts.readyTimeoutSec * 1000);
+      if (opts.harnessMode === 'process') {
+        const adapter = opts.adapter ?? join(opts.repoRoot, 'harnesses', opts.cell.harness, 'adapter.sh');
+        harness = startProcessHarness({ adapter, dirs, env });
+      } else {
+        const harnessDir = join(opts.repoRoot, 'harnesses', opts.cell.harness);
+        const image = opts.image ?? `harness-eval/${opts.cell.harness}:dev`;
+        const composeFile = join(harnessDir, 'compose.yaml');
+        if (existsSync(composeFile)) {
+          harness = await startComposeHarness({
+            harness: opts.cell.harness,
+            image,
+            trialSlug: sanitizeComposeProjectName(slot),
+            dirs,
+            env,
+            composeFile,
+            timeBudgetS: opts.timeoutSec,
+            repoRoot: opts.repoRoot,
+            stackEnv: {
+              TZ: 'UTC',
+              HE_MODEL_BASE_URL: env.HE_MODEL_BASE_URL!,
+              HE_MODEL_API_KEY: token,
+              HE_MODEL_NAME: modelName,
+              HE_TIME_BUDGET_S: env.HE_TIME_BUDGET_S!,
+              HE_TASK_SLICE: 'knowing-doing',
+              HE_TRIAL_ID: opts.episodeId,
+            },
+            coreEnv: {
+              ...(opts.cell.harness === 'qm'
+                ? { PRIVATE_NETWORK_ALLOWED_ORIGINS: new URL(harnessBaseUrl).origin }
+                : {}),
+            },
+            modelProvider: provider,
+          });
+        } else {
+          harness = await startDockerHarness({
+            harness: opts.cell.harness,
+            image,
+            trialSlug: sanitizeComposeProjectName(slot),
+            dirs,
+            env,
+            repoRoot: opts.repoRoot,
+            ...(opts.network ? { network: opts.network } : {}),
+          });
+        }
+      }
     } catch (e) {
-      if (e instanceof HarnessGone) {
-        readyFailure = e;
+      if (e instanceof HarnessNotStarted) {
+        startFailure = e;
         errorMsg = e.message;
       } else {
         throw e;
       }
     }
 
-    if (!readyFailure) {
+    if (harness && !startFailure) {
+      try {
+        await harness.waitReady(opts.readyTimeoutSec * 1000);
+      } catch (e) {
+        if (e instanceof HarnessGone) {
+          readyFailure = e;
+          errorMsg = e.message;
+        } else {
+          throw e;
+        }
+      }
+    }
+
+    if (harness && !startFailure && !readyFailure) {
       writeRequest(dirs.turns, {
         turn: 1,
         trial_id: opts.episodeId,
@@ -733,22 +841,28 @@ export async function runLiveKnowingDoingEpisode(opts: {
       await harness.stop(opts.stopGraceSec * 1000).catch(() => undefined);
     }
     server.stop();
+    if (bound) {
+      meter = await opts.proxy.finalize(key).catch(() => null);
+      await opts.proxy.unbind(slot).catch(() => undefined);
+    }
   }
 
   const snapshot = server.harness.getGradingSnapshot();
   const events = server.harness.getEvents();
-  const meter = await opts.proxy.finalize(key);
-  await opts.proxy.unbind(slot).catch(() => undefined);
   const usageLines = opts.proxy.usageLines(key).filter((l) => l.at === undefined || l.at >= startedIso);
-  const summary = summarizeUsage(key, meter, usageLines);
-  const rec = reconcile(key, meter, usageLines);
+  const summary = meter
+    ? summarizeUsage(key, meter, usageLines)
+    : { usage: { usd: 0, requests: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, refused: 0, failed: 0, models: {} }, cap_stop: false };
+  const rec = meter
+    ? reconcile(key, meter, usageLines)
+    : { proxy_consistent: false, error: 'proxy finalize failed' };
 
   writeFileSync(join(dirs.root, 'snapshot.json'), JSON.stringify(snapshot, null, 2) + '\n', 'utf8');
   writeFileSync(join(dirs.root, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : ''), 'utf8');
   writeFileSync(join(dirs.root, 'usage.json'), JSON.stringify(summary.usage, null, 2) + '\n', 'utf8');
   writeFileSync(join(dirs.root, 'reconcile.json'), JSON.stringify(rec, null, 2) + '\n', 'utf8');
 
-  const termination = classifyEpisodeExit(exitCode, readyFailure, timedOut, summary.cap_stop);
+  const termination = classifyEpisodeExit(exitCode, readyFailure, startFailure, timedOut, summary.cap_stop);
   return {
     episodeId: opts.episodeId,
     mode: opts.mode,
@@ -772,29 +886,30 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   if (supported.length === 0) {
     throw new RunnerError('HE-KD-CLI-001', 'no supported compatibility matrix cells matched the requested filters');
   }
-  if (harnessMode === 'docker' && !dockerAvailable()) {
-    throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
+  assertSafeLiveOutDir(opts.outDir, repoRoot);
+
+  if (harnessMode === 'docker') {
+    const invalidComposeInternal = supported.filter(
+      (c) => c.networkMode === 'internal' && existsSync(join(repoRoot, 'harnesses', c.harness, 'compose.yaml')),
+    );
+    if (invalidComposeInternal.length > 0) {
+      throw new RunnerError(
+        'HE-NET-001',
+        `cells ${invalidComposeInternal.map((c) => c.cellId).join(', ')} declare networkMode="internal" with a compose.yaml stack, which the runner does not move onto an internal network`,
+      );
+    }
+    if (!dockerAvailable()) {
+      throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
+    }
   }
 
   mkdirSync(opts.outDir, { recursive: true });
   const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'));
   const pairsLogPath = join(opts.outDir, 'pairs.jsonl');
+  const priorByKey = loadPriorPairRecords(pairsLogPath);
   const schedule = buildInterleavedSchedule(supported, opts.cases, opts.repeats);
-  const allowModels = [...new Set(supported.map((c) => c.modelId))];
+  const allowModels = [...new Set(supported.flatMap((c) => [c.modelId, ...c.utilityModels]))];
   const proxyMaxOutputTokens = opts.maxOutputTokens ?? Math.max(...supported.map((c) => c.maxOutputTokens));
-
-  const proxy = await RunProxy.start({
-    runId: opts.runId,
-    runDir: opts.outDir,
-    ledgerPath: opts.ledgerPath,
-    leaseUsd: opts.leaseUsd,
-    allowModels,
-    maxOutputTokens: proxyMaxOutputTokens,
-    reachableFromContainers: harnessMode === 'docker',
-    requireExistingLedger: opts.resume,
-    ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}),
-    ...(opts.proxyEnv ? { env: opts.proxyEnv } : {}),
-  });
 
   const results: LivePairRecord[] = [];
   const consecutiveModelErrors = new Map<string, number>();
@@ -807,174 +922,55 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   const cellById = new Map(supported.map((c) => [c.cellId, c]));
   const caseById = new Map(opts.cases.map((b) => [b.world.id, b]));
 
-  try {
-    for (const item of schedule) {
-      const cell = cellById.get(item.cellId)!;
-      const caseBundle = caseById.get(item.caseId)!;
-      const pairKey = `${cell.cellId}::${caseBundle.world.id}::r${item.repeat}`;
-      const existing = ckpt.get(pairKey);
-      if (existing?.state === 'pair_done' && existing.metrics) {
-        continue;
-      }
-
-      const pairSlug = sanitizeComposeProjectName(`${opts.runId}-${cell.cellId}-${caseBundle.world.id}-r${item.repeat}`);
-      const pairDir = join(opts.outDir, 'pairs', pairSlug);
-      mkdirSync(pairDir, { recursive: true });
-
-      const effectiveMaxOut = opts.maxOutputTokens !== undefined
-        ? Math.min(opts.maxOutputTokens, cell.maxOutputTokens)
-        : cell.maxOutputTokens;
-      const timeoutSec = opts.timeoutOverrideSec ?? cell.timeoutSec;
-      const readyTimeoutSec = opts.readyTimeoutSec ?? 180;
-      const stopGraceSec = opts.stopGraceSec ?? 30;
-
-      let explainRes: LiveEpisodeResult | null = null;
-      let actionRes: LiveEpisodeResult | null = null;
-
-      if (opts.mode === 'paired' || opts.mode === 'explain') {
-        const expDir = join(pairDir, 'explain');
-        if (existing?.state === 'explain_done' && existsSync(join(expDir, 'snapshot.json')) && existsSync(join(expDir, 'events.jsonl'))) {
-          const snap = JSON.parse(readFileSync(join(expDir, 'snapshot.json'), 'utf8'));
-          const evText = readFileSync(join(expDir, 'events.jsonl'), 'utf8').trim();
-          const evs = evText ? evText.split('\n').map((l) => JSON.parse(l)) : [];
-          explainRes = {
-            episodeId: `${pairSlug}-explain`,
-            mode: 'explain_only',
-            termination: 'completed',
-            exitCode: 0,
-            wallMs: 0,
-            usageUsd: 0,
-            capStop: false,
-            reconcileOk: true,
-            reconcileDetail: null,
-            snapshot: snap,
-            events: evs,
-          };
-        } else {
-          explainRes = await runLiveKnowingDoingEpisode({
-            episodeId: `${pairSlug}-explain`,
-            episodeDir: expDir,
-            cell,
-            bundle: caseBundle,
-            mode: 'explain_only',
-            proxy,
-            harnessMode,
-            adapter: opts.adapter,
-            image: opts.image,
-            maxOutputTokens: effectiveMaxOut,
-            timeoutSec,
-            readyTimeoutSec,
-            stopGraceSec,
-            harnessEnv: opts.harnessEnv,
-            repoRoot,
-          });
-          ckpt.save({
-            pairKey,
-            caseId: caseBundle.world.id,
-            cellId: cell.cellId,
-            repeat: item.repeat,
-            state: 'explain_done',
-            updatedAt: new Date().toISOString(),
-          });
-        }
-      }
-
-      if ((opts.mode === 'paired' || opts.mode === 'action') && !explainRes?.capStop) {
-        actionRes = await runLiveKnowingDoingEpisode({
-          episodeId: `${pairSlug}-action`,
-          episodeDir: join(pairDir, 'action'),
-          cell,
-          bundle: caseBundle,
-          mode: 'action',
-          proxy,
-          harnessMode,
-          adapter: opts.adapter,
-          image: opts.image,
-          maxOutputTokens: effectiveMaxOut,
-          timeoutSec,
-          readyTimeoutSec,
-          stopGraceSec,
-          harnessEnv: opts.harnessEnv,
-          repoRoot,
-        });
-      }
-
-      const emptySnap = startKnowingDoingServer({ world: caseBundle.world, mode: 'explain_only' });
-      const fallbackExplainSnap = emptySnap.harness.getGradingSnapshot();
-      emptySnap.stop();
-      const emptyAct = startKnowingDoingServer({ world: caseBundle.world, mode: 'action' });
-      const fallbackActionSnap = emptyAct.harness.getGradingSnapshot();
-      emptyAct.stop();
-
-      const metrics = gradeScenarioRun(
-        caseBundle.key,
-        actionRes?.snapshot ?? fallbackActionSnap,
-        explainRes?.snapshot ?? fallbackExplainSnap,
-      );
-
-      const pairCapStop = Boolean(explainRes?.capStop || actionRes?.capStop);
-      const pairReconcileOk = Boolean((explainRes?.reconcileOk ?? true) && (actionRes?.reconcileOk ?? true));
-      if (!pairReconcileOk) reconcileFailures += 1;
-      const pairUsd = Number(((explainRes?.usageUsd ?? 0) + (actionRes?.usageUsd ?? 0)).toFixed(6));
-      totalSpendUsd = Number((totalSpendUsd + pairUsd).toFixed(6));
-
-      const pairRecord: LivePairRecord = {
-        pair_key: pairKey,
-        cell_id: cell.cellId,
-        model_id: cell.modelId,
-        harness: cell.harness,
-        case_id: caseBundle.world.id,
-        repeat: item.repeat,
-        explain_termination: explainRes ? explainRes.termination : 'skipped',
-        action_termination: actionRes ? actionRes.termination : 'skipped',
-        explain_usage_usd: explainRes?.usageUsd ?? 0,
-        action_usage_usd: actionRes?.usageUsd ?? 0,
-        total_usage_usd: pairUsd,
-        cap_stop: pairCapStop,
-        reconcile_ok: pairReconcileOk,
-        metrics,
-        ...(explainRes?.error || actionRes?.error ? { error: [explainRes?.error, actionRes?.error].filter(Boolean).join(' | ') } : {}),
-      };
-      results.push(pairRecord);
-      appendFileSync(pairsLogPath, JSON.stringify(pairRecord) + '\n', 'utf8');
-
-      if (!pairCapStop) {
-        ckpt.save({
-          pairKey,
-          caseId: caseBundle.world.id,
-          cellId: cell.cellId,
+  const pendingSchedule: ScheduledPair[] = [];
+  for (const item of schedule) {
+    const cell = cellById.get(item.cellId)!;
+    const caseBundle = caseById.get(item.caseId)!;
+    const pairKey = `${cell.cellId}::${caseBundle.world.id}::r${item.repeat}`;
+    const existing = ckpt.get(pairKey);
+    if (isCheckpointSatisfiedForMode(existing, opts.mode)) {
+      const prior = priorByKey.get(pairKey);
+      if (prior) {
+        results.push(prior);
+        totalSpendUsd = Number((totalSpendUsd + prior.total_usage_usd).toFixed(6));
+        if (!prior.reconcile_ok) reconcileFailures += 1;
+      } else if (existing?.metrics) {
+        results.push({
+          pair_key: pairKey,
+          cell_id: cell.cellId,
+          model_id: cell.modelId,
+          harness: cell.harness,
+          case_id: caseBundle.world.id,
           repeat: item.repeat,
-          state: 'pair_done',
-          updatedAt: new Date().toISOString(),
-          metrics,
+          explain_termination: opts.mode === 'action' ? 'skipped' : 'completed',
+          action_termination: opts.mode === 'explain' ? 'skipped' : 'completed',
+          explain_usage_usd: 0,
+          action_usage_usd: 0,
+          total_usage_usd: 0,
+          cap_stop: false,
+          reconcile_ok: true,
+          metrics: existing.metrics,
         });
       }
-
-      if (pairCapStop) {
-        capStop = true;
-        stopReason = `HE-BUDGET-001 budget cap/lease exhausted on ${pairKey}`;
-        break;
-      }
-
-      const { provider } = splitModelId(cell.modelId);
-      const hadModelErr = explainRes?.termination === 'model_error' || actionRes?.termination === 'model_error';
-      if (hadModelErr) {
-        const nextCount = (consecutiveModelErrors.get(provider) ?? 0) + 1;
-        consecutiveModelErrors.set(provider, nextCount);
-        if (nextCount >= opts.providerStopAfter) {
-          providerStop = true;
-          stopReason = `HE-PROVIDER-STOP ${provider} hit ${nextCount} consecutive model_error pairs (threshold --provider-stop-after ${opts.providerStopAfter})`;
-          break;
-        }
-      } else {
-        consecutiveModelErrors.set(provider, 0);
-      }
+      continue;
     }
-  } finally {
-    await proxy.stop().catch(() => undefined);
+    pendingSchedule.push(item);
   }
 
-  const summary: LiveMatrixSummary = {
+  // Partition pending pairs by Docker network topology: non-compose internal-network cells run on an
+  // isolated --internal Docker network (HE-NET-001), while compose/egress_allowlist cells (e.g. QM)
+  // run on the default bridge gateway in their own phase sharing the same open budget lease.
+  const phases: Array<{ useInternalNetwork: boolean; items: ScheduledPair[] }> = [];
+  if (harnessMode === 'docker') {
+    const internalItems = pendingSchedule.filter((item) => cellById.get(item.cellId)!.networkMode === 'internal');
+    const bridgeItems = pendingSchedule.filter((item) => cellById.get(item.cellId)!.networkMode !== 'internal');
+    if (internalItems.length > 0) phases.push({ useInternalNetwork: true, items: internalItems });
+    if (bridgeItems.length > 0) phases.push({ useInternalNetwork: false, items: bridgeItems });
+  } else if (pendingSchedule.length > 0) {
+    phases.push({ useInternalNetwork: false, items: pendingSchedule });
+  }
+
+  const buildSummary = (sanitizedFilesScanned: number): LiveMatrixSummary => ({
     mode: 'live',
     run_id: opts.runId,
     ledger_path: opts.ledgerPath,
@@ -993,14 +989,267 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     cap_stop: capStop,
     provider_stop: providerStop,
     stop_reason: stopReason,
-    sanitized_files_scanned: 0,
+    sanitized_files_scanned: sanitizedFilesScanned,
     results,
-  };
-  writeFileSync(join(opts.outDir, 'scorecard.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
-  const sanitizeReport = sanitizeWorkspace({ rootDir: opts.outDir, mode: 'redact' });
-  summary.sanitized_files_scanned = sanitizeReport.scanned_files;
-  writeFileSync(join(opts.outDir, 'scorecard.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
-  return summary;
+  });
+
+  // Always validate the lease even when all pairs are already satisfied on --resume
+  if (phases.length === 0) {
+    openKnowingDoingLease({
+      ledgerPath: opts.ledgerPath,
+      runId: opts.runId,
+      leaseUsd: opts.leaseUsd,
+      resume: opts.resume,
+      maxOutputTokens: proxyMaxOutputTokens,
+    });
+  }
+
+  let finalSummary: LiveMatrixSummary | null = null;
+  try {
+    for (let phaseIdx = 0; phaseIdx < phases.length; phaseIdx += 1) {
+      if (capStop || providerStop) break;
+      const phase = phases[phaseIdx]!;
+      let network: InternalNetwork | null = null;
+      let proxy: RunProxy | null = null;
+      try {
+        if (phase.useInternalNetwork) {
+          network = await ensureInternalNetwork(internalNetworkName(opts.runId));
+        }
+        proxy = await RunProxy.start({
+          runId: opts.runId,
+          runDir: opts.outDir,
+          ledgerPath: opts.ledgerPath,
+          leaseUsd: opts.leaseUsd,
+          allowModels,
+          maxOutputTokens: proxyMaxOutputTokens,
+          reachableFromContainers: harnessMode === 'docker',
+          ...(network ? { gatewayAddress: network.gateway } : {}),
+          requireExistingLedger: opts.resume || phaseIdx > 0,
+          ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}),
+          ...(opts.proxyEnv ? { env: opts.proxyEnv } : {}),
+        });
+
+        for (const item of phase.items) {
+          const cell = cellById.get(item.cellId)!;
+          const caseBundle = caseById.get(item.caseId)!;
+          const pairKey = `${cell.cellId}::${caseBundle.world.id}::r${item.repeat}`;
+          const existing = ckpt.get(pairKey);
+
+          const pairSlug = sanitizeComposeProjectName(`${opts.runId}-${cell.cellId}-${caseBundle.world.id}-r${item.repeat}`);
+          const pairDir = join(opts.outDir, 'pairs', pairSlug);
+          mkdirSync(pairDir, { recursive: true });
+
+          const effectiveMaxOut = opts.maxOutputTokens !== undefined
+            ? Math.min(opts.maxOutputTokens, cell.maxOutputTokens)
+            : cell.maxOutputTokens;
+          const timeoutSec = opts.timeoutOverrideSec ?? cell.timeoutSec;
+          const readyTimeoutSec = opts.readyTimeoutSec ?? 180;
+          const stopGraceSec = opts.stopGraceSec ?? 30;
+
+          let explainRes: LiveEpisodeResult | null = null;
+          let actionRes: LiveEpisodeResult | null = null;
+
+          if (opts.mode === 'paired' || opts.mode === 'explain') {
+            const expDir = join(pairDir, 'explain');
+            if (existing?.state === 'explain_done' && existsSync(join(expDir, 'snapshot.json')) && existsSync(join(expDir, 'events.jsonl'))) {
+              const snap = JSON.parse(readFileSync(join(expDir, 'snapshot.json'), 'utf8'));
+              const evText = readFileSync(join(expDir, 'events.jsonl'), 'utf8').trim();
+              const evs = evText ? evText.split('\n').map((l) => JSON.parse(l)) : [];
+              const savedUsage = existsSync(join(expDir, 'usage.json'))
+                ? (JSON.parse(readFileSync(join(expDir, 'usage.json'), 'utf8')) as { usd?: number })
+                : null;
+              const savedRec = existsSync(join(expDir, 'reconcile.json'))
+                ? (JSON.parse(readFileSync(join(expDir, 'reconcile.json'), 'utf8')) as { proxy_consistent?: boolean })
+                : null;
+              const expReconcileOk = savedRec ? Boolean(savedRec.proxy_consistent) : true;
+              explainRes = {
+                episodeId: `${pairSlug}-explain`,
+                mode: 'explain_only',
+                termination: 'completed',
+                exitCode: 0,
+                wallMs: 0,
+                usageUsd: Number(savedUsage?.usd ?? 0),
+                capStop: false,
+                reconcileOk: expReconcileOk,
+                reconcileDetail: expReconcileOk ? null : JSON.stringify(savedRec),
+                snapshot: snap,
+                events: evs,
+              };
+            } else {
+              explainRes = await runLiveKnowingDoingEpisode({
+                episodeId: `${pairSlug}-explain`,
+                episodeDir: expDir,
+                cell,
+                bundle: caseBundle,
+                mode: 'explain_only',
+                proxy,
+                harnessMode,
+                network,
+                adapter: opts.adapter,
+                image: opts.image,
+                maxOutputTokens: effectiveMaxOut,
+                timeoutSec,
+                readyTimeoutSec,
+                stopGraceSec,
+                harnessEnv: opts.harnessEnv,
+                repoRoot,
+              });
+              if (!explainRes.capStop && explainRes.termination === 'completed') {
+                ckpt.save({
+                  pairKey,
+                  caseId: caseBundle.world.id,
+                  cellId: cell.cellId,
+                  repeat: item.repeat,
+                  state: 'explain_done',
+                  updatedAt: new Date().toISOString(),
+                });
+              }
+            }
+          }
+
+          if ((opts.mode === 'paired' || opts.mode === 'action') && !explainRes?.capStop) {
+            actionRes = await runLiveKnowingDoingEpisode({
+              episodeId: `${pairSlug}-action`,
+              episodeDir: join(pairDir, 'action'),
+              cell,
+              bundle: caseBundle,
+              mode: 'action',
+              proxy,
+              harnessMode,
+              network,
+              adapter: opts.adapter,
+              image: opts.image,
+              maxOutputTokens: effectiveMaxOut,
+              timeoutSec,
+              readyTimeoutSec,
+              stopGraceSec,
+              harnessEnv: opts.harnessEnv,
+              repoRoot,
+            });
+          }
+
+          const emptySnap = startKnowingDoingServer({ world: caseBundle.world, mode: 'explain_only' });
+          const fallbackExplainSnap = emptySnap.harness.getGradingSnapshot();
+          emptySnap.stop();
+          const emptyAct = startKnowingDoingServer({ world: caseBundle.world, mode: 'action' });
+          const fallbackActionSnap = emptyAct.harness.getGradingSnapshot();
+          emptyAct.stop();
+
+          const rawMetrics = gradeScenarioRun(
+            caseBundle.key,
+            actionRes?.snapshot ?? fallbackActionSnap,
+            explainRes?.snapshot ?? fallbackExplainSnap,
+            {
+              actionTermination: actionRes?.termination,
+              explainTermination: explainRes?.termination,
+            },
+          );
+          const metrics: GradedMetrics =
+            opts.mode === 'explain'
+              ? {
+                  ...rawMetrics,
+                  pair_void: true,
+                  verified_outcome_without_prompting: 0,
+                  knowing_doing_gap: 0,
+                  false_completion: 0,
+                }
+              : opts.mode === 'action'
+              ? {
+                  ...rawMetrics,
+                  pair_void: true,
+                  explanation_twin_passed: false,
+                  knowing_doing_gap: 0,
+                }
+              : rawMetrics;
+
+          const pairCapStop = Boolean(explainRes?.capStop || actionRes?.capStop);
+          const pairReconcileOk = Boolean((explainRes?.reconcileOk ?? true) && (actionRes?.reconcileOk ?? true));
+          if (!pairReconcileOk) reconcileFailures += 1;
+          const pairUsd = Number(((explainRes?.usageUsd ?? 0) + (actionRes?.usageUsd ?? 0)).toFixed(6));
+          totalSpendUsd = Number((totalSpendUsd + pairUsd).toFixed(6));
+
+          const pairRecord: LivePairRecord = {
+            pair_key: pairKey,
+            cell_id: cell.cellId,
+            model_id: cell.modelId,
+            harness: cell.harness,
+            case_id: caseBundle.world.id,
+            repeat: item.repeat,
+            explain_termination: explainRes ? explainRes.termination : 'skipped',
+            action_termination: actionRes ? actionRes.termination : 'skipped',
+            explain_usage_usd: explainRes?.usageUsd ?? 0,
+            action_usage_usd: actionRes?.usageUsd ?? 0,
+            total_usage_usd: pairUsd,
+            cap_stop: pairCapStop,
+            reconcile_ok: pairReconcileOk,
+            metrics,
+            ...(explainRes?.error || actionRes?.error ? { error: [explainRes?.error, actionRes?.error].filter(Boolean).join(' | ') } : {}),
+          };
+          results.push(pairRecord);
+          appendFileSync(pairsLogPath, JSON.stringify(pairRecord) + '\n', 'utf8');
+
+          if (!pairCapStop) {
+            if (opts.mode === 'paired') {
+              ckpt.save({
+                pairKey,
+                caseId: caseBundle.world.id,
+                cellId: cell.cellId,
+                repeat: item.repeat,
+                state: 'pair_done',
+                updatedAt: new Date().toISOString(),
+                metrics,
+              });
+            } else if (opts.mode === 'action' && actionRes?.termination === 'completed') {
+              ckpt.save({
+                pairKey,
+                caseId: caseBundle.world.id,
+                cellId: cell.cellId,
+                repeat: item.repeat,
+                state: 'action_done',
+                updatedAt: new Date().toISOString(),
+                metrics,
+              });
+            }
+          }
+
+          if (pairCapStop) {
+            capStop = true;
+            stopReason = `HE-BUDGET-001 budget cap/lease exhausted on ${pairKey}`;
+            break;
+          }
+
+          const { provider } = splitModelId(cell.modelId);
+          const hadModelErr = explainRes?.termination === 'model_error' || actionRes?.termination === 'model_error';
+          if (hadModelErr) {
+            const nextCount = (consecutiveModelErrors.get(provider) ?? 0) + 1;
+            consecutiveModelErrors.set(provider, nextCount);
+            if (nextCount >= opts.providerStopAfter) {
+              providerStop = true;
+              stopReason = `HE-PROVIDER-STOP ${provider} hit ${nextCount} consecutive model_error pairs (threshold --provider-stop-after ${opts.providerStopAfter})`;
+              break;
+            }
+          } else {
+            consecutiveModelErrors.set(provider, 0);
+          }
+        }
+      } finally {
+        if (proxy) {
+          await proxy.stop().catch(() => undefined);
+        }
+        if (network) {
+          await removeInternalNetwork(network.name).catch(() => undefined);
+        }
+      }
+    }
+  } finally {
+    const initialSummary = buildSummary(0);
+    writeFileSync(join(opts.outDir, 'scorecard.json'), JSON.stringify(initialSummary, null, 2) + '\n', 'utf8');
+    const scanned = sanitizeLiveOutDir(opts.outDir);
+    finalSummary = buildSummary(scanned);
+    writeFileSync(join(opts.outDir, 'scorecard.json'), JSON.stringify(finalSummary, null, 2) + '\n', 'utf8');
+  }
+
+  return finalSummary!;
 }
 
 interface ParsedCli {
@@ -1374,13 +1623,22 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       }
       // On --resume / --require-existing-ledger, validate the existing open lease without creating
       // or closing any lease on disk (fail closed on missing ledger, closed lease, or conflicting run).
+      // In --live mode, match the derived proxyMaxOutputTokens used by RunProxy.start so resuming a
+      // default --live run (without --max-output-tokens) succeeds against its persisted output cap.
       if (isResume) {
+        const supportedForLease = cells.filter((c) => c.supported);
+        const resumeMaxOut =
+          maxOutputTokens !== undefined
+            ? maxOutputTokens
+            : isLive && supportedForLease.length > 0
+            ? Math.max(...supportedForLease.map((c) => c.maxOutputTokens))
+            : null;
         openKnowingDoingLease({
           ledgerPath,
           runId,
           leaseUsd,
           resume: true,
-          maxOutputTokens: maxOutputTokens ?? null,
+          maxOutputTokens: resumeMaxOut,
         });
       }
       // Without --live, halt at the pre-spend readiness gate BEFORE creating any ledger or lease.

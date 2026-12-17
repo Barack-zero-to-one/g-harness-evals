@@ -270,6 +270,9 @@ describe.skipIf(!NODE)('pi adapter, process level', () => {
   const mapping: Array<[string, number, RegExp]> = [
     ['[stub:403]', 3, /exit 3: model error: 403 \{/],
     ['[stub:openai-402]', 3, /exit 3: model error: OpenAI API error \(402\)/],
+    ['[stub:google-json-429]', 3, /exit 3: model error: \{"error":\{"code":429/],
+    ['[stub:google-got-status]', 3, /exit 3: model error: got status: 503/],
+    ['[stub:proxy-json]', 3, /exit 3: model error: \{"error":\{"kind":"budget","message":"metering proxy:/],
     ['[stub:conn]', 3, /exit 3: model error: Connection error\./],
     ['[stub:other-error]', 2, /exit 2: assistant message ended with error: No API key found/],
     ['[stub:aborted]', 2, /exit 2: assistant message ended with aborted/],

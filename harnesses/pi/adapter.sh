@@ -275,7 +275,18 @@ for (const l of fs.readFileSync(events, "utf8").split("\n")) {
 const stderr = fs.existsSync(stderrPath) ? fs.readFileSync(stderrPath, "utf8") : "";
 const extension = stderr.match(/world-mcp: HE-ADAPTER-004 [^\n]*/);
 const error = String(last?.errorMessage ?? "");
-const providerError = /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\))|^Connection error|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up/.test(error);
+const parsedErrorStatus = (() => {
+  try {
+    const trimmed = error.trim().replace(/^Error:\s*/i, "");
+    if (!trimmed.startsWith("{")) return null;
+    const j = JSON.parse(trimmed);
+    const code = Number(j?.error?.code ?? j?.status ?? j?.code);
+    return Number.isInteger(code) && code >= 400 && code <= 599 ? code : null;
+  } catch {
+    return null;
+  }
+})();
+const providerError = parsedErrorStatus !== null || /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\)|got status:\s*(?:4\d{2}|5\d{2}|[A-Z_]+))|^Connection error|metering proxy|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up/i.test(error);
 let code = 0, detail = "";
 if (extension) [code, detail] = [2, extension[0]];
 else if (transport.length) [code, detail] = [2, "MCP transport error: " + transport[0]];

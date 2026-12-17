@@ -8,7 +8,7 @@
   },
   "integrity": {
     "min_harness_ts_sha256": "c1d6fd23045eb626a55e462ca1ebb6a9f5e77e9b411c25ea508e4cf48bea2668",
-    "adapter_sh_sha256": "750a471a5153f377a97728ad3f4441756d40a05a7a9570969fc5f0a53867c7c0"
+    "adapter_sh_sha256": "c2e4162456fad9ae0b61f9a928b6a8f1d251c468e0d4ca953f413b5f07002488"
   },
   "network": "internal",
   "providers": [

@@ -15,9 +15,11 @@ import {
 } from '../runner/knowing-doing/matrix.ts';
 import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
 import {
+  assertSafeLiveOutDir,
   buildActionPrompt,
   buildExplainPrompt,
   buildInterleavedSchedule,
+  PairCheckpointStore,
   runKnowingDoingCli,
   runLiveKnowingDoingMatrix,
 } from '../runner/knowing-doing/run.ts';
@@ -1240,6 +1242,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(summary.pairs_scheduled).toBe(1);
       expect(summary.pairs_completed).toBe(1);
+      expect(summary.results[0]!.explain_termination).toBe('completed');
+      expect(summary.results[0]!.action_termination).toBe('completed');
       expect(summary.reconcile_failures).toBe(0);
       expect(summary.cap_stop).toBe(false);
       expect(summary.provider_stop).toBe(false);
@@ -1248,7 +1252,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(existsSync(join(outDir, 'pairs.jsonl'))).toBe(true);
       expect(existsSync(join(outDir, 'checkpoints.json'))).toBe(true);
 
-      // Resuming the same run skips already completed pair cleanly at $0 additional calls
+      // Resuming the same run reloads completed pair from pairs.jsonl cleanly at 0 additional upstream calls
+      const callsBeforeResume = recorded.length;
       const resumed = await runLiveKnowingDoingMatrix({
         runId: 'kd-offline-e2e-1',
         ledgerPath,
@@ -1270,10 +1275,249 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         stopGraceSec: 5,
         repoRoot,
       });
-      expect(resumed.pairs_completed).toBe(0);
-      expect(resumed.spend_usd).toBe(0);
+      expect(recorded.length).toBe(callsBeforeResume);
+      expect(resumed.pairs_completed).toBe(1);
+      expect(resumed.spend_usd).toBe(summary.spend_usd);
+      expect(readFileSync(join(outDir, 'pairs.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
     } finally {
       rmSync(liveDir, { recursive: true, force: true });
+    }
+  });
+
+  test('Live runner hardening: termination propagation, guarded explain_done, --mode explain/action, resume cap & spend, utilityModels, and safe --out', async () => {
+    const { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join, resolve } = await import('node:path');
+    const repoRoot = resolve(import.meta.dir, '..');
+    const FAKE_BASE = `http://127.0.0.1:${fakeUpstream.port}`;
+    const cells = buildCompatibilityMatrix();
+    const oaiMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+    const treeSha = verifyDevManifest().treeSha256;
+
+    // 1. Safe --out rejects repo root with HE-KD-CLI-001
+    expect(() => assertSafeLiveOutDir(repoRoot, repoRoot)).toThrow(/HE-KD-CLI-001/);
+
+    const tmpDir = mkdtempSync(join(tmpdir(), 'kd-live-hardening-'));
+    try {
+      // 2. Unrelated files in outDir are NEVER touched by scoped sanitizeLiveOutDir
+      const scopedOut = join(tmpDir, 'scoped-out');
+      mkdirSync(scopedOut, { recursive: true });
+      const sentinelFile = join(scopedOut, 'unrelated.txt');
+      const fakeSecret = ['sk', '-ant-', 'Z'.repeat(32)].join('');
+      writeFileSync(sentinelFile, `keep=${fakeSecret}\n`, 'utf8');
+
+      // 3. Action/explain model_error (HTTP 503) propagates into gradeScenarioRun -> pair_void=true, knowing_doing_gap=0,
+      //    and failed explain_only does NOT save explain_done checkpoint
+      const errLedger = join(tmpDir, 'err-ledger.sqlite');
+      fakeMode = 'http_503';
+      const errSummary = await runLiveKnowingDoingMatrix({
+        runId: 'kd-err-1',
+        ledgerPath: errLedger,
+        leaseUsd: 5,
+        outDir: scopedOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(readFileSync(sentinelFile, 'utf8')).toBe(`keep=${fakeSecret}\n`);
+      expect(errSummary.results[0]!.explain_termination).toBe('model_error');
+      expect(errSummary.results[0]!.metrics.pair_void).toBe(true);
+      expect(errSummary.results[0]!.metrics.knowing_doing_gap).toBe(0);
+      const errCkpt = new PairCheckpointStore(join(scopedOut, 'checkpoints.json'));
+      expect(errCkpt.get(`${oaiMinCell.cellId}::${C1.world.id}::r1`)).toBeUndefined();
+
+      // Resuming --mode explain after the failed attempt re-runs explain_only cleanly, saves explain_done (NEVER pair_done),
+      // and does not fabricate knowing_doing_gap=1
+      fakeMode = 'ok';
+      const expOnly = await runLiveKnowingDoingMatrix({
+        runId: 'kd-err-1',
+        ledgerPath: errLedger,
+        leaseUsd: 5,
+        outDir: scopedOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(expOnly.results[0]!.explain_termination).toBe('completed');
+      expect(expOnly.results[0]!.action_termination).toBe('skipped');
+      expect(expOnly.results[0]!.metrics.knowing_doing_gap).toBe(0);
+      expect(expOnly.results[0]!.metrics.pair_void).toBe(true);
+      const afterExpCkpt = new PairCheckpointStore(join(scopedOut, 'checkpoints.json'));
+      expect(afterExpCkpt.get(`${oaiMinCell.cellId}::${C1.world.id}::r1`)?.state).toBe('explain_done');
+
+      // Resuming into --mode paired reuses explain_done (including explain/usage.json), runs action, and upgrades to pair_done
+      const callsBeforeAction = recorded.length;
+      const pairedResume = await runLiveKnowingDoingMatrix({
+        runId: 'kd-err-1',
+        ledgerPath: errLedger,
+        leaseUsd: 5,
+        outDir: scopedOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(recorded.length).toBeGreaterThan(callsBeforeAction);
+      expect(pairedResume.results[0]!.explain_termination).toBe('completed');
+      expect(pairedResume.results[0]!.action_termination).toBe('completed');
+      expect(pairedResume.results[0]!.explain_usage_usd).toBe(expOnly.results[0]!.explain_usage_usd);
+      const afterPairCkpt = new PairCheckpointStore(join(scopedOut, 'checkpoints.json'));
+      expect(afterPairCkpt.get(`${oaiMinCell.cellId}::${C1.world.id}::r1`)?.state).toBe('pair_done');
+
+      // 4. CLI --live --resume without --max-output-tokens succeeds against default derived output cap (red-team#1)
+      const cliResume = await runKnowingDoingCli([
+        'run',
+        '--live',
+        '--resume',
+        '--budget-ledger',
+        errLedger,
+        '--run-id',
+        'kd-err-1',
+        '--cap',
+        '5',
+        '--models',
+        'openai:gpt-6.3-astra',
+        '--harnesses',
+        'knowing-doing-min',
+        '--cases',
+        C1.world.id,
+        '--out',
+        scopedOut,
+        '--json',
+      ]);
+      expect(cliResume.exitCode).toBe(0);
+      const cliJson = JSON.parse(cliResume.stdout) as { pairs_completed: number; spend_usd: number };
+      expect(cliJson.pairs_completed).toBe(1);
+      expect(cliJson.spend_usd).toBe(pairedResume.spend_usd);
+
+      // 5. Utility models declared on a cell (e.g. openclaw anthropic + claude-haiku-5-5) are allowed on proxy slot bind (red-team#2)
+      const utilLedger = join(tmpDir, 'util-ledger.sqlite');
+      const utilOut = join(tmpDir, 'util-out');
+      const utilCell = {
+        ...cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-5')!,
+      };
+      expect(utilCell.utilityModels).toContain('anthropic:claude-haiku-5-5');
+      // Custom process adapter that issues a single metering-proxy request using the utility model claude-haiku-5-5
+      const utilAdapter = join(tmpDir, 'util-adapter.sh');
+      writeFileSync(
+        utilAdapter,
+        "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$HE_LOG_DIR\" \"$HE_TURNS_DIR\"\nprintf '%s\\n' '{\"harness\":\"util-stub\",\"ready\":true}' > \"$HE_LOG_DIR/ready\"\nwhile [ ! -f \"$HE_TURNS_DIR/turn-0001.request.json\" ]; do sleep 0.05; done\nstatus=$(curl -sS -o /dev/null -w \"%{http_code}\" -X POST \"$HE_MODEL_BASE_URL/v1/messages\" -H \"x-api-key: $HE_MODEL_API_KEY\" -H \"anthropic-version: 2023-06-01\" -H \"content-type: application/json\" -d '{\"model\":\"claude-haiku-5-5\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}')\nif [ \"$status\" = \"200\" ]; then code=0; else code=3; fi\nprintf '{\"turn\":1,\"exit\":%s,\"reply_text\":\"status=%s\"}\\n' \"$code\" \"$status\" > \"$HE_TURNS_DIR/turn-0001.response.json\"\nexit 0\n",
+        { mode: 0o755 },
+      );
+      const utilRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-util-1',
+        ledgerPath: utilLedger,
+        leaseUsd: 5,
+        outDir: utilOut,
+        cells: [utilCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: utilAdapter,
+        proxyUpstream: { anthropic: `${FAKE_BASE}/anthropic` },
+        proxyEnv: { ANTHROPIC_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 15,
+        timeoutOverrideSec: 15,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(utilRes.results[0]!.explain_termination).toBe('completed');
+      expect(utilRes.reconcile_failures).toBe(0);
+
+      // 6. Paired run where explain succeeds and action hits model_error (exit 3) propagates actionTermination -> pair_void=true, knowing_doing_gap=0 (specialist-batched#1)
+      const voidLedger = join(tmpDir, 'void-ledger.sqlite');
+      const voidOut = join(tmpDir, 'void-out');
+      fakeMode = 'ok';
+      await runLiveKnowingDoingMatrix({
+        runId: 'kd-void-1',
+        ledgerPath: voidLedger,
+        leaseUsd: 5,
+        outDir: voidOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      fakeMode = 'http_503';
+      const voidRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-void-1',
+        ledgerPath: voidLedger,
+        leaseUsd: 5,
+        outDir: voidOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(voidRes.results[0]!.explain_termination).toBe('completed');
+      expect(voidRes.results[0]!.action_termination).toBe('model_error');
+      expect(voidRes.results[0]!.metrics.pair_void).toBe(true);
+      expect(voidRes.results[0]!.metrics.knowing_doing_gap).toBe(0);
+      expect(voidRes.results[0]!.metrics.verified_outcome_without_prompting).toBe(0);
+    } finally {
+      fakeMode = 'ok';
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

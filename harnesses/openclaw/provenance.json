@@ -2,10 +2,12 @@
   "harness": "openclaw",
   "files": [
     {"checkout": "harnesses/openclaw/adapter.sh", "image": "/opt/harness/adapter.sh"},
+    {"checkout": "harnesses/openclaw/config/openclaw.google.json", "image": "/opt/harness/config/openclaw.google.json"},
     {"checkout": "harnesses/openclaw/config/openclaw.json", "image": "/opt/harness/config/openclaw.json"},
     {"checkout": "harnesses/openclaw/config/openclaw.openai.json", "image": "/opt/harness/config/openclaw.openai.json"},
     {"checkout": "harnesses/openclaw/config/openclaw.openrouter.json", "image": "/opt/harness/config/openclaw.openrouter.json"},
     {"checkout": "harnesses/openclaw/config/openclaw.particle.json", "image": "/opt/harness/config/openclaw.particle.json"},
+    {"checkout": "harnesses/openclaw/config/openclaw.xai.json", "image": "/opt/harness/config/openclaw.xai.json"},
     {"checkout": "harnesses/openclaw/pin.json", "image": "/opt/harness/pin.json"},
     {"checkout": "harnesses/openclaw/routes/he-instruction-route/index.js", "image": "/opt/harness/routes/he-instruction-route/index.js"},
     {"checkout": "harnesses/openclaw/routes/he-instruction-route/openclaw.plugin.json", "image": "/opt/harness/routes/he-instruction-route/openclaw.plugin.json"},
