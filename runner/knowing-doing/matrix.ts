@@ -73,6 +73,7 @@ export interface MatrixCell {
   maxOutputTokens: number;
   timeoutSec: number;
   utilityModels: readonly string[];
+  openRouterOnlyProvider?: string;
   openRouterAllowFallbacks: boolean;
   worstCaseReservationUsd: number;
   containerResources: ContainerResourceSpec;
@@ -162,6 +163,9 @@ export const PINNED_HARNESSES: readonly PinnedHarnessSpec[] = [
     toolExposure: 'deferred_tool_search',
     networkMode: 'internal',
     nativeMaxOutputTokens: 128_000,
+    utilityModelsByProvider: {
+      anthropic: ['anthropic:claude-haiku-5-5'],
+    },
     auxiliaryHousekeepingMultiplier: 1.0,
   },
   {
@@ -183,7 +187,7 @@ export const PINNED_HARNESSES: readonly PinnedHarnessSpec[] = [
     networkMode: 'egress_allowlist',
     nativeMaxOutputTokens: 128_000,
     utilityModelsByProvider: {
-      anthropic: ['anthropic:claude-haiku-5-5'],
+      anthropic: ['anthropic:claude-haiku-5-5', 'anthropic:claude-sonnet-5-5'],
       openai: ['openai:gpt-5.6-luna'],
     },
     auxiliaryHousekeepingMultiplier: 1.08,
@@ -251,6 +255,7 @@ export function buildCompatibilityMatrix(at = new Date('2026-12-16T00:00:00Z')):
         maxOutputTokens,
         timeoutSec: GEMINI_4_NEON_RECOMMENDED_TIMEOUT_SEC,
         utilityModels,
+        ...(model.openRouterOnlyProvider ? { openRouterOnlyProvider: model.openRouterOnlyProvider } : {}),
         openRouterAllowFallbacks: false,
         worstCaseReservationUsd: supported ? computeWorstCaseReservationUsd(model, maxOutputTokens, at) : 0,
         containerResources: resources,

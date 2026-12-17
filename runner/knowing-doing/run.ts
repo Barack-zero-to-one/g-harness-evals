@@ -15,7 +15,7 @@
 //   7 = pre-spend projection or cap gate halt
 //   8 = provider credit stop
 
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetExceededError, BudgetRun } from '../ledger/budget-ledger.ts';
@@ -489,13 +489,28 @@ function filterMatrix(cli: ParsedCli): MatrixCell[] {
 function filterCases(cli: ParsedCli): CaseBundle[] {
   const all = loadDevCases();
   const casesArg = cli.values.get('--cases');
-  if (!casesArg) return all;
-  const wanted = new Set(casesArg.split(',').map((s) => s.trim()).filter(Boolean));
-  const selected = all.filter((c) => wanted.has(c.world.id));
-  if (selected.length === 0) {
-    throw new RunnerError('HE-KD-MANIFEST-001', `no dev cases matched --cases ${casesArg}`);
+  if (casesArg === undefined) return all;
+  const tokens = casesArg.split(',').map((s) => s.trim()).filter(Boolean);
+  const validIds = new Set(all.map((c) => c.world.id));
+  const unknown = tokens.filter((t) => !validIds.has(t));
+  if (tokens.length === 0 || unknown.length > 0) {
+    throw new RunnerError(
+      'HE-KD-MANIFEST-001',
+      `unknown --cases value(s): ${unknown.join(', ') || '(empty)'}; available: ${all.map((c) => c.world.id).join(', ')}`,
+    );
   }
-  return selected;
+  const wanted = new Set(tokens);
+  return all.filter((c) => wanted.has(c.world.id));
+}
+
+function parseOptionalPositiveInt(cli: ParsedCli, flag: string): number | undefined {
+  const raw = cli.values.get(flag);
+  if (raw === undefined) return undefined;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) {
+    throw new RunnerError('HE-KD-CLI-001', `${flag} must be a positive integer`);
+  }
+  return n;
 }
 
 export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
@@ -603,9 +618,13 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       const manifestCheck = verifyDevManifest();
       const cases = filterCases(cli);
       const cells = filterMatrix(cli);
-      const repeats = Number(cli.values.get('--repeats') ?? '1');
-      if (!Number.isInteger(repeats) || repeats < 1) {
-        return { exitCode: EXIT_CONFIG_OR_LEDGER, stdout: '', stderr: '--repeats must be a positive integer\n' };
+      const repeats = parseOptionalPositiveInt(cli, '--repeats') ?? 1;
+      const maxOutputTokens = parseOptionalPositiveInt(cli, '--max-output-tokens');
+      parseOptionalPositiveInt(cli, '--timeout-s');
+      parseOptionalPositiveInt(cli, '--provider-stop-after');
+      const modeVal = cli.values.get('--mode');
+      if (modeVal !== undefined && !['paired', 'action', 'explain'].includes(modeVal)) {
+        throw new RunnerError('HE-KD-CLI-001', `unknown --mode ${JSON.stringify(modeVal)}; expected paired, action, or explain`);
       }
 
       if (cli.flags.has('--dry-run')) {
@@ -645,13 +664,12 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         if (!Number.isFinite(capVal) || capVal < 0) {
           return { exitCode: EXIT_CONFIG_OR_LEDGER, stdout: '', stderr: '--cap must be a non-negative number\n' };
         }
-        const outDir = cli.values.get('--out')
-          ? resolve(cli.values.get('--out')!)
-          : mkdtempSync(join(tmpdir(), 'knowing-doing-mock-'));
-        const cleanupTmp = !cli.values.get('--out');
+        const requestedOut = cli.values.get('--out') ? resolve(cli.values.get('--out')!) : null;
+        // Always stage artifacts into a fresh isolated scratch dir so sanitizeWorkspace NEVER touches
+        // unrelated files if a caller passes --out . or another shared directory.
+        const stageDir = mkdtempSync(join(tmpdir(), 'knowing-doing-mock-stage-'));
         try {
-          mkdirSync(outDir, { recursive: true });
-          const ckpt = new PairCheckpointStore(join(outDir, 'checkpoints.json'));
+          const ckpt = new PairCheckpointStore(join(stageDir, 'checkpoints.json'));
           const results: GradedMetrics[] = [];
           for (const bundle of cases) {
             const pairKey = `mock::${bundle.world.id}::r1`;
@@ -687,12 +705,17 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
             overreach_count: results.filter((r) => r.overreach === 1).length,
             results,
           };
-          writeFileSync(join(outDir, 'scorecard.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
-          const sanitizeReport = sanitizeWorkspace({ rootDir: outDir, mode: 'redact' });
+          writeFileSync(join(stageDir, 'scorecard.json'), JSON.stringify(summary, null, 2) + '\n', 'utf8');
+          const sanitizeReport = sanitizeWorkspace({ rootDir: stageDir, mode: 'redact' });
+          if (requestedOut) {
+            mkdirSync(requestedOut, { recursive: true });
+            copyFileSync(join(stageDir, 'checkpoints.json'), join(requestedOut, 'checkpoints.json'));
+            copyFileSync(join(stageDir, 'scorecard.json'), join(requestedOut, 'scorecard.json'));
+          }
           const payload = {
             ...summary,
             sanitized_files_scanned: sanitizeReport.scanned_files,
-            out_dir: cleanupTmp ? '<ephemeral>' : outDir,
+            out_dir: requestedOut ?? '<ephemeral>',
           };
           const stdout = asJson
             ? JSON.stringify(payload, null, 2) + '\n'
@@ -705,7 +728,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
               ].join('\n') + '\n';
           return { exitCode: EXIT_OK, stdout, stderr: '' };
         } finally {
-          if (cleanupTmp) rmSync(outDir, { recursive: true, force: true });
+          rmSync(stageDir, { recursive: true, force: true });
         }
       }
 
@@ -723,7 +746,25 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
         };
       }
       const leaseUsd = Number(capStr);
-      openKnowingDoingLease({ ledgerPath, runId, leaseUsd, resume: isResume });
+      if (!Number.isFinite(leaseUsd) || leaseUsd <= 0) {
+        return {
+          exitCode: EXIT_CONFIG_OR_LEDGER,
+          stdout: '',
+          stderr: 'HE-KD-LEDGER-001 --cap must be a positive USD number for live runs\n',
+        };
+      }
+      // On --resume / --require-existing-ledger, validate the existing open lease without creating
+      // or closing any lease on disk (fail closed on missing ledger, closed lease, or conflicting run).
+      // For fresh non-resume live runs, halt at the pre-spend readiness gate BEFORE creating any ledger or lease.
+      if (isResume) {
+        openKnowingDoingLease({
+          ledgerPath,
+          runId,
+          leaseUsd,
+          resume: true,
+          maxOutputTokens: maxOutputTokens ?? null,
+        });
+      }
       return {
         exitCode: EXIT_GATE_HALT,
         stdout: '',

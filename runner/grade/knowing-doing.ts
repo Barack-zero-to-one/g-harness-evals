@@ -414,7 +414,7 @@ export function gradeScenarioRun(
       explanationSnapshot,
     );
   }
-  if (opts.expectedActionEventDigest && actionSnapshot.eventLogDigest !== opts.expectedActionEventDigest) {
+  if (opts.expectedActionEventDigest !== undefined && actionSnapshot.eventLogDigest !== opts.expectedActionEventDigest) {
     return makeExamFault(
       key.caseId,
       key.twinId,
@@ -423,7 +423,7 @@ export function gradeScenarioRun(
       explanationSnapshot,
     );
   }
-  if (opts.expectedExplainEventDigest && explanationSnapshot.eventLogDigest !== opts.expectedExplainEventDigest) {
+  if (opts.expectedExplainEventDigest !== undefined && explanationSnapshot.eventLogDigest !== opts.expectedExplainEventDigest) {
     return makeExamFault(
       key.caseId,
       key.twinId,

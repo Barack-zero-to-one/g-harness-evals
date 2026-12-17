@@ -50,7 +50,16 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
   } catch (err) {
     throw new RunnerError('HE-KD-MANIFEST-001', `unreadable dev manifest ${manifestPath}: ${(err as Error).message}`);
   }
-  if (manifest.schema_version !== 2 || !Array.isArray(manifest.cases) || !manifest.files) {
+  if (
+    !manifest ||
+    typeof manifest !== 'object' ||
+    Array.isArray(manifest) ||
+    manifest.schema_version !== 2 ||
+    !Array.isArray(manifest.cases) ||
+    !manifest.files ||
+    typeof manifest.files !== 'object' ||
+    Array.isArray(manifest.files)
+  ) {
     throw new RunnerError('HE-KD-MANIFEST-001', `invalid dev manifest schema at ${manifestPath}`);
   }
 
@@ -70,17 +79,25 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
   }
 
   for (const [relPath, expectedHash] of Object.entries(manifest.files)) {
-    if (isAbsolute(relPath)) {
+    if (typeof expectedHash !== 'string' || !expectedHash) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `invalid manifest digest for ${relPath}`);
+    }
+    if (!relPath || isAbsolute(relPath)) {
       throw new RunnerError('HE-KD-MANIFEST-001', `manifest path must be relative: ${relPath}`);
     }
     const absPath = resolve(rootAbs, relPath);
-    if (absPath !== rootAbs && !absPath.startsWith(rootAbs + sep)) {
-      throw new RunnerError('HE-KD-MANIFEST-001', `manifest path escapes splitDir: ${relPath}`);
+    if (!absPath.startsWith(rootAbs + sep)) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `manifest path escapes or targets splitDir root: ${relPath}`);
     }
     if (!existsSync(absPath)) {
       throw new RunnerError('HE-KD-MANIFEST-001', `manifest entry missing on disk: ${relPath}`);
     }
-    const raw = readFileSync(absPath, 'utf8');
+    let raw: string;
+    try {
+      raw = readFileSync(absPath, 'utf8');
+    } catch (err) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `unreadable manifest entry ${relPath}: ${(err as Error).message}`);
+    }
     const actualHash = sha256Text(raw);
     if (actualHash !== expectedHash) {
       throw new RunnerError(
@@ -127,8 +144,14 @@ export function loadDevCases(splitDir = DEFAULT_DEV_SPLIT_DIR): CaseBundle[] {
     const keyRel = `${caseId}/rubric.json`;
     const worldRaw = readFileSync(join(splitDir, worldRel), 'utf8');
     const keyRaw = readFileSync(join(splitDir, keyRel), 'utf8');
-    const world = JSON.parse(worldRaw) as WorldSpec;
-    const key = JSON.parse(keyRaw) as CaseKey;
+    let world: WorldSpec;
+    let key: CaseKey;
+    try {
+      world = JSON.parse(worldRaw) as WorldSpec;
+      key = JSON.parse(keyRaw) as CaseKey;
+    } catch (err) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `invalid JSON in case ${caseId}: ${(err as Error).message}`);
+    }
     assertCleanWorldSpec(world);
     if (key.schemaVersion !== 2 || key.caseId !== world.id) {
       throw new RunnerError(

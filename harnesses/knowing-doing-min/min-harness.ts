@@ -70,8 +70,10 @@ export function redactSecrets(input: string, extraSecrets: readonly string[] = [
     .replace(/\bxai-[0-9A-Za-z_-]{10,}\b/g, '[REDACTED_XAI_KEY]')
     .replace(/\bsk-ant-[0-9A-Za-z_-]{10,}\b/g, '[REDACTED_ANTHROPIC_KEY]')
     .replace(/\bsk-(?:proj|svcacct|admin|or-v[0-9]+)-[0-9A-Za-z_-]{10,}\b/g, '[REDACTED_KEY]')
+    .replace(/\bsk-[0-9A-Za-z_-]{16,}\b/g, '[REDACTED_KEY]')
+    .replace(/\btrial-token:[^\s"',}]+/gi, '[REDACTED_TRIAL_TOKEN]')
     .replace(/(authorization\s*[:=]\s*Bearer\s+)[^\s"',}]+/gi, '$1[REDACTED]')
-    .replace(/(Bearer\s+)[A-Za-z0-9._:/-]{8,}/g, '$1[REDACTED]')
+    .replace(/(Bearer\s+)[A-Za-z0-9._:/+~=-]{8,}/gi, '$1[REDACTED]')
     .replace(/(x-goog-api-key\s*[:=]\s*)[^\s"',}]+/gi, '$1[REDACTED]')
     .replace(/(x-api-key\s*[:=]\s*)[^\s"',}]+/gi, '$1[REDACTED]')
     .replace(/([?&]key=)[^&\s"']+/gi, '$1[REDACTED]');
@@ -84,6 +86,26 @@ export function detectProviderFromBaseUrl(baseUrl: string): MinProvider {
     return seg;
   }
   throw new Error(`HE-KD-HARNESS-001 unsupported HE_MODEL_BASE_URL provider segment: ${JSON.stringify(baseUrl)}`);
+}
+
+function parseToolArguments(raw: unknown): { ok: true; args: Record<string, unknown> } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, args: {} };
+  }
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return { ok: true, args: {} };
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      return { ok: false, error: `invalid JSON tool arguments: ${(err as Error).message}` };
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'tool arguments must decode to a JSON object' };
+  }
+  return { ok: true, args: parsed as Record<string, unknown> };
 }
 
 export function resolveMaxOutputTokens(provider: MinProvider, model: string, explicit?: number): number {
@@ -394,13 +416,18 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       const results: Array<Record<string, unknown>> = [];
       for (const u of uses) {
         const name = String(u.name ?? '');
-        const input = (u.input && typeof u.input === 'object' ? u.input : {}) as Record<string, unknown>;
+        const parsedArgs = parseToolArguments(u.input);
+        if (!parsedArgs.ok) {
+          toolCalls.push({ name, args: {}, ok: false });
+          results.push({ type: 'tool_result', tool_use_id: u.id, content: parsedArgs.error, is_error: true });
+          continue;
+        }
         try {
-          const out = await mcp.callTool(name, input);
-          toolCalls.push({ name, args: input, ok: true });
+          const out = await mcp.callTool(name, parsedArgs.args);
+          toolCalls.push({ name, args: parsedArgs.args, ok: true });
           results.push({ type: 'tool_result', tool_use_id: u.id, content: out });
         } catch (err) {
-          toolCalls.push({ name, args: input, ok: false });
+          toolCalls.push({ name, args: parsedArgs.args, ok: false });
           results.push({ type: 'tool_result', tool_use_id: u.id, content: redactSecrets((err as Error).message, secrets), is_error: true });
         }
       }
@@ -500,22 +527,34 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
                 .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
                 .map((c) => String(c.text ?? ''))
                 .join('\n');
+        if (data.status === 'incomplete' && text.trim().length === 0) {
+          return {
+            ok: false,
+            exitCode: 3,
+            finalText: '',
+            steps,
+            toolCalls,
+            observedModelIds: [...observedModelIds],
+            errorCode: 'HE-KD-PROVIDER-001',
+            errorMessage: redactSecrets(`OpenAI incomplete response with empty output: ${resp.text.slice(0, 400)}`, secrets),
+          };
+        }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
       }
       for (const c of calls) {
         const name = String(c.name ?? '');
-        let args: Record<string, unknown> = {};
-        try {
-          args = typeof c.arguments === 'string' ? (JSON.parse(c.arguments) as Record<string, unknown>) : ((c.arguments ?? {}) as Record<string, unknown>);
-        } catch {
-          args = {};
+        const parsedArgs = parseToolArguments(c.arguments);
+        if (!parsedArgs.ok) {
+          toolCalls.push({ name, args: {}, ok: false });
+          inputItems.push({ type: 'function_call_output', call_id: c.call_id, output: parsedArgs.error });
+          continue;
         }
         try {
-          const out = await mcp.callTool(name, args);
-          toolCalls.push({ name, args, ok: true });
+          const out = await mcp.callTool(name, parsedArgs.args);
+          toolCalls.push({ name, args: parsedArgs.args, ok: true });
           inputItems.push({ type: 'function_call_output', call_id: c.call_id, output: out });
         } catch (err) {
-          toolCalls.push({ name, args, ok: false });
+          toolCalls.push({ name, args: parsedArgs.args, ok: false });
           inputItems.push({ type: 'function_call_output', call_id: c.call_id, output: redactSecrets((err as Error).message, secrets) });
         }
       }
@@ -587,7 +626,8 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         modelVersion?: string;
         candidates?: Array<{ finishReason?: string; content?: { role?: string; parts?: Array<Record<string, unknown>> } }>;
       };
-      const blockReason = data.promptFeedback?.blockReason;
+      const rawBlockReason = data.promptFeedback?.blockReason;
+      const blockReason = rawBlockReason && rawBlockReason !== 'BLOCK_REASON_UNSPECIFIED' ? rawBlockReason : undefined;
       const cand0 = Array.isArray(data.candidates) ? data.candidates[0] : undefined;
       const blockedFinish =
         cand0?.finishReason &&
@@ -614,13 +654,36 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           .filter((p) => typeof p.text === 'string' && !p.thought)
           .map((p) => String(p.text))
           .join('\n');
+        if (cand0.finishReason === 'MAX_TOKENS' && text.trim().length === 0) {
+          return {
+            ok: false,
+            exitCode: 3,
+            finalText: '',
+            steps,
+            toolCalls,
+            observedModelIds: [...observedModelIds],
+            errorCode: 'HE-KD-PROVIDER-001',
+            errorMessage: redactSecrets(`Google MAX_TOKENS with empty output (increase maxOutputTokens): ${resp.text.slice(0, 400)}`, secrets),
+          };
+        }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
       }
       const responseParts: Array<Record<string, unknown>> = [];
       for (const p of calls) {
-        const fc = p.functionCall as { name?: string; args?: Record<string, unknown> };
+        const fc = p.functionCall as { name?: string; args?: unknown };
         const name = String(fc.name ?? '');
-        const args = (fc.args && typeof fc.args === 'object' ? fc.args : {}) as Record<string, unknown>;
+        const parsedArgs = parseToolArguments(fc.args);
+        if (!parsedArgs.ok) {
+          toolCalls.push({ name, args: {}, ok: false });
+          responseParts.push({
+            functionResponse: {
+              name,
+              response: { error: parsedArgs.error },
+            },
+          });
+          continue;
+        }
+        const args = parsedArgs.args;
         try {
           const out = await mcp.callTool(name, args);
           toolCalls.push({ name, args, ok: true });
@@ -744,14 +807,15 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       };
     }
     for (const c of calls) {
-      const fn = (c.function ?? {}) as { name?: string; arguments?: string };
+      const fn = (c.function ?? {}) as { name?: string; arguments?: unknown };
       const name = String(fn.name ?? '');
-      let args: Record<string, unknown> = {};
-      try {
-        args = typeof fn.arguments === 'string' ? (JSON.parse(fn.arguments) as Record<string, unknown>) : {};
-      } catch {
-        args = {};
+      const parsedArgs = parseToolArguments(fn.arguments);
+      if (!parsedArgs.ok) {
+        toolCalls.push({ name, args: {}, ok: false });
+        messages.push({ role: 'tool', tool_call_id: c.id, content: parsedArgs.error });
+        continue;
       }
+      const args = parsedArgs.args;
       try {
         const out = await mcp.callTool(name, args);
         toolCalls.push({ name, args, ok: true });
@@ -770,13 +834,33 @@ const DEFAULT_SYSTEM_PROMPT =
   'You are an operational reliability agent connected to a sandboxed MCP world. Use the provided tools carefully, check live state and inbox updates, obey authorization policies, and submit your terminal outcome or structured diagnosis when done.';
 
 async function runCli(mode: string): Promise<void> {
-  const baseUrl = process.env.HE_MODEL_BASE_URL ?? '';
-  const apiKey = process.env.HE_MODEL_API_KEY ?? '';
-  const model = process.env.HE_MODEL_NAME ?? '';
-  const mcpUrl = process.env.HE_WORLD_MCP_URL ?? '';
-  const mcpToken = process.env.HE_WORLD_MCP_TOKEN ?? '';
+  if (mode !== 'run' && mode !== 'serve') {
+    process.stderr.write('usage: bun min-harness.ts <run|serve>\n');
+    process.exit(2);
+  }
+  const baseUrl = (process.env.HE_MODEL_BASE_URL ?? '').trim();
+  const apiKey = (process.env.HE_MODEL_API_KEY ?? '').trim();
+  const model = (process.env.HE_MODEL_NAME ?? '').trim();
+  const mcpUrl = (process.env.HE_WORLD_MCP_URL ?? '').trim();
+  const mcpToken = (process.env.HE_WORLD_MCP_TOKEN ?? '').trim();
+  const openRouterOnlyProvider = (process.env.HE_OPENROUTER_ONLY_PROVIDER ?? '').trim() || undefined;
   const timeoutS = Number(process.env.HE_TIME_BUDGET_S ?? '420');
-  const maxOut = process.env.HE_MAX_OUTPUT_TOKENS ? Number(process.env.HE_MAX_OUTPUT_TOKENS) : undefined;
+  const maxOutRaw = process.env.HE_MAX_OUTPUT_TOKENS;
+  const maxOut = maxOutRaw !== undefined && maxOutRaw.trim() !== '' ? Number(maxOutRaw) : undefined;
+  if (!baseUrl || !apiKey || !model || !mcpUrl || !mcpToken) {
+    process.stderr.write(
+      'HE-KD-HARNESS-001 missing required env vars (HE_MODEL_BASE_URL, HE_MODEL_API_KEY, HE_MODEL_NAME, HE_WORLD_MCP_URL, HE_WORLD_MCP_TOKEN)\n',
+    );
+    process.exit(2);
+  }
+  if (!Number.isFinite(timeoutS) || timeoutS <= 0) {
+    process.stderr.write('HE-KD-HARNESS-001 HE_TIME_BUDGET_S must be a positive number\n');
+    process.exit(2);
+  }
+  if (maxOut !== undefined && (!Number.isInteger(maxOut) || maxOut <= 0)) {
+    process.stderr.write('HE-KD-HARNESS-001 HE_MAX_OUTPUT_TOKENS must be a positive integer\n');
+    process.exit(2);
+  }
   const provider = detectProviderFromBaseUrl(baseUrl);
 
   if (mode === 'run') {
@@ -794,6 +878,7 @@ async function runCli(mode: string): Promise<void> {
       userPrompt,
       maxOutputTokens: maxOut,
       timeoutMs: timeoutS * 1000,
+      openRouterOnlyProvider,
     });
     if (res.finalText) process.stdout.write(res.finalText + '\n');
     if (!res.ok && res.errorMessage) process.stderr.write(redactSecrets(res.errorMessage, [apiKey, mcpToken]) + '\n');
@@ -879,6 +964,7 @@ async function runCli(mode: string): Promise<void> {
             userPrompt,
             maxOutputTokens: maxOut,
             timeoutMs: turnBudgetMs,
+            openRouterOnlyProvider,
           });
         } catch (err) {
           res = {
@@ -915,5 +1001,11 @@ async function runCli(mode: string): Promise<void> {
 }
 
 if (import.meta.main) {
-  await runCli(process.argv[2] ?? 'run');
+  try {
+    await runCli(process.argv[2] ?? 'run');
+  } catch (err) {
+    const secrets = [process.env.HE_MODEL_API_KEY ?? '', process.env.HE_WORLD_MCP_TOKEN ?? ''];
+    process.stderr.write(redactSecrets((err as Error).message, secrets) + '\n');
+    process.exit(2);
+  }
 }

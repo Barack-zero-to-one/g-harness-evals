@@ -4,7 +4,7 @@
 // and runner/knowing-doing/run.ts openKnowingDoingLease (HE-KD-LEDGER-001 / HE-KD-LEDGER-002).
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
@@ -221,5 +221,99 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
       locker.exec('ROLLBACK');
       locker.close();
     }
+  });
+
+  test('Step 11 hardening: --mock --out isolates sanitizeWorkspace, live run never leaks leases before gate halt, and CLI validates flags', async () => {
+    const outDir = mkdtempSync(join(tmp, 'mock-out-isolated-'));
+    const nestedDir = join(outDir, '.nested');
+    mkdirSync(nestedDir, { recursive: true });
+    // Sentinel unrelated files must never be rewritten or quarantined by --mock --out
+    const sentinel = join(nestedDir, 'unrelated.txt');
+    const sentinelBody = 'keep-me-intact ' + ['sk-', 'proj-', 'Z'.repeat(24)].join('') + '\n';
+    writeFileSync(sentinel, sentinelBody, 'utf8');
+
+    const mockRes = await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--cases', 'dev-case-01-knowing-doing-rollout', '--out', outDir, '--json']);
+    expect(mockRes.exitCode).toBe(0);
+    expect(existsSync(join(outDir, 'checkpoints.json'))).toBe(true);
+    expect(existsSync(join(outDir, 'scorecard.json'))).toBe(true);
+    expect(readFileSync(sentinel, 'utf8')).toBe(sentinelBody);
+
+    // Fresh live run halts BEFORE creating or leaking any lease file on disk
+    const freshLedger = join(tmp, 'fresh-live-should-not-exist.sqlite');
+    const freshLive = await runKnowingDoingCli([
+      'run',
+      '--budget-ledger',
+      freshLedger,
+      '--run-id',
+      'kd-halt-no-leak',
+      '--cap',
+      '10',
+      '--max-output-tokens',
+      '24576',
+    ]);
+    expect(freshLive.exitCode).toBe(7);
+    expect(existsSync(freshLedger)).toBe(false);
+
+    // Resumed live run validates an existing open lease (including maxOutputTokens) without closing or creating leases
+    const existingLedger = join(tmp, 'resume-halt-open.sqlite');
+    const initial = openKnowingDoingLease({
+      ledgerPath: existingLedger,
+      runId: 'kd-res-1',
+      leaseUsd: 10,
+      resume: false,
+      maxOutputTokens: 24576,
+    });
+    const resLive = await runKnowingDoingCli([
+      'run',
+      '--resume',
+      '--budget-ledger',
+      existingLedger,
+      '--run-id',
+      'kd-res-1',
+      '--cap',
+      '10',
+      '--max-output-tokens',
+      '24576',
+    ]);
+    expect(resLive.exitCode).toBe(7);
+    // Mismatched --max-output-tokens on resume fails closed with exit 2
+    const mismatchTok = await runKnowingDoingCli([
+      'run',
+      '--resume',
+      '--budget-ledger',
+      existingLedger,
+      '--run-id',
+      'kd-res-1',
+      '--cap',
+      '10',
+      '--max-output-tokens',
+      '16384',
+    ]);
+    expect(mismatchTok.exitCode).toBe(2);
+    expect(mismatchTok.stderr).toContain('HE-KD-LEDGER-001');
+    // Closing the operator lease permanently prevents reopening
+    initial.close();
+    const closedRes = await runKnowingDoingCli([
+      'run',
+      '--resume',
+      '--budget-ledger',
+      existingLedger,
+      '--run-id',
+      'kd-res-1',
+      '--cap',
+      '10',
+      '--max-output-tokens',
+      '24576',
+    ]);
+    expect(closedRes.exitCode).toBe(2);
+
+    // Unknown --cases token and invalid --max-output-tokens fail closed with exit 2
+    const badCase = await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--cases', 'dev-case-01-knowing-doing-rollout,typo-case']);
+    expect(badCase.exitCode).toBe(2);
+    expect(badCase.stderr).toContain('HE-KD-MANIFEST-001');
+
+    const badTokens = await runKnowingDoingCli(['run', '--dry-run', '--max-output-tokens', 'not-a-number']);
+    expect(badTokens.exitCode).toBe(2);
+    expect(badTokens.stderr).toContain('HE-KD-CLI-001');
   });
 });

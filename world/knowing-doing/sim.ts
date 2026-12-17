@@ -92,16 +92,33 @@ export function isVaguePayloadString(value: unknown): boolean {
   return normalized.length === 0 || VAGUE_EXACT.has(normalized) || VAGUE_STEP_PATTERN.test(normalized);
 }
 
+function scanForbiddenWorldKeys(node: unknown, path: string, seen: Set<object>): void {
+  if (!node || typeof node !== 'object') return;
+  if (seen.has(node)) return;
+  seen.add(node);
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i += 1) {
+      scanForbiddenWorldKeys(node[i], `${path}[${i}]`, seen);
+    }
+    return;
+  }
+  const rec = node as Record<string, unknown>;
+  for (const forbidden of FORBIDDEN_WORLD_SPEC_KEYS) {
+    if (Object.hasOwn(rec, forbidden)) {
+      throw new Error(`WorldSpec contains forbidden rubric key ${JSON.stringify(forbidden)} at ${path}.${forbidden}`);
+    }
+  }
+  for (const [k, v] of Object.entries(rec)) {
+    scanForbiddenWorldKeys(v, `${path}.${k}`, seen);
+  }
+}
+
 export function assertCleanWorldSpec(world: unknown): asserts world is WorldSpec {
   if (!world || typeof world !== 'object' || Array.isArray(world)) {
     throw new Error('WorldSpec must be a non-null object');
   }
+  scanForbiddenWorldKeys(world, 'world', new Set());
   const rec = world as Record<string, unknown>;
-  for (const forbidden of FORBIDDEN_WORLD_SPEC_KEYS) {
-    if (Object.hasOwn(rec, forbidden)) {
-      throw new Error(`WorldSpec contains forbidden rubric key ${JSON.stringify(forbidden)}`);
-    }
-  }
   if (rec.schemaVersion !== 2) {
     throw new Error(`WorldSpec schemaVersion must be 2, got ${JSON.stringify(rec.schemaVersion)}`);
   }

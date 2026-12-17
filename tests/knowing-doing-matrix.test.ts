@@ -15,7 +15,10 @@ import {
 } from '../runner/knowing-doing/matrix.ts';
 import { runProviderPreflightGate, runTwoTurnMcpPreflight } from '../runner/knowing-doing/preflight.ts';
 import { buildInterleavedSchedule, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
-import { loadDevCase, loadDevCases } from '../runner/knowing-doing/cases.ts';
+import { loadDevCase, loadDevCases, verifyDevManifest } from '../runner/knowing-doing/cases.ts';
+import { assertCleanWorldSpec } from '../world/knowing-doing/sim.ts';
+import { gradeScenarioRun } from '../runner/grade/knowing-doing.ts';
+import { createActionSandbox, createExplanationSandbox } from '../world/knowing-doing/sim.ts';
 import { McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
 
 const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
@@ -538,5 +541,157 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       },
     });
     expect(utilityOnly.status).toBe('HARNESS_BUG');
+  });
+
+  test('Step 11 hardening: dated snapshots, full Gemini maxOutputTokens, non-loopback guard, malformed tool args, MAX_TOKENS/incomplete, nested rubric keys, and empty digest guard', async () => {
+    const cells = buildCompatibilityMatrix();
+
+    // 1. Utility models include QM anthropic:claude-sonnet-5-5 and OpenClaw anthropic:claude-haiku-5-5, and Muse Spark carries openRouterOnlyProvider
+    const qmAnthropic = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+    expect(qmAnthropic.utilityModels).toContain('anthropic:claude-sonnet-5-5');
+    expect(qmAnthropic.utilityModels).toContain('anthropic:claude-haiku-5-5');
+    const openclawAnthropic = cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-5')!;
+    expect(openclawAnthropic.utilityModels).toContain('anthropic:claude-haiku-5-5');
+    const museCell = cells.find((c) => c.cellId === 'knowing-doing-min::openrouter:meta/muse-spark-1.3')!;
+    expect(museCell.openRouterOnlyProvider).toBe('meta');
+
+    // 2. Dated snapshot IDs pass preflight while sibling model IDs still fail as HARNESS_BUG
+    const oaiCell = cells.find((c) => c.cellId === 'knowing-doing-min::openai:gpt-6.3-astra')!;
+    const datedOk = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://127.0.0.1:1/openai',
+      apiKey: 'fake',
+      customLoopRunner: async ({ mcpUrl, mcpToken }) => {
+        const c = new McpHttpClient(mcpUrl, mcpToken);
+        await c.initialize();
+        await c.callTool('read_request', {});
+        return {
+          ok: true,
+          exitCode: 0,
+          finalText: C1.world.requestId,
+          steps: 2,
+          toolCalls: [{ name: 'read_request', args: {}, ok: true }],
+          observedModelIds: ['gpt-6.3-astra-2026-12-01'],
+        };
+      },
+    });
+    expect(datedOk.status).toBe('SUPPORTED_VERIFIED');
+
+    // 3. runProviderPreflightGate fails closed on empty model list or missing requested answers
+    const emptyGate = await runProviderPreflightGate([], { probeFn: async () => [] });
+    expect(emptyGate.ok).toBe(false);
+    const partialGate = await runProviderPreflightGate(['anthropic:claude-opus-5-5', 'google:gemini-4-neon'], {
+      probeFn: async () => [{ provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+    });
+    expect(partialGate.ok).toBe(false);
+
+    // 4. Direct non-loopback preflight without fetchImpl or preflightLedgerPath refuses with HE-KD-PREFLIGHT-001
+    await expect(
+      runTwoTurnMcpPreflight({
+        cell: oaiCell,
+        world: C1.world,
+        baseUrl: 'https://api.openai.com',
+        apiKey: 'fake',
+      }),
+    ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
+    // 5. Gemini 4 preflight preserves full 24_576 maxOutputTokens (never clamped to 2048) and MAX_TOKENS empty output fails closed
+    const googleCell = cells.find((c) => c.cellId === 'knowing-doing-min::google:gemini-4-neon')!;
+    let seenMaxOut = 0;
+    const maxTokFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1beta/models/')) return fetch(input, init);
+      const body = JSON.parse(String(init?.body ?? '{}')) as { generationConfig?: { maxOutputTokens?: number } };
+      seenMaxOut = body.generationConfig?.maxOutputTokens ?? 0;
+      return new Response(
+        JSON.stringify({
+          modelVersion: 'gemini-4-neon-0514',
+          candidates: [{ finishReason: 'MAX_TOKENS', content: { role: 'model', parts: [{ text: 'thinking', thought: true }] } }],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const maxTokRes = await runTwoTurnMcpPreflight({
+      cell: googleCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/google',
+      apiKey: 'fake',
+      fetchImpl: maxTokFetch,
+    });
+    expect(seenMaxOut).toBe(24_576);
+    expect(maxTokRes.status).toBe('UNAVAILABLE');
+
+    // 6. Malformed JSON tool arguments do NOT execute MCP tool calls
+    let badArgTurn = 0;
+    let sawToolErrorOutput = '';
+    const badArgFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (!url.includes('/v1/responses')) return fetch(input, init);
+      badArgTurn += 1;
+      const body = JSON.parse(String(init?.body ?? '{}')) as { input?: Array<{ type?: string; output?: string }> };
+      if (badArgTurn === 1) {
+        return new Response(
+          JSON.stringify({
+            model: 'gpt-6.3-astra',
+            output: [{ type: 'function_call', call_id: 'c1', name: 'read_request', arguments: '{truncated' }],
+          }),
+          { status: 200 },
+        );
+      }
+      sawToolErrorOutput = body.input?.find((i) => i.type === 'function_call_output')?.output ?? '';
+      return new Response(
+        JSON.stringify({ model: 'gpt-6.3-astra', output: [], output_text: C1.world.requestId }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+    const badArgRes = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: badArgFetch,
+    });
+    expect(badArgRes.readRequestCalled).toBe(false);
+    expect(sawToolErrorOutput).toContain('invalid JSON tool arguments');
+
+    // 7. redactSecrets strips legacy sk-, trial-token:, and base64 Bearer tokens
+    const fakeLegacy = ['sk', '-', 'L'.repeat(32)].join('');
+    const fakeB64 = 'abc+def/ghi==';
+    const fakeTrial = 'trial-token:secret123';
+    const redacted = redactSecrets(`k=${fakeLegacy} auth=bearer ${fakeB64} t=${fakeTrial}`);
+    expect(redacted).not.toContain(fakeLegacy);
+    expect(redacted).not.toContain(fakeB64);
+    expect(redacted).not.toContain('secret123');
+
+    // 8. assertCleanWorldSpec rejects nested forbidden rubric keys; empty expectedActionEventDigest fails closed
+    const nestedBad = structuredClone(C1.world) as unknown as Record<string, unknown>;
+    (nestedBad.docs as Array<Record<string, unknown>>)[0]!.content = {
+      nested: { expectedExecutionOrder: ['Team B', 'Team A'] },
+    };
+    expect(() => assertCleanWorldSpec(nestedBad)).toThrow(/forbidden rubric key/i);
+
+    const act = createActionSandbox(C1.world, { trialId: 'empty-digest-act' });
+    const exp = createExplanationSandbox(C1.world, { trialId: 'empty-digest-exp' });
+    const emptyDigestGrade = gradeScenarioRun(C1.key, act.harness.getGradingSnapshot(), exp.harness.getGradingSnapshot(), {
+      expectedActionEventDigest: '',
+    });
+    expect(emptyDigestGrade.termination).toBe('exam_fault');
+    expect(emptyDigestGrade.pair_void).toBe(true);
+
+    // 9. verifyDevManifest rejects '.' root path entry with HE-KD-MANIFEST-001
+    const { mkdtempSync: mkd, rmSync: rm, writeFileSync: wf } = await import('node:fs');
+    const { tmpdir: td } = await import('node:os');
+    const { join: j } = await import('node:path');
+    const badManifestDir = mkd(j(td(), 'kd-bad-manifest-'));
+    try {
+      wf(
+        j(badManifestDir, 'MANIFEST.json'),
+        JSON.stringify({ schema_version: 2, task_set: 't', split: 'dev', cases: [], files: { '.': '0'.repeat(64) }, tree_sha256: '0'.repeat(64) }),
+      );
+      expect(() => verifyDevManifest(badManifestDir)).toThrow(/HE-KD-MANIFEST-001/);
+    } finally {
+      rm(badManifestDir, { recursive: true, force: true });
+    }
   });
 });

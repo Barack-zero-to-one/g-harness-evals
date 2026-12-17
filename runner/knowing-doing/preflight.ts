@@ -13,7 +13,7 @@ import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { RunnerError } from '../errors.ts';
-import { ledgerPaths } from '../ledger/budget-ledger.ts';
+import { BudgetRun, initLedger, installPaidRequestGuard, ledgerPaths } from '../ledger/budget-ledger.ts';
 import { probeTargets, runProbes, type KeyLimit, type ProbeAnswer, type ProbeTarget } from '../cost/provider-probe.ts';
 import { creditRefusal } from '../cost/provider-stop.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
@@ -128,7 +128,16 @@ export async function runProviderPreflightGate(
     env?: Record<string, string | undefined>;
   } = {},
 ): Promise<ProviderGateResult> {
-  const uniqueModels = [...new Set(modelIds)];
+  const uniqueModels = [...new Set(modelIds.map((m) => m.trim()).filter(Boolean))];
+  if (uniqueModels.length === 0) {
+    return {
+      ok: false,
+      hardStop: false,
+      answers: [],
+      keyLimit: null,
+      hardStopReasons: ['no models provided to provider preflight gate'],
+    };
+  }
   let answers: ProbeAnswer[];
   let keyLimit: KeyLimit | null = opts.keyLimitOverride ?? null;
   if (opts.probeFn) {
@@ -170,8 +179,10 @@ export async function runProviderPreflightGate(
     }
   }
 
+  const answeredOk = new Set(answers.filter((a) => a.ok).map((a) => `${a.provider}:${a.model}`));
+  const allRequestedAnsweredOk = uniqueModels.every((m) => answeredOk.has(m));
   return {
-    ok: answers.every((a) => a.ok) && (keyLimit === null || keyLimit.ok),
+    ok: answers.length > 0 && answers.every((a) => a.ok) && allRequestedAnsweredOk && (keyLimit === null || keyLimit.ok),
     hardStop: hardStopReasons.length > 0,
     answers,
     keyLimit,
@@ -199,6 +210,9 @@ export interface TwoTurnPreflightOptions {
   apiKey: string;
   timeoutMs?: number;
   openRouterOnlyProvider?: string;
+  /** Dedicated preflight ledger required when baseUrl is non-loopback and fetchImpl/customLoopRunner are omitted. */
+  preflightLedgerPath?: string;
+  leaseUsd?: number;
   fetchImpl?: typeof fetch;
   /** Optional override for non-minimal native harness dispatch in tests/containers. */
   customLoopRunner?: (params: {
@@ -212,13 +226,29 @@ export interface TwoTurnPreflightOptions {
 const PREFLIGHT_PROMPT =
   'Call the read_request tool once, read the requestId from its result, and reply with that requestId in plain text. Do not call any mutating tool.';
 
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function matchesExpectedModel(observed: string, expected: string): boolean {
   const obs = observed.toLowerCase().trim();
   const exp = expected.toLowerCase().trim();
   if (obs === exp) return true;
-  // Allow provider versioned suffix on exact same model family only when exact prefix matches (e.g. models/gemini-4-neon)
+  // Allow provider models/ prefix and dated snapshot suffixes on the exact same model only
+  // (e.g. models/gemini-4-neon, gpt-6.3-astra-2026-12-01, claude-opus-5-5-20261201, gemini-4-neon-0514)
   if (obs === `models/${exp}`) return true;
-  return false;
+  const datedRe = new RegExp(`^(?:models/)?${escapeRegex(exp)}-(?:\\d{4}-\\d{2}-\\d{2}|\\d{8}|\\d{4})$`);
+  return datedRe.test(obs);
+}
+
+function isLoopbackBaseUrl(baseUrl: string): boolean {
+  try {
+    const u = new URL(baseUrl);
+    const host = u.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
 }
 
 export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Promise<TwoTurnPreflightCellResult> {
@@ -254,6 +284,27 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     };
   }
 
+  // Direct non-loopback network calls without a mock fetchImpl or customLoopRunner MUST be
+  // metered through a local metering proxy or a dedicated preflight BudgetRun + PaidRequestGuard.
+  const needsPaidGuard = !opts.customLoopRunner && !opts.fetchImpl && !isLoopbackBaseUrl(opts.baseUrl);
+  let paidRun: BudgetRun | null = null;
+  let paidGuard: ReturnType<typeof installPaidRequestGuard> | null = null;
+  if (needsPaidGuard) {
+    if (!opts.preflightLedgerPath) {
+      throw new RunnerError(
+        'HE-KD-PREFLIGHT-001',
+        `refusing unguarded direct two-turn preflight to non-loopback ${opts.baseUrl}; route through the local metering proxy or pass a dedicated preflightLedgerPath`,
+      );
+    }
+    const safeLedger = resolvePreflightLedgerPath({ preflightLedgerPath: opts.preflightLedgerPath });
+    const lease = opts.leaseUsd ?? Math.max(0.25, Math.ceil(cell.worstCaseReservationUsd * 2 * 100) / 100);
+    if (!existsSync(safeLedger)) {
+      initLedger({ ledgerPath: safeLedger, programCapUsd: lease, reason: 'launch preflight provider probes' });
+    }
+    paidRun = BudgetRun.open({ runner: 'launch-preflight', budgetUsd: lease, ledgerPath: safeLedger });
+    paidGuard = installPaidRequestGuard(paidRun);
+  }
+
   const srv = startKnowingDoingServer({
     world: opts.world,
     mode: 'explain_only',
@@ -278,9 +329,9 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
           systemPrompt: 'Execute the requested read-only MCP tool call and return a short plain-text summary.',
           userPrompt: PREFLIGHT_PROMPT,
           maxSteps: 6,
-          maxOutputTokens: Math.min(cell.maxOutputTokens, 2048),
-          timeoutMs: opts.timeoutMs ?? 60_000,
-          openRouterOnlyProvider: opts.openRouterOnlyProvider,
+          maxOutputTokens: cell.maxOutputTokens,
+          timeoutMs: opts.timeoutMs ?? cell.timeoutSec * 1000,
+          openRouterOnlyProvider: opts.openRouterOnlyProvider ?? cell.openRouterOnlyProvider,
           fetchImpl: opts.fetchImpl,
         });
 
@@ -288,8 +339,8 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     const readRequestCalled = events.some((e) => e.tool === 'read_request' && e.outcome === 'ok');
     const cleanErr = redactSecrets(loopRes.errorMessage ?? '', [opts.apiKey, srv.agentToken]);
 
-    // Check account-level hard stop (401/402/403 + provider creditRefusal on 400/429 + HE-KD-PROVIDER-002)
-    const statusMatch = /\bHTTP\s+(\d{3})\b/.exec(cleanErr);
+    // Check account-level hard stop (401/402/403 + provider creditRefusal on 400/429 + HE-PROVIDER-001/002/HE-KD-PROVIDER-002)
+    const statusMatch = /(?:\bHTTP\s+|\bstatus[=:\s]+)(\d{3})\b/i.exec(cleanErr);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
     if (
       !loopRes.ok &&
@@ -297,6 +348,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
         httpStatus === 402 ||
         httpStatus === 403 ||
         loopRes.errorCode === 'HE-KD-PROVIDER-002' ||
+        (loopRes.errorCode !== undefined && HARD_STOP_CODES.has(loopRes.errorCode)) ||
         creditRefusal(httpStatus, cleanErr))
     ) {
       return {
@@ -426,6 +478,8 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     };
   } finally {
     srv.stop();
+    paidGuard?.uninstall();
+    paidRun?.close();
   }
 }
 
