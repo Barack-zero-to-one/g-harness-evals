@@ -153,6 +153,7 @@ export interface PairCheckpointRecord {
 
 export class PairCheckpointStore {
   private readonly records = new Map<string, PairCheckpointRecord>();
+  private readonly imageProvenance: Record<string, HarnessProvenance> = {};
   private readonly runId?: string;
   private readonly treeSha256?: string;
   readonly fileRunId: string | null = null;
@@ -164,11 +165,12 @@ export class PairCheckpointStore {
     this.treeSha256 = treeSha256;
     if (existsSync(filePath)) {
       this.existedOnLoad = true;
-      let parsed: { run_id?: unknown; tree_sha256?: unknown; pairs?: PairCheckpointRecord[] };
+      let parsed: { run_id?: unknown; tree_sha256?: unknown; image_provenance?: unknown; pairs?: PairCheckpointRecord[] };
       try {
         parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
           run_id?: unknown;
           tree_sha256?: unknown;
+          image_provenance?: unknown;
           pairs?: PairCheckpointRecord[];
         };
       } catch (err) {
@@ -204,6 +206,10 @@ export class PairCheckpointStore {
           );
         }
       }
+      Object.assign(
+        this.imageProvenance,
+        parseImageProvenanceMap(parsed.image_provenance, `output directory checkpoint (${filePath})`),
+      );
       if (parsed.pairs !== undefined && !Array.isArray(parsed.pairs)) {
         throw new RunnerError('HE-RUN-003', `output directory checkpoint (${filePath}) has non-array pairs field`);
       }
@@ -228,10 +234,33 @@ export class PairCheckpointStore {
       schema_version: 2,
       ...(this.runId ? { run_id: this.runId } : {}),
       ...(this.treeSha256 ? { tree_sha256: this.treeSha256 } : {}),
+      ...(Object.keys(this.imageProvenance).length > 0 ? { image_provenance: this.imageProvenance } : {}),
       pairs: [...this.records.values()],
     };
     writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
     renameSync(tmp, this.filePath);
+  }
+
+  getImageProvenance(): Record<string, HarnessProvenance> {
+    return { ...this.imageProvenance };
+  }
+
+  recordImageProvenance(receipts: Record<string, HarnessProvenance>): void {
+    let changed = false;
+    for (const [harnessName, rec] of Object.entries(receipts)) {
+      const existing = this.imageProvenance[harnessName];
+      if (existing && existing.digest !== rec.digest) {
+        throw new RunnerError(
+          'HE-ADAPTER-005',
+          `harness ${harnessName} image provenance digest conflict in checkpoint (prior ${existing.digest.slice(0, 12)}, current ${rec.digest.slice(0, 12)})`,
+        );
+      }
+      if (!existing || existing.image_id !== rec.image_id) {
+        this.imageProvenance[harnessName] = rec;
+        changed = true;
+      }
+    }
+    if (changed) this.persist();
   }
 
   ensureRunId(): void {
@@ -857,14 +886,26 @@ function assertOutDirRunOwnership(
         );
       }
     }
-    if (isPlainRecord(parsed.image_provenance)) {
-      for (const [harnessName, rec] of Object.entries(parsed.image_provenance)) {
-        if (isPlainRecord(rec) && typeof rec.digest === 'string' && rec.digest.length > 0) {
-          priorProvenance[harnessName] = rec as unknown as HarnessProvenance;
-        }
-      }
-    }
+    const scorecardProv = parseImageProvenanceMap(
+      parsed.image_provenance,
+      `output directory scorecard (${scorecardPath})`,
+    );
+    Object.assign(priorProvenance, scorecardProv);
     scorecardRunId = parsed.run_id;
+  }
+
+  // Merge image_provenance recorded in checkpoints.json (persisted pre-episode so SIGKILL/OOM
+  // recovery retains provenance even before scorecard.json exists) and fail closed on any digest conflict.
+  const ckptProv = ckpt.getImageProvenance();
+  for (const [harnessName, rec] of Object.entries(ckptProv)) {
+    const scRec = priorProvenance[harnessName];
+    if (scRec && scRec.digest !== rec.digest) {
+      throw new RunnerError(
+        'HE-ADAPTER-005',
+        `harness ${harnessName} image_provenance digest disagrees between checkpoints.json (${rec.digest.slice(0, 12)}) and scorecard.json (${scRec.digest.slice(0, 12)})`,
+      );
+    }
+    if (!scRec) priorProvenance[harnessName] = rec;
   }
 
   const verifiedOwner = ckpt.fileRunId === runId || scorecardRunId === runId;
@@ -968,6 +1009,24 @@ function loadPriorPairRecords(
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function parseImageProvenanceMap(raw: unknown, sourceLabel: string): Record<string, HarnessProvenance> {
+  if (raw === undefined) return {};
+  if (!isPlainRecord(raw)) {
+    throw new RunnerError('HE-RUN-003', `${sourceLabel} has invalid image_provenance (expected JSON object)`);
+  }
+  const out: Record<string, HarnessProvenance> = {};
+  for (const [harnessName, rec] of Object.entries(raw)) {
+    if (!isPlainRecord(rec) || typeof rec.digest !== 'string' || rec.digest.length === 0) {
+      throw new RunnerError(
+        'HE-RUN-003',
+        `${sourceLabel} has invalid image_provenance entry for ${JSON.stringify(harnessName)} (expected object with non-empty string digest)`,
+      );
+    }
+    out[harnessName] = rec as unknown as HarnessProvenance;
+  }
+  return out;
 }
 
 function isObjectArray(v: unknown): boolean {
@@ -1755,6 +1814,9 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     claimOutDir();
     flushedInline = true;
     runAuthorized = true;
+    if (Object.keys(imageProvenanceReceipts).length > 0) {
+      ckpt.recordImageProvenance(imageProvenanceReceipts);
+    }
     for (const w of pendingInlineWrites) {
       appendPairRecord(pairsLogPath, w.pairRecord);
       if (w.ckptRecord) ckpt.save(w.ckptRecord);

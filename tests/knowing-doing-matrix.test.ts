@@ -3059,6 +3059,84 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(cachedProvResume.image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
       expect(JSON.parse(readFileSync(join(subResumeOut, 'scorecard.json'), 'utf8')).image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
 
+      // Malformed image_provenance in checkpoints.json or scorecard.json fails closed with HE-RUN-003,
+      // and disagreeing digests between checkpoints.json and scorecard.json fail closed with HE-ADAPTER-005
+      const badProvCkpt = join(tmpDir, 'bad-prov-checkpoints.json');
+      writeFileSync(badProvCkpt, JSON.stringify({ run_id: 'kd-bp-1', image_provenance: 'not-an-object', pairs: [] }), 'utf8');
+      expect(() => new PairCheckpointStore(badProvCkpt, 'kd-bp-1')).toThrow(/HE-RUN-003/);
+      writeFileSync(badProvCkpt, JSON.stringify({ run_id: 'kd-bp-1', image_provenance: { 'knowing-doing-min': { digest: '' } }, pairs: [] }), 'utf8');
+      expect(() => new PairCheckpointStore(badProvCkpt, 'kd-bp-1')).toThrow(/HE-RUN-003/);
+
+      const badProvScOut = join(tmpDir, 'bad-prov-sc-out');
+      mkdirSync(badProvScOut, { recursive: true });
+      writeFileSync(join(badProvScOut, 'scorecard.json'), JSON.stringify({ mode: 'live', run_id: 'kd-bps-1', tree_sha256: treeSha, image_provenance: [] }) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-bps-1',
+          ledgerPath: join(tmpDir, 'bps-ledger.sqlite'),
+          leaseUsd: 10,
+          outDir: badProvScOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // Crash-recovery preservation: deleting scorecard.json after checkpoints.json stored image_provenance
+      // still restores image_provenance onto scorecard.json on an all-cached (phases.length === 0) --resume
+      expect(JSON.parse(readFileSync(join(subResumeOut, 'checkpoints.json'), 'utf8')).image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
+      rmSync(join(subResumeOut, 'scorecard.json'), { force: true });
+      const crashProvResume = await runLiveKnowingDoingMatrix({
+        runId: 'kd-sub-1',
+        ledgerPath: subResumeLedger,
+        leaseUsd: 25,
+        outDir: subResumeOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'docker',
+        repoRoot,
+      });
+      expect(crashProvResume.image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
+
+      // Disagreeing digests between checkpoints.json and scorecard.json fail closed with HE-ADAPTER-005
+      const conflictSc = JSON.parse(readFileSync(join(subResumeOut, 'scorecard.json'), 'utf8')) as Record<string, any>;
+      conflictSc.image_provenance['knowing-doing-min'].digest = 'f'.repeat(64);
+      writeFileSync(join(subResumeOut, 'scorecard.json'), JSON.stringify(conflictSc, null, 2) + '\n', 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-sub-1',
+          ledgerPath: subResumeLedger,
+          leaseUsd: 25,
+          outDir: subResumeOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'docker',
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-ADAPTER-005/);
+
       const { dockerAvailable } = await import('../runner/trial/docker.ts');
       if (dockerAvailable()) {
         const absentImgLedger = join(tmpDir, 'absent-img-ledger.sqlite');
@@ -3081,6 +3159,66 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           }),
         ).rejects.toThrow(/HE-ADAPTER-005/);
         expect(existsSync(absentImgLedger)).toBe(false);
+
+        // Compose-based harness (qm) is also enforced pre-lease by HE-ADAPTER-005
+        const qmCell = cells.find((c) => c.harness === 'qm' && c.supported)!;
+        const qmAbsentLedger = join(tmpDir, 'qm-absent-ledger.sqlite');
+        await expect(
+          runLiveKnowingDoingMatrix({
+            runId: 'kd-qm-absent',
+            ledgerPath: qmAbsentLedger,
+            leaseUsd: 10,
+            outDir: join(tmpDir, 'qm-absent-out'),
+            cells: [qmCell],
+            cases: [C1],
+            repeats: 1,
+            mode: 'explain',
+            resume: false,
+            providerStopAfter: 3,
+            treeSha256: treeSha,
+            harnessMode: 'docker',
+            image: 'harness-eval/qm:nonexistent-test-tag',
+            repoRoot,
+          }),
+        ).rejects.toThrow(/HE-ADAPTER-005/);
+        expect(existsSync(qmAbsentLedger)).toBe(false);
+
+        // Mid-resume digest drift against checkpoints.json (even without scorecard.json) rejects with HE-ADAPTER-005 before opening a lease
+        const { spawnSync } = await import('node:child_process');
+        if (spawnSync('docker', ['image', 'inspect', 'harness-eval/knowing-doing-min:dev'], { stdio: 'ignore' }).status === 0) {
+          const driftOut = join(tmpDir, 'drift-ckpt-out');
+          const driftLedger = join(tmpDir, 'drift-ledger.sqlite');
+          mkdirSync(driftOut, { recursive: true });
+          writeFileSync(
+            join(driftOut, 'checkpoints.json'),
+            JSON.stringify({
+              schema_version: 2,
+              run_id: 'kd-drift-1',
+              tree_sha256: treeSha,
+              image_provenance: { 'knowing-doing-min': { digest: '0'.repeat(64) } },
+              pairs: [],
+            }) + '\n',
+            'utf8',
+          );
+          await expect(
+            runLiveKnowingDoingMatrix({
+              runId: 'kd-drift-1',
+              ledgerPath: driftLedger,
+              leaseUsd: 10,
+              outDir: driftOut,
+              cells: [oaiMinCell],
+              cases: [C1],
+              repeats: 1,
+              mode: 'explain',
+              resume: true,
+              providerStopAfter: 3,
+              treeSha256: treeSha,
+              harnessMode: 'docker',
+              repoRoot,
+            }),
+          ).rejects.toThrow(/HE-ADAPTER-005.*changed during --resume/);
+          expect(existsSync(driftLedger)).toBe(false);
+        }
       }
     } finally {
       fakeMode = 'ok';
