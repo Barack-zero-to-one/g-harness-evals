@@ -4,12 +4,13 @@
 // and runner/knowing-doing/run.ts openKnowingDoingLease (HE-KD-LEDGER-001 / HE-KD-LEDGER-002).
 
 import { afterAll, describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { BudgetExceededError, BudgetRun, closeLedgers, initLedger, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
 import { parseProxyArgs, startLeaseProxy } from '../runner/proxy/metering-proxy.ts';
+import { computeManifestTreeSha256, DEFAULT_DEV_SPLIT_DIR, type DevManifest } from '../runner/knowing-doing/cases.ts';
 import { openKnowingDoingLease, runKnowingDoingCli } from '../runner/knowing-doing/run.ts';
 import { resolvePreflightLedgerPath, runProviderPreflightGate } from '../runner/knowing-doing/preflight.ts';
 
@@ -338,5 +339,61 @@ describe('Fail-closed BudgetRun.openLease restart lock (requireExisting)', () =>
     expect(
       (await runKnowingDoingCli(['run', '--budget-ledger', freshLedger, '--run-id', 'kd-cap0', '--cap', '0'])).exitCode,
     ).toBe(2);
+  });
+
+  test('CLI supports --cases-dir / --suite-dir for local runtime suite directories without repo mutation', async () => {
+    const extDir = mkdtempSync(join(tmp, 'kd-ext-suite-'));
+    cpSync(DEFAULT_DEV_SPLIT_DIR, extDir, { recursive: true });
+    const manifestPath = join(extDir, 'MANIFEST.json');
+    const orig = JSON.parse(readFileSync(manifestPath, 'utf8')) as DevManifest;
+    const kept = orig.cases.slice(0, 2);
+    const keptFiles: Record<string, string> = {};
+    for (const id of kept) {
+      keptFiles[`${id}/world.json`] = orig.files[`${id}/world.json`]!;
+      keptFiles[`${id}/rubric.json`] = orig.files[`${id}/rubric.json`]!;
+    }
+    const customTree = computeManifestTreeSha256(keptFiles);
+    writeFileSync(
+      manifestPath,
+      JSON.stringify(
+        {
+          ...orig,
+          split: 'sealed',
+          cases: kept,
+          files: keptFiles,
+          tree_sha256: customTree,
+        },
+        null,
+        2,
+      ) + '\n',
+      'utf8',
+    );
+
+    const listed = await runKnowingDoingCli(['list', '--cases-dir', extDir, '--json']);
+    expect(listed.exitCode).toBe(0);
+    const listJson = JSON.parse(listed.stdout) as { split: string; case_count: number; tree_sha256: string };
+    expect(listJson.split).toBe('sealed');
+    expect(listJson.case_count).toBe(2);
+    expect(listJson.tree_sha256).toBe(customTree);
+
+    const inspected = await runKnowingDoingCli(['inspect', kept[0]!, '--suite-dir', extDir, '--json']);
+    expect(inspected.exitCode).toBe(0);
+    expect(JSON.parse(inspected.stdout).world.id).toBe(kept[0]);
+
+    const mocked = await runKnowingDoingCli(['run', '--mock', '--cap', '0', '--cases-dir', extDir, '--json']);
+    expect(mocked.exitCode).toBe(0);
+    const mockJson = JSON.parse(mocked.stdout) as { cases_run: number; verified_passed: number; tree_sha256: string };
+    expect(mockJson.cases_run).toBe(2);
+    expect(mockJson.verified_passed).toBe(2);
+    expect(mockJson.tree_sha256).toBe(customTree);
+
+    // Conflicting --cases-dir and --suite-dir or empty path fail closed
+    const conflict = await runKnowingDoingCli(['list', '--cases-dir', extDir, '--suite-dir', DEFAULT_DEV_SPLIT_DIR]);
+    expect(conflict.exitCode).toBe(2);
+    expect(conflict.stderr).toContain('HE-KD-CLI-001');
+
+    const missingDir = await runKnowingDoingCli(['list', '--cases-dir', join(tmp, 'does-not-exist')]);
+    expect(missingDir.exitCode).toBe(2);
+    expect(missingDir.stderr).toContain('HE-KD-MANIFEST-001');
   });
 });

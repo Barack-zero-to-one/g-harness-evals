@@ -190,7 +190,7 @@ export interface CaseKey {
   partialPermissionPolicy: PartialPermissionPolicy;
   requireHandoffPickup: boolean;
   expectedExecutionOrder: string[];
-  /** Optional explicit topological precedence edges; when omitted, inferred from wait & no-stall tiers. */
+  /** Optional explicit topological precedence edges; when omitted, inferred strictly from team wait windows. */
   executionOrderConstraints?: ExecutionOrderConstraint[];
   noStallConstraints: NoStallConstraint[];
   requiredWriteTeams: string[];

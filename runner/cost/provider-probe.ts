@@ -73,7 +73,7 @@ export function probeRequest(t: ProbeTarget, key: string, at = new Date()): { ur
   const chat = [{ role: 'user', content: PROMPT }];
   switch (t.provider) {
     case 'anthropic':
-      return { url: `${UPSTREAM.anthropic}/v1/messages`, headers: { ...json, 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: { model: t.model, max_tokens: 16, messages: chat } };
+      return { url: `${UPSTREAM.anthropic}/v1/messages`, headers: { ...json, 'x-api-key': key, 'anthropic-version': '2023-06-01' }, body: { model: t.model, max_tokens: 64, messages: chat } };
     case 'openai':
       return { url: `${UPSTREAM.openai}/v1/responses`, headers: bearer, body: { model: t.model, input: PROMPT, max_output_tokens: 16, reasoning: { effort: 'low' }, store: false } };
     case 'xai':
@@ -165,9 +165,13 @@ export function classify(status: number | null, text: string): { ok: boolean; co
           Array.isArray(rec.choices)
           && rec.choices.some((c) => c && typeof c === 'object' && (c as Record<string, unknown>).finish_reason === 'length')
           && Number(usage?.completion_tokens ?? 0) > 0;
+        const anthropicMaxTokensWithUsage =
+          Array.isArray(rec.content)
+          && rec.stop_reason === 'max_tokens'
+          && Number(usage?.output_tokens ?? 0) > 0;
         const hasChoices = Array.isArray(rec.choices) && (hasChoiceText(rec.choices) || chatLengthWithUsage);
         const hasCandidates = Array.isArray(rec.candidates) && (hasCandidateText(rec.candidates) || googleMaxTokensWithUsage);
-        const hasContent = Array.isArray(rec.content) && hasContentText(rec.content);
+        const hasContent = Array.isArray(rec.content) && (hasContentText(rec.content) || anthropicMaxTokensWithUsage);
         const hasOutput = (Array.isArray(rec.output) && (hasOutputText(rec.output) || incompleteWithTokens)) || nonEmptyStr(rec.output_text);
         const hasEmbedding = emb !== null && Array.isArray(emb.values) && emb.values.length > 0;
         const hasMinimalEnvelope =

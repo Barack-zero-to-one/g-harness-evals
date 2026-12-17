@@ -2877,10 +2877,13 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
   const probeLeaseEstimate = estimateProviderProbeLeaseUsd(requiredModels, env);
   const maxSingleCellLease = Math.max(...perCellDefaultLeases);
   const combinedCommitted = initialPfTotals.committed + initialProxyTotals.committed;
-  if (combinedCommitted + probeLeaseEstimate + maxSingleCellLease > explicitAggregateCap + 1e-9) {
+  // S-10: provider probes and per-cell 2-turn MCP preflights run sequentially (never concurrently),
+  // so upfront capacity needs max(probeLease, cellLease) rather than summing non-overlapping leases.
+  const requiredSequentialLease = Math.max(probeLeaseEstimate, maxSingleCellLease);
+  if (combinedCommitted + requiredSequentialLease > explicitAggregateCap + 1e-9) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
-      `preflight --cap ($${explicitAggregateCap.toFixed(2)}) is below prior spend ($${combinedCommitted.toFixed(2)}) + probe lease ($${probeLeaseEstimate.toFixed(2)}) + cell lease ($${maxSingleCellLease.toFixed(2)}); refusing to send provider probes`,
+      `preflight --cap ($${explicitAggregateCap.toFixed(2)}) is below prior spend ($${combinedCommitted.toFixed(2)}) + required sequential lease ($${requiredSequentialLease.toFixed(2)}; probe=$${probeLeaseEstimate.toFixed(2)}, cell=$${maxSingleCellLease.toFixed(2)}); refusing to send provider probes`,
     );
   }
 
@@ -2923,6 +2926,16 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
       `provider preflight gate failed for requested models (${requiredModels.join(', ')})`,
+    );
+  }
+
+  // S-10: once the probe lease is released, verify settled spend + required cell lease stays within --cap.
+  const postProbeCommitted =
+    readLedgerTotalsSafe(preflightLedgerPath).committed + readLedgerTotalsSafe(preflightProxyLedger).committed;
+  if (postProbeCommitted + maxSingleCellLease > explicitAggregateCap + 1e-9) {
+    throw new RunnerError(
+      'HE-KD-PREFLIGHT-001',
+      `preflight --cap ($${explicitAggregateCap.toFixed(2)}) is below settled preflight spend ($${postProbeCommitted.toFixed(2)}) + required cell lease ($${maxSingleCellLease.toFixed(2)})`,
     );
   }
 
@@ -3345,6 +3358,8 @@ function parseCli(argv: string[]): ParsedCli {
     '--budget-ledger',
     '--run-id',
     '--cases',
+    '--cases-dir',
+    '--suite-dir',
     '--models',
     '--harnesses',
     '--repeats',
@@ -3422,8 +3437,27 @@ function filterMatrix(cli: ParsedCli): MatrixCell[] {
   return cells;
 }
 
-function filterCases(cli: ParsedCli): CaseBundle[] {
-  const all = loadDevCases();
+function resolveCasesDir(cli: ParsedCli): string | undefined {
+  const casesDir = cli.values.get('--cases-dir');
+  const suiteDir = cli.values.get('--suite-dir');
+  if (casesDir !== undefined && casesDir.trim() === '') {
+    throw new RunnerError('HE-KD-CLI-001', '--cases-dir must be a non-empty directory path');
+  }
+  if (suiteDir !== undefined && suiteDir.trim() === '') {
+    throw new RunnerError('HE-KD-CLI-001', '--suite-dir must be a non-empty directory path');
+  }
+  if (casesDir !== undefined && suiteDir !== undefined && resolve(casesDir) !== resolve(suiteDir)) {
+    throw new RunnerError('HE-KD-CLI-001', '--cases-dir and --suite-dir cannot point to different directories');
+  }
+  const chosen = casesDir ?? suiteDir;
+  return chosen !== undefined ? resolve(chosen) : undefined;
+}
+
+function filterCases(cli: ParsedCli, splitDir?: string): CaseBundle[] {
+  const all = loadDevCases(splitDir);
+  if (all.length === 0) {
+    throw new RunnerError('HE-KD-MANIFEST-001', 'no cases available in suite manifest');
+  }
   const casesArg = cli.values.get('--cases');
   if (casesArg === undefined) return all;
   const tokens = casesArg.split(',').map((s) => s.trim()).filter(Boolean);
@@ -3457,18 +3491,21 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
     if (cli.command === 'help' || cli.command === '--help' || cli.command === '-h') {
       const help = [
         'Usage: bun run knowing-doing <list|inspect|preflight|run> [options]',
-        '  list                         List frozen dev cases and verify dev MANIFEST.json SHA-256 digests',
-        '  inspect <case-id>            Show public world.json details for one dev case',
+        '  list                         List frozen suite cases and verify MANIFEST.json SHA-256 digests',
+        '  inspect <case-id>            Show public world.json details for one case',
         '  preflight [--dry-run|--live] Inspect compatibility matrix or run live provider-probe + 2-turn MCP preflight to emit an attested receipt',
         '  run --mock --cap 0           Run keyless 0-Docker offline hello-world over real HTTP MCP + grader',
         '  run --dry-run                Print balanced schedule and itemized cost estimate ($0)',
+        '  --cases-dir <dir>            Optional local suite directory (alias: --suite-dir) containing MANIFEST.json',
       ].join('\n');
       return { exitCode: EXIT_OK, stdout: help + '\n', stderr: '' };
     }
 
+    const casesDir = resolveCasesDir(cli);
+
     if (cli.command === 'list') {
-      const manifestCheck = verifyDevManifest();
-      const cases = loadDevCases();
+      const manifestCheck = verifyDevManifest(casesDir);
+      const cases = loadDevCases(casesDir);
       const matrix = buildCompatibilityMatrix();
       const supportedCount = matrix.filter((c) => c.supported).length;
       const unsupportedCount = matrix.length - supportedCount;
@@ -3489,7 +3526,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       const stdout = asJson
         ? JSON.stringify(payload, null, 2) + '\n'
         : [
-            `knowing-doing-v1 dev split (${cases.length} cases, tree_sha256=${manifestCheck.treeSha256.slice(0, 12)})`,
+            `${manifestCheck.manifest.task_set} ${manifestCheck.manifest.split} split (${cases.length} cases, tree_sha256=${manifestCheck.treeSha256.slice(0, 12)})`,
             `Compatibility matrix: ${supportedCount}/${matrix.length} supported, ${unsupportedCount}/${matrix.length} explicit UNSUPPORTED`,
             ...cases.map((c) => `  - ${c.world.id} (${c.key.controlCategory}, expect=${c.key.expectOutcome})`),
           ].join('\n') + '\n';
@@ -3501,7 +3538,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
       if (!caseId) {
         return { exitCode: EXIT_CONFIG_OR_LEDGER, stdout: '', stderr: 'inspect requires <case-id>\n' };
       }
-      const bundle = loadDevCase(caseId);
+      const bundle = loadDevCase(caseId, casesDir);
       const payload = {
         world: bundle.world,
         world_sha256: bundle.worldSha256,
@@ -3514,7 +3551,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
     }
 
     if (cli.command === 'preflight') {
-      const manifestCheck = verifyDevManifest();
+      const manifestCheck = verifyDevManifest(casesDir);
       const cells = filterMatrix(cli);
       const projections = cells.map((c) => ({
         cell_id: c.cellId,
@@ -3565,7 +3602,7 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
           };
         }
         const timeoutOverrideSec = parseOptionalPositiveInt(cli, '--timeout-s');
-        const cases = filterCases(cli);
+        const cases = filterCases(cli, casesDir);
         const pfSummary = await runLiveKnowingDoingPreflight({
           cells,
           world: cases[0]!.world,
@@ -3602,8 +3639,8 @@ export async function runKnowingDoingCli(argv: string[]): Promise<{ exitCode: nu
     }
 
     if (cli.command === 'run') {
-      const manifestCheck = verifyDevManifest();
-      const cases = filterCases(cli);
+      const manifestCheck = verifyDevManifest(casesDir);
+      const cases = filterCases(cli, casesDir);
       const cells = filterMatrix(cli);
       const repeats = parseOptionalPositiveInt(cli, '--repeats') ?? 1;
       const maxOutputTokens = parseOptionalPositiveInt(cli, '--max-output-tokens');

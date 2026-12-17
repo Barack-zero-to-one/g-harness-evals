@@ -16,7 +16,7 @@ export const DEFAULT_DEV_SPLIT_DIR = resolve(import.meta.dir, '../../tasks/repo/
 export interface DevManifest {
   schema_version: 2;
   task_set: string;
-  split: 'dev';
+  split: string;
   cases: string[];
   files: Record<string, string>;
   tree_sha256: string;
