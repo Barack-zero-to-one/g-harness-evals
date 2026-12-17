@@ -3184,8 +3184,12 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         expect(existsSync(qmAbsentLedger)).toBe(false);
 
         // Mid-resume digest drift against checkpoints.json (even without scorecard.json) rejects with HE-ADAPTER-005 before opening a lease
-        const { spawnSync } = await import('node:child_process');
-        if (spawnSync('docker', ['image', 'inspect', 'harness-eval/knowing-doing-min:dev'], { stdio: 'ignore' }).status === 0) {
+        const { harnessProvenance } = await import('../runner/trial/provenance.ts');
+        const devImageMatches = await harnessProvenance('knowing-doing-min', 'harness-eval/knowing-doing-min:dev', repoRoot).then(
+          () => true,
+          () => false,
+        );
+        if (devImageMatches) {
           const driftOut = join(tmpDir, 'drift-ckpt-out');
           const driftLedger = join(tmpDir, 'drift-ledger.sqlite');
           mkdirSync(driftOut, { recursive: true });
@@ -3220,6 +3224,56 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           expect(existsSync(driftLedger)).toBe(false);
         }
       }
+
+      // Atomic PairCheckpointStore.recordImageProvenance rejects multi-harness conflict without partial mutation
+      const atomicProvPath = join(tmpDir, 'atomic-prov-checkpoints.json');
+      const atomicStore = new PairCheckpointStore(atomicProvPath, 'kd-atomic-1', treeSha);
+      const provA = { harness: 'knowing-doing-min', image: 'harness-eval/knowing-doing-min:dev', image_id: 'sha256:' + 'a'.repeat(64), check: 'manifest' as const, files: kdProv!.files, digest: kdProv!.digest };
+      const provQm = { harness: 'qm', image: 'harness-eval/qm:dev', image_id: 'sha256:' + 'b'.repeat(64), check: 'adapter' as const, files: [], digest: 'b'.repeat(64) };
+      const provConflict = { ...provA, digest: 'c'.repeat(64) };
+      atomicStore.recordImageProvenance({ 'knowing-doing-min': provA });
+      expect(() => atomicStore.recordImageProvenance({ qm: provQm, 'knowing-doing-min': provConflict })).toThrow(/HE-ADAPTER-005/);
+      expect(atomicStore.getImageProvenance()).toEqual({ 'knowing-doing-min': provA });
+
+      // Pending-phase (phases.length > 0) flushInlineWrites persists image_provenance into checkpoints.json BEFORE episode executes
+      const preEpOut = join(tmpDir, 'pre-ep-prov-out');
+      const preEpLedger = join(tmpDir, 'pre-ep-prov-ledger.sqlite');
+      mkdirSync(preEpOut, { recursive: true });
+      writeFileSync(
+        join(preEpOut, 'scorecard.json'),
+        JSON.stringify({ mode: 'live', run_id: 'kd-pre-ep-1', tree_sha256: treeSha, image_provenance: { 'knowing-doing-min': provA } }) + '\n',
+        'utf8',
+      );
+      const provSeenPath = join(tmpDir, 'prov-seen-mid-episode.txt');
+      const checkCkptAdapter = join(tmpDir, 'check-ckpt-adapter.sh');
+      writeFileSync(
+        checkCkptAdapter,
+        `#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p "\$HE_LOG_DIR" "\$HE_TURNS_DIR"\nprintf '%s\\n' '{"harness":"ckpt-check","ready":true}' > "\$HE_LOG_DIR/ready"\nwhile [ ! -f "\$HE_TURNS_DIR/turn-0001.request.json" ]; do sleep 0.05; done\ncp "${join(preEpOut, 'checkpoints.json')}" "${provSeenPath}"\nprintf '{"turn":1,"exit":0,"reply_text":"ok"}\\n' > "\$HE_TURNS_DIR/turn-0001.response.json"\nexit 0\n`,
+        { mode: 0o755 },
+      );
+      const preEpRes = await runLiveKnowingDoingMatrix({
+        runId: 'kd-pre-ep-1',
+        ledgerPath: preEpLedger,
+        leaseUsd: 10,
+        outDir: preEpOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: checkCkptAdapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 15,
+        timeoutOverrideSec: 15,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(preEpRes.results[0]!.explain_termination).toBe('completed');
+      expect(JSON.parse(readFileSync(provSeenPath, 'utf8')).image_provenance?.['knowing-doing-min']?.digest).toBe(kdProv!.digest);
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

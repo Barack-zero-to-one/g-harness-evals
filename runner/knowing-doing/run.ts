@@ -246,7 +246,6 @@ export class PairCheckpointStore {
   }
 
   recordImageProvenance(receipts: Record<string, HarnessProvenance>): void {
-    let changed = false;
     for (const [harnessName, rec] of Object.entries(receipts)) {
       const existing = this.imageProvenance[harnessName];
       if (existing && existing.digest !== rec.digest) {
@@ -255,6 +254,10 @@ export class PairCheckpointStore {
           `harness ${harnessName} image provenance digest conflict in checkpoint (prior ${existing.digest.slice(0, 12)}, current ${rec.digest.slice(0, 12)})`,
         );
       }
+    }
+    let changed = false;
+    for (const [harnessName, rec] of Object.entries(receipts)) {
+      const existing = this.imageProvenance[harnessName];
       if (!existing || existing.image_id !== rec.image_id) {
         this.imageProvenance[harnessName] = rec;
         changed = true;
