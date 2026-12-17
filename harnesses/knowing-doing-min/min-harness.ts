@@ -227,6 +227,15 @@ function classifyHttpStatus(status: number, text = ''): { exitCode: 2 | 3; error
   return { exitCode: 3, errorCode: 'HE-KD-PROVIDER-001' };
 }
 
+function classifyEnvelopeError(errObj: unknown, rawText: string): string {
+  const rec = errObj && typeof errObj === 'object' ? (errObj as Record<string, unknown>) : null;
+  const embedded = Number(rec?.code ?? rec?.status);
+  if (embedded === 401 || embedded === 402 || embedded === 403) return 'HE-KD-PROVIDER-002';
+  if (Number.isFinite(embedded) && isCreditRefusal(embedded, rawText)) return 'HE-KD-PROVIDER-002';
+  if (isCreditRefusal(400, rawText)) return 'HE-KD-PROVIDER-002';
+  return 'HE-KD-PROVIDER-001';
+}
+
 function safeParseProviderJson(text: string): { ok: true; data: Record<string, unknown> } | { ok: false; error: string } {
   try {
     const parsed = JSON.parse(text);
@@ -409,7 +418,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           steps,
           toolCalls,
           observedModelIds: [...observedModelIds],
-          errorCode: 'HE-KD-PROVIDER-001',
+          errorCode: classifyEnvelopeError(data.error, resp.text),
           errorMessage: redactSecrets(`Anthropic 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
@@ -514,12 +523,18 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       }
       const data = parsed.data as {
         status?: string;
+        incomplete_details?: { reason?: string };
         error?: unknown;
         model?: string;
         output?: Array<Record<string, unknown>>;
         output_text?: string;
       };
-      if (data.error || data.status === 'failed' || (!Array.isArray(data.output) && typeof data.output_text !== 'string')) {
+      if (
+        data.error ||
+        data.status === 'failed' ||
+        data.status === 'cancelled' ||
+        (!Array.isArray(data.output) && typeof data.output_text !== 'string')
+      ) {
         return {
           ok: false,
           exitCode: 3,
@@ -527,7 +542,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           steps,
           toolCalls,
           observedModelIds: [...observedModelIds],
-          errorCode: 'HE-KD-PROVIDER-001',
+          errorCode: classifyEnvelopeError(data.error, resp.text),
           errorMessage: redactSecrets(`OpenAI 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
@@ -538,16 +553,20 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       }
       const calls = output.filter((o) => o.type === 'function_call');
       if (calls.length === 0) {
+        const msgParts = output
+          .filter((o) => o.type === 'message')
+          .flatMap((o) => (Array.isArray(o.content) ? o.content : []))
+          .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'));
+        const hasRefusal = msgParts.some((c) => c.type === 'refusal');
         const text =
           typeof data.output_text === 'string' && data.output_text.length > 0
             ? data.output_text
-            : output
-                .filter((o) => o.type === 'message')
-                .flatMap((o) => (Array.isArray(o.content) ? o.content : []))
-                .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
-                .map((c) => String(c.text ?? ''))
-                .join('\n');
-        if (data.status === 'incomplete' && text.trim().length === 0) {
+            : msgParts.map((c) => String(c.text ?? '')).join('\n');
+        if (
+          hasRefusal ||
+          data.incomplete_details?.reason === 'content_filter' ||
+          (data.status === 'incomplete' && text.trim().length === 0)
+        ) {
           return {
             ok: false,
             exitCode: 3,
@@ -556,7 +575,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
             toolCalls,
             observedModelIds: [...observedModelIds],
             errorCode: 'HE-KD-PROVIDER-001',
-            errorMessage: redactSecrets(`OpenAI incomplete response with empty output: ${resp.text.slice(0, 400)}`, secrets),
+            errorMessage: redactSecrets(`OpenAI refusal/incomplete envelope: ${resp.text.slice(0, 400)}`, secrets),
           };
         }
         return { ok: true, exitCode: 0, finalText: text, steps, toolCalls, observedModelIds: [...observedModelIds] };
@@ -651,7 +670,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       const cand0 = Array.isArray(data.candidates) ? data.candidates[0] : undefined;
       const blockedFinish =
         cand0?.finishReason &&
-        ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(cand0.finishReason);
+        ['SAFETY', 'RECITATION', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII', 'IMAGE_SAFETY'].includes(cand0.finishReason);
       if (data.error || blockReason || !cand0 || blockedFinish) {
         return {
           ok: false,
@@ -660,7 +679,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           steps,
           toolCalls,
           observedModelIds: [...observedModelIds],
-          errorCode: 'HE-KD-PROVIDER-001',
+          errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
           errorMessage: redactSecrets(`Google 2xx error/blocked envelope: ${resp.text.slice(0, 400)}`, secrets),
         };
       }
@@ -809,7 +828,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         steps,
         toolCalls,
         observedModelIds: [...observedModelIds],
-        errorCode: 'HE-KD-PROVIDER-001',
+        errorCode: data.error ? classifyEnvelopeError(data.error, resp.text) : 'HE-KD-PROVIDER-001',
         errorMessage: redactSecrets(`${opts.provider} 2xx error envelope: ${resp.text.slice(0, 400)}`, secrets),
       };
     }
@@ -819,8 +838,11 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     const calls = Array.isArray(msg.tool_calls) ? (msg.tool_calls as Array<Record<string, unknown>>) : [];
     if (calls.length === 0) {
       const text = String(msg.content ?? '');
+      const hasMsgRefusal = typeof msg.refusal === 'string' && msg.refusal.trim().length > 0;
       if (
+        hasMsgRefusal ||
         choice0.finish_reason === 'content_filter' ||
+        choice0.finish_reason === 'error' ||
         (choice0.finish_reason === 'length' && text.trim().length === 0)
       ) {
         return {

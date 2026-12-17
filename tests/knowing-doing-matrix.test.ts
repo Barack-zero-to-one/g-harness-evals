@@ -716,7 +716,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
 
       // Reusing an existing smaller preflight ledger expands program_cap_usd cleanly instead of crashing,
       // and cleans up paidGuard + paidRun on failure (tested by throwing inside custom world validation via invalid world)
-      const { initLedger: initL, BudgetRun: BR, installPaidRequestGuard: instG } = await import('../runner/ledger/budget-ledger.ts');
+      const { initLedger: initL, ledgerStatus: lStat, BudgetRun: BR, installPaidRequestGuard: instG } = await import('../runner/ledger/budget-ledger.ts');
       initL({ ledgerPath: prePath, programCapUsd: 0.25, reason: 'launch preflight provider probes' });
       const badWorld = structuredClone(C1.world) as unknown as typeof C1.world & { extra?: unknown };
       (badWorld as unknown as Record<string, unknown>).expectedExecutionOrder = ['Team A'];
@@ -728,7 +728,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           apiKey: 'fake',
           preflightLedgerPath: prePath,
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/forbidden rubric key/);
+      expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBeGreaterThan(0.25);
       // Subsequent paid-request guard install succeeds, proving paidGuard + paidRun were released in finally
       const checkRun = BR.open({ runner: 'launch-preflight', budgetUsd: 0.1, ledgerPath: prePath });
       const checkGuard = instG(checkRun);
@@ -776,6 +777,39 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       }) as typeof fetch,
     });
     expect(oaiIncomplete.status).toBe('UNAVAILABLE');
+
+    const oaiRefusal = await runTwoTurnMcpPreflight({
+      cell: oaiCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openai',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/responses')) return fetch(input, init);
+        return new Response(
+          JSON.stringify({
+            model: 'gpt-6.3-astra',
+            status: 'completed',
+            output: [{ type: 'message', content: [{ type: 'refusal', refusal: 'Cannot comply' }] }],
+          }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(oaiRefusal.status).toBe('UNAVAILABLE');
+
+    const or200Credit = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(or200Credit.hardStop).toBe(true);
 
     const anthCell2 = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
     const anthRefusal = await runTwoTurnMcpPreflight({

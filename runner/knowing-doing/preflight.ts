@@ -332,14 +332,20 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
             max_tokens: 16,
             ...(openRouterMaxPrice ? { provider: { max_price: openRouterMaxPrice } } : {}),
           };
-    if (!priceRequest(probeUrl, probeBody)) {
+    let probePrice: ReturnType<typeof priceRequest>;
+    try {
+      probePrice = priceRequest(probeUrl, probeBody);
+    } catch (err) {
+      throw new RunnerError('HE-KD-PREFLIGHT-001', `cannot price direct preflight request to ${opts.baseUrl}: ${(err as Error).message}`);
+    }
+    if (!probePrice) {
       throw new RunnerError(
         'HE-KD-PREFLIGHT-001',
         `the budget ledger does not meter ${opts.baseUrl}; route through the local metering proxy or a metered provider host`,
       );
     }
     safeLedger = resolvePreflightLedgerPath({ preflightLedgerPath: opts.preflightLedgerPath });
-    lease = opts.leaseUsd ?? Math.max(0.25, Math.ceil(cell.worstCaseReservationUsd * 2 * 100) / 100);
+    lease = opts.leaseUsd ?? Math.max(0.25, Math.ceil((cell.worstCaseReservationUsd * 2 + 0.25) * 100) / 100);
   }
 
   let paidRun: BudgetRun | null = null;
@@ -406,7 +412,9 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     // Check account-level hard stop (provider 401/402/403 + creditRefusal + HE-PROVIDER-001/002/HE-KD-PROVIDER-002),
     // excluding local harness/MCP setup errors (HE-KD-MCP-001, HE-KD-HARNESS-*).
     const isLocalHarnessError =
-      loopRes.errorCode === 'HE-KD-MCP-001' || Boolean(loopRes.errorCode?.startsWith('HE-KD-HARNESS-'));
+      loopRes.errorCode === 'HE-KD-MCP-001' ||
+      loopRes.errorCode === 'HE-KD-HARNESS-001' ||
+      loopRes.errorCode === 'HE-KD-HARNESS-002';
     const statusMatch = /(?:\bHTTP\s+|\bstatus[=:\s]+)(\d{3})\b/i.exec(cleanErr);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
     if (

@@ -7,7 +7,7 @@
     "digest": "sha256:14a223fa35747ec728bce300ef85888bc5f7958164d15bbba6a54b22b52a3288"
   },
   "integrity": {
-    "min_harness_ts_sha256": "e15e79c7bada16a97ff5671942222d65cbb827417e400ba1ec10bef291461439",
+    "min_harness_ts_sha256": "65fe07eee940af639d4e9112661581914353137f561b16384589f3e884927872",
     "adapter_sh_sha256": "750a471a5153f377a97728ad3f4441756d40a05a7a9570969fc5f0a53867c7c0"
   },
   "network": "internal",
