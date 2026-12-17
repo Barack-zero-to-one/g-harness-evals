@@ -1,0 +1,21 @@
+{
+  "harness": "knowing-doing-min",
+  "files": [
+    {
+      "checkout": "harnesses/knowing-doing-min/Dockerfile",
+      "image": "/opt/harness/Dockerfile"
+    },
+    {
+      "checkout": "harnesses/knowing-doing-min/adapter.sh",
+      "image": "/opt/harness/adapter.sh"
+    },
+    {
+      "checkout": "harnesses/knowing-doing-min/min-harness.ts",
+      "image": "/opt/harness/min-harness.ts"
+    },
+    {
+      "checkout": "harnesses/knowing-doing-min/pin.json",
+      "image": "/opt/harness/pin.json"
+    }
+  ]
+}

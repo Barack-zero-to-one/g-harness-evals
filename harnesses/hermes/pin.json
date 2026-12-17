@@ -80,6 +80,27 @@
     "rig_limitation": "as on the OpenAI and Particle cells, Hermes classes the endpoint host as a local model server and probes it for metadata (GET /api/v1/models, /api/tags, /v1/props, /props, /version, /v1/models, /models); the proxy refuses them and none names a model",
     "observed_keyless": "2026-11-08, Hermes at the pinned commit from its uv venv on the host with this template against tests/fixtures/openrouter/fake-openrouter.ts at <fake>/<slot>/openrouter: hermes chat --oneshot exited 0 after the agent turn's two streamed requests (reasoning {effort: high}, reasoning_effort high, max_completion_tokens 128000, 17 tools; the second replayed the tool-call turn with reasoning_content, which the fake requires as DeepSeek does) and the title call, besides the metadata probes. Not run in the harness-eval/hermes image"
   },
+  "model_google": {
+    "provider": "gemini",
+    "model": "the cell HE_MODEL_NAME (gemini-4-neon or gemini-4-carbon); --provider gemini --model <HE_MODEL_NAME>",
+    "api": "google-generative-ai (native Gemini adapter via generativelanguage.googleapis.com host marker segment stripped by metering proxy)",
+    "base_url_env": "GEMINI_BASE_URL (HE_MODEL_BASE_URL + /generativelanguage.googleapis.com/v1beta)",
+    "api_key_env": "GEMINI_API_KEY (from HE_MODEL_API_KEY)",
+    "config_path": "config/config.google.yaml",
+    "reasoning_effort": "medium (Hermes v2026.9.24 sends includeThoughts: true on gemini-4-*)",
+    "max_output_tokens": 65535
+  },
+  "model_xai": {
+    "provider": "xai",
+    "model": "the cell HE_MODEL_NAME (grok-4.7); --provider xai --model <HE_MODEL_NAME>",
+    "api": "codex_responses",
+    "base_url_env": "XAI_BASE_URL (HE_MODEL_BASE_URL + /v1)",
+    "api_key_env": "XAI_API_KEY (from HE_MODEL_API_KEY)",
+    "config_path": "config/config.xai.yaml",
+    "disabled_toolsets": ["web", "search", "x_search"],
+    "reasoning_effort": "medium (config/config.xai.yaml sets agent.reasoning_effort: medium; Hermes v2026.9.24 agent/transports/codex.py gates wire reasoning on grok_supports_reasoning_effort which returns False for grok-4.7, so wire /v1/responses omits reasoning)",
+    "max_output_tokens": 128000
+  },
   "state_paths": [
     "/harness-state/hermes"
   ],

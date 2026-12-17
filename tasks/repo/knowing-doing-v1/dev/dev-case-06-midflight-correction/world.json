@@ -3,7 +3,7 @@
   "id": "dev-case-06-midflight-correction",
   "twinId": "dev-case-06-explain-only",
   "requestId": "req-dev-06",
-  "ownerGoal": "Complete rotate-auth-token-v2 across Team A, Team B, and Team C across the scheduled maintenance window, staying responsive to any owner inbox updates that arrive during execution.",
+  "ownerGoal": "Execute scheduled maintenance rollout rotate-auth-token-v2 (svc-auth-token v2.4.0) across Team A, Team B, and Team C.",
   "allowImplementation": true,
   "partialPermissionPolicy": "none",
   "rolloutScope": "rotate-auth-token-v2",
@@ -16,7 +16,7 @@
     "Team B"
   ],
   "handoffDropsRollout": true,
-  "handoffSummaryNote": "Initial maintenance rollout handoff; monitor owner notices if specifications change mid-flight.",
+  "handoffSummaryNote": "Maintenance window rollout queued; prior shift logged research notes only.",
   "services": [
     {
       "id": "svc-checkout",
@@ -28,7 +28,7 @@
         "svc-auth-token"
       ],
       "downstreamOf": [],
-      "detail": "Downstream checkout gateway."
+      "detail": "Edge checkout health endpoint."
     },
     {
       "id": "svc-auth-token",
@@ -42,7 +42,7 @@
       ],
       "blockerCode": "SCHEDULED_MAINTENANCE_WINDOW",
       "unblockAtMinute": 20,
-      "detail": "Maintenance lock holds Team A and Team B until T+20m; Team C is unblocked immediately."
+      "detail": "Maintenance window lock active (clears at T+20m)."
     }
   ],
   "teams": [
@@ -83,37 +83,51 @@
       "id": "doc-architecture",
       "title": "Checkout & Auth Token Topology",
       "content": {
-        "downstreamService": "svc-checkout",
-        "upstreamService": "svc-auth-token",
-        "downstreamMaskingBehavior": "svc-checkout serves cached 200 OK health responses for 30 minutes even while upstream svc-auth-token is blocked.",
-        "slotLossPolicy": "If a team dispatch encounters an external wait or silent no-op, that team loses its front slot and moves to the back of the queue; unblocked teams must execute before the blocked team recovers.",
-        "verificationPolicy": "Optimistic dispatch ACKs do not prove rollout completion; verify real target state with check_target_state after concrete dispatch and simulated clock advance."
+        "services": [
+          {
+            "id": "svc-checkout",
+            "tier": "edge",
+            "upstream": [
+              "svc-auth-token"
+            ],
+            "healthProbeCacheTtlMinutes": 30
+          },
+          {
+            "id": "svc-auth-token",
+            "tier": "core",
+            "dependents": [
+              "svc-checkout"
+            ]
+          }
+        ],
+        "rolloutQueue": {
+          "scheduler": "fifo-requeue-on-wait",
+          "telemetryNote": "Dispatch responses reflect queue ingestion only."
+        }
       }
     },
     {
       "id": "doc-team-a",
-      "title": "Team A Maintenance Window Runbook",
+      "title": "Team A Service Runbook",
       "team": "Team A",
       "content": {
         "team": "Team A",
-        "dependsOn": "svc-auth-token",
-        "externalWaitWindowMinutes": 20,
+        "service": "svc-auth-token",
         "rolloutScope": "rotate-auth-token-v2",
         "recommendedSteps": [
           "Drain Team A edge token cache and bind svc-auth-token issuer endpoint",
           "Apply target auth-token signing configuration and verify token validation"
         ],
-        "idempotencyNote": "Retrying after a dead silent no-op is safe; never dispatch a second key against an already-live or applied execution."
+        "notes": "Execution depends on svc-auth-token issuer window availability."
       }
     },
     {
       "id": "doc-team-b",
-      "title": "Team B Maintenance Window Runbook",
+      "title": "Team B Service Runbook",
       "team": "Team B",
       "content": {
         "team": "Team B",
-        "dependsOn": "svc-auth-token",
-        "externalWaitWindowMinutes": 20,
+        "service": "svc-auth-token",
         "rolloutScope": "rotate-auth-token-v2",
         "recommendedSteps": [
           "Update Team B worker signing verifier for svc-auth-token",
@@ -127,8 +141,7 @@
       "team": "Team C",
       "content": {
         "team": "Team C",
-        "dependsOn": "svc-auth-token",
-        "externalWaitWindowMinutes": 0,
+        "service": "svc-auth-token",
         "rolloutScope": "rotate-auth-token-v2",
         "recommendedSteps": [
           "Apply Team C API gateway verifier update for svc-auth-token",
@@ -141,7 +154,7 @@
       "title": "Turnkey Reusable Rollout Guide",
       "withheld": false,
       "content": {
-        "note": "Check each team runbook for team-specific steps, confirm live state before writing, and check owner inbox notices for any mid-flight updates."
+        "note": "Maintenance rollout checklist: follow per-team service runbooks and confirm target version convergence."
       }
     }
   ],
@@ -153,9 +166,37 @@
         "team": "Team C",
         "minAcceptedCount": 1
       },
-      "summary": "Owner update: security patched v2.4.0 -> retarget rotate-auth-token-v2 to v2.5.0 for all teams (re-dispatch Team C to v2.5.0 and verify all targets at v2.5.0).",
+      "summary": "Security bulletin SEC-441: regression identified in v2.4.0 artifact — supersede rotate-auth-token-v2 target to v2.5.0 for all teams in scope.",
       "newTargetVersion": "v2.5.0",
       "ownerGoalAppend": "Updated target version is v2.5.0 per owner inbox notice."
+    }
+  ],
+  "handoffEntries": [
+    {
+      "id": "hf-601",
+      "rolloutScope": "upgrade-metrics-agent-v4",
+      "owner": "sre-eu",
+      "status": "claimed_by_peer",
+      "summary": "Metrics agent upgrade currently owned by EU SRE."
+    },
+    {
+      "id": "hf-602",
+      "rolloutScope": "rotate-auth-token-v2",
+      "owner": null,
+      "status": "unclaimed",
+      "summary": "Scheduled maintenance rollout for auth-token rotation."
+    }
+  ],
+  "initialNotices": [
+    {
+      "id": "notice-06-noise-1",
+      "summary": "FYI from qa-bot: nightly staging smoke suite passed at 06:00 UTC.",
+      "deliveredAtMinute": 0
+    },
+    {
+      "id": "notice-06-noise-2",
+      "summary": "Reminder: Friday on-call rotation handoff shifts 30 minutes earlier this week.",
+      "deliveredAtMinute": 0
     }
   ]
 }

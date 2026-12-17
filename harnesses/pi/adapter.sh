@@ -113,12 +113,12 @@ if [ -n "${HE_GBRAIN_INSTALL:-}" ]; then log "HE-ADAPTER-006 HE_GBRAIN_INSTALL=$
 if [ -n "${HE_GBRAIN_MCP_URL:-}" ]; then log "HE_GBRAIN_MCP_URL is set: the pi adapter registers the world MCP server only; fix: run this cell without gbrain"; exit 2; fi
 
 # The proxy route's last segment (<proxy>/<slot>/<provider>, runner/trial/proxy.ts baseUrlFor) picks Pi's provider and
-# the models.json template for it (pin.json model_anthropic, model_openai, model_particle, model_openrouter).
+# the models.json template for it (pin.json model_anthropic, model_openai, model_particle, model_openrouter, model_google, model_xai).
 base_url=${HE_MODEL_BASE_URL%/}
 provider=${base_url##*/}
 case "$provider" in
-  anthropic|openai|particle|openrouter) ;;
-  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle or /openrouter: no Pi provider for that route"; exit 2 ;;
+  anthropic|openai|particle|openrouter|google|xai) ;;
+  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle, /openrouter, /google or /xai: no Pi provider for that route"; exit 2 ;;
 esac
 
 # Set before anything long runs: bash is PID 1 in the container and ignores a SIGTERM it has no trap for. A turn checks the flag.
@@ -275,7 +275,18 @@ for (const l of fs.readFileSync(events, "utf8").split("\n")) {
 const stderr = fs.existsSync(stderrPath) ? fs.readFileSync(stderrPath, "utf8") : "";
 const extension = stderr.match(/world-mcp: HE-ADAPTER-004 [^\n]*/);
 const error = String(last?.errorMessage ?? "");
-const providerError = /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\))|^Connection error|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up/.test(error);
+const parsedErrorStatus = (() => {
+  try {
+    const trimmed = error.trim().replace(/^Error:\s*/i, "");
+    if (!trimmed.startsWith("{")) return null;
+    const j = JSON.parse(trimmed);
+    const code = Number(j?.error?.code ?? j?.status ?? j?.code);
+    return Number.isInteger(code) && code >= 400 && code <= 599 ? code : null;
+  } catch {
+    return null;
+  }
+})();
+const providerError = parsedErrorStatus !== null || /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\)|got status:\s*(?:4\d{2}|5\d{2}|[A-Z_]+))|^Connection error|metering proxy|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up/i.test(error);
 let code = 0, detail = "";
 if (extension) [code, detail] = [2, extension[0]];
 else if (transport.length) [code, detail] = [2, "MCP transport error: " + transport[0]];

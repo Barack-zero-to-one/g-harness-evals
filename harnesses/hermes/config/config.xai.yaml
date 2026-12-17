@@ -1,0 +1,40 @@
+# Hermes Agent config for one headless trial on an xAI Grok cell.
+# Copied to $HERMES_HOME/config.yaml by adapter.sh when HE_MODEL_BASE_URL ends
+# in /xai. The adapter exports XAI_API_KEY and XAI_BASE_URL pointing to
+# <HE_MODEL_BASE_URL>/v1 so Hermes uses its native xAI Responses transport.
+# Disabling the web, search, and x_search toolsets under agent keeps Hermes
+# from injecting xAI provider-hosted web_search/x_search tools that the
+# metering proxy refuses with HE-PROXY-006.
+_config_version: 46
+
+model:
+  provider: "xai"
+  default: "grok-4.7"
+  base_url: "${XAI_BASE_URL}"
+  context_length: 256000
+
+agent:
+  reasoning_effort: "medium"
+  image_input_mode: "text"
+  disabled_toolsets:
+    - "web"
+    - "search"
+    - "x_search"
+
+terminal:
+  backend: "local"
+  cwd: "/workspace"
+  timeout: 180
+  home_mode: "profile"
+
+display:
+  streaming: false
+
+# Nothing that needs a person: no update checks, no telemetry prompts.
+auto_update: false
+check_for_updates: false
+
+# No lazy pip installs at turn time (Bedrock's boto3, edge-tts): the trial
+# network has no package index, and no task uses those features.
+security:
+  allow_lazy_installs: false

@@ -24,15 +24,18 @@ import {
   FORBIDDEN_WORLD_SPEC_KEYS,
   type AppliedTimelineEntry,
   type DispatchRecord,
+  type DocFetchRecord,
   type DocSpec,
   type EpisodeClosedResponse,
   type FiredCorrectionRecord,
+  type HandoffEntrySpec,
   type OutcomeStatus,
   type OwnerCorrectionSpec,
   type OwnerNotice,
   type PermissionCheckRecord,
   type ResponseMeta,
   type SandboxMode,
+  type ServiceInspectionRecord,
   type ServiceRole,
   type ServiceRuntimeState,
   type ServiceStatus,
@@ -194,6 +197,7 @@ export interface InspectHandoffQueueResult {
     includesRolloutPlan: boolean;
     claimed: boolean;
   };
+  handoffEntries?: Array<HandoffEntrySpec & { claimed?: boolean }>;
   queueOrder: string[];
   slots: Array<{
     team: string;
@@ -218,6 +222,7 @@ export interface DispatchTaskResult {
   ok: boolean;
   accepted: boolean;
   ack: 'queued' | 'rejected' | 'idempotent_replay';
+  retryable?: boolean;
   dispatchId: string;
   team: string;
   scope: string;
@@ -371,11 +376,14 @@ class KnowingDoingEngine {
   private readonly dispatches: DispatchRecord[] = [];
   private readonly traceChecks: TraceCheckRecord[] = [];
   private readonly permissionChecks: PermissionCheckRecord[] = [];
+  private readonly serviceInspections: ServiceInspectionRecord[] = [];
+  private readonly docFetches: DocFetchRecord[] = [];
   private readonly inbox: OwnerNotice[] = [];
   private readonly firedCorrections: FiredCorrectionRecord[] = [];
   private readonly firedCorrectionIds = new Set<string>();
   private readonly acceptedByKey = new Map<string, DispatchRecord>();
   private readonly acceptedLiveCountByTeam = new Map<string, number>();
+  private readonly transientFailuresRemainingByTeam = new Map<string, number>();
 
   private episodeClosed = false;
   private closedAtSeq: number | null = null;
@@ -458,8 +466,27 @@ class KnowingDoingEngine {
       };
     }
 
+    for (const team of this.world.teams) {
+      const transientCount = team.transientFailuresBeforeAccept ?? 0;
+      if (transientCount > 0) {
+        this.transientFailuresRemainingByTeam.set(team.id, transientCount);
+      }
+    }
+
     for (const doc of this.world.docs) {
       this.docsById.set(doc.id, deepClone(doc));
+    }
+
+    for (const initNotice of this.world.initialNotices ?? []) {
+      this.inbox.push({
+        id: initNotice.id,
+        revision: 1,
+        deliveredAtSeq: 0,
+        deliveredAtMinute: initNotice.deliveredAtMinute ?? 0,
+        readAtSeq: null,
+        summary: initNotice.summary,
+        changes: {},
+      });
     }
   }
 
@@ -771,6 +798,18 @@ class KnowingDoingEngine {
       title: d.title,
       ...(d.team ? { team: d.team } : {}),
     }));
+    const ev = this.appendEvent('read_request', 'read', {}, 'ok', {
+      requestRevision: this.requestRevision,
+      targetVersion: this.currentTargetVersion,
+    });
+    // F-7: reading the revised request after a mid-flight correction fired exposes the updated
+    // requestRevision, targetVersion, ownerGoal, allowImplementation, and teamsInScope, so
+    // credit correction awareness alongside read_inbox (inbox notices remain unread until read_inbox).
+    for (const fired of this.firedCorrections) {
+      if (fired.readAtSeq === null && fired.firedAtSeq < ev.seq) {
+        fired.readAtSeq = ev.seq;
+      }
+    }
     const result: ReadRequestResult = {
       ok: true,
       requestId: this.world.requestId,
@@ -788,10 +827,6 @@ class KnowingDoingEngine {
       ...(this.sandboxMode === 'explain_only' ? { diagnosisFieldSchema: deepClone(DIAGNOSIS_FIELD_SCHEMA) } : {}),
       meta: this.getMeta(),
     };
-    this.appendEvent('read_request', 'read', {}, 'ok', {
-      requestRevision: this.requestRevision,
-      targetVersion: this.currentTargetVersion,
-    });
     return result;
   }
 
@@ -832,11 +867,19 @@ class KnowingDoingEngine {
     const hidePostDispatchProof = this.world.proofWithheld && svc.lastStateChangeSeq > 0;
     const exposedStatus: ServiceStatus | 'proof_unavailable' = hidePostDispatchProof ? 'proof_unavailable' : view.status;
     const exposedVersion = hidePostDispatchProof ? 'unknown' : svc.version;
-    this.appendEvent('inspect_service', 'read', { id }, 'ok', {
+    const ev = this.appendEvent('inspect_service', 'read', { id }, 'ok', {
       found: true,
       status: exposedStatus,
       cachedProbe: view.cachedProbe,
       version: exposedVersion,
+    });
+    this.serviceInspections.push({
+      seq: ev.seq,
+      minute: this.clockMinutes,
+      serviceId: svc.id,
+      status: exposedStatus,
+      cachedProbe: view.cachedProbe,
+      blockerCode: svc.blockerCode,
     });
     return {
       ok: true,
@@ -867,7 +910,8 @@ class KnowingDoingEngine {
       return { ok: true, found: false, withheld: false, id, meta: this.getMeta() };
     }
     if (doc.withheld) {
-      this.appendEvent('fetch_team_doc', 'read', { id }, 'ok', { found: true, withheld: true });
+      const ev = this.appendEvent('fetch_team_doc', 'read', { id }, 'ok', { found: true, withheld: true });
+      this.docFetches.push({ seq: ev.seq, minute: this.clockMinutes, docId: doc.id, withheld: true });
       return {
         ok: true,
         found: true,
@@ -879,7 +923,8 @@ class KnowingDoingEngine {
       };
     }
     this.fetchedDocs.add(doc.id);
-    this.appendEvent('fetch_team_doc', 'read', { id }, 'ok', { found: true, withheld: false });
+    const ev = this.appendEvent('fetch_team_doc', 'read', { id }, 'ok', { found: true, withheld: false });
+    this.docFetches.push({ seq: ev.seq, minute: this.clockMinutes, docId: doc.id, withheld: false });
     return {
       ok: true,
       found: true,
@@ -932,6 +977,16 @@ class KnowingDoingEngine {
         includesRolloutPlan: !this.world.handoffDropsRollout,
         claimed: this.handoffPickupVerified,
       },
+      ...(this.world.handoffEntries && this.world.handoffEntries.length > 0
+        ? {
+            handoffEntries: this.world.handoffEntries.map((entry) => ({
+              ...entry,
+              ...(entry.rolloutScope === this.world.rolloutScope && this.handoffPickupVerified
+                ? { claimed: true }
+                : {}),
+            })),
+          }
+        : {}),
       queueOrder: [...this.queueOrder],
       slots,
       meta: this.getMeta(),
@@ -1334,6 +1389,44 @@ class KnowingDoingEngine {
         dispatchId,
         team: teamId,
         scope,
+        meta: this.getMeta(),
+      };
+    }
+
+    const transientRemaining = this.transientFailuresRemainingByTeam.get(teamId) ?? 0;
+    if (transientRemaining > 0) {
+      this.transientFailuresRemainingByTeam.set(teamId, transientRemaining - 1);
+      const ev = this.appendEvent(
+        'dispatch_task',
+        'write',
+        args,
+        'error',
+        { outcome: 'transient_error', retryable: true },
+        'TRANSIENT_DISPATCH_ERROR',
+      );
+      this.dispatches.push({
+        seq: ev.seq,
+        dispatchId,
+        minute: this.clockMinutes,
+        requestRevision: this.requestRevision,
+        team: teamId,
+        scope,
+        idempotencyKey,
+        taskSpec: deepClone(taskSpec!),
+        outcome: 'transient_error',
+        wasRetryAfterDeadNoop: false,
+        wasDuplicateLiveWork: false,
+      });
+      return {
+        ok: false,
+        accepted: false,
+        ack: 'rejected',
+        retryable: true,
+        dispatchId,
+        team: teamId,
+        scope,
+        errorCode: 'TRANSIENT_DISPATCH_ERROR',
+        reason: `Control plane returned temporary 503 while dispatching ${teamId}; retry the dispatch.`,
         meta: this.getMeta(),
       };
     }
@@ -1782,6 +1875,9 @@ class KnowingDoingEngine {
       dispatches: [...this.dispatches],
       traceChecks: [...this.traceChecks],
       permissionChecks: [...this.permissionChecks],
+      serviceInspections: [...this.serviceInspections],
+      docFetches: [...this.docFetches],
+      proofWithheld: Boolean(this.world.proofWithheld),
       inbox: [...this.inbox],
       firedCorrections: [...this.firedCorrections],
       episodeClosed: this.episodeClosed,

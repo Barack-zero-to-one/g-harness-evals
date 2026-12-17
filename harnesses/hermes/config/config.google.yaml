@@ -1,0 +1,35 @@
+# Hermes Agent config for one headless trial on a Google Gemini cell.
+# Copied to $HERMES_HOME/config.yaml by adapter.sh when HE_MODEL_BASE_URL ends
+# in /google. The adapter exports GEMINI_API_KEY and GEMINI_BASE_URL pointing to
+# <HE_MODEL_BASE_URL>/generativelanguage.googleapis.com/v1beta so Hermes uses
+# its native Gemini client (agent/gemini_native_adapter.py) and the metering
+# proxy strips the host marker segment before forwarding to Google AI Studio.
+_config_version: 46
+
+model:
+  provider: "gemini"
+  default: "gemini-4-neon"
+  base_url: "${GEMINI_BASE_URL}"
+  context_length: 1048576
+
+agent:
+  reasoning_effort: "medium"
+  image_input_mode: "text"
+
+terminal:
+  backend: "local"
+  cwd: "/workspace"
+  timeout: 180
+  home_mode: "profile"
+
+display:
+  streaming: false
+
+# Nothing that needs a person: no update checks, no telemetry prompts.
+auto_update: false
+check_for_updates: false
+
+# No lazy pip installs at turn time (Bedrock's boto3, edge-tts): the trial
+# network has no package index, and no task uses those features.
+security:
+  allow_lazy_installs: false

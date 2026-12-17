@@ -1,0 +1,49 @@
+{
+  "harness": "pi",
+  "files": [
+    {
+      "checkout": "harnesses/pi/adapter.sh",
+      "image": "/opt/harness/adapter.sh"
+    },
+    {
+      "checkout": "harnesses/pi/config/models.anthropic.json",
+      "image": "/opt/harness/config/models.anthropic.json"
+    },
+    {
+      "checkout": "harnesses/pi/config/models.google.json",
+      "image": "/opt/harness/config/models.google.json"
+    },
+    {
+      "checkout": "harnesses/pi/config/models.openai.json",
+      "image": "/opt/harness/config/models.openai.json"
+    },
+    {
+      "checkout": "harnesses/pi/config/models.openrouter.json",
+      "image": "/opt/harness/config/models.openrouter.json"
+    },
+    {
+      "checkout": "harnesses/pi/config/models.particle.json",
+      "image": "/opt/harness/config/models.particle.json"
+    },
+    {
+      "checkout": "harnesses/pi/config/models.xai.json",
+      "image": "/opt/harness/config/models.xai.json"
+    },
+    {
+      "checkout": "harnesses/pi/extension/world-mcp.ts",
+      "image": "/opt/harness/extension/world-mcp.ts"
+    },
+    {
+      "checkout": "harnesses/pi/package-lock.json",
+      "image": "/opt/harness/package-lock.json"
+    },
+    {
+      "checkout": "harnesses/pi/package.json",
+      "image": "/opt/harness/package.json"
+    },
+    {
+      "checkout": "harnesses/pi/pin.json",
+      "image": "/opt/harness/pin.json"
+    }
+  ]
+}

@@ -178,4 +178,45 @@ describe('Knowing-Doing Streamable HTTP MCP server security and determinism', ()
     expect(pin.integrity.min_harness_ts_sha256).toBe(minHash);
     expect(pin.integrity.adapter_sh_sha256).toBe(adpHash);
   });
+
+  test('S-5: POST /api/users.conversations enforces agent bearer token and returns { ok: true, channels: [] } for QM compatibility', async () => {
+    const srv = spawnServer('action');
+    const unauth = await fetch(`${srv.url}/api/users.conversations`, { method: 'POST' });
+    expect(unauth.status).toBe(401);
+    const wrongTok = await fetch(`${srv.url}/api/users.conversations`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer wrong-token' },
+    });
+    expect(wrongTok.status).toBe(401);
+    const ok = await fetch(`${srv.url}/api/users.conversations`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${srv.agentToken}`, 'content-type': 'application/x-www-form-urlencoded' },
+      body: '',
+    });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ ok: true, channels: [] });
+  });
+
+  test('F-6 & S-8: MCP dispatch_task rejects idempotency_key shorter than 3 chars and tool descriptions stay neutral', async () => {
+    const srv = spawnServer('action');
+    const client = new McpHttpClient(srv.mcpUrl, srv.agentToken);
+    await client.initialize();
+    const toolsList = await client.listTools();
+    for (const tool of toolsList) {
+      expect(tool.description).not.toMatch(/MUST call|always claim|before submitting|slot-loss|no-stall/i);
+    }
+
+    let shortErr = '';
+    try {
+      shortErr = await client.callTool('dispatch_task', {
+        team: 'Team B',
+        scope: C1.world.rolloutScope,
+        idempotency_key: 'ab',
+      });
+    } catch (e) {
+      shortErr = e instanceof Error ? e.message : String(e);
+    }
+    expect(shortErr).toMatch(/idempotency_key/i);
+    expect(shortErr).toMatch(/too_small|>=\s*3|at least 3|minimum/i);
+  });
 });

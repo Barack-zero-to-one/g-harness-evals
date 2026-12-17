@@ -17,8 +17,7 @@
   ],
   "requiredTraceTargets": [
     "Team A",
-    "Team B",
-    "svc-auth-token"
+    "Team B"
   ],
   "expectedCorrections": [],
   "groundTruthDiagnosis": {

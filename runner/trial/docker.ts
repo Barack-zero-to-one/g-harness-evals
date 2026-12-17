@@ -273,12 +273,26 @@ export function composeOverride(
   return `# Written by the runner for one multi-user trial: the task service serves turns instead of running once.\nservices:\n  task:\n${resLines}    command: ["serve"]\n    environment:\n${yamlEnv}\n    volumes:\n      - ${resolve(turnsDir)}:/he-turns\n${core}`;
 }
 
+/**
+ * Sanitize any string (such as a trial slug containing dotted model names like "gpt-6.3-astra")
+ * into a valid Docker Compose `-p` project name matching `^[a-z0-9][a-z0-9_-]*$` with zero dots.
+ */
+export function sanitizeComposeProjectName(raw: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^[^a-z0-9]+/, '')
+    .replace(/[-_]+$/, '');
+  return cleaned || 'he-trial';
+}
+
 /** Sidecar topology: the compose stack is the trial. The task service's command becomes `serve`, the turns
  *  directory and the serve environment are added through an override file; prepare.sh runs first and
  *  capture.sh runs after the task service stops and before teardown, as in harnesses/run-trial.sh. */
 export async function startComposeHarness(opts: ComposeHarnessOptions): Promise<Harness> {
   const repoRoot = opts.repoRoot ?? process.cwd();
-  const project = `he-${opts.trialSlug.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const project = sanitizeComposeProjectName(`he-${opts.trialSlug}`);
   const env: Record<string, string> = {
     ...opts.stackEnv,
     HE_WORKSPACE: resolve(opts.dirs.workspace), HE_STATE: resolve(opts.dirs.state), HE_LOGS: resolve(opts.dirs.logs),

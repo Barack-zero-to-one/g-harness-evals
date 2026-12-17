@@ -38,6 +38,9 @@ if (message.includes('[stub:sleep]')) {
 }
 if (message.includes('[stub:403]')) assistant({ stopReason: 'error', errorMessage: '403 {"type":"error","error":{"type":"permission_error","message":"metering proxy: refused"}}' });
 else if (message.includes('[stub:openai-402]')) assistant({ stopReason: 'error', errorMessage: 'OpenAI API error (402): lease spent' });
+else if (message.includes('[stub:google-json-429]')) assistant({ stopReason: 'error', errorMessage: '{"error":{"code":429,"message":"Resource exhausted","status":"RESOURCE_EXHAUSTED"}}' });
+else if (message.includes('[stub:google-got-status]')) assistant({ stopReason: 'error', errorMessage: 'got status: 503. {"error":{"code":503,"message":"Service unavailable"}}' });
+else if (message.includes('[stub:proxy-json]')) assistant({ stopReason: 'error', errorMessage: '{"error":{"kind":"budget","message":"metering proxy: lease exhausted"}}' });
 else if (message.includes('[stub:conn]')) assistant({ stopReason: 'error', errorMessage: 'Connection error.' });
 else if (message.includes('[stub:other-error]')) assistant({ stopReason: 'error', errorMessage: 'No API key found for provider anthropic' });
 else if (message.includes('[stub:aborted]')) assistant({ stopReason: 'aborted' });

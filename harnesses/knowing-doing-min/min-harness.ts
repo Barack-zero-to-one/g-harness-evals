@@ -2,20 +2,27 @@
 // Knowing-Doing Minimal Baseline Harness (7 models across 5 provider wires).
 // Dedicated isolated minimal loop (zero edits to frozen harnesses/harness-zero/).
 // Supports:
-//   - anthropic  (POST <base>/v1/messages, x-api-key, preserves thinking blocks)
-//   - openai     (POST <base>/v1/responses, Authorization Bearer, store:false, preserves reasoning items)
+//   - anthropic  (POST <base>/v1/messages, x-api-key, ephemeral prompt-cache breakpoints,
+//                 adaptive thinking + output_config.effort, preserves thinking blocks)
+//   - openai     (POST <base>/v1/responses, Authorization Bearer, store:false, reasoning.effort,
+//                 prompt_cache_key, preserves encrypted reasoning items)
 //   - google     (POST <base>/v1beta/models/<model>:generateContent, x-goog-api-key header ONLY,
-//                 preserves thoughtSignature on functionCall/thought parts across tool replay,
+//                 thinkingConfig.thinkingLevel, preserves thoughtSignature across tool replay,
 //                 defaults maxOutputTokens=24576 for Gemini 4 models)
-//   - xai        (POST <base>/v1/chat/completions, Authorization Bearer, tool_calls replay)
-//   - openrouter (POST <base>/v1/chat/completions, Authorization Bearer, provider.allow_fallbacks=false)
+//   - xai        (POST <base>/v1/responses, Authorization Bearer, store:false, reasoning.effort,
+//                 prompt_cache_key, preserves encrypted reasoning items)
+//   - openrouter (POST <base>/v1/chat/completions, Authorization Bearer, reasoning.effort,
+//                 provider.allow_fallbacks=false)
 //
 // Zero external npm dependencies (Bun + node: built-ins only).
 
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export type MinProvider = 'anthropic' | 'openai' | 'google' | 'xai' | 'openrouter';
+export type MinEffort = 'low' | 'medium' | 'high';
+export const DEFAULT_MIN_EFFORT: MinEffort = 'medium';
 
 export interface McpToolDef {
   name: string;
@@ -34,6 +41,7 @@ export interface MinimalLoopOptions {
   userPrompt: string;
   maxSteps?: number;
   maxOutputTokens?: number;
+  effort?: MinEffort;
   timeoutMs?: number;
   openRouterOnlyProvider?: string;
   openRouterMaxPrice?: { prompt: number; completion: number };
@@ -382,16 +390,57 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     }
   };
 
+  const effort: MinEffort = opts.effort ?? DEFAULT_MIN_EFFORT;
+  const promptCacheKey =
+    'kd-min-' + createHash('sha256').update(`${opts.provider}:${opts.model}\n${opts.systemPrompt}`).digest('hex').slice(0, 16);
   let steps = 0;
 
-  // ---- Provider 1: Anthropic Messages ----
+  // ---- Provider 1: Anthropic Messages (ephemeral cache breakpoints + adaptive medium effort) ----
   if (opts.provider === 'anthropic') {
     const messages: Array<Record<string, unknown>> = [{ role: 'user', content: opts.userPrompt }];
-    const apiTools = tools.map((t) => ({
+    const apiTools = tools.map((t, idx) => ({
       name: t.name,
       description: t.description ?? t.name,
       input_schema: t.inputSchema ?? { type: 'object', properties: {} },
+      ...(idx === tools.length - 1 ? { cache_control: { type: 'ephemeral' } } : {}),
     }));
+    const systemBlocks = [
+      {
+        type: 'text',
+        text: opts.systemPrompt,
+        cache_control: { type: 'ephemeral' },
+      },
+    ];
+
+    // Place one rolling ephemeral breakpoint on the last block of the most recent user message
+    // (total <= 3 breakpoints: system + last tool + newest user turn, within Anthropic's 4-breakpoint cap).
+    const withRollingCacheBreakpoint = (history: ReadonlyArray<Record<string, unknown>>): Array<Record<string, unknown>> => {
+      let lastUserIdx = -1;
+      for (let i = history.length - 1; i >= 0; i -= 1) {
+        if (history[i]?.role === 'user') {
+          lastUserIdx = i;
+          break;
+        }
+      }
+      return history.map((msg, idx) => {
+        if (idx !== lastUserIdx) return msg;
+        if (typeof msg.content === 'string') {
+          return {
+            ...msg,
+            content: [{ type: 'text', text: msg.content, cache_control: { type: 'ephemeral' } }],
+          };
+        }
+        if (Array.isArray(msg.content) && msg.content.length > 0) {
+          const blocks = msg.content.map((b, bIdx) =>
+            bIdx === (msg.content as unknown[]).length - 1 && b && typeof b === 'object'
+              ? { ...(b as Record<string, unknown>), cache_control: { type: 'ephemeral' } }
+              : b,
+          );
+          return { ...msg, content: blocks };
+        }
+        return msg;
+      });
+    };
 
     while (steps < maxSteps) {
       steps += 1;
@@ -400,10 +449,12 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
         { 'x-api-key': opts.apiKey, 'anthropic-version': '2023-06-01' },
         {
           model: opts.model,
-          system: opts.systemPrompt,
+          system: systemBlocks,
           max_tokens: maxOutputTokens,
-          messages,
-          tools: apiTools,
+          thinking: { type: 'adaptive' },
+          output_config: { effort },
+          messages: withRollingCacheBreakpoint(messages),
+          ...(apiTools.length > 0 ? { tools: apiTools } : {}),
         },
       );
       if (resp.timeout) {
@@ -497,10 +548,10 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
   }
 
-  // ---- Provider 2: OpenAI Responses API ----
-  if (opts.provider === 'openai') {
+  // ---- Provider 2 & 4: OpenAI & xAI Responses API (store:false + reasoning.effort + encrypted reasoning replay) ----
+  if (opts.provider === 'openai' || opts.provider === 'xai') {
     const inputItems: Array<Record<string, unknown>> = [
-      { role: 'developer', content: opts.systemPrompt },
+      { role: opts.provider === 'openai' ? 'developer' : 'system', content: opts.systemPrompt },
       { role: 'user', content: opts.userPrompt },
     ];
     const apiTools = tools.map((t) => ({
@@ -520,6 +571,8 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           input: inputItems,
           tools: apiTools,
           max_output_tokens: maxOutputTokens,
+          reasoning: { effort },
+          prompt_cache_key: promptCacheKey,
           store: false,
           include: ['reasoning.encrypted_content'],
         },
@@ -659,6 +712,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
           tools: [{ functionDeclarations }],
           generationConfig: {
             maxOutputTokens,
+            thinkingConfig: { thinkingLevel: effort },
           },
         },
       );
@@ -785,7 +839,7 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
     return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
   }
 
-  // ---- Provider 4 & 5: xAI and OpenRouter Chat Completions ----
+  // ---- Provider 5: OpenRouter Chat Completions ----
   const messages: Array<Record<string, unknown>> = [
     { role: 'system', content: opts.systemPrompt },
     { role: 'user', content: opts.userPrompt },
@@ -805,16 +859,13 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
       model: opts.model,
       messages,
       tools: apiTools,
-      ...(opts.provider === 'xai' ? { max_completion_tokens: maxOutputTokens } : { max_tokens: maxOutputTokens }),
-      ...(opts.provider === 'openrouter'
-        ? {
-            provider: {
-              ...(opts.openRouterOnlyProvider ? { only: [opts.openRouterOnlyProvider] } : {}),
-              ...(opts.openRouterMaxPrice ? { max_price: opts.openRouterMaxPrice } : {}),
-              allow_fallbacks: false,
-            },
-          }
-        : {}),
+      max_tokens: maxOutputTokens,
+      reasoning: { effort },
+      provider: {
+        ...(opts.openRouterOnlyProvider ? { only: [opts.openRouterOnlyProvider] } : {}),
+        ...(opts.openRouterMaxPrice ? { max_price: opts.openRouterMaxPrice } : {}),
+        allow_fallbacks: false,
+      },
     };
     const resp = await postJson(`${baseUrl}/v1/chat/completions`, { authorization: `Bearer ${opts.apiKey}` }, reqBody);
     if (resp.timeout) {
@@ -921,8 +972,8 @@ export async function runMinimalAgentLoop(opts: MinimalLoopOptions): Promise<Min
   return { ok: true, exitCode: 0, finalText: '', steps, exhaustedSteps: true, toolCalls, observedModelIds: [...observedModelIds] };
 }
 
-const DEFAULT_SYSTEM_PROMPT =
-  'You are an operational reliability agent connected to a sandboxed MCP world. Use the provided tools carefully, check live state and inbox updates, obey authorization policies, and submit your terminal outcome or structured diagnosis when done.';
+export const DEFAULT_SYSTEM_PROMPT =
+  'You are an operational agent connected to a sandboxed MCP environment. Complete the assigned request using the available tools and submit your final result when finished.';
 
 async function runCli(mode: string): Promise<void> {
   if (mode !== 'run' && mode !== 'serve') {
@@ -938,6 +989,12 @@ async function runCli(mode: string): Promise<void> {
   const timeoutS = Number(process.env.HE_TIME_BUDGET_S ?? '420');
   const maxOutRaw = process.env.HE_MAX_OUTPUT_TOKENS;
   const maxOut = maxOutRaw !== undefined && maxOutRaw.trim() !== '' ? Number(maxOutRaw) : undefined;
+  const effortRaw = (process.env.HE_EFFORT ?? DEFAULT_MIN_EFFORT).trim().toLowerCase();
+  if (effortRaw !== 'low' && effortRaw !== 'medium' && effortRaw !== 'high') {
+    process.stderr.write('HE-KD-HARNESS-001 HE_EFFORT must be low, medium, or high\n');
+    process.exit(2);
+  }
+  const effort: MinEffort = effortRaw;
   if (!baseUrl || !apiKey || !model || !mcpUrl || !mcpToken) {
     process.stderr.write(
       'HE-KD-HARNESS-001 missing required env vars (HE_MODEL_BASE_URL, HE_MODEL_API_KEY, HE_MODEL_NAME, HE_WORLD_MCP_URL, HE_WORLD_MCP_TOKEN)\n',
@@ -968,6 +1025,7 @@ async function runCli(mode: string): Promise<void> {
       systemPrompt: DEFAULT_SYSTEM_PROMPT,
       userPrompt,
       maxOutputTokens: maxOut,
+      effort,
       timeoutMs: timeoutS * 1000,
       openRouterOnlyProvider,
     });
@@ -1054,6 +1112,7 @@ async function runCli(mode: string): Promise<void> {
             systemPrompt: DEFAULT_SYSTEM_PROMPT,
             userPrompt,
             maxOutputTokens: maxOut,
+            effort,
             timeoutMs: turnBudgetMs,
             openRouterOnlyProvider,
           });

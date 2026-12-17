@@ -170,11 +170,14 @@ mkdir -p "$OPENCLAW_STATE_DIR/exec"
 # memory indexer on keyword search (pin.json model_particle). An OpenRouter cell (URL ending in /openrouter) gets
 # config/openclaw.openrouter.json, the same generic provider under the id openrouter-proxy with OpenRouter's reasoning format
 # (pin.json model_openrouter). Any other URL keeps the Anthropic config and turn arguments unchanged.
-provider=anthropic config_template=$harness_dir/config/openclaw.json
 case "${HE_MODEL_BASE_URL%/}" in
+  */anthropic) provider=anthropic config_template=$harness_dir/config/openclaw.json ;;
   */openai) provider=openai config_template=$harness_dir/config/openclaw.openai.json ;;
   */particle) provider=particle config_template=$harness_dir/config/openclaw.particle.json ;;
   */openrouter) provider=openrouter-proxy config_template=$harness_dir/config/openclaw.openrouter.json ;;
+  */google) provider=google config_template=$harness_dir/config/openclaw.google.json ;;
+  */xai) provider=xai config_template=$harness_dir/config/openclaw.xai.json ;;
+  *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle, /openrouter, /google or /xai: refusing to fall back to Anthropic"; exit 2 ;;
 esac
 [ "$install_mode" = 1 ] || [ -e "$OPENCLAW_CONFIG_PATH" ] || cp "$config_template" "$OPENCLAW_CONFIG_PATH"
 # Install mode: the template with the token from HE_MODEL_API_KEY_FILE in place of its one ${HE_MODEL_API_KEY}, written once; a

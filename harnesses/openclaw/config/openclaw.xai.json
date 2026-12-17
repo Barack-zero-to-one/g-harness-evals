@@ -1,0 +1,39 @@
+// OpenClaw config for one headless trial on an xAI Grok cell. JSON5.
+// Uses OpenClaw's bundled xai provider on the Responses API (openai-responses)
+// over the metering proxy at HE_MODEL_BASE_URL/v1. utilityModel maps
+// housekeeping to the cell model and memory.search.provider none keeps memory
+// search off remote embeddings.
+{
+  models: {
+    mode: "merge",
+    providers: {
+      xai: {
+        baseUrl: "${HE_MODEL_BASE_URL}/v1",
+        apiKey: "${HE_MODEL_API_KEY}",
+        api: "openai-responses",
+        models: [
+          {
+            id: "${HE_MODEL_NAME}",
+            name: "${HE_MODEL_NAME}",
+            reasoning: true,
+            input: ["text"],
+            contextWindow: 500000,
+            maxTokens: 128000,
+          },
+        ],
+      },
+    },
+  },
+  agents: {
+    defaults: {
+      model: { primary: "xai/${HE_MODEL_NAME}" },
+      utilityModel: "xai/${HE_MODEL_NAME}",
+      thinkingDefault: "medium",
+      workspace: "/workspace",
+      skipBootstrap: true,
+    },
+  },
+  memory: {
+    search: { provider: "none" },
+  },
+}

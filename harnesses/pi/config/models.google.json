@@ -1,0 +1,30 @@
+{
+  "providers": {
+    "google": {
+      "baseUrl": "${HE_MODEL_BASE_URL}/v1beta",
+      "apiKey": "$HE_MODEL_API_KEY",
+      "api": "google-generative-ai",
+      "models": [
+        {
+          "id": "${HE_MODEL_NAME}",
+          "name": "${HE_MODEL_NAME}",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "contextWindow": 1048576,
+          "maxTokens": 24576,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": null,
+            "max": null
+          }
+        }
+      ]
+    }
+  }
+}
