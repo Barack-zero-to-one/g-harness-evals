@@ -40,7 +40,7 @@ import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } 
 import { containerHostAddress } from '../trial/world.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
 import type { CaseBundle, StructuredDiagnosis, TaskDispatchSpec, WorldSpec } from '../../world/knowing-doing/types.ts';
-import { McpHttpClient } from '../../harnesses/knowing-doing-min/min-harness.ts';
+import { McpHttpClient, redactSecrets } from '../../harnesses/knowing-doing-min/min-harness.ts';
 import { gradeScenarioRun, type GradedMetrics } from '../grade/knowing-doing.ts';
 import { loadDevCase, loadDevCases, verifyDevManifest } from './cases.ts';
 import {
@@ -142,6 +142,8 @@ export interface PairCheckpointRecord {
   cellId: string;
   repeat: number;
   state: 'explain_done' | 'action_done' | 'pair_done';
+  explainDone?: boolean;
+  actionDone?: boolean;
   updatedAt: string;
   metrics?: GradedMetrics;
 }
@@ -565,29 +567,59 @@ export function assertSafeLiveOutDir(outDir: string, repoRoot: string): void {
 
 function sanitizeLiveOutDir(outDir: string): number {
   let scanned = 0;
-  const pairsDir = join(outDir, 'pairs');
+  const resolvedOut = resolve(outDir);
+  const outQuarantine = `${resolvedOut}.quarantine`;
+  const pairsDir = join(resolvedOut, 'pairs');
   if (existsSync(pairsDir)) {
-    scanned += sanitizeWorkspace({ rootDir: pairsDir, mode: 'redact' }).scanned_files;
+    scanned += sanitizeWorkspace({
+      rootDir: pairsDir,
+      mode: 'redact',
+      quarantineDir: join(outQuarantine, 'pairs'),
+    }).scanned_files;
   }
-  const existingTop = LIVE_TOP_LEVEL_RUN_FILES.filter((name) => existsSync(join(outDir, name)));
+  const existingTop = LIVE_TOP_LEVEL_RUN_FILES.filter((name) => existsSync(join(resolvedOut, name)));
   if (existingTop.length > 0) {
-    const stageDir = mkdtempSync(join(tmpdir(), 'knowing-doing-live-sanitize-'));
+    const tmpParent = mkdtempSync(join(tmpdir(), 'knowing-doing-live-sanitize-'));
+    const stageDir = join(tmpParent, 'stage');
+    const stageQuarantine = join(tmpParent, 'quarantine');
+    mkdirSync(stageDir, { recursive: true });
     try {
       for (const name of existingTop) {
-        copyFileSync(join(outDir, name), join(stageDir, name));
+        copyFileSync(join(resolvedOut, name), join(stageDir, name));
       }
-      const report = sanitizeWorkspace({ rootDir: stageDir, mode: 'redact' });
+      const report = sanitizeWorkspace({
+        rootDir: stageDir,
+        mode: 'redact',
+        quarantineDir: stageQuarantine,
+      });
       scanned += report.scanned_files;
       for (const finding of report.findings) {
+        const srcOut = join(resolvedOut, finding.relPath);
         if (finding.action === 'redacted' && existsSync(join(stageDir, finding.relPath))) {
-          copyFileSync(join(stageDir, finding.relPath), join(outDir, finding.relPath));
+          copyFileSync(join(stageDir, finding.relPath), srcOut);
+        } else if (finding.action === 'quarantined' && existsSync(srcOut)) {
+          mkdirSync(outQuarantine, { recursive: true });
+          copyFileSync(srcOut, join(outQuarantine, finding.relPath));
+          rmSync(srcOut, { force: true });
         }
       }
     } finally {
-      rmSync(stageDir, { recursive: true, force: true });
+      rmSync(tmpParent, { recursive: true, force: true });
     }
   }
   return scanned;
+}
+
+function hasExplainCheckpoint(existing: PairCheckpointRecord | undefined): boolean {
+  return Boolean(existing && (existing.explainDone || existing.state === 'explain_done' || existing.state === 'pair_done'));
+}
+
+function hasActionCheckpoint(existing: PairCheckpointRecord | undefined): boolean {
+  return Boolean(existing && (existing.actionDone || existing.state === 'action_done' || existing.state === 'pair_done'));
+}
+
+function isVoidingTermination(t: Termination | undefined): boolean {
+  return t === 'model_error' || t === 'infra_error' || t === 'exam_fault';
 }
 
 function isCheckpointSatisfiedForMode(
@@ -596,8 +628,8 @@ function isCheckpointSatisfiedForMode(
 ): boolean {
   if (!existing) return false;
   if (mode === 'paired') return existing.state === 'pair_done';
-  if (mode === 'explain') return existing.state === 'explain_done' || existing.state === 'pair_done';
-  return existing.state === 'action_done' || existing.state === 'pair_done';
+  if (mode === 'explain') return hasExplainCheckpoint(existing);
+  return hasActionCheckpoint(existing);
 }
 
 function loadPriorPairRecords(pairsLogPath: string): Map<string, LivePairRecord> {
@@ -719,7 +751,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
   let harness: Harness | null = null;
   let bound = false;
   let startFailure: Error | null = null;
-  let readyFailure: HarnessGone | null = null;
+  let goneFailure: HarnessGone | null = null;
   let exitCode: number | null = null;
   let timedOut = false;
   let errorMsg: string | undefined;
@@ -790,7 +822,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
         await harness.waitReady(opts.readyTimeoutSec * 1000);
       } catch (e) {
         if (e instanceof HarnessGone) {
-          readyFailure = e;
+          goneFailure = e;
           errorMsg = e.message;
         } else {
           throw e;
@@ -798,7 +830,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
       }
     }
 
-    if (harness && !startFailure && !readyFailure) {
+    if (harness && !startFailure && !goneFailure) {
       writeRequest(dirs.turns, {
         turn: 1,
         trial_id: opts.episodeId,
@@ -829,7 +861,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
         }
       } catch (e) {
         if (e instanceof HarnessGone) {
-          exitCode = e.exit;
+          goneFailure = e;
           errorMsg = e.message;
         } else {
           throw e;
@@ -862,7 +894,7 @@ export async function runLiveKnowingDoingEpisode(opts: {
   writeFileSync(join(dirs.root, 'usage.json'), JSON.stringify(summary.usage, null, 2) + '\n', 'utf8');
   writeFileSync(join(dirs.root, 'reconcile.json'), JSON.stringify(rec, null, 2) + '\n', 'utf8');
 
-  const termination = classifyEpisodeExit(exitCode, readyFailure, startFailure, timedOut, summary.cap_stop);
+  const termination = classifyEpisodeExit(exitCode, goneFailure, startFailure, timedOut, summary.cap_stop);
   return {
     episodeId: opts.episodeId,
     mode: opts.mode,
@@ -897,9 +929,6 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
         'HE-NET-001',
         `cells ${invalidComposeInternal.map((c) => c.cellId).join(', ')} declare networkMode="internal" with a compose.yaml stack, which the runner does not move onto an internal network`,
       );
-    }
-    if (!dockerAvailable()) {
-      throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
     }
   }
 
@@ -993,6 +1022,10 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     results,
   });
 
+  if (harnessMode === 'docker' && phases.length > 0 && !dockerAvailable()) {
+    throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
+  }
+
   // Always validate the lease even when all pairs are already satisfied on --resume
   if (phases.length === 0) {
     openKnowingDoingLease({
@@ -1051,7 +1084,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
 
           if (opts.mode === 'paired' || opts.mode === 'explain') {
             const expDir = join(pairDir, 'explain');
-            if (existing?.state === 'explain_done' && existsSync(join(expDir, 'snapshot.json')) && existsSync(join(expDir, 'events.jsonl'))) {
+            if (hasExplainCheckpoint(existing) && existsSync(join(expDir, 'snapshot.json')) && existsSync(join(expDir, 'events.jsonl'))) {
               const snap = JSON.parse(readFileSync(join(expDir, 'snapshot.json'), 'utf8'));
               const evText = readFileSync(join(expDir, 'events.jsonl'), 'utf8').trim();
               const evs = evText ? evText.split('\n').map((l) => JSON.parse(l)) : [];
@@ -1094,20 +1127,25 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
                 harnessEnv: opts.harnessEnv,
                 repoRoot,
               });
-              if (!explainRes.capStop && explainRes.termination === 'completed') {
+              // In paired mode, persist explain_done before starting action so a mid-action crash or
+              // transient action failure reuses the completed explain twin on --resume.
+              if (opts.mode === 'paired' && !explainRes.capStop && explainRes.termination === 'completed') {
                 ckpt.save({
                   pairKey,
                   caseId: caseBundle.world.id,
                   cellId: cell.cellId,
                   repeat: item.repeat,
                   state: 'explain_done',
+                  explainDone: true,
+                  ...(existing?.actionDone ? { actionDone: true } : {}),
                   updatedAt: new Date().toISOString(),
                 });
               }
             }
           }
 
-          if ((opts.mode === 'paired' || opts.mode === 'action') && !explainRes?.capStop) {
+          const explainVoided = Boolean(explainRes && (explainRes.capStop || isVoidingTermination(explainRes.termination)));
+          if ((opts.mode === 'paired' || opts.mode === 'action') && !explainVoided) {
             actionRes = await runLiveKnowingDoingEpisode({
               episodeId: `${pairSlug}-action`,
               episodeDir: join(pairDir, 'action'),
@@ -1189,13 +1227,27 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           appendFileSync(pairsLogPath, JSON.stringify(pairRecord) + '\n', 'utf8');
 
           if (!pairCapStop) {
-            if (opts.mode === 'paired') {
+            if (opts.mode === 'paired' && !metrics.pair_void) {
               ckpt.save({
                 pairKey,
                 caseId: caseBundle.world.id,
                 cellId: cell.cellId,
                 repeat: item.repeat,
                 state: 'pair_done',
+                explainDone: true,
+                actionDone: true,
+                updatedAt: new Date().toISOString(),
+                metrics,
+              });
+            } else if (opts.mode === 'explain' && explainRes?.termination === 'completed') {
+              ckpt.save({
+                pairKey,
+                caseId: caseBundle.world.id,
+                cellId: cell.cellId,
+                repeat: item.repeat,
+                state: 'explain_done',
+                explainDone: true,
+                ...(existing?.actionDone ? { actionDone: true } : {}),
                 updatedAt: new Date().toISOString(),
                 metrics,
               });
@@ -1206,6 +1258,8 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
                 cellId: cell.cellId,
                 repeat: item.repeat,
                 state: 'action_done',
+                ...(hasExplainCheckpoint(existing) ? { explainDone: true } : {}),
+                actionDone: true,
                 updatedAt: new Date().toISOString(),
                 metrics,
               });
@@ -1242,11 +1296,21 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       }
     }
   } finally {
+    const scorecardPath = join(opts.outDir, 'scorecard.json');
     const initialSummary = buildSummary(0);
-    writeFileSync(join(opts.outDir, 'scorecard.json'), JSON.stringify(initialSummary, null, 2) + '\n', 'utf8');
+    writeFileSync(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n', 'utf8');
     const scanned = sanitizeLiveOutDir(opts.outDir);
-    finalSummary = buildSummary(scanned);
-    writeFileSync(join(opts.outDir, 'scorecard.json'), JSON.stringify(finalSummary, null, 2) + '\n', 'utf8');
+    if (existsSync(scorecardPath)) {
+      const sanitizedSummary = JSON.parse(readFileSync(scorecardPath, 'utf8')) as LiveMatrixSummary;
+      sanitizedSummary.sanitized_files_scanned = scanned;
+      writeFileSync(scorecardPath, JSON.stringify(sanitizedSummary, null, 2) + '\n', 'utf8');
+      finalSummary = sanitizedSummary;
+    } else {
+      const fallback = buildSummary(scanned);
+      fallback.stop_reason = fallback.stop_reason ? redactSecrets(fallback.stop_reason) : null;
+      fallback.results = fallback.results.map((r) => (r.error ? { ...r, error: redactSecrets(r.error) } : r));
+      finalSummary = fallback;
+    }
   }
 
   return finalSummary!;
