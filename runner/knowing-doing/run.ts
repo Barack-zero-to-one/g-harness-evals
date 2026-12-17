@@ -1415,8 +1415,11 @@ function loadUnresolvedDiskReconcileFailures(outDir: string): string[] {
   let entries;
   try {
     entries = readdirSync(pairsDir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (err) {
+    throw new RunnerError(
+      'HE-RUN-003',
+      `unable to read existing pairs directory ${pairsDir} during reconciliation check: ${err instanceof Error ? err.message : String(err)}`,
+    );
   }
   const failedSlugs = new Set<string>();
   for (const entry of entries) {
@@ -2819,7 +2822,6 @@ export interface LivePreflightOptions {
   upstream?: Partial<Record<ProviderName, string>>;
   fetchImpl?: typeof fetch;
   rawFetch?: typeof fetch;
-  customLoopRunner?: TwoTurnPreflightOptions['customLoopRunner'];
 }
 
 export interface LivePreflightSummary {
@@ -2847,12 +2849,7 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
   if (supported.length === 0) {
     throw new RunnerError('HE-KD-CLI-001', 'no supported compatibility matrix cells matched the requested filters');
   }
-  if (opts.customLoopRunner && supported.some((c) => c.harness !== 'knowing-doing-min')) {
-    throw new RunnerError(
-      'HE-KD-CLI-001',
-      'customLoopRunner is only supported for knowing-doing-min preflight cells; native cells must run through RunProxy',
-    );
-  }
+
   if (!Number.isFinite(opts.maxProgramCapUsd) || opts.maxProgramCapUsd <= 0) {
     throw new RunnerError(
       'HE-KD-PREFLIGHT-001',
@@ -2938,9 +2935,8 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
     const baseUrl = opts.upstream?.[providerKey] ?? UPSTREAM[providerKey]!;
     const apiKey = env[KEY_ENV[providerKey]] ?? '';
     const cellLeaseUsd = perCellDefaultLeases[cellIdx]!;
-    if (cell.harness === 'knowing-doing-min' || opts.customLoopRunner) {
+    if (cell.harness === 'knowing-doing-min') {
       const curProxyCommitted = readLedgerTotalsSafe(preflightProxyLedger).committed;
-      const beforeCellRuns = new Set(listPreflightLedgerRunIds(preflightLedgerPath));
       // When fetchImpl intercepts upstream provider URLs offline, pass the canonical UPSTREAM host so
       // runTwoTurnMcpPreflight exercises the exact same BudgetRun + PaidRequestGuard metering path as live runs.
       const minBaseUrl = opts.fetchImpl ? UPSTREAM[providerKey]! : baseUrl;
@@ -2955,11 +2951,9 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
         otherLedgerCommittedUsd: curProxyCommitted,
         ...(opts.timeoutOverrideSec !== undefined ? { timeoutMs: opts.timeoutOverrideSec * 1000 } : {}),
         ...(opts.fetchImpl ? { fetchImpl: opts.fetchImpl } : {}),
-        ...(opts.customLoopRunner ? { customLoopRunner: opts.customLoopRunner } : {}),
       });
-      const addedCellRuns = listPreflightLedgerRunIds(preflightLedgerPath).filter((id) => !beforeCellRuns.has(id));
-      if (cellRes.status === 'SUPPORTED_VERIFIED' && addedCellRuns.length > 0) {
-        preflightMinCellRunIds[cell.cellId] = addedCellRuns[addedCellRuns.length - 1]!;
+      if (cellRes.status === 'SUPPORTED_VERIFIED' && cellRes.preflightRunId) {
+        preflightMinCellRunIds[cell.cellId] = cellRes.preflightRunId;
       }
       cellResults.push(cellRes);
       if (cellRes.hardStop) {
@@ -3199,6 +3193,7 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
               u.status === 403 ||
               creditRefusal(u.status ?? null, usageErrorWording(u)),
           );
+          const proxyRefusedLine = usageLines.find((u) => u.outcome === 'refused' && !isCapRefusal(u));
           const accountingOk =
             !finalizeError &&
             Boolean(rec?.proxy_consistent) &&
@@ -3206,7 +3201,8 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
             !capStop &&
             !servedElsewhere &&
             !orLimitSource &&
-            !accountRefusalLine;
+            !accountRefusalLine &&
+            !proxyRefusedLine;
           const ok = !launchErr && resp !== null && resp.exit === 0 && accountingOk;
           if (ok) {
             preflightProxyCellRunIds[cell.cellId] = preflightRunId;
@@ -3227,6 +3223,9 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
             } else if (capStop) {
               errorCode = 'HE-BUDGET-007';
               errorMessage = 'HE-BUDGET-007 preflight proxy lease budget cap refused request';
+            } else if (proxyRefusedLine) {
+              errorCode = 'HE-KD-HARNESS-002';
+              errorMessage = `local preflight proxy refused request (HTTP ${proxyRefusedLine.status ?? '403'}): ${usageErrorWording(proxyRefusedLine) || 'refused by metering proxy'}`;
             } else if (finalizeError || !rec?.proxy_consistent || unpricedCount > 0) {
               errorCode = 'HE-PROXY-003';
               errorMessage =
@@ -3248,7 +3247,15 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
             }
           }
           const rawExit = launchErr ? (goneExit ?? 2) : resp === null ? 124 : ok ? 0 : resp.exit || 2;
-          const mappedExit: 0 | 2 | 3 | 124 = ok ? 0 : rawExit === 3 ? 3 : rawExit === 124 ? 124 : 2;
+          const mappedExit: 0 | 2 | 3 | 124 = ok
+            ? 0
+            : proxyRefusedLine
+              ? 2
+              : rawExit === 3
+                ? 3
+                : rawExit === 124
+                  ? 124
+                  : 2;
           return {
             ok,
             exitCode: mappedExit,
@@ -3257,6 +3264,7 @@ export async function runLiveKnowingDoingPreflight(opts: LivePreflightOptions): 
             observedModelIds,
             toolCalls: [],
             usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 },
+            authoritativeRefusalCheck: true,
             ...(errorCode ? { errorCode } : {}),
             ...(errorMessage ? { errorMessage } : {}),
           };

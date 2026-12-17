@@ -310,6 +310,7 @@ export interface TwoTurnPreflightCellResult {
   steps: number;
   observedModelIds: string[];
   reason: string;
+  preflightRunId?: string;
 }
 
 export interface TwoTurnPreflightOptions {
@@ -335,7 +336,7 @@ export interface TwoTurnPreflightOptions {
     mcpUrl: string;
     mcpToken: string;
     prompt: string;
-  }) => Promise<MinimalLoopResult>;
+  }) => Promise<MinimalLoopResult & { authoritativeRefusalCheck?: boolean }>;
 }
 
 const PREFLIGHT_PROMPT =
@@ -559,23 +560,23 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
     const cleanErr = redactSecrets(loopRes.errorMessage ?? '', [opts.apiKey, srv.agentToken]);
 
     // Check account-level hard stop (provider 401/402/403 + creditRefusal + HE-PROVIDER-001/002/HE-KD-PROVIDER-002),
-    // excluding local harness/MCP setup errors (HE-KD-MCP-001, HE-KD-HARNESS-*).
+    // excluding local harness/MCP setup errors (HE-KD-MCP-001, HE-KD-HARNESS-*). When a proxy-monitored native
+    // customLoopRunner sets authoritativeRefusalCheck, trust its forwarded-line classification instead of regex-matching
+    // resp.detail (which may echo local proxy 403 or local MCP 401/403 text).
     const isLocalHarnessError =
       loopRes.errorCode === 'HE-KD-MCP-001' ||
       loopRes.errorCode === 'HE-KD-HARNESS-001' ||
       loopRes.errorCode === 'HE-KD-HARNESS-002';
     const statusMatch = /(?:\bHTTP\s+|\bstatus[=:\s]+)(\d{3})\b/i.exec(cleanErr);
     const httpStatus = statusMatch ? Number(statusMatch[1]) : null;
-    if (
-      !loopRes.ok &&
-      !isLocalHarnessError &&
-      (httpStatus === 401 ||
-        httpStatus === 402 ||
-        httpStatus === 403 ||
-        loopRes.errorCode === 'HE-KD-PROVIDER-002' ||
-        (loopRes.errorCode !== undefined && HARD_STOP_CODES.has(loopRes.errorCode)) ||
-        creditRefusal(httpStatus, cleanErr))
-    ) {
+    const authoritative = Boolean((loopRes as MinimalLoopResult & { authoritativeRefusalCheck?: boolean }).authoritativeRefusalCheck);
+    const explicitHardStopCode =
+      loopRes.errorCode === 'HE-KD-PROVIDER-002' ||
+      (loopRes.errorCode !== undefined && HARD_STOP_CODES.has(loopRes.errorCode));
+    const inferredHardStop =
+      !authoritative &&
+      (httpStatus === 401 || httpStatus === 402 || httpStatus === 403 || creditRefusal(httpStatus, cleanErr));
+    if (!loopRes.ok && !isLocalHarnessError && (explicitHardStopCode || inferredHardStop)) {
       return {
         cellId: cell.cellId,
         modelId: cell.modelId,
@@ -700,6 +701,7 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
       steps: loopRes.steps,
       observedModelIds: loopRes.observedModelIds,
       reason: '2-turn MCP tool-result round trip verified with exact model ID',
+      ...(paidRun ? { preflightRunId: paidRun.runId } : {}),
     };
   } catch (err) {
     if (err instanceof BudgetExceededError) {
@@ -783,6 +785,8 @@ export function computePreflightLedgerEvidence(
   models: string[];
   run_models: Record<string, string[]>;
   run_entry_counts: Record<string, number>;
+  run_model_entry_counts: Record<string, Record<string, number>>;
+  run_model_latest_at: Record<string, Record<string, string>>;
   run_latest_at: Record<string, string>;
   model_latest_at: Record<string, string>;
   latest_at: string;
@@ -844,8 +848,10 @@ export function computePreflightLedgerEvidence(
       } | null;
       if (row) runs.push(row);
     }
-    const runEntryCounts: Record<string, number> = {};
+    const runEntryCounts: Record<string, number> = Object.create(null);
     const runModelSets = new Map<string, Set<string>>();
+    const runModelCountMaps = new Map<string, Map<string, number>>();
+    const runModelLatestMs = new Map<string, Map<string, { ms: number; ts: string }>>();
     const runLatestMs = new Map<string, { ms: number; ts: string }>();
     const modelLatestMs = new Map<string, { ms: number; ts: string }>();
     const allModels = new Set<string>();
@@ -874,23 +880,50 @@ export function computePreflightLedgerEvidence(
           runModelSets.set(e.run_id, s);
         }
         s.add(norm);
+        let mc = runModelCountMaps.get(e.run_id);
+        if (!mc) {
+          mc = new Map<string, number>();
+          runModelCountMaps.set(e.run_id, mc);
+        }
+        mc.set(norm, (mc.get(norm) ?? 0) + 1);
         if (Number.isFinite(ms)) {
           const prevMod = modelLatestMs.get(norm);
           if (!prevMod || ms >= prevMod.ms) {
             modelLatestMs.set(norm, { ms, ts });
           }
+          let rml = runModelLatestMs.get(e.run_id);
+          if (!rml) {
+            rml = new Map<string, { ms: number; ts: string }>();
+            runModelLatestMs.set(e.run_id, rml);
+          }
+          const prevRm = rml.get(norm);
+          if (!prevRm || ms >= prevRm.ms) {
+            rml.set(norm, { ms, ts });
+          }
         }
       }
     }
-    const runModels: Record<string, string[]> = {};
+    const runModels: Record<string, string[]> = Object.create(null);
     for (const [rid, set] of runModelSets) {
       runModels[rid] = [...set].sort();
     }
-    const runLatestAt: Record<string, string> = {};
+    const runModelEntryCounts: Record<string, Record<string, number>> = Object.create(null);
+    for (const [rid, mc] of runModelCountMaps) {
+      const mObj: Record<string, number> = Object.create(null);
+      for (const [mod, count] of mc) mObj[mod] = count;
+      runModelEntryCounts[rid] = mObj;
+    }
+    const runModelLatestAt: Record<string, Record<string, string>> = Object.create(null);
+    for (const [rid, rml] of runModelLatestMs) {
+      const mObj: Record<string, string> = Object.create(null);
+      for (const [mod, rec] of rml) mObj[mod] = rec.ts;
+      runModelLatestAt[rid] = mObj;
+    }
+    const runLatestAt: Record<string, string> = Object.create(null);
     for (const [rid, rec] of runLatestMs) {
       runLatestAt[rid] = rec.ts;
     }
-    const modelLatestAt: Record<string, string> = {};
+    const modelLatestAt: Record<string, string> = Object.create(null);
     for (const [mod, rec] of modelLatestMs) {
       modelLatestAt[mod] = rec.ts;
     }
@@ -905,6 +938,8 @@ export function computePreflightLedgerEvidence(
       models: [...allModels].sort(),
       run_models: runModels,
       run_entry_counts: runEntryCounts,
+      run_model_entry_counts: runModelEntryCounts,
+      run_model_latest_at: runModelLatestAt,
       run_latest_at: runLatestAt,
       model_latest_at: modelLatestAt,
       latest_at: latestAt,
@@ -1336,7 +1371,8 @@ export function verifyPreflightReceipt(
       );
     }
     const resolvedPlPath = resolve(pl.path);
-    if (opts.excludeLedgerPath && resolvedPlPath === resolve(ledgerPaths(opts.excludeLedgerPath).ledger)) {
+    const canonicalPlPath = resolve(ledgerPaths(pl.path).ledger);
+    if (opts.excludeLedgerPath && canonicalPlPath === resolve(ledgerPaths(opts.excludeLedgerPath).ledger)) {
       throw new RunnerError(
         'HE-KD-PREFLIGHT-001',
         `preflight receipt (${resolved}) preflight_ledger (${pl.path}) cannot be the main evaluation lease ledger`,
@@ -1391,7 +1427,7 @@ export function verifyPreflightReceipt(
       }
       const seenMinRunIds = new Set<string>();
       for (const c of minCells) {
-        const rid = minCellMap[c.cellId];
+        const rid = Object.hasOwn(minCellMap, c.cellId) ? minCellMap[c.cellId] : undefined;
         if (typeof rid !== 'string' || !plRunIds.includes(rid)) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
@@ -1405,19 +1441,17 @@ export function verifyPreflightReceipt(
           );
         }
         seenMinRunIds.add(rid);
-        if ((liveEvidence.run_entry_counts[rid] ?? 0) < 2) {
+        const perModelCount = liveEvidence.run_model_entry_counts[rid]?.[c.modelId] ?? 0;
+        if (perModelCount < 2) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
-            `preflight receipt (${resolved}) preflight_ledger has fewer than 2 settled token-bearing calls for ${c.cellId}`,
+            `preflight receipt (${resolved}) preflight_ledger has fewer than 2 settled token-bearing calls for ${c.cellId} (${c.modelId})`,
           );
         }
-        if (!(liveEvidence.run_models[rid] ?? []).includes(c.modelId)) {
-          throw new RunnerError(
-            'HE-KD-PREFLIGHT-001',
-            `preflight receipt (${resolved}) preflight_ledger run ${rid} lacks settled call for ${c.modelId}`,
-          );
-        }
-        assertFreshTs(liveEvidence.run_latest_at[rid], `preflight_ledger run ${rid} for ${c.cellId}`);
+        assertFreshTs(
+          liveEvidence.run_model_latest_at[rid]?.[c.modelId],
+          `preflight_ledger run ${rid} for ${c.cellId} (${c.modelId})`,
+        );
       }
     }
 
@@ -1453,7 +1487,8 @@ export function verifyPreflightReceipt(
         );
       }
       const resolvedPplPath = resolve(ppl.path);
-      if (opts.excludeLedgerPath && resolvedPplPath === resolve(ledgerPaths(opts.excludeLedgerPath).ledger)) {
+      const canonicalPplPath = resolve(ledgerPaths(ppl.path).ledger);
+      if (opts.excludeLedgerPath && canonicalPplPath === resolve(ledgerPaths(opts.excludeLedgerPath).ledger)) {
         throw new RunnerError(
           'HE-KD-PREFLIGHT-001',
           `preflight receipt (${resolved}) preflight_proxy_ledger (${ppl.path}) cannot be the main evaluation lease ledger`,
@@ -1491,7 +1526,7 @@ export function verifyPreflightReceipt(
       const cellRunMap = ppl.cell_run_ids as Record<string, unknown>;
       const seenNativeRunIds = new Set<string>();
       for (const c of nativeCells) {
-        const rid = cellRunMap[c.cellId];
+        const rid = Object.hasOwn(cellRunMap, c.cellId) ? cellRunMap[c.cellId] : undefined;
         const expectedPrefix = `${sanitizeComposeProjectName(`preflight-${c.cellId}`)}-`;
         if (typeof rid !== 'string' || !pplRunIds.includes(rid) || !rid.startsWith(expectedPrefix)) {
           throw new RunnerError(
@@ -1506,19 +1541,17 @@ export function verifyPreflightReceipt(
           );
         }
         seenNativeRunIds.add(rid);
-        if ((liveProxy.run_entry_counts[rid] ?? 0) < 2) {
+        const perModelCount = liveProxy.run_model_entry_counts[rid]?.[c.modelId] ?? 0;
+        if (perModelCount < 2) {
           throw new RunnerError(
             'HE-KD-PREFLIGHT-001',
-            `preflight receipt (${resolved}) preflight_proxy_ledger has fewer than 2 settled token-bearing calls for native cell ${c.cellId}`,
+            `preflight receipt (${resolved}) preflight_proxy_ledger has fewer than 2 settled token-bearing calls for native cell ${c.cellId} (${c.modelId})`,
           );
         }
-        if (!(liveProxy.run_models[rid] ?? []).includes(c.modelId)) {
-          throw new RunnerError(
-            'HE-KD-PREFLIGHT-001',
-            `preflight receipt (${resolved}) preflight_proxy_ledger run ${rid} lacks settled call for ${c.modelId}`,
-          );
-        }
-        assertFreshTs(liveProxy.run_latest_at[rid], `preflight_proxy_ledger run ${rid} for ${c.cellId}`);
+        assertFreshTs(
+          liveProxy.run_model_latest_at[rid]?.[c.modelId],
+          `preflight_proxy_ledger run ${rid} for ${c.cellId} (${c.modelId})`,
+        );
       }
     }
   }

@@ -16,6 +16,7 @@ import {
 } from '../runner/knowing-doing/matrix.ts';
 import {
   computeHarnessPreflightFingerprint,
+  computePreflightLedgerEvidence,
   runProviderPreflightGate,
   runTwoTurnMcpPreflight,
   verifyPreflightReceipt,
@@ -4817,6 +4818,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       ).toThrow(/HE-KD-PREFLIGHT-001.*cell-bound run_id/);
 
       // Reusing the main evaluation lease ledger as preflight_proxy_ledger fails closed via excludeLedgerPath
+      // (including .json aliases that ledgerPaths() resolves to the same .sqlite file).
       expect(() =>
         verifyPreflightReceipt(piPfReceipt, [piOaiCell], {
           treeSha256: treeSha,
@@ -4825,6 +4827,96 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           excludeLedgerPath: piPfProduced.receipt.preflight_proxy_ledger!.path,
         }),
       ).toThrow(/HE-KD-PREFLIGHT-001.*main evaluation lease ledger/);
+      const jsonAliasProxyPath = writeMutated('p-json-alias-proxy.json', {
+        ...piPfProduced.receipt,
+        preflight_proxy_ledger: {
+          ...piPfProduced.receipt.preflight_proxy_ledger!,
+          path: piPfProduced.receipt.preflight_proxy_ledger!.path.replace(/\.sqlite$/, '.json'),
+        },
+      });
+      expect(() =>
+        verifyPreflightReceipt(jsonAliasProxyPath, [piOaiCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+          excludeLedgerPath: piPfProduced.receipt.preflight_proxy_ledger!.path,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*main evaluation lease ledger/);
+
+      // Multi-model 2-entry 1-call runProbes run_id cannot attest a 2-turn knowing-doing-min cell,
+      // and prototype keys like "toString" in run_ids fail closed with HE-KD-PREFLIGHT-001 (never TypeError).
+      const multiProbeDir = join(tmpDir, 'pf-multi-probe');
+      mkdirSync(multiProbeDir, { recursive: true });
+      const multiProbeLedger = join(multiProbeDir, 'preflight-ledger.sqlite');
+      const multiProbeFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        if (u.hostname === 'api.anthropic.com') {
+          return Response.json({
+            id: 'msg_probe_anth',
+            type: 'message',
+            role: 'assistant',
+            model: typeof body.model === 'string' ? body.model : 'claude-opus-5-5',
+            content: [{ type: 'text', text: 'ok' }],
+            stop_reason: 'end_turn',
+            usage: { input_tokens: 6, output_tokens: 1 },
+          });
+        }
+        return Response.json({
+          id: 'resp_probe_oai',
+          model: typeof body.model === 'string' ? body.model : 'gpt-6.3-astra',
+          output_text: 'ok',
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }],
+          usage: { input_tokens: 6, output_tokens: 1 },
+        });
+      }) as typeof fetch;
+      const multiGate = await runProviderPreflightGate(['openai:gpt-6.3-astra', 'anthropic:claude-opus-5-5'], {
+        preflightLedgerPath: multiProbeLedger,
+        maxProgramCapUsd: 2,
+        env: { OPENAI_API_KEY: 'offline-fake-oai', ANTHROPIC_API_KEY: 'offline-fake-anth' },
+        fetchImpl: multiProbeFetch,
+        rawFetch: multiProbeFetch,
+      });
+      expect(multiGate.ok).toBe(true);
+      const multiProbeEvidence = computePreflightLedgerEvidence(multiProbeLedger);
+      const multiProbeRid = multiProbeEvidence.run_ids[0]!;
+      expect(multiProbeEvidence.run_entry_counts[multiProbeRid]).toBe(2);
+      const multiProbeReceiptPath = writeMutated('p-multi-probe-bypass.json', {
+        ...pfProduced.receipt,
+        preflight_ledger: {
+          path: multiProbeLedger,
+          run_ids: multiProbeEvidence.run_ids,
+          requests: multiProbeEvidence.requests,
+          runners: multiProbeEvidence.runners,
+          models: multiProbeEvidence.models,
+          latest_at: multiProbeEvidence.latest_at,
+          sha256: multiProbeEvidence.sha256,
+          cell_run_ids: { [oaiMinCell.cellId]: multiProbeRid },
+        },
+      });
+      expect(() =>
+        verifyPreflightReceipt(multiProbeReceiptPath, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001.*fewer than 2/);
+
+      const protoKeyReceiptPath = writeMutated('p-proto-key.json', {
+        ...pfProduced.receipt,
+        preflight_ledger: {
+          ...pfProduced.receipt.preflight_ledger!,
+          run_ids: [...pfProduced.receipt.preflight_ledger!.run_ids, 'toString'],
+          cell_run_ids: { [oaiMinCell.cellId]: 'toString' },
+        },
+      });
+      expect(() =>
+        verifyPreflightReceipt(protoKeyReceiptPath, [oaiMinCell], {
+          treeSha256: treeSha,
+          repoRoot,
+          requireLedgerAttestation: true,
+        }),
+      ).toThrow(/HE-KD-PREFLIGHT-001/);
 
       // (f) CLI preflight rejects --live combined with --dry-run/--mock, missing required flags, omitted --cap, and non-positive --cap
       const cliConflict = await runKnowingDoingCli(['preflight', '--live', '--dry-run']);
