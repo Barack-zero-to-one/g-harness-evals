@@ -2941,6 +2941,19 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(mismatchRes.termination).toBe('infra_error');
       expect(mismatchRes.errorMsg).toContain('meter/log mismatch');
 
+      // finalizeError/missing meter also preserves baseTermination === 'model_error' (Pass 15 specialist-batched#3)
+      const epFinMerrSlot = 'trial-token:ep-fin-merr';
+      const finalizeFailModelErr = finalizeEpisodeAccounting({
+        key: epFinMerrSlot,
+        meter: null,
+        finalizeError: 'proxy closed',
+        baseTermination: 'model_error',
+        usageLines: [],
+      });
+      expect(finalizeFailModelErr.reconcile.proxy_consistent).toBe(false);
+      expect(finalizeFailModelErr.termination).toBe('model_error');
+      expect(finalizeFailModelErr.errorMsg).toContain('HE-PROXY-003');
+
       const { checkoutProvenance: checkoutProvenancePi } = await import('../runner/trial/provenance.ts');
       const piProv = checkoutProvenancePi('pi', repoRoot);
       expect(piProv).not.toBeNull();
@@ -3049,7 +3062,11 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         expect(resumedRecCard.reconcile_failures).toBe(1);
         expect(resumedRecCard.pairs_completed).toBe(1);
 
-        // Even narrowing --cases to skip the failed pair still halts fail-closed on HE-PROXY-003
+        // Narrowing --cases to skip the failed pair still halts fail-closed on HE-PROXY-003 AND leaves
+        // scorecard.json, pairs.jsonl, and checkpoints.json byte-for-byte untouched (Pass 15 red-team#1).
+        const scorecardBeforeNarrow = readFileSync(join(recHaltOut, 'scorecard.json'), 'utf8');
+        const pairsBeforeNarrow = readFileSync(join(recHaltOut, 'pairs.jsonl'), 'utf8');
+        const ckptBeforeNarrow = readFileSync(join(recHaltOut, 'checkpoints.json'), 'utf8');
         const cliRecHaltSubset = await runKnowingDoingCli([
           'run',
           '--live',
@@ -3073,12 +3090,255 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         ]);
         expect(cliRecHaltSubset.exitCode).toBe(EXIT_GATE_HALT);
         expect(cliRecHaltSubset.stderr).toContain('HE-PROXY-003');
-        expect(readFileSync(join(recHaltOut, 'pairs.jsonl'), 'utf8').trim().split('\n').filter(Boolean).length).toBe(pairsLinesBeforeResume);
+        expect(readFileSync(join(recHaltOut, 'scorecard.json'), 'utf8')).toBe(scorecardBeforeNarrow);
+        expect(readFileSync(join(recHaltOut, 'pairs.jsonl'), 'utf8')).toBe(pairsBeforeNarrow);
+        expect(readFileSync(join(recHaltOut, 'checkpoints.json'), 'utf8')).toBe(ckptBeforeNarrow);
       } finally {
         for (const [k, v] of savedProviderKeys) {
           if (v === undefined) delete process.env[k];
           else process.env[k] = v;
         }
+      }
+
+      // Pass 15 regression suite:
+      // (1) Cross-mode --resume (--mode explain after paired explain_done + action unpriced HE-PROXY-003)
+      //     must still halt with reconcile_failures=1, 0 new upstream calls, and untouched pairs.jsonl/scorecard.json.
+      // (2) Truncating or deleting pairs.jsonl while pairs/<slug>/action/reconcile.json has proxy_consistent:false
+      //     must still fail closed on --resume with 0 new upstream calls and preserve reconcile.json on disk.
+      // (3) Appending a voided reconcile_ok:true row must NOT clear an unresolved reconcile_ok:false failure.
+      const xModeLedger = join(tmpDir, 'xmode-rec-ledger.sqlite');
+      const xModeOut = join(tmpDir, 'xmode-rec-out');
+      let xModeCalls = 0;
+      const xModeUpstream = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(req) {
+          xModeCalls += 1;
+          const body = (await req.json().catch(() => ({}))) as Record<string, any>;
+          if (xModeCalls === 1) {
+            // Priced explain episode -> succeeds and checkpoints explain_done
+            return Response.json({
+              id: 'resp_xm_1',
+              model: String(body.model ?? 'gpt-6.3-astra'),
+              usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 },
+              output: [{ type: 'message', content: [{ type: 'output_text', text: 'explain done' }] }],
+            });
+          }
+          // Call 2 (action episode) omits usage -> unpriced=1 -> proxy_consistent:false
+          return Response.json({
+            id: `resp_xm_${xModeCalls}`,
+            model: String(body.model ?? 'gpt-6.3-astra'),
+            output: [{ type: 'message', content: [{ type: 'output_text', text: 'action unpriced' }] }],
+          });
+        },
+      });
+      try {
+        const xmRun1 = await runLiveKnowingDoingMatrix({
+          runId: 'kd-xmode-rec-1',
+          ledgerPath: xModeLedger,
+          leaseUsd: 25,
+          outDir: xModeOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'paired',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${xModeUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(xmRun1.pairs_completed).toBe(1);
+        expect(xmRun1.reconcile_failures).toBe(1);
+        expect(xmRun1.stop_reason).toContain('HE-PROXY-003');
+        expect(xModeCalls).toBe(2);
+
+        const xmScorecardSnap = readFileSync(join(xModeOut, 'scorecard.json'), 'utf8');
+        const xmPairsSnap = readFileSync(join(xModeOut, 'pairs.jsonl'), 'utf8');
+        const xmCkptSnap = readFileSync(join(xModeOut, 'checkpoints.json'), 'utf8');
+
+        // Cross-mode resume (--mode explain) resolves clean explain_done into results yet MUST still halt on failed action
+        const xmCrossResume = await runLiveKnowingDoingMatrix({
+          runId: 'kd-xmode-rec-1',
+          ledgerPath: xModeLedger,
+          leaseUsd: 25,
+          outDir: xModeOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${xModeUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(xmCrossResume.reconcile_failures).toBe(1);
+        expect(xmCrossResume.stop_reason).toContain('HE-PROXY-003');
+        expect(xModeCalls).toBe(2);
+        expect(readFileSync(join(xModeOut, 'scorecard.json'), 'utf8')).toBe(xmScorecardSnap);
+        expect(readFileSync(join(xModeOut, 'pairs.jsonl'), 'utf8')).toBe(xmPairsSnap);
+        expect(readFileSync(join(xModeOut, 'checkpoints.json'), 'utf8')).toBe(xmCkptSnap);
+
+        // Appending a voided reconcile_ok:true row must NOT clear the unresolved failure in pairs.jsonl
+        const voidedRetryRow = {
+          ...xmRun1.results[0]!,
+          explain_termination: 'infra_error',
+          action_termination: 'infra_error',
+          reconcile_ok: true,
+        };
+        writeFileSync(join(xModeOut, 'pairs.jsonl'), xmPairsSnap + JSON.stringify(voidedRetryRow) + '\n', 'utf8');
+        const xmVoidedCheck = await runLiveKnowingDoingMatrix({
+          runId: 'kd-xmode-rec-1',
+          ledgerPath: xModeLedger,
+          leaseUsd: 25,
+          outDir: xModeOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${xModeUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(xmVoidedCheck.reconcile_failures).toBe(1);
+        expect(xmVoidedCheck.stop_reason).toContain('HE-PROXY-003');
+        expect(xModeCalls).toBe(2);
+
+        // Truncating pairs.jsonl (and deleting it) still fails closed from pairs/<slug>/action/reconcile.json
+        const xmSlug = sanitizeComposeProjectName(`kd-xmode-rec-1-${oaiMinCell.cellId}-${ALL_DEV[0]!.world.id}-r1`);
+        const xmActionRecPath = join(xModeOut, 'pairs', xmSlug, 'action', 'reconcile.json');
+        const xmActionRecBefore = readFileSync(xmActionRecPath, 'utf8');
+        expect(JSON.parse(xmActionRecBefore).proxy_consistent).toBe(false);
+
+        writeFileSync(join(xModeOut, 'pairs.jsonl'), '{"pair_key": "truncated', 'utf8');
+        const xmTruncResume = await runLiveKnowingDoingMatrix({
+          runId: 'kd-xmode-rec-1',
+          ledgerPath: xModeLedger,
+          leaseUsd: 25,
+          outDir: xModeOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'paired',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${xModeUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(xmTruncResume.reconcile_failures).toBe(1);
+        expect(xmTruncResume.stop_reason).toContain('HE-PROXY-003');
+        expect(xModeCalls).toBe(2);
+        expect(readFileSync(xmActionRecPath, 'utf8')).toBe(xmActionRecBefore);
+
+        rmSync(join(xModeOut, 'pairs.jsonl'), { force: true });
+        const xmDeletedPairsResume = await runLiveKnowingDoingMatrix({
+          runId: 'kd-xmode-rec-1',
+          ledgerPath: xModeLedger,
+          leaseUsd: 25,
+          outDir: xModeOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: minAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${xModeUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(xmDeletedPairsResume.reconcile_failures).toBe(1);
+        expect(xmDeletedPairsResume.stop_reason).toContain('HE-PROXY-003');
+        expect(xModeCalls).toBe(2);
+        expect(existsSync(join(xModeOut, 'pairs.jsonl'))).toBe(false);
+        expect(readFileSync(xmActionRecPath, 'utf8')).toBe(xmActionRecBefore);
+      } finally {
+        xModeUpstream.stop(true);
+      }
+
+      // Coinciding provider_stop (model_error) + reconcile failure preserves BOTH HE-PROVIDER-STOP and HE-PROXY-003
+      const dualStopLedger = join(tmpDir, 'dual-stop-ledger.sqlite');
+      const dualStopOut = join(tmpDir, 'dual-stop-out');
+      const dualStopAdapter = join(tmpDir, 'dual-stop-adapter.sh');
+      writeFileSync(
+        dualStopAdapter,
+        "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p \"$HE_LOG_DIR\" \"$HE_TURNS_DIR\"\nprintf '%s\\n' '{\"harness\":\"dual-stop-stub\",\"ready\":true}' > \"$HE_LOG_DIR/ready\"\nwhile [ ! -f \"$HE_TURNS_DIR/turn-0001.request.json\" ]; do sleep 0.05; done\ncurl -sS -o /dev/null -X POST \"$HE_MODEL_BASE_URL/v1/responses\" -H \"Authorization: Bearer $HE_MODEL_API_KEY\" -H \"content-type: application/json\" -d '{\"model\":\"gpt-6.3-astra\",\"input\":\"ping\"}' || true\nprintf '{\"turn\":1,\"exit\":3,\"reply_text\":\"provider err\"}\\n' > \"$HE_TURNS_DIR/turn-0001.response.json\"\nexit 0\n",
+        { encoding: 'utf8', mode: 0o755 },
+      );
+      const dualUpstream = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        async fetch(req) {
+          const body = (await req.json().catch(() => ({}))) as Record<string, any>;
+          return Response.json({
+            id: 'resp_dual_unpriced',
+            model: String(body.model ?? 'gpt-6.3-astra'),
+            output: [{ type: 'message', content: [{ type: 'output_text', text: 'unpriced' }] }],
+          });
+        },
+      });
+      try {
+        const dualSummary = await runLiveKnowingDoingMatrix({
+          runId: 'kd-dual-stop-1',
+          ledgerPath: dualStopLedger,
+          leaseUsd: 25,
+          outDir: dualStopOut,
+          cells: [oaiMinCell],
+          cases: [ALL_DEV[0]!, ALL_DEV[1]!],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 1,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: dualStopAdapter,
+          proxyUpstream: { openai: `http://127.0.0.1:${dualUpstream.port}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 30,
+          timeoutOverrideSec: 30,
+          stopGraceSec: 5,
+          repoRoot,
+        });
+        expect(dualSummary.pairs_completed).toBe(1);
+        expect(dualSummary.provider_stop).toBe(true);
+        expect(dualSummary.reconcile_failures).toBe(1);
+        expect(dualSummary.stop_reason).toContain('HE-PROVIDER-STOP');
+        expect(dualSummary.stop_reason).toContain('HE-PROXY-003');
+      } finally {
+        dualUpstream.stop(true);
       }
 
       // Live RunProxy integration: OpenRouter served_elsewhere voids pair as infra_error, skips action, and does not checkpoint

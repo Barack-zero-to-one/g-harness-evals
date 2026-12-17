@@ -1012,7 +1012,7 @@ function loadPriorPairRecords(
 
 function loadUnresolvedReconcileFailures(pairsLogPath: string): LivePairRecord[] {
   if (!existsSync(pairsLogPath)) return [];
-  const unresolvedByKey = new Map<string, LivePairRecord>();
+  const unresolvedByKey = new Map<string, { rec: LivePairRecord; explainFailed: boolean; actionFailed: boolean }>();
   const raw = readFileSync(pairsLogPath, 'utf8');
   for (const line of raw.split('\n')) {
     const trimmed = line.trim();
@@ -1020,23 +1020,74 @@ function loadUnresolvedReconcileFailures(pairsLogPath: string): LivePairRecord[]
     try {
       const rec = JSON.parse(trimmed) as LivePairRecord;
       if (!rec || typeof rec.pair_key !== 'string' || typeof rec.reconcile_ok !== 'boolean') continue;
+      const explainActive = rec.explain_termination !== 'skipped';
+      const actionActive = rec.action_termination !== 'skipped';
       if (!rec.reconcile_ok) {
-        unresolvedByKey.set(rec.pair_key, rec);
+        const prev = unresolvedByKey.get(rec.pair_key);
+        const bothSkipped = !explainActive && !actionActive;
+        unresolvedByKey.set(rec.pair_key, {
+          rec,
+          explainFailed: Boolean(prev?.explainFailed) || explainActive || bothSkipped,
+          actionFailed: Boolean(prev?.actionFailed) || actionActive || bothSkipped,
+        });
       } else {
         const prior = unresolvedByKey.get(rec.pair_key);
-        if (
-          prior &&
-          (prior.explain_termination === 'skipped' || rec.explain_termination !== 'skipped') &&
-          (prior.action_termination === 'skipped' || rec.action_termination !== 'skipped')
-        ) {
-          unresolvedByKey.delete(rec.pair_key);
+        if (prior) {
+          const explainCleared =
+            explainActive &&
+            VALID_TERMINATIONS.has(rec.explain_termination as Termination) &&
+            !isVoidingTermination(rec.explain_termination as Termination);
+          const actionCleared =
+            actionActive &&
+            VALID_TERMINATIONS.has(rec.action_termination as Termination) &&
+            !isVoidingTermination(rec.action_termination as Termination);
+          const nextExplainFailed = prior.explainFailed && !explainCleared;
+          const nextActionFailed = prior.actionFailed && !actionCleared;
+          if (!nextExplainFailed && !nextActionFailed) {
+            unresolvedByKey.delete(rec.pair_key);
+          } else {
+            unresolvedByKey.set(rec.pair_key, {
+              rec: prior.rec,
+              explainFailed: nextExplainFailed,
+              actionFailed: nextActionFailed,
+            });
+          }
         }
       }
     } catch {
       // Ignore truncated trailing line from a previous crash
     }
   }
-  return [...unresolvedByKey.values()];
+  return [...unresolvedByKey.values()].map((e) => e.rec);
+}
+
+function loadUnresolvedDiskReconcileFailures(outDir: string): string[] {
+  const pairsDir = join(outDir, 'pairs');
+  if (!existsSync(pairsDir)) return [];
+  let entries;
+  try {
+    entries = readdirSync(pairsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const failedSlugs = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const slug = entry.name;
+    for (const half of ['explain', 'action'] as const) {
+      const recPath = join(pairsDir, slug, half, 'reconcile.json');
+      if (!existsSync(recPath)) continue;
+      try {
+        const parsed = JSON.parse(readFileSync(recPath, 'utf8'));
+        if (!isPlainRecord(parsed) || parsed.proxy_consistent !== true) {
+          failedSlugs.add(slug);
+        }
+      } catch {
+        failedSlugs.add(slug);
+      }
+    }
+  }
+  return [...failedSlugs];
 }
 
 function isPlainRecord(v: unknown): v is Record<string, unknown> {
@@ -1315,7 +1366,7 @@ export function finalizeEpisodeAccounting(opts: {
       errorMsg = appendErr(errorMsg, `HE-PROXY-003 proxy finalize failed: ${finalizeError ?? 'missing meter'}`);
     }
   } else if (finalizeError !== null || meter === null) {
-    termination = 'infra_error';
+    termination = baseTermination === 'model_error' ? 'model_error' : 'infra_error';
     errorMsg = appendErr(errorMsg, `HE-PROXY-003 proxy finalize failed: ${finalizeError ?? 'missing meter'}`);
   } else if (limitedLines.length > 0) {
     termination = 'infra_error';
@@ -1772,22 +1823,41 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     pendingSchedule.push(item);
   }
 
-  // Fail closed on --resume if pairs.jsonl already recorded an unresolved HE-PROXY-003
-  // reconciliation failure (including uncheckpointed voided pairs or pairs from another mode
-  // or filter subset), so a broken accounting run never silently erases reconcile_failures
-  // or launches additional live pairs on resume.
+  // Fail closed on --resume if pairs.jsonl or any on-disk pairs/<slug>/{explain,action}/reconcile.json
+  // already recorded an unresolved HE-PROXY-003 reconciliation failure (including uncheckpointed voided
+  // pairs, sibling-half failures across --mode switches, narrowed --cases subsets, or truncated/missing
+  // pairs.jsonl), so a broken accounting run never silently erases reconcile_failures or spends budget.
   const loadedPairKeys = new Set(results.map((r) => r.pair_key));
+  const loadedFailedPairKeys = new Set(results.filter((r) => !r.reconcile_ok).map((r) => r.pair_key));
+  const countedFailedSlugs = new Set<string>();
+  for (const r of results) {
+    if (!r.reconcile_ok && typeof r.cell_id === 'string' && typeof r.case_id === 'string' && typeof r.repeat === 'number') {
+      countedFailedSlugs.add(sanitizeComposeProjectName(`${opts.runId}-${r.cell_id}-${r.case_id}-r${r.repeat}`));
+    }
+  }
   const schedulePairKeys = new Set(
     schedule.map((item) => `${cellById.get(item.cellId)!.cellId}::${caseById.get(item.caseId)!.world.id}::r${item.repeat}`),
   );
   for (const failedRec of loadUnresolvedReconcileFailures(pairsLogPath)) {
-    if (loadedPairKeys.has(failedRec.pair_key)) continue;
+    if (typeof failedRec.cell_id === 'string' && typeof failedRec.case_id === 'string' && typeof failedRec.repeat === 'number') {
+      countedFailedSlugs.add(
+        sanitizeComposeProjectName(`${opts.runId}-${failedRec.cell_id}-${failedRec.case_id}-r${failedRec.repeat}`),
+      );
+    }
+    if (loadedFailedPairKeys.has(failedRec.pair_key)) continue;
     reconcileFailures += 1;
-    if (schedulePairKeys.has(failedRec.pair_key)) {
+    loadedFailedPairKeys.add(failedRec.pair_key);
+    if (schedulePairKeys.has(failedRec.pair_key) && !loadedPairKeys.has(failedRec.pair_key)) {
       results.push(failedRec);
+      loadedPairKeys.add(failedRec.pair_key);
       const usd = Number.isFinite(failedRec.total_usage_usd) ? failedRec.total_usage_usd : 0;
       totalSpendUsd = Number((totalSpendUsd + usd).toFixed(6));
     }
+  }
+  for (const failedSlug of loadUnresolvedDiskReconcileFailures(opts.outDir)) {
+    if (countedFailedSlugs.has(failedSlug)) continue;
+    countedFailedSlugs.add(failedSlug);
+    reconcileFailures += 1;
   }
 
   // Partition pending pairs by Docker network topology: non-compose internal-network cells run on an
@@ -1865,6 +1935,31 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     maxOutputTokens: proxyMaxOutputTokens,
   });
 
+  if (reconcileFailures > 0) {
+    // Only rebuild a missing pairs.jsonl when 100% of scheduled pairs resolved inline from
+    // checkpointed disk artifacts and all reconcile failures came strictly from those inline records.
+    // On every other HE-PROXY-003 resume halt, return fail-closed without mutating pairs.jsonl,
+    // checkpoints.json, or scorecard.json.
+    const inlineOnlyRebuild =
+      !existsSync(pairsLogPath) &&
+      phases.length === 0 &&
+      pendingInlineWrites.length > 0 &&
+      pendingInlineWrites.filter((w) => !w.pairRecord.reconcile_ok).length === reconcileFailures;
+    if (inlineOnlyRebuild) {
+      mkdirSync(opts.outDir, { recursive: true });
+      for (const w of pendingInlineWrites) {
+        const safeRec = w.pairRecord.error
+          ? { ...w.pairRecord, error: redactSecrets(w.pairRecord.error) }
+          : w.pairRecord;
+        appendPairRecord(pairsLogPath, safeRec);
+      }
+    }
+    const haltedSummary = buildSummary(0);
+    haltedSummary.stop_reason = haltedSummary.stop_reason ? redactSecrets(haltedSummary.stop_reason) : null;
+    haltedSummary.results = haltedSummary.results.map((r) => (r.error ? { ...r, error: redactSecrets(r.error) } : r));
+    return haltedSummary;
+  }
+
   let claimedOutDir = false;
   const claimOutDir = (): void => {
     if (claimedOutDir) return;
@@ -1893,7 +1988,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
 
   let finalSummary: LiveMatrixSummary | null = null;
   try {
-    if (phases.length === 0 || reconcileFailures > 0) {
+    if (phases.length === 0) {
       flushInlineWrites();
     }
     for (let phaseIdx = 0; phaseIdx < phases.length; phaseIdx += 1) {
@@ -2085,13 +2180,13 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
             }
           }
 
+          const stopReasons: string[] = [];
           if (pairCapStop) {
             capStop = true;
-            stopReason = `HE-BUDGET-001 budget cap/lease exhausted on ${pairKey}`;
-            break;
+            stopReasons.push(`HE-BUDGET-001 budget cap/lease exhausted on ${pairKey}`);
           }
 
-          if (ranLiveEpisode) {
+          if (ranLiveEpisode && !pairCapStop) {
             const { provider } = splitModelId(cell.modelId);
             const hadModelErr = explainRes?.termination === 'model_error' || actionRes?.termination === 'model_error';
             if (hadModelErr) {
@@ -2099,8 +2194,9 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
               consecutiveModelErrors.set(provider, nextCount);
               if (nextCount >= opts.providerStopAfter) {
                 providerStop = true;
-                stopReason = `HE-PROVIDER-STOP ${provider} hit ${nextCount} consecutive model_error pairs (threshold --provider-stop-after ${opts.providerStopAfter})`;
-                break;
+                stopReasons.push(
+                  `HE-PROVIDER-STOP ${provider} hit ${nextCount} consecutive model_error pairs (threshold --provider-stop-after ${opts.providerStopAfter})`,
+                );
               }
             } else {
               consecutiveModelErrors.set(provider, 0);
@@ -2108,7 +2204,11 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           }
 
           if (!pairReconcileOk) {
-            stopReason = `HE-PROXY-003 proxy reconciliation failed on ${pairKey}`;
+            stopReasons.push(`HE-PROXY-003 proxy reconciliation failed on ${pairKey}`);
+          }
+
+          if (stopReasons.length > 0) {
+            stopReason = stopReasons.join('; ');
             break;
           }
         }
