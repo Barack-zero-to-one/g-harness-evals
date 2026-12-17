@@ -1936,6 +1936,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         stopGraceSec: 5,
         repoRoot,
       });
+      const afActionUsagePath = join(afOut, 'pairs', sanitizeComposeProjectName(`kd-af-1-${oaiMinCell.cellId}-${C1.world.id}-r1`), 'action', 'usage.json');
+      writeFileSync(afActionUsagePath, JSON.stringify({ usd: 0.19 }) + '\n', 'utf8');
       const afPaired = await runLiveKnowingDoingMatrix({
         runId: 'kd-af-1',
         ledgerPath: afLedger,
@@ -1959,6 +1961,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(afPaired.results[0]!.explain_termination).toBe('completed');
       expect(afPaired.results[0]!.action_termination).toBe('completed');
+      expect(afPaired.results[0]!.action_usage_usd).toBe(0.19);
       expect(new PairCheckpointStore(join(afOut, 'checkpoints.json')).get(p4PairKey)?.state).toBe('pair_done');
 
       // Corrupt explain/events.jsonl + delete pairs.jsonl -> must NOT throw SyntaxError; recovers cleanly by re-running explain
@@ -1988,6 +1991,153 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       });
       expect(afRecovered.results[0]!.explain_termination).toBe('completed');
       expect(Number.isFinite(afRecovered.spend_usd)).toBe(true);
+
+      // (d) Pass 5 hardening: rejected lease does NOT mutate pairs.jsonl or checkpoints.json on inline resume;
+      //     different runId against an existing outDir fails closed with HE-RUN-003
+      const beforePairsBytes = readFileSync(join(afOut, 'pairs.jsonl'), 'utf8');
+      const beforeCkptBytes = readFileSync(join(afOut, 'checkpoints.json'), 'utf8');
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-af-1',
+          ledgerPath: join(tmpDir, 'nonexistent-lease.sqlite'),
+          leaseUsd: 25,
+          outDir: afOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'paired',
+          resume: true,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'docker',
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-KD-LEDGER-001/);
+      expect(readFileSync(join(afOut, 'pairs.jsonl'), 'utf8')).toBe(beforePairsBytes);
+      expect(readFileSync(join(afOut, 'checkpoints.json'), 'utf8')).toBe(beforeCkptBytes);
+
+      await expect(
+        runLiveKnowingDoingMatrix({
+          runId: 'kd-different-run-id',
+          ledgerPath: join(tmpDir, 'diff-run.sqlite'),
+          leaseUsd: 25,
+          outDir: afOut,
+          cells: [oaiMinCell],
+          cases: [C1],
+          repeats: 1,
+          mode: 'explain',
+          resume: false,
+          providerStopAfter: 3,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+          proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+          proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+          readyTimeoutSec: 15,
+          timeoutOverrideSec: 15,
+          stopGraceSec: 5,
+          repoRoot,
+        }),
+      ).rejects.toThrow(/HE-RUN-003/);
+
+      // (e) Partial-corruption recovery on pair_done reuses intact harness_error action twin without re-running it,
+      //     and null snapshot.json / missing reconcile.json / invalid usage.usd trigger clean re-runs
+      const pcSlug = sanitizeComposeProjectName(`kd-p4-1-${oaiMinCell.cellId}-${C1.world.id}-r1`);
+      writeFileSync(join(p4Out, 'pairs', pcSlug, 'explain', 'snapshot.json'), 'null\n', 'utf8');
+      rmSync(join(p4Out, 'pairs.jsonl'), { force: true });
+      const pcActionUsageSentinel = join(p4Out, 'pairs', pcSlug, 'action', 'usage.json');
+      writeFileSync(pcActionUsageSentinel, JSON.stringify({ usd: 0.41 }) + '\n', 'utf8');
+      writeFileSync(join(p4Out, 'pairs', pcSlug, 'action', 'reconcile.json'), JSON.stringify({ proxy_consistent: true }) + '\n', 'utf8');
+      const pcRecovered = await runLiveKnowingDoingMatrix({
+        runId: 'kd-p4-1',
+        ledgerPath: p4Ledger,
+        leaseUsd: 5,
+        outDir: p4Out,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      // Explain re-ran cleanly to completed, while intact harness_error action ($0.41) was reused without re-running
+      expect(pcRecovered.results[0]!.explain_termination).toBe('completed');
+      expect(pcRecovered.results[0]!.action_termination).toBe('harness_error');
+      expect(pcRecovered.results[0]!.action_usage_usd).toBe(0.41);
+
+      // (f) Superseding pairs.jsonl: explain(harness_error) -> paired(completed) -> explain(resume) must return completed (NOT stale harness_error)
+      const supLedger = join(tmpDir, 'sup-ledger.sqlite');
+      const supOut = join(tmpDir, 'sup-out');
+      const supRun1 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-sup-1',
+        ledgerPath: supLedger,
+        leaseUsd: 25,
+        outDir: supOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: false,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: exit2Adapter,
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 15,
+        timeoutOverrideSec: 15,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(supRun1.results[0]!.explain_termination).toBe('harness_error');
+      const supRun2 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-sup-1',
+        ledgerPath: supLedger,
+        leaseUsd: 25,
+        outDir: supOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'paired',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'process',
+        adapter: join(repoRoot, 'harnesses/knowing-doing-min/adapter.sh'),
+        proxyUpstream: { openai: `${FAKE_BASE}/openai` },
+        proxyEnv: { OPENAI_API_KEY: 'offline-fake-key' },
+        readyTimeoutSec: 30,
+        timeoutOverrideSec: 30,
+        stopGraceSec: 5,
+        repoRoot,
+      });
+      expect(supRun2.results[0]!.explain_termination).toBe('completed');
+      const supRun3 = await runLiveKnowingDoingMatrix({
+        runId: 'kd-sup-1',
+        ledgerPath: supLedger,
+        leaseUsd: 25,
+        outDir: supOut,
+        cells: [oaiMinCell],
+        cases: [C1],
+        repeats: 1,
+        mode: 'explain',
+        resume: true,
+        providerStopAfter: 3,
+        treeSha256: treeSha,
+        harnessMode: 'docker',
+        repoRoot,
+      });
+      expect(supRun3.results[0]!.explain_termination).toBe('completed');
+      expect(supRun3.results[0]!.action_termination).toBe('skipped');
     } finally {
       fakeMode = 'ok';
       rmSync(tmpDir, { recursive: true, force: true });

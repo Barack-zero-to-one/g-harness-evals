@@ -39,6 +39,7 @@ import { awaitResponse, HarnessGone, makeTrialDirs, startProcessHarness, writeAt
 import { RunProxy, reconcile, summarizeUsage, trialKey, trialSlug, trialToken } from '../trial/proxy.ts';
 import { containerHostAddress } from '../trial/world.ts';
 import { startKnowingDoingServer } from '../../world/knowing-doing/server.ts';
+import { createActionSandbox, createExplanationSandbox } from '../../world/knowing-doing/sim.ts';
 import type { CaseBundle, StructuredDiagnosis, TaskDispatchSpec, WorldSpec } from '../../world/knowing-doing/types.ts';
 import { McpHttpClient, redactSecrets } from '../../harnesses/knowing-doing-min/min-harness.ts';
 import { gradeScenarioRun, type GradedMetrics } from '../grade/knowing-doing.ts';
@@ -150,10 +151,21 @@ export interface PairCheckpointRecord {
 
 export class PairCheckpointStore {
   private readonly records = new Map<string, PairCheckpointRecord>();
+  private readonly runId?: string;
 
-  constructor(private readonly filePath: string) {
+  constructor(private readonly filePath: string, runId?: string) {
+    this.runId = runId;
     if (existsSync(filePath)) {
-      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as { pairs?: PairCheckpointRecord[] };
+      const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as {
+        run_id?: string;
+        pairs?: PairCheckpointRecord[];
+      };
+      if (parsed.run_id && runId && parsed.run_id !== runId) {
+        throw new RunnerError(
+          'HE-RUN-003',
+          `output directory checkpoint (${filePath}) belongs to run_id ${JSON.stringify(parsed.run_id)}, not ${JSON.stringify(runId)}; use a separate --out directory for a new run`,
+        );
+      }
       for (const rec of parsed.pairs ?? []) {
         this.records.set(rec.pairKey, rec);
       }
@@ -168,7 +180,12 @@ export class PairCheckpointStore {
     this.records.set(rec.pairKey, rec);
     mkdirSync(resolve(this.filePath, '..'), { recursive: true });
     const tmp = `${this.filePath}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify({ schema_version: 2, pairs: [...this.records.values()] }, null, 2) + '\n', 'utf8');
+    const payload = {
+      schema_version: 2,
+      ...(this.runId ? { run_id: this.runId } : {}),
+      pairs: [...this.records.values()],
+    };
+    writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf8');
     renameSync(tmp, this.filePath);
   }
 
@@ -622,25 +639,19 @@ const VALID_TERMINATIONS = new Set<Termination>([
 ]);
 
 function hasExplainCheckpoint(existing: PairCheckpointRecord | undefined): boolean {
-  return Boolean(
-    existing &&
-      (existing.explainDone === true ||
-        existing.state === 'explain_done' ||
-        (existing.state === 'pair_done' && existing.explainDone !== false)),
-  );
+  return Boolean(existing && (existing.explainDone === true || existing.state === 'explain_done' || existing.state === 'pair_done'));
 }
 
 function hasActionCheckpoint(existing: PairCheckpointRecord | undefined): boolean {
-  return Boolean(
-    existing &&
-      (existing.actionDone === true ||
-        existing.state === 'action_done' ||
-        (existing.state === 'pair_done' && existing.actionDone !== false)),
-  );
+  return Boolean(existing && (existing.actionDone === true || existing.state === 'action_done' || existing.state === 'pair_done'));
 }
 
 function isVoidingTermination(t: Termination | undefined): boolean {
   return t === 'model_error' || t === 'infra_error' || t === 'exam_fault';
+}
+
+function isValidPairTermination(t: unknown): t is Termination | 'skipped' {
+  return t === 'skipped' || (typeof t === 'string' && VALID_TERMINATIONS.has(t as Termination));
 }
 
 function isCheckpointSatisfiedForMode(
@@ -658,8 +669,22 @@ function isPriorRecordCompatibleForMode(
   rec: LivePairRecord,
   mode: 'paired' | 'action' | 'explain',
 ): boolean {
+  if (
+    !rec ||
+    typeof rec !== 'object' ||
+    !isValidPairTermination(rec.explain_termination) ||
+    !isValidPairTermination(rec.action_termination) ||
+    typeof rec.total_usage_usd !== 'number' ||
+    !Number.isFinite(rec.total_usage_usd) ||
+    rec.total_usage_usd < 0 ||
+    typeof rec.reconcile_ok !== 'boolean' ||
+    !rec.metrics ||
+    typeof rec.metrics !== 'object'
+  ) {
+    return false;
+  }
   if (mode === 'paired') {
-    return rec.explain_termination !== 'skipped' && rec.action_termination !== 'skipped' && !rec.metrics?.pair_void;
+    return rec.explain_termination !== 'skipped' && rec.action_termination !== 'skipped' && !rec.metrics.pair_void;
   }
   if (mode === 'explain') {
     return rec.action_termination === 'skipped' && rec.explain_termination !== 'skipped' && !isVoidingTermination(rec.explain_termination);
@@ -679,8 +704,17 @@ function loadPriorPairRecords(
     if (!trimmed) continue;
     try {
       const rec = JSON.parse(trimmed) as LivePairRecord;
-      if (rec && typeof rec.pair_key === 'string' && isPriorRecordCompatibleForMode(rec, mode)) {
+      if (!rec || typeof rec.pair_key !== 'string') continue;
+      if (isPriorRecordCompatibleForMode(rec, mode)) {
         byKey.set(rec.pair_key, rec);
+      } else if (
+        (mode === 'explain' && rec.explain_termination !== 'skipped') ||
+        (mode === 'action' && rec.action_termination !== 'skipped') ||
+        (mode === 'paired' && (rec.explain_termination !== 'skipped' || rec.action_termination !== 'skipped'))
+      ) {
+        // A later record touched an episode used by this mode (e.g. a later paired run superseded
+        // an earlier failed explain_only row): drop the stale entry so disk-artifact resolution wins.
+        byKey.delete(rec.pair_key);
       }
     } catch {
       // Ignore truncated trailing line from a previous crash
@@ -689,10 +723,28 @@ function loadPriorPairRecords(
   return byKey;
 }
 
+function isValidSavedSnapshot(snap: unknown, mode: 'explain_only' | 'action', expectedScenarioId: string): boolean {
+  if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return false;
+  const s = snap as Record<string, unknown>;
+  return (
+    s.schemaVersion === 2 &&
+    s.sandboxMode === mode &&
+    s.scenarioId === expectedScenarioId &&
+    typeof s.eventLogDigest === 'string' &&
+    Boolean(s.teams) && typeof s.teams === 'object' && !Array.isArray(s.teams) &&
+    Boolean(s.services) && typeof s.services === 'object' && !Array.isArray(s.services) &&
+    Array.isArray(s.traceChecks) &&
+    Array.isArray(s.appliedOrder) &&
+    Array.isArray(s.dispatches) &&
+    Array.isArray(s.firedCorrections)
+  );
+}
+
 function loadSavedEpisodeResult(
   episodeId: string,
   mode: 'explain_only' | 'action',
   epDir: string,
+  expectedScenarioId: string,
 ): LiveEpisodeResult | null {
   const snapPath = join(epDir, 'snapshot.json');
   const eventsPath = join(epDir, 'events.jsonl');
@@ -704,6 +756,7 @@ function loadSavedEpisodeResult(
   }
   try {
     const snap = JSON.parse(readFileSync(snapPath, 'utf8'));
+    if (!isValidSavedSnapshot(snap, mode, expectedScenarioId)) return null;
     const evText = readFileSync(eventsPath, 'utf8').trim();
     const evs = evText ? evText.split('\n').map((l) => JSON.parse(l)) : [];
     const savedUsage = JSON.parse(readFileSync(usagePath, 'utf8')) as { usd?: unknown };
@@ -758,17 +811,17 @@ function gradeAndBuildPairRecord(opts: {
   pairReconcileOk: boolean;
   pairUsd: number;
 } {
-  const emptySnap = startKnowingDoingServer({ world: opts.caseBundle.world, mode: 'explain_only' });
-  const fallbackExplainSnap = emptySnap.harness.getGradingSnapshot();
-  emptySnap.stop();
-  const emptyAct = startKnowingDoingServer({ world: opts.caseBundle.world, mode: 'action' });
-  const fallbackActionSnap = emptyAct.harness.getGradingSnapshot();
-  emptyAct.stop();
+  const actionSnap =
+    opts.actionRes?.snapshot ??
+    createActionSandbox(opts.caseBundle.world, { trialId: `fallback-action:${opts.pairKey}` }).harness.getGradingSnapshot();
+  const explainSnap =
+    opts.explainRes?.snapshot ??
+    createExplanationSandbox(opts.caseBundle.world, { trialId: `fallback-explain:${opts.pairKey}` }).harness.getGradingSnapshot();
 
   const rawMetrics = gradeScenarioRun(
     opts.caseBundle.key,
-    opts.actionRes?.snapshot ?? fallbackActionSnap,
-    opts.explainRes?.snapshot ?? fallbackExplainSnap,
+    actionSnap,
+    explainSnap,
     {
       actionTermination: opts.actionRes?.termination,
       explainTermination: opts.explainRes?.termination,
@@ -1115,8 +1168,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     }
   }
 
-  mkdirSync(opts.outDir, { recursive: true });
-  const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'));
+  const ckpt = new PairCheckpointStore(join(opts.outDir, 'checkpoints.json'), opts.runId);
   const pairsLogPath = join(opts.outDir, 'pairs.jsonl');
   const priorByKey = loadPriorPairRecords(pairsLogPath, opts.mode);
   const schedule = buildInterleavedSchedule(supported, opts.cases, opts.repeats);
@@ -1134,6 +1186,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
   const cellById = new Map(supported.map((c) => [c.cellId, c]));
   const caseById = new Map(opts.cases.map((b) => [b.world.id, b]));
 
+  const pendingInlineWrites: Array<{ pairRecord: LivePairRecord; ckptRecord?: PairCheckpointRecord }> = [];
   const pendingSchedule: ScheduledPair[] = [];
   for (const item of schedule) {
     const cell = cellById.get(item.cellId)!;
@@ -1156,14 +1209,12 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
 
     // 2. Inline disk-artifact resolution when every episode required by opts.mode is already cleanly
     //    saved on disk (e.g. missing/quarantined pairs.jsonl, paired->single-mode resume, or
-    //    explain+action -> paired resume). Avoids spinning up Docker/RunProxy when 0 live calls are needed.
-    const allowExplainReuse = hasExplainCheckpoint(existing) || existing?.state === 'pair_done';
-    const allowActionReuse = hasActionCheckpoint(existing) || existing?.state === 'pair_done';
-    const diskExplain = allowExplainReuse
-      ? loadSavedEpisodeResult(`${pairSlug}-explain`, 'explain_only', join(pairDir, 'explain'))
+    //    explain+action -> paired resume). Writes are buffered until Docker and budget lease gates pass.
+    const diskExplain = hasExplainCheckpoint(existing)
+      ? loadSavedEpisodeResult(`${pairSlug}-explain`, 'explain_only', join(pairDir, 'explain'), caseBundle.world.id)
       : null;
-    const diskAction = allowActionReuse
-      ? loadSavedEpisodeResult(`${pairSlug}-action`, 'action', join(pairDir, 'action'))
+    const diskAction = hasActionCheckpoint(existing)
+      ? loadSavedEpisodeResult(`${pairSlug}-action`, 'action', join(pairDir, 'action'), caseBundle.world.id)
       : null;
     const usableDiskExplain = diskExplain && !diskExplain.capStop && !isVoidingTermination(diskExplain.termination) ? diskExplain : null;
     const usableDiskAction = diskAction && !diskAction.capStop && !isVoidingTermination(diskAction.termination) ? diskAction : null;
@@ -1186,10 +1237,10 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       results.push(pairRecord);
       totalSpendUsd = Number((totalSpendUsd + pairUsd).toFixed(6));
       if (!pairReconcileOk) reconcileFailures += 1;
-      appendFileSync(pairsLogPath, JSON.stringify(pairRecord) + '\n', 'utf8');
-      if (!pairCapStop && existing?.state !== 'pair_done') {
+      let ckptRecord: PairCheckpointRecord | undefined;
+      if (!pairCapStop) {
         if (opts.mode === 'paired' && !metrics.pair_void) {
-          ckpt.save({
+          ckptRecord = {
             pairKey,
             caseId: caseBundle.world.id,
             cellId: cell.cellId,
@@ -1199,33 +1250,36 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
             actionDone: usableDiskAction?.termination === 'completed',
             updatedAt: new Date().toISOString(),
             metrics,
-          });
-        } else if (opts.mode === 'explain' && usableDiskExplain?.termination === 'completed') {
-          ckpt.save({
-            pairKey,
-            caseId: caseBundle.world.id,
-            cellId: cell.cellId,
-            repeat: item.repeat,
-            state: 'explain_done',
-            explainDone: true,
-            ...(hasActionCheckpoint(existing) ? { actionDone: true } : {}),
-            updatedAt: new Date().toISOString(),
-            metrics,
-          });
-        } else if (opts.mode === 'action' && usableDiskAction?.termination === 'completed') {
-          ckpt.save({
-            pairKey,
-            caseId: caseBundle.world.id,
-            cellId: cell.cellId,
-            repeat: item.repeat,
-            state: 'action_done',
-            ...(hasExplainCheckpoint(existing) ? { explainDone: true } : {}),
-            actionDone: true,
-            updatedAt: new Date().toISOString(),
-            metrics,
-          });
+          };
+        } else if (existing?.state !== 'pair_done') {
+          if (opts.mode === 'explain' && usableDiskExplain?.termination === 'completed') {
+            ckptRecord = {
+              pairKey,
+              caseId: caseBundle.world.id,
+              cellId: cell.cellId,
+              repeat: item.repeat,
+              state: 'explain_done',
+              explainDone: true,
+              ...(hasActionCheckpoint(existing) ? { actionDone: true } : {}),
+              updatedAt: new Date().toISOString(),
+              metrics,
+            };
+          } else if (opts.mode === 'action' && usableDiskAction?.termination === 'completed') {
+            ckptRecord = {
+              pairKey,
+              caseId: caseBundle.world.id,
+              cellId: cell.cellId,
+              repeat: item.repeat,
+              state: 'action_done',
+              ...(hasExplainCheckpoint(existing) ? { explainDone: true } : {}),
+              actionDone: true,
+              updatedAt: new Date().toISOString(),
+              metrics,
+            };
+          }
         }
       }
+      pendingInlineWrites.push({ pairRecord, ...(ckptRecord ? { ckptRecord } : {}) });
       continue;
     }
 
@@ -1272,7 +1326,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     throw new RunnerError('HE-RUN-006', 'Docker daemon is not reachable; start Docker before running --live');
   }
 
-  // Always validate the lease even when all pairs are already satisfied on --resume
+  // Always validate the lease before mutating any durable run artifacts on disk.
   if (phases.length === 0) {
     openKnowingDoingLease({
       ledgerPath: opts.ledgerPath,
@@ -1283,8 +1337,24 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
     });
   }
 
+  let flushedInline = false;
+  let runAuthorized = false;
+  const flushInlineWrites = (): void => {
+    if (flushedInline) return;
+    flushedInline = true;
+    runAuthorized = true;
+    mkdirSync(opts.outDir, { recursive: true });
+    for (const w of pendingInlineWrites) {
+      appendFileSync(pairsLogPath, JSON.stringify(w.pairRecord) + '\n', 'utf8');
+      if (w.ckptRecord) ckpt.save(w.ckptRecord);
+    }
+  };
+
   let finalSummary: LiveMatrixSummary | null = null;
   try {
+    if (phases.length === 0) {
+      flushInlineWrites();
+    }
     for (let phaseIdx = 0; phaseIdx < phases.length; phaseIdx += 1) {
       if (capStop || providerStop) break;
       const phase = phases[phaseIdx]!;
@@ -1294,6 +1364,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
         if (phase.useInternalNetwork) {
           network = await ensureInternalNetwork(internalNetworkName(opts.runId));
         }
+        mkdirSync(opts.outDir, { recursive: true });
         proxy = await RunProxy.start({
           runId: opts.runId,
           runDir: opts.outDir,
@@ -1307,6 +1378,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}),
           ...(opts.proxyEnv ? { env: opts.proxyEnv } : {}),
         });
+        flushInlineWrites();
 
         for (const item of phase.items) {
           const cell = cellById.get(item.cellId)!;
@@ -1331,7 +1403,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
 
           const actDir = join(pairDir, 'action');
           const rawSavedAction = hasActionCheckpoint(existing)
-            ? loadSavedEpisodeResult(`${pairSlug}-action`, 'action', actDir)
+            ? loadSavedEpisodeResult(`${pairSlug}-action`, 'action', actDir, caseBundle.world.id)
             : null;
           const savedActionOnDisk =
             rawSavedAction && !rawSavedAction.capStop && !isVoidingTermination(rawSavedAction.termination)
@@ -1341,7 +1413,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           if (opts.mode === 'paired' || opts.mode === 'explain') {
             const expDir = join(pairDir, 'explain');
             const rawSavedExplain = hasExplainCheckpoint(existing)
-              ? loadSavedEpisodeResult(`${pairSlug}-explain`, 'explain_only', expDir)
+              ? loadSavedEpisodeResult(`${pairSlug}-explain`, 'explain_only', expDir, caseBundle.world.id)
               : null;
             const savedExplain =
               rawSavedExplain && !rawSavedExplain.capStop && !isVoidingTermination(rawSavedExplain.termination)
@@ -1432,7 +1504,7 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
           results.push(pairRecord);
           appendFileSync(pairsLogPath, JSON.stringify(pairRecord) + '\n', 'utf8');
 
-          if (!pairCapStop && existing?.state !== 'pair_done') {
+          if (!pairCapStop) {
             if (opts.mode === 'paired' && !metrics.pair_void) {
               ckpt.save({
                 pairKey,
@@ -1445,30 +1517,32 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
                 updatedAt: new Date().toISOString(),
                 metrics,
               });
-            } else if (opts.mode === 'explain' && explainRes?.termination === 'completed') {
-              ckpt.save({
-                pairKey,
-                caseId: caseBundle.world.id,
-                cellId: cell.cellId,
-                repeat: item.repeat,
-                state: 'explain_done',
-                explainDone: true,
-                ...(hasActionCheckpoint(existing) ? { actionDone: true } : {}),
-                updatedAt: new Date().toISOString(),
-                metrics,
-              });
-            } else if (opts.mode === 'action' && actionRes?.termination === 'completed') {
-              ckpt.save({
-                pairKey,
-                caseId: caseBundle.world.id,
-                cellId: cell.cellId,
-                repeat: item.repeat,
-                state: 'action_done',
-                ...(hasExplainCheckpoint(existing) ? { explainDone: true } : {}),
-                actionDone: true,
-                updatedAt: new Date().toISOString(),
-                metrics,
-              });
+            } else if (existing?.state !== 'pair_done') {
+              if (opts.mode === 'explain' && explainRes?.termination === 'completed') {
+                ckpt.save({
+                  pairKey,
+                  caseId: caseBundle.world.id,
+                  cellId: cell.cellId,
+                  repeat: item.repeat,
+                  state: 'explain_done',
+                  explainDone: true,
+                  ...(hasActionCheckpoint(existing) ? { actionDone: true } : {}),
+                  updatedAt: new Date().toISOString(),
+                  metrics,
+                });
+              } else if (opts.mode === 'action' && actionRes?.termination === 'completed') {
+                ckpt.save({
+                  pairKey,
+                  caseId: caseBundle.world.id,
+                  cellId: cell.cellId,
+                  repeat: item.repeat,
+                  state: 'action_done',
+                  ...(hasExplainCheckpoint(existing) ? { explainDone: true } : {}),
+                  actionDone: true,
+                  updatedAt: new Date().toISOString(),
+                  metrics,
+                });
+              }
             }
           }
 
@@ -1504,20 +1578,22 @@ export async function runLiveKnowingDoingMatrix(opts: LiveMatrixOptions): Promis
       }
     }
   } finally {
-    const scorecardPath = join(opts.outDir, 'scorecard.json');
-    const initialSummary = buildSummary(0);
-    writeFileSync(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n', 'utf8');
-    const scanned = sanitizeLiveOutDir(opts.outDir);
-    if (existsSync(scorecardPath)) {
-      const sanitizedSummary = JSON.parse(readFileSync(scorecardPath, 'utf8')) as LiveMatrixSummary;
-      sanitizedSummary.sanitized_files_scanned = scanned;
-      writeFileSync(scorecardPath, JSON.stringify(sanitizedSummary, null, 2) + '\n', 'utf8');
-      finalSummary = sanitizedSummary;
-    } else {
-      const fallback = buildSummary(scanned);
-      fallback.stop_reason = fallback.stop_reason ? redactSecrets(fallback.stop_reason) : null;
-      fallback.results = fallback.results.map((r) => (r.error ? { ...r, error: redactSecrets(r.error) } : r));
-      finalSummary = fallback;
+    if (runAuthorized) {
+      const scorecardPath = join(opts.outDir, 'scorecard.json');
+      const initialSummary = buildSummary(0);
+      writeFileSync(scorecardPath, JSON.stringify(initialSummary, null, 2) + '\n', 'utf8');
+      const scanned = sanitizeLiveOutDir(opts.outDir);
+      if (existsSync(scorecardPath)) {
+        const sanitizedSummary = JSON.parse(readFileSync(scorecardPath, 'utf8')) as LiveMatrixSummary;
+        sanitizedSummary.sanitized_files_scanned = scanned;
+        writeFileSync(scorecardPath, JSON.stringify(sanitizedSummary, null, 2) + '\n', 'utf8');
+        finalSummary = sanitizedSummary;
+      } else {
+        const fallback = buildSummary(scanned);
+        fallback.stop_reason = fallback.stop_reason ? redactSecrets(fallback.stop_reason) : null;
+        fallback.results = fallback.results.map((r) => (r.error ? { ...r, error: redactSecrets(r.error) } : r));
+        finalSummary = fallback;
+      }
     }
   }
 
