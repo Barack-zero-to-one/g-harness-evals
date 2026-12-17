@@ -360,19 +360,31 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
 
   try {
     if (safeLedger) {
+      const maxCap = opts.maxProgramCapUsd;
+      if (maxCap !== undefined && (!Number.isFinite(maxCap) || maxCap <= 0)) {
+        throw new RunnerError('HE-KD-PREFLIGHT-001', 'maxProgramCapUsd must be a finite positive USD number');
+      }
       if (!existsSync(safeLedger)) {
+        if (maxCap !== undefined && lease > maxCap) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight lease ($${lease.toFixed(2)}) exceeds maxProgramCapUsd ($${maxCap.toFixed(2)}); refusing to initialize ${safeLedger}`,
+          );
+        }
         initLedger({ ledgerPath: safeLedger, programCapUsd: lease, reason: 'launch preflight provider probes' });
       } else {
         const s = ledgerStatus({ ledgerPath: safeLedger });
         const committed = s.totals.committed_usd;
         const cap = s.totals.program_cap_usd ?? 0;
+        if (maxCap !== undefined && cap > maxCap) {
+          throw new RunnerError(
+            'HE-KD-PREFLIGHT-001',
+            `preflight ledger ${safeLedger} cap ($${cap.toFixed(2)}) already exceeds maxProgramCapUsd ($${maxCap.toFixed(2)})`,
+          );
+        }
         if (cap - committed < lease) {
           const neededCap = Math.ceil((committed + lease) * 100) / 100;
-          if (
-            typeof opts.maxProgramCapUsd !== 'number' ||
-            !Number.isFinite(opts.maxProgramCapUsd) ||
-            neededCap > opts.maxProgramCapUsd
-          ) {
+          if (maxCap === undefined || neededCap > maxCap) {
             throw new RunnerError(
               'HE-KD-PREFLIGHT-001',
               `preflight ledger ${safeLedger} has $${Math.max(0, cap - committed).toFixed(2)} remaining below the $${lease.toFixed(2)} lease (needed cap $${neededCap.toFixed(2)}); raise the cap explicitly with set-cap or pass maxProgramCapUsd`,
@@ -381,11 +393,16 @@ export async function runTwoTurnMcpPreflight(opts: TwoTurnPreflightOptions): Pro
           setProgramCap({
             ledgerPath: safeLedger,
             programCapUsd: neededCap,
-            reason: `launch preflight provider probes: bounded expansion within maxProgramCapUsd ($${opts.maxProgramCapUsd.toFixed(2)})`,
+            reason: `launch preflight provider probes: bounded expansion within maxProgramCapUsd ($${maxCap.toFixed(2)})`,
           });
         }
       }
-      paidRun = BudgetRun.open({ runner: 'launch-preflight', budgetUsd: lease, ledgerPath: safeLedger });
+      paidRun = BudgetRun.open({
+        runner: 'launch-preflight',
+        budgetUsd: lease,
+        ledgerPath: safeLedger,
+        ...(maxCap !== undefined ? { programCapMaxUsd: maxCap } : {}),
+      });
       paidGuard = installPaidRequestGuard(paidRun);
     }
 

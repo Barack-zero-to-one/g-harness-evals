@@ -742,6 +742,33 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
       expect(lStat({ ledgerPath: prePath }).totals.program_cap_usd).toBe(0.25);
 
+      // Fresh ledger refuses lease > maxProgramCapUsd without creating file; NaN maxProgramCapUsd fails closed
+      const freshCapped = j(preLedgerDir, 'fresh-capped.sqlite');
+      const grokCell = cells.find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: grokCell,
+          world: C1.world,
+          baseUrl: 'https://api.x.ai',
+          apiKey: 'fake',
+          preflightLedgerPath: freshCapped,
+          maxProgramCapUsd: 1.0,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+      const { existsSync: ex } = await import('node:fs');
+      expect(ex(freshCapped)).toBe(false);
+
+      await expect(
+        runTwoTurnMcpPreflight({
+          cell: oaiCell,
+          world: C1.world,
+          baseUrl: 'https://api.openai.com',
+          apiKey: 'fake',
+          preflightLedgerPath: prePath,
+          maxProgramCapUsd: Number.NaN,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
+
       // Clean ledger still opens and releases paidGuard cleanly
       const checkRun = BR.open({ runner: 'launch-preflight', budgetUsd: 0.1, ledgerPath: prePath });
       const checkGuard = instG(checkRun);
@@ -856,6 +883,37 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     });
     expect(or200RateLimit.status).toBe('UNAVAILABLE');
     expect(or200RateLimit.hardStop).toBe(false);
+
+    // String error.code alongside numeric error.status classifies 401 as hardStop and 429 rate-limit as non-hardStop
+    const strCode401 = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(JSON.stringify({ error: { code: 'invalid_api_key', status: 401, message: 'Invalid API key' } }), { status: 200 });
+      }) as typeof fetch,
+    });
+    expect(strCode401.hardStop).toBe(true);
+
+    const strCode429 = await runTwoTurnMcpPreflight({
+      cell: museCell,
+      world: C1.world,
+      baseUrl: 'http://fake.local/openrouter',
+      apiKey: 'fake',
+      fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (!url.includes('/v1/chat/completions')) return fetch(input, init);
+        return new Response(
+          JSON.stringify({ error: { code: 'rate_limit_exceeded', status: 429, message: 'You exceeded your current quota, please check your plan and billing details.' } }),
+          { status: 200 },
+        );
+      }) as typeof fetch,
+    });
+    expect(strCode429.status).toBe('UNAVAILABLE');
+    expect(strCode429.hardStop).toBe(false);
 
     // OpenAI cancelled without error does not hard-stop; Chat Completions msg.refusal returns UNAVAILABLE;
     // HE-KD-HARNESS-004 on HTTP 400 credit refusal still hard-stops

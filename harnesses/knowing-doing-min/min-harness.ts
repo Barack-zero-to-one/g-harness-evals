@@ -231,10 +231,34 @@ function classifyHttpStatus(status: number, text = ''): { exitCode: 2 | 3; error
   return { exitCode: 3, errorCode: 'HE-KD-PROVIDER-001' };
 }
 
+const ENVELOPE_AUTH_ERROR_NAMES = new Set([
+  'authentication_error',
+  'permission_error',
+  'invalid_api_key',
+  'unauthenticated',
+  'permission_denied',
+]);
+
+function parseHttpStatusField(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 100 && value <= 599) return value;
+  if (typeof value === 'string' && /^\d{3}$/.test(value.trim())) {
+    const n = Number(value.trim());
+    if (n >= 100 && n <= 599) return n;
+  }
+  return null;
+}
+
 function classifyEnvelopeError(errObj: unknown, rawText: string): string {
   const rec = errObj && typeof errObj === 'object' ? (errObj as Record<string, unknown>) : null;
-  const embedded = Number(rec?.code ?? rec?.status);
-  if (Number.isInteger(embedded) && embedded >= 100 && embedded <= 599) {
+  if (rec) {
+    for (const field of [rec.type, rec.code, rec.status]) {
+      if (typeof field === 'string' && ENVELOPE_AUTH_ERROR_NAMES.has(field.trim().toLowerCase())) {
+        return 'HE-KD-PROVIDER-002';
+      }
+    }
+  }
+  const embedded = parseHttpStatusField(rec?.code) ?? parseHttpStatusField(rec?.status);
+  if (embedded !== null) {
     if (embedded === 401 || embedded === 402 || embedded === 403 || isCreditRefusal(embedded, rawText)) {
       return 'HE-KD-PROVIDER-002';
     }
