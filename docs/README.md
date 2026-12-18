@@ -136,6 +136,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 
 ## Changelog
 
+### 2026-12-18: warp-orchestration.md listed
+
+Added [warp-orchestration.md](warp-orchestration.md) to the Pages index. Why: the offline orchestration topology harness guide, synthetic context-format comparison, and priced paid-expansion tables are new on this branch and belong in the directory index.
+
 ### 2026-12-16: knowing-doing.md listed
 
 Added [knowing-doing.md](knowing-doing.md) to the Pages index. Why: the Knowing-Doing Gap Benchmark guide is new on this branch and belongs in the directory index.

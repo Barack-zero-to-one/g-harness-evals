@@ -105,14 +105,14 @@ function main(): number {
       console.log(`NOTE: ${report.simulation_disclaimer}`);
       for (const row of report.topology_summary) {
         console.log(
-          `  ${row.topology.padEnd(26)} group=${row.comparison_group.padEnd(29)} pass=${row.passed}/${row.n} fg=${row.mean_foreground_wall_ms}ms usable=${row.mean_total_time_to_verified_usable_ms}ms (drain=${row.mean_unfinished_background_drain_ms}ms coord=${row.mean_coordination_overhead_ms}ms recov=${row.mean_recovery_overhead_ms}ms) bg=${row.mean_background_compute_ms}ms tokens=${row.mean_total_tokens} list=$${row.mean_list_usd.toFixed(4)} billed=$${row.total_billed_usd.toFixed(2)} churn=${row.total_clean_churn} guard=${row.all_no_future_traps_blocked} parity=${row.all_budget_parity_ok}`,
+          `  ${row.topology.padEnd(26)} group=${row.comparison_group.padEnd(29)} pass=${row.passed}/${row.n} fg=${row.mean_foreground_wall_ms}ms usable=${row.mean_total_time_to_verified_usable_ms !== null ? row.mean_total_time_to_verified_usable_ms + 'ms(n=' + row.verified_usable_complete_count + ')' : 'n/a'} (drain=${row.mean_unfinished_background_drain_ms}ms coord=${row.mean_coordination_overhead_ms}ms recov=${row.mean_recovery_overhead_ms}ms) bg=${row.mean_background_compute_ms}ms tokens=${row.mean_total_tokens} list=$${row.mean_list_usd.toFixed(4)} billed=$${row.total_billed_usd.toFixed(2)} churn=${row.total_clean_churn} guard=${row.all_no_future_traps_blocked} parity=${row.all_budget_parity_ok}`,
         );
       }
       if (report.ablation_summary.length > 0) {
         console.log('Ablation summary (single-factor + interactions on orchestrated baseline):');
         for (const ab of report.ablation_summary) {
           console.log(
-            `  ${ab.ablation_id.padEnd(46)} pass=${ab.passed}/${ab.n} fg=${ab.mean_foreground_wall_ms}ms usable=${ab.mean_total_time_to_verified_usable_ms}ms tokens=${ab.mean_total_tokens} list=$${ab.mean_list_usd.toFixed(4)} missed_blockers=${ab.total_missed_blockers} reg=${ab.total_repair_regressions}`,
+            `  ${ab.ablation_id.padEnd(46)} pass=${ab.passed}/${ab.n} fg=${ab.mean_foreground_wall_ms}ms usable=${ab.mean_total_time_to_verified_usable_ms !== null ? ab.mean_total_time_to_verified_usable_ms + 'ms(n=' + ab.verified_usable_complete_count + ')' : 'n/a'} tokens=${ab.mean_total_tokens} list=$${ab.mean_list_usd.toFixed(4)} missed_blockers=${ab.total_missed_blockers} reg=${ab.total_repair_regressions}`,
           );
         }
       }

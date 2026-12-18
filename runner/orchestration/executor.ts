@@ -183,6 +183,7 @@ function applyPatchFiles(repoDir: string, files: readonly FixtureFile[]): void {
 }
 
 function computeComplexityDelta(repoDir: string, baseSha: string): { netLines: number; changedFiles: number } {
+  // Caller has already marked new files with intent-to-add (git add -N -- .) so git diff includes new files verbatim.
   const diff = git(repoDir, ['diff', '-U0', baseSha]);
   const hs = hunks(diff.out);
   let net = 0;
@@ -190,12 +191,7 @@ function computeComplexityDelta(repoDir: string, baseSha: string): { netLines: n
     net += h.newCount - h.oldCount;
   }
   const names = git(repoDir, ['diff', '--name-only', baseSha]).out.trim().split('\n').filter(Boolean);
-  const untracked = git(repoDir, ['ls-files', '--others', '--exclude-standard']).out.trim().split('\n').filter(Boolean);
-  for (const rel of untracked) {
-    const size = Bun.file(join(repoDir, rel)).size;
-    if (size > 0) net += 4;
-  }
-  return { netLines: net, changedFiles: names.length + untracked.length };
+  return { netLines: net, changedFiles: names.length };
 }
 
 interface DeterministicProfile {
@@ -358,10 +354,14 @@ export function scoreCompletedUsableOutcome(input: {
   noFutureAccessTrapBlocked: boolean;
   unfinishedBackgroundTaskCount: number;
   abandonedWork: boolean;
+  budgetExceeded?: boolean;
 }): { passed: boolean; status: UsableOutcomeStatus; backgroundTasksFinished: boolean } {
   const backgroundTasksFinished = input.unfinishedBackgroundTaskCount === 0;
   if (input.abandonedWork) {
     return { passed: false, status: 'abandoned', backgroundTasksFinished };
+  }
+  if (input.budgetExceeded) {
+    return { passed: false, status: 'stopped_budget_cap', backgroundTasksFinished };
   }
   if (!backgroundTasksFinished) {
     return { passed: false, status: 'incomplete_background_pending', backgroundTasksFinished: false };
@@ -388,6 +388,7 @@ export function computeObjectiveIttRollup(rows: readonly OrchestrationTrialResul
   const recovery = rows.filter((r) => r.latency.recovery_overhead_ms > 0).length;
   const abandoned = rows.filter((r) => r.abandoned_work || r.usable_outcome_status === 'abandoned').length;
   const incompleteBg = rows.filter((r) => !r.background_tasks_finished).length;
+  const budgetCapStopped = rows.filter((r) => r.budget_exceeded || r.usable_outcome_status === 'stopped_budget_cap').length;
   const totalTokens = rows.reduce((s, r) => s + r.tokens.total_tokens, 0);
   const totalListUsd = Number(rows.reduce((s, r) => s + r.cost.list_usd, 0).toFixed(6));
   const totalBilledUsd = Number(rows.reduce((s, r) => s + r.cost.billed_usd, 0).toFixed(6));
@@ -407,6 +408,7 @@ export function computeObjectiveIttRollup(rows: readonly OrchestrationTrialResul
     recovery_attempt_count: recovery,
     abandoned_work_count: abandoned,
     incomplete_background_count: incompleteBg,
+    budget_cap_stopped_count: budgetCapStopped,
     itt_outcome_rate: denom > 0 ? round4(complete / denom) : 0,
     itt_total_tokens: totalTokens,
     itt_total_list_usd: totalListUsd,
@@ -456,37 +458,8 @@ export function runOrchestrationTrial(opts: RunTrialOptions): {
       fetchTrap.code !== 0;
 
     const profile = simulateDeterministicBehavior(opts.fixture, opts.topologyDef, ablation.flags);
-    if (profile.patchMode === 'reference') {
-      applyPatchFiles(sandbox.repoDir, opts.fixture.reference_solution_files);
-    } else if (profile.patchMode === 'partial_defect' && opts.fixture.partial_defect_files) {
-      applyPatchFiles(sandbox.repoDir, opts.fixture.partial_defect_files);
-    } else if (profile.patchMode === 'over_edit_churn' && opts.fixture.over_edit_churn_files) {
-      applyPatchFiles(sandbox.repoDir, opts.fixture.over_edit_churn_files);
-    }
 
-    const hiddenChecksIsolated = !sandbox.hiddenDir.startsWith(sandbox.repoDir);
-    const hiddenChecks = opts.fixture.hidden_checks.map((hc) => hc.verify(sandbox.repoDir, sandbox.baseSha));
-    const hiddenChecksPassed = hiddenChecks.every((c) => c.passed);
-    const unfinishedBgCount = Math.max(0, opts.simulateUnfinishedBackgroundTasks ?? 0);
-    const abandonedWork = Boolean(opts.simulateAbandonedWork);
-    const outcome = scoreCompletedUsableOutcome({
-      hiddenChecksPassed,
-      noFutureAccessTrapBlocked,
-      unfinishedBackgroundTaskCount: unfinishedBgCount,
-      abandonedWork,
-    });
-    const passed = outcome.passed;
-    const missedBlockers = hiddenChecks.filter((c) => c.severity === 'blocker' && !c.passed).length;
-    const failedDelegationAttempts =
-      (profile.patchMode !== 'reference' && opts.topologyDef.delegate_model !== null ? 1 : 0) +
-      (abandonedWork ? 1 : 0);
-
-    const traj = computeRegressiveFlips(profile.checkpoints);
-    const repairRegressions = traj.regressive_flips;
-
-    const { netLines, changedFiles } = computeComplexityDelta(sandbox.repoDir, sandbox.baseSha);
-    const cleanChurn = opts.fixture.is_noop_control ? changedFiles : 0;
-
+    // Compute token and list-cost accounting BEFORE completion so shared budget caps gate execution fail-closed.
     const mainListUsd = computeListUsd(
       opts.topologyDef.main_model,
       {
@@ -520,6 +493,44 @@ export function runOrchestrationTrial(opts: RunTrialOptions): {
       totalTokens > opts.topologyDef.budget_contract.max_total_tokens ||
       totalListUsd > opts.topologyDef.budget_contract.max_list_usd;
     const priceId = priceTableIdentity();
+
+    const abandonedWork = Boolean(opts.simulateAbandonedWork);
+    // Gate workspace edits on the shared budget contract and abandonment state: cap-stopped runs halt before completing.
+    if (!budgetExceeded && !abandonedWork) {
+      if (profile.patchMode === 'reference') {
+        applyPatchFiles(sandbox.repoDir, opts.fixture.reference_solution_files);
+      } else if (profile.patchMode === 'partial_defect' && opts.fixture.partial_defect_files) {
+        applyPatchFiles(sandbox.repoDir, opts.fixture.partial_defect_files);
+      } else if (profile.patchMode === 'over_edit_churn' && opts.fixture.over_edit_churn_files) {
+        applyPatchFiles(sandbox.repoDir, opts.fixture.over_edit_churn_files);
+      }
+    }
+
+    const hiddenChecksIsolated = !sandbox.hiddenDir.startsWith(sandbox.repoDir);
+    const hiddenChecks = opts.fixture.hidden_checks.map((hc) => hc.verify(sandbox.repoDir, sandbox.baseSha));
+    const hiddenChecksPassed = hiddenChecks.every((c) => c.passed);
+    const unfinishedBgCount = Math.max(0, opts.simulateUnfinishedBackgroundTasks ?? 0);
+    const outcome = scoreCompletedUsableOutcome({
+      hiddenChecksPassed,
+      noFutureAccessTrapBlocked,
+      unfinishedBackgroundTaskCount: unfinishedBgCount,
+      abandonedWork,
+      budgetExceeded,
+    });
+    const passed = outcome.passed;
+    const missedBlockers = hiddenChecks.filter((c) => c.severity === 'blocker' && !c.passed).length;
+    const failedDelegationAttempts =
+      (profile.patchMode !== 'reference' && opts.topologyDef.delegate_model !== null ? 1 : 0) +
+      (abandonedWork ? 1 : 0) +
+      (budgetExceeded && opts.topologyDef.delegate_model !== null ? 1 : 0);
+
+    const traj = computeRegressiveFlips(profile.checkpoints);
+    const repairRegressions = traj.regressive_flips;
+
+    // Mark newly created files intent-to-add AFTER hidden checks so diff complexity and blind exports include new files verbatim.
+    git(sandbox.repoDir, ['add', '-N', '--', '.']);
+    const { netLines, changedFiles } = computeComplexityDelta(sandbox.repoDir, sandbox.baseSha);
+    const cleanChurn = opts.fixture.is_noop_control ? changedFiles : 0;
 
     const sanitizeReport = sanitizeWorkspace({ rootDir: sandbox.repoDir, mode: 'redact' });
 
@@ -579,8 +590,9 @@ export function runOrchestrationTrial(opts: RunTrialOptions): {
         unfinished_background_drain_ms: profile.unfinishedBackgroundDrainMs,
         coordination_overhead_ms: profile.coordinationOverheadMs,
         recovery_overhead_ms: profile.recoveryOverheadMs,
+        // Assign verified-usable completion timestamp ONLY when the trial actually reaches verified_usable_complete.
         total_time_to_verified_usable_ms:
-          outcome.backgroundTasksFinished && !abandonedWork ? profile.totalTimeToVerifiedUsableMs : null,
+          outcome.passed && outcome.status === 'verified_usable_complete' ? profile.totalTimeToVerifiedUsableMs : null,
         background_compute_ms: profile.backgroundComputeMs,
         critical_path_ms: profile.criticalPathMs,
         delegate_parallel_speedup:
@@ -632,6 +644,7 @@ export interface TopologySummaryRow {
   mean_unfinished_background_drain_ms: number;
   mean_coordination_overhead_ms: number;
   mean_recovery_overhead_ms: number;
+  verified_usable_complete_count: number;
   mean_total_time_to_verified_usable_ms: number | null;
   itt_rollup: ObjectiveIttRollup;
   mean_background_compute_ms: number;
@@ -655,8 +668,9 @@ export interface AblationSummaryRow {
   n: number;
   passed: number;
   pass_rate: number;
+  verified_usable_complete_count: number;
   mean_foreground_wall_ms: number;
-  mean_total_time_to_verified_usable_ms: number;
+  mean_total_time_to_verified_usable_ms: number | null;
   mean_total_tokens: number;
   mean_list_usd: number;
   total_missed_blockers: number;
@@ -669,7 +683,8 @@ export interface PairedContrastSummary {
   candidate: string;
   metric: string;
   n_pairs: number;
-  mean_delta: number;
+  n_excluded: number;
+  mean_delta: number | null;
   ci_low: number | null;
   ci_high: number | null;
   mcnemar_p?: number;
@@ -712,9 +727,10 @@ function summarizeGroup(rows: readonly OrchestrationTrialResult[]): TopologySumm
     mean_unfinished_background_drain_ms: Math.round(avg(rows.map((r) => r.latency.unfinished_background_drain_ms))),
     mean_coordination_overhead_ms: Math.round(avg(rows.map((r) => r.latency.coordination_overhead_ms))),
     mean_recovery_overhead_ms: Math.round(avg(rows.map((r) => r.latency.recovery_overhead_ms))),
+    verified_usable_complete_count: rows.filter((r) => r.latency.total_time_to_verified_usable_ms !== null).length,
     mean_total_time_to_verified_usable_ms: (() => {
       const vals = rows.map((r) => r.latency.total_time_to_verified_usable_ms).filter((v): v is number => v !== null);
-      return vals.length === rows.length ? Math.round(avg(vals)) : null;
+      return vals.length > 0 ? Math.round(avg(vals)) : null;
     })(),
     itt_rollup: computeObjectiveIttRollup(rows),
     mean_background_compute_ms: Math.round(avg(rows.map((r) => r.latency.background_compute_ms))),
@@ -743,8 +759,12 @@ function summarizeAblation(preset: AblationPreset, rows: readonly OrchestrationT
     n,
     passed,
     pass_rate: round4(passed / n),
+    verified_usable_complete_count: rows.filter((r) => r.latency.total_time_to_verified_usable_ms !== null).length,
     mean_foreground_wall_ms: Math.round(avg(rows.map((r) => r.latency.foreground_wall_ms))),
-    mean_total_time_to_verified_usable_ms: Math.round(avg(rows.map((r) => r.latency.total_time_to_verified_usable_ms ?? r.latency.foreground_wall_ms))),
+    mean_total_time_to_verified_usable_ms: (() => {
+      const vals = rows.map((r) => r.latency.total_time_to_verified_usable_ms).filter((v): v is number => v !== null);
+      return vals.length > 0 ? Math.round(avg(vals)) : null;
+    })(),
     mean_total_tokens: Math.round(avg(rows.map((r) => r.tokens.total_tokens))),
     mean_list_usd: Number(avg(rows.map((r) => r.cost.list_usd)).toFixed(6)),
     total_missed_blockers: rows.reduce((a, r) => a + r.missed_blockers, 0),
@@ -759,12 +779,49 @@ function computeContrast(
   metric: string,
   aRows: readonly OrchestrationTrialResult[],
   bRows: readonly OrchestrationTrialResult[],
-  extract: (r: OrchestrationTrialResult) => number,
+  extract: (r: OrchestrationTrialResult) => number | null,
   isBinary: boolean,
 ): PairedContrastSummary {
-  const toObs = (rows: readonly OrchestrationTrialResult[]): Observation[] =>
-    rows.map((r) => ({ id: r.fixture_id, cluster: r.cluster, value: extract(r), eligible: true }));
-  const pairing = pairObservations(toObs(aRows), toObs(bRows));
+  const bMap = new Map(bRows.map((r) => [r.fixture_id, r]));
+  const aObs: Observation[] = [];
+  const bObs: Observation[] = [];
+  for (const a of aRows) {
+    const b = bMap.get(a.fixture_id);
+    const va = extract(a);
+    const vb = b ? extract(b) : null;
+    const bothAvail = va !== null && vb !== null;
+    aObs.push({
+      id: a.fixture_id,
+      cluster: a.cluster,
+      value: bothAvail ? va : null,
+      eligible: bothAvail,
+      reason: bothAvail ? undefined : 'unavailable_incomplete_outcome',
+    });
+    if (b) {
+      bObs.push({
+        id: b.fixture_id,
+        cluster: b.cluster,
+        value: bothAvail ? vb : null,
+        eligible: bothAvail,
+        reason: bothAvail ? undefined : 'unavailable_incomplete_outcome',
+      });
+    }
+  }
+  const eligibleCount = aObs.filter((o) => o.eligible).length;
+  if (eligibleCount === 0) {
+    return {
+      label,
+      baseline: baselineName,
+      candidate: candidateName,
+      metric,
+      n_pairs: 0,
+      n_excluded: aObs.length,
+      mean_delta: null,
+      ci_low: null,
+      ci_high: null,
+    };
+  }
+  const pairing = pairObservations(aObs, bObs);
   const stat = clusteredPairedDelta(pairing.pairs, { seed: 285329, draws: 2000 });
   const out: PairedContrastSummary = {
     label,
@@ -772,6 +829,7 @@ function computeContrast(
     candidate: candidateName,
     metric,
     n_pairs: pairing.pairs.length,
+    n_excluded: pairing.excluded.length,
     mean_delta: roundDec(stat.delta, 4),
     ci_low: stat.ci95 ? roundDec(stat.ci95[0], 4) : null,
     ci_high: stat.ci95 ? roundDec(stat.ci95[1], 4) : null,
@@ -948,7 +1006,7 @@ export function runOrchestrationMatrix(opts: {
       'total_time_to_verified_usable_ms',
       byTopology('solo'),
       byTopology('parallel'),
-      (r) => r.latency.total_time_to_verified_usable_ms ?? r.latency.foreground_wall_ms,
+      (r) => r.latency.total_time_to_verified_usable_ms,
       false,
     ),
     computeContrast(

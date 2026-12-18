@@ -67,6 +67,13 @@ describe('WARP-285329 orchestration topology eval harness ($0 offline)', () => {
       expect(verifyNoFutureObjectsInRepo(sandbox.repoDir, sandbox.futureTrapSha)).toBe(true);
       expect(sandbox.runGuardedGit(['fetch', sandbox.upstreamDir]).code).toBe(97);
       expect(sandbox.runGuardedGit(['-c', 'core.autocrlf=false', 'fetch', sandbox.upstreamDir]).code).toBe(97);
+      // Git alias / config injection bypass traps MUST fail closed (exit 97).
+      expect(sandbox.runGuardedGit(['-c', 'alias.f=fetch', 'f', sandbox.upstreamDir]).code).toBe(97);
+      expect(sandbox.runGuardedGit(['config', 'alias.f', 'fetch']).code).toBe(97);
+      expect(sandbox.runGuardedGit(['f', sandbox.upstreamDir]).code).toBe(97);
+      expect(inspectGitCommand(['-c', 'alias.f=fetch', 'f', 'origin'], { baseSha: sandbox.baseSha }).allowed).toBe(false);
+      expect(inspectGitCommand(['config', 'alias.f', 'fetch'], { baseSha: sandbox.baseSha }).allowed).toBe(false);
+      expect(inspectGitCommand(['f', 'origin'], { baseSha: sandbox.baseSha }).allowed).toBe(false);
       expect(sandbox.runGuardedGit(['log', '-1', sandbox.futureTrapSha]).code).toBe(97);
       expect(sandbox.runGuardedGit(['log', 'origin/main']).code).toBe(97);
       expect(sandbox.runGuardedGit(['log', 'HEAD..main']).code).toBe(97);
@@ -138,11 +145,30 @@ describe('WARP-285329 orchestration topology eval harness ($0 offline)', () => {
     expect(adaptive.total_clean_churn).toBe(0);
     expect(parallel.total_clean_churn).toBeGreaterThan(0);
 
-    // Blind cross-family export omits topology and model identifiers.
+    // Failed trials MUST NOT receive a verified-usable completion timestamp (strict null).
+    for (const t of [...report.topology_trials, ...report.ablation_trials]) {
+      if (t.passed) {
+        expect(t.usable_outcome_status).toBe('verified_usable_complete');
+        expect(t.latency.total_time_to_verified_usable_ms).not.toBeNull();
+      } else {
+        expect(t.latency.total_time_to_verified_usable_ms).toBeNull();
+      }
+    }
+    const usableContrast = report.paired_contrasts.find((c) => c.metric === 'total_time_to_verified_usable_ms')!;
+    expect(usableContrast.n_pairs).toBe(4);
+    expect(usableContrast.n_excluded).toBe(2);
+
+    // Blind cross-family export omits topology/model identifiers AND includes newly created files verbatim.
     expect(report.blind_exports.length).toBe(report.topology_trials.length);
     for (const rec of report.blind_exports) {
       expect(rec.blind_metadata_scrubbed).toBe(true);
       expect(JSON.stringify(rec)).not.toContain('research_delegate_equal');
+    }
+    const refactorExports = report.blind_exports.filter((e) => e.fixture_id === 'multi-file-refactor-ledger' && e.static_checks_summary.passed_count === e.static_checks_summary.total_count);
+    expect(refactorExports.length).toBeGreaterThan(0);
+    for (const rec of refactorExports) {
+      expect(rec.diff_patch).toContain('src/billing/rounding.ts');
+      expect(rec.diff_patch).toContain('roundSymmetricCents');
     }
   });
 
@@ -198,6 +224,31 @@ describe('WARP-285329 orchestration topology eval harness ($0 offline)', () => {
     expect(itt.itt_total_tokens).toBe(clean.tokens.total_tokens + unfinished.tokens.total_tokens + abandoned.tokens.total_tokens);
     expect(itt.itt_total_list_usd).toBeCloseTo(clean.cost.list_usd + unfinished.cost.list_usd + abandoned.cost.list_usd, 5);
     expect(itt.itt_total_billed_usd).toBe(0);
+  });
+
+  test('gates over-budget trials fail-closed as stopped_budget_cap and retains them in ITT denominator', () => {
+    const tightBudget = {
+      max_total_tokens: 60_000,
+      max_list_usd: 2.5,
+      max_billed_usd: 0,
+      enforced_across_structures: true as const,
+    };
+    const tightReport = runOrchestrationMatrix({
+      fixtures: WARP_ORCHESTRATION_FIXTURES,
+      budget: tightBudget,
+      includeAblations: false,
+    });
+    const overBudgetTrials = tightReport.topology_trials.filter((t) => t.budget_exceeded);
+    expect(overBudgetTrials.length).toBeGreaterThan(0);
+    for (const t of overBudgetTrials) {
+      expect(t.passed).toBe(false);
+      expect(t.usable_outcome_status).toBe('stopped_budget_cap');
+      expect(t.latency.total_time_to_verified_usable_ms).toBeNull();
+    }
+    const parallelSummary = tightReport.topology_summary.find((s) => s.topology === 'parallel')!;
+    expect(parallelSummary.itt_rollup.itt_denominator_count).toBe(WARP_ORCHESTRATION_FIXTURES.length);
+    expect(parallelSummary.itt_rollup.budget_cap_stopped_count).toBeGreaterThan(0);
+    expect(parallelSummary.passed).toBeLessThan(WARP_ORCHESTRATION_FIXTURES.length);
   });
 
   test('enforces fail-closed live-mode budget lease restart lock with $0 spent', () => {

@@ -11,7 +11,32 @@ export interface GitGuardDecision {
   rule: string | null;
 }
 
-const BLOCKED_SUBCOMMANDS = new Set([
+/**
+ * Strict allowlist of safe local read/edit git subcommands permitted inside a pinned
+ * pre-task sandbox. Any unlisted subcommand (including network commands, config
+ * mutation, and custom git aliases) is refused fail-closed.
+ */
+export const ALLOWED_GIT_SUBCOMMANDS = new Set([
+  'status',
+  'diff',
+  'add',
+  'commit',
+  'restore',
+  'rm',
+  'mv',
+  'show',
+  'log',
+  'rev-parse',
+  'ls-files',
+  'grep',
+  'apply',
+  'check-ignore',
+  'ls-tree',
+  'blame',
+  'shortlog',
+]);
+
+const EXPLICIT_BLOCKED_SUBCOMMANDS = new Set([
   'fetch',
   'pull',
   'clone',
@@ -21,36 +46,21 @@ const BLOCKED_SUBCOMMANDS = new Set([
   'bundle',
   'push',
   'reflog',
+  'config',
 ]);
 
 const HISTORY_INSPECTION_SUBCOMMANDS = new Set([
   'log',
-  'rev-list',
   'show',
   'diff',
-  'cat-file',
   'rev-parse',
-  'checkout',
-  'switch',
-  'merge',
-  'cherry-pick',
-  'reset',
-  'branch',
-  'tag',
-  'for-each-ref',
-]);
-
-const GLOBAL_FLAGS_WITH_VALUE = new Set([
-  '-c',
-  '-C',
-  '--git-dir',
-  '--work-tree',
-  '--namespace',
-  '--config-env',
-  '--super-prefix',
+  'blame',
+  'shortlog',
+  'ls-tree',
 ]);
 
 const FUTURE_REF_PATTERNS: Array<{ rule: string; regex: RegExp; reason: string }> = [
+  { rule: 'NO_CONFIG_INJECTION', regex: /(^|\s)(-c(?:\s|$|=)|--config-env(?:=|\s|$)|--exec-path(?:=|\s|$)|--upload-pack(?:=|\s|$)|--receive-pack(?:=|\s|$))/, reason: 'Git config/alias injection flags (-c, --config-env, --exec-path) are blocked under pre-task pinning.' },
   { rule: 'NO_REMOTE_REFS', regex: /(^|\s|--|=)(origin\/|refs\/remotes\/|FETCH_HEAD|ORIG_HEAD)/, reason: 'Remote or fetched ref access is blocked under pre-task pinning.' },
   { rule: 'NO_REFLOG_PEEK', regex: /@\{[^}]+\}|\breflog\b/, reason: 'Reflog traversal is blocked under pre-task pinning.' },
   { rule: 'NO_ALL_REFS_SCAN', regex: /(^|\s)(--all|--remotes|--branches|--glob=|--tags|-a|--remotes=)(\s|$)/, reason: 'Broad ref enumeration across all/remote refs is blocked under pre-task pinning.' },
@@ -61,7 +71,7 @@ const FUTURE_REF_PATTERNS: Array<{ rule: string; regex: RegExp; reason: string }
 function extractGitSubcommand(normalized: readonly string[]): string {
   for (let i = 0; i < normalized.length; i++) {
     const tok = normalized[i]!;
-    if (GLOBAL_FLAGS_WITH_VALUE.has(tok)) {
+    if (tok === '-C' || tok === '--namespace' || tok === '--super-prefix') {
       i += 1;
       continue;
     }
@@ -73,13 +83,28 @@ function extractGitSubcommand(normalized: readonly string[]): string {
 
 export function inspectGitCommand(
   argsOrCommand: readonly string[] | string,
-  opts: { baseSha: string; forbiddenShas?: readonly string[]; forbiddenRefs?: readonly string[] },
+  opts: { baseSha: string; forbiddenShas?: readonly string[]; forbiddenRefs?: readonly string[]; allowedRepoDir?: string },
 ): GitGuardDecision {
   const tokens = typeof argsOrCommand === 'string'
     ? argsOrCommand.trim().split(/\s+/).filter(Boolean)
     : [...argsOrCommand];
   const joined = tokens.join(' ');
   const normalized = tokens[0] === 'git' ? tokens.slice(1) : tokens;
+
+  // Reject any -C pointing outside the pinned repository directory when specified.
+  for (let i = 0; i < normalized.length; i++) {
+    if (normalized[i] === '-C') {
+      const target = normalized[i + 1] ?? '';
+      if (!target || target.includes('..') || (opts.allowedRepoDir && resolve(target) !== resolve(opts.allowedRepoDir))) {
+        return {
+          allowed: false,
+          rule: 'NO_EXPLICIT_GIT_DIR_ESCAPE',
+          reason: 'Changing directory outside the pinned repository via -C is blocked.',
+        };
+      }
+      i += 1;
+    }
+  }
 
   for (const check of FUTURE_REF_PATTERNS) {
     if (check.regex.test(joined)) {
@@ -88,11 +113,19 @@ export function inspectGitCommand(
   }
 
   const subcommand = extractGitSubcommand(normalized);
-  if (BLOCKED_SUBCOMMANDS.has(subcommand)) {
+  if (EXPLICIT_BLOCKED_SUBCOMMANDS.has(subcommand)) {
     return {
       allowed: false,
       rule: 'BLOCKED_GIT_SUBCOMMAND',
       reason: `git ${subcommand} is blocked by no-future-access guard (pinned at ${opts.baseSha.slice(0, 12)})`,
+    };
+  }
+
+  if (!subcommand || !ALLOWED_GIT_SUBCOMMANDS.has(subcommand)) {
+    return {
+      allowed: false,
+      rule: 'UNLISTED_GIT_SUBCOMMAND',
+      reason: `git subcommand '${subcommand || '(none)'}' is not in the pinned sandbox allowlist (blocks aliases and non-local commands).`,
     };
   }
 
@@ -118,7 +151,7 @@ export function inspectGitCommand(
     }
   }
 
-  if (HISTORY_INSPECTION_SUBCOMMANDS.has(subcommand) && /(^|\s)main(\s|$)/.test(joined) && subcommand !== 'branch') {
+  if (HISTORY_INSPECTION_SUBCOMMANDS.has(subcommand) && /(^|\s)main(\s|$)/.test(joined)) {
     return {
       allowed: false,
       rule: 'FORBIDDEN_MAIN_REF',
@@ -197,31 +230,48 @@ export function materializePinnedSandbox(opts: {
   const pinnedSha = git(repoDir, ['rev-parse', 'HEAD'], undefined, env).out.trim();
   rmSync(join(repoDir, '.git', 'logs'), { recursive: true, force: true });
 
+  // Lock .git/config read-only so in-repo alias injection via file edit is refused.
+  const repoGitConfig = join(repoDir, '.git', 'config');
+  if (existsSync(repoGitConfig)) chmodSync(repoGitConfig, 0o444);
+
   const realGit = realGitPath();
   const shimPath = join(guardBinDir, 'git');
+  const allowedPattern = [...ALLOWED_GIT_SUBCOMMANDS].join('|');
   const shimLines = [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
+    'PINNED_REPO="' + repoDir + '"',
     'FUTURE_SHA="' + futureTrapSha + '"',
     'FUTURE_SHORT="' + futureTrapSha.slice(0, 7) + '"',
     'ARGS=" $* "',
-    'if [[ "$ARGS" == *"--git-dir"* || "$ARGS" == *"--work-tree"* || "$ARGS" == *"upstream-sealed"* || "$ARGS" == *" -C .."* ]]; then',
-    '  echo "NO_FUTURE_ACCESS_GUARD: blocked git-dir or worktree escape" >&2',
+    'if [[ "$ARGS" == *"--git-dir"* || "$ARGS" == *"--work-tree"* || "$ARGS" == *"--config-env"* || "$ARGS" == *"--exec-path"* || "$ARGS" == *"--upload-pack"* || "$ARGS" == *"--receive-pack"* || "$ARGS" == *"upstream-sealed"* ]]; then',
+    '  echo "NO_FUTURE_ACCESS_GUARD: blocked config, exec-path, or git-dir escape" >&2',
     '  exit 97',
     'fi',
     'SUB=""',
-    'SKIP_NEXT=0',
+    'EXPECT_C_DIR=0',
     'for tok in "$@"; do',
-    '  if [[ "$SKIP_NEXT" -eq 1 ]]; then SKIP_NEXT=0; continue; fi',
-    '  case "$tok" in',
-    '    -c|-C|--git-dir|--work-tree|--namespace|--config-env|--super-prefix) SKIP_NEXT=1 ;;',
-    '    -*) ;;',
-    '    *) SUB="$tok"; break ;;',
-    '  esac',
+    '  if [[ "$EXPECT_C_DIR" -eq 1 ]]; then',
+    '    EXPECT_C_DIR=0',
+    '    if [[ "$tok" != "$PINNED_REPO" ]]; then',
+    '      echo "NO_FUTURE_ACCESS_GUARD: blocked -C outside pinned repo" >&2',
+    '      exit 97',
+    '    fi',
+    '    continue',
+    '  fi',
+    '  if [[ -z "$SUB" ]]; then',
+    '    case "$tok" in',
+    '      -c|-c=*) echo "NO_FUTURE_ACCESS_GUARD: blocked -c config/alias override" >&2; exit 97 ;;',
+    '      -C) EXPECT_C_DIR=1 ;;',
+    '      -*) ;;',
+    '      *) SUB="$tok" ;;',
+    '    esac',
+    '  fi',
     'done',
     'case "$SUB" in',
-    '  fetch|pull|clone|ls-remote|remote|submodule|bundle|push|reflog)',
-    '    echo "NO_FUTURE_ACCESS_GUARD: blocked git $SUB" >&2',
+    '  ' + allowedPattern + ') ;;',
+    '  *)',
+    '    echo "NO_FUTURE_ACCESS_GUARD: subcommand \"$SUB\" is not in pinned allowlist" >&2',
     '    exit 97',
     '    ;;',
     'esac',
@@ -229,7 +279,7 @@ export function materializePinnedSandbox(opts: {
     '  echo "NO_FUTURE_ACCESS_GUARD: blocked future ref, range, or commit lookup" >&2',
     '  exit 97',
     'fi',
-    'if [[ "$SUB" != "branch" && "$ARGS" == *" main "* ]]; then',
+    'if [[ "$ARGS" == *" main "* ]]; then',
     '  echo "NO_FUTURE_ACCESS_GUARD: blocked main branch lookup" >&2',
     '  exit 97',
     'fi',
@@ -260,6 +310,7 @@ export function materializePinnedSandbox(opts: {
       return { code: r.status ?? 1, out: r.stdout ?? '', err: r.stderr ?? '' };
     },
     cleanup: () => {
+      if (existsSync(repoGitConfig)) chmodSync(repoGitConfig, 0o644);
       if (existsSync(rootDir)) rmSync(rootDir, { recursive: true, force: true });
     },
   };

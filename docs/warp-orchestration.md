@@ -37,10 +37,10 @@ Mutating either model assignment or budget cap on any of the five structural set
 
 ## Anti-leakage, isolation, and accounting invariants
 
-- **Pre-task pinning and no-future-access guard:** [runner/orchestration/git-guard.ts](../runner/orchestration/git-guard.ts) materializes each trial in a fresh repository pinned at `base_sha` with zero remotes and zero post-task commits, alongside a separate upstream repository holding a post-task trap commit. Both the static inspector (`inspectGitCommand`) and a runtime `git` wrapper shim block `fetch`, `pull`, `clone`, `remote`, `ls-remote`, `reflog`, remote refs (`origin/*`, `FETCH_HEAD`), broad ref scans (`--all`, `--remotes`), commit ranges (`..`), `main` lookups, `--git-dir` escapes, and forbidden future commit SHAs with exit code `97`.
-- **Separated hidden checks and blind exports:** Frozen hidden checks live outside the agent-visible workspace and execute real TypeScript behavioral probes on patched modules. Each trial emits a scrubbed `BlindEvalExportRecord` with topology, model, and stage labels removed for independent cross-family review.
-- **Unfinished-background negative trap:** A fast foreground reply returned while required background tasks remain pending cannot score as a completed usable outcome (`usable_outcome_status = "incomplete_background_pending"`, `passed = false`, `total_time_to_verified_usable_ms = null`).
-- **Intent-to-treat (ITT) objective denominator:** `computeObjectiveIttRollup` retains failed delegations, recovery attempts, unfinished background runs, and abandoned work inside the original objective denominator for outcome rate, tokens, list cost, and compute/coordination latency.
+- **Pre-task pinning and no-future-access guard:** [runner/orchestration/git-guard.ts](../runner/orchestration/git-guard.ts) materializes each trial in a fresh repository pinned at `base_sha` with zero remotes, read-only `.git/config`, and zero post-task commits, alongside a separate upstream repository holding a post-task trap commit. Both the static inspector (`inspectGitCommand`) and a runtime `git` wrapper shim enforce a strict local subcommand allowlist and block `-c`, `--config-env`, `config`, custom aliases, `--exec-path`, `fetch`, `pull`, `clone`, `remote`, `ls-remote`, `reflog`, remote refs (`origin/*`, `FETCH_HEAD`), broad ref scans (`--all`, `--remotes`), commit ranges (`..`), `main` lookups, `-C`/`--git-dir` escapes, and forbidden future commit SHAs with exit code `97`.
+- **Separated hidden checks and blind exports:** Frozen hidden checks live outside the agent-visible workspace and execute real TypeScript behavioral probes on patched modules. After hidden checks finish, newly created files are marked intent-to-add (`git add -N`) so both complexity deltas and scrubbed `BlindEvalExportRecord` patches include new files verbatim with topology, model, and stage labels removed.
+- **Unfinished-background negative trap and fail-closed budget cap:** A fast foreground reply returned while required background tasks remain pending cannot score as a completed usable outcome (`usable_outcome_status = "incomplete_background_pending"`, `passed = false`, `total_time_to_verified_usable_ms = null`). Trials exceeding the shared token or list-USD budget stop before completing (`usable_outcome_status = "stopped_budget_cap"`, `passed = false`, `total_time_to_verified_usable_ms = null`). Every non-passing trial records `total_time_to_verified_usable_ms = null`, and paired latency contrasts exclude incomplete pairs instead of substituting foreground wall time.
+- **Intent-to-treat (ITT) objective denominator:** `computeObjectiveIttRollup` retains failed delegations, recovery attempts, budget-capped stops, unfinished background runs, and abandoned work inside the original objective denominator for outcome rate, tokens, list cost, and compute/coordination latency.
 - **Initial ask vs timed steers and candidate pool provenance:** Every fixture and sample candidate in [candidate-pool.sample.json](../tasks/repo/warp-orchestration-v1/dev/candidate-pool.sample.json) separates `initial_ask` from `timed_steers`, records `reconstructed_context`, and covers bug fixes, multi-file refactors, Markdown skills, CI workflow fixes, deletion wins, justified no-op controls, and failed/abandoned runs.
 
 ## Commands
@@ -57,33 +57,33 @@ bun test ./tests/warp-orchestration.test.ts
 
 ## Measured `$0.00` mechanical verification results (n = 6 synthetic fixtures)
 
-All four metric pillars are kept strictly distinct below: (a) time to first useful foreground response, (b) time to independently verified usable completion, (c) aggregate compute and coordination cost, and (d) correctness, retained safeguards, and unnecessary work. Billed external API cost across all 78 offline trials (36 topology + 42 ablation) is `$0.00`.
+All four metric pillars are kept strictly distinct below: (a) time to first useful foreground response, (b) time to independently verified usable completion (averaged strictly over trials that reached `verified_usable_complete`, with failed or incomplete trials recorded as `null`), (c) aggregate compute and coordination cost across the full intent-to-treat denominator, and (d) correctness, retained safeguards, and unnecessary work. Billed external API cost across all 78 offline trials (36 topology + 42 ablation) is `$0.00`. These deterministic mechanical-verification tables are reproduced directly via `bun run warp-orchestration run --json` and `bun run warp-orchestration context-eval --json`; because they are keyless synthetic mechanics checks rather than counted live benchmark runs, they intentionally do not add entries to [receipts-manifest.json](receipts-manifest.json).
 
 ### 1. Topology comparison (6 setups x 6 fixtures = 36 trials)
 
-| Setup | Comparison group | (a) Foreground ms | (b) Verified usable ms (drain / coord / recov) | (c) Bg compute ms | (c) Mean tokens | (c) Mean list USD | (d) Pass | (d) Missed blockers / Reg / Churn | (d) Guard & Parity |
+| Setup | Comparison group | (a) Foreground ms | (b) Verified usable ms (complete n; drain / coord / recov) | (c) Bg compute ms | (c) Mean tokens | (c) Mean list USD | (d) Pass | (d) Missed blockers / Reg / Churn | (d) Guard & Parity |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
-| `solo` | structural equal model+budget | 21000 | 22375 (0 / 0 / 1375) | 0 | 56933 | $0.1166 | 5/6 | 2 / 1 / 0 | true / true |
-| `research_delegate_equal` | structural equal model+budget | 17267 | 20417 (1283 / 1867 / 0) | 8750 | 92283 | $0.2013 | 6/6 | 0 / 0 / 0 | true / true |
-| `research_delegate_cheaper` | model substitution | 17267 | 21792 (1283 / 1867 / 1375) | 8750 | 92283 | $0.1590 | 5/6 | 2 / 1 / 0 | true / true |
-| `parallel` | structural equal model+budget | 13417 | 24162 (5600 / 4550 / 595) | 24500 | 124950 | $0.2874 | 5/6 | 1 / 1 / 1 | true / true |
-| `captain` | structural equal model+budget | 15400 | 21467 (2800 / 3267 / 0) | 19250 | 110833 | $0.2566 | 6/6 | 0 / 0 / 0 | true / true |
-| `adaptive` | structural equal model+budget | 18173 | 20558 (972 / 1413 / 0) | 6625 | 83698 | $0.1808 | 6/6 | 0 / 0 / 0 | true / true |
+| `solo` | structural equal model+budget | 21000 | 19800 (n=5; 0 / 0 / 1375) | 0 | 56933 | $0.1166 | 5/6 | 2 / 1 / 0 | true / true |
+| `research_delegate_equal` | structural equal model+budget | 17267 | 20417 (n=6; 1283 / 1867 / 0) | 8750 | 92283 | $0.2013 | 6/6 | 0 / 0 / 0 | true / true |
+| `research_delegate_cheaper` | model substitution | 17267 | 19250 (n=5; 1283 / 1867 / 1375) | 8750 | 92283 | $0.1590 | 5/6 | 2 / 1 / 0 | true / true |
+| `parallel` | structural equal model+budget | 13417 | 24846 (n=5; 5600 / 4550 / 595) | 24500 | 124950 | $0.2874 | 5/6 | 1 / 1 / 1 | true / true |
+| `captain` | structural equal model+budget | 15400 | 21467 (n=6; 2800 / 3267 / 0) | 19250 | 110833 | $0.2566 | 6/6 | 0 / 0 / 0 | true / true |
+| `adaptive` | structural equal model+budget | 18173 | 20558 (n=6; 972 / 1413 / 0) | 6625 | 83698 | $0.1808 | 6/6 | 0 / 0 / 0 | true / true |
 
-Notice the separation between pillars (a) and (b): `parallel` cuts mean foreground response time by `-7583 ms` relative to `solo` (95% cluster CI `[-8992, -6175]`), yet takes `+1787 ms` longer to reach an independently verified usable completion (`24162 ms` vs `22375 ms`, 95% CI `[-1082, +3893]`) once background drain, coordination overhead, and recovery are included.
+Notice the separation between pillars (a) and (b): `parallel` cuts mean foreground response time by `-7583 ms` relative to `solo` (95% cluster CI `[-8992, -6175]`, `n = 6` pairs), yet on the fixtures where both setups actually achieved verified usable completion (`n = 4` pairs, `2` incomplete pairs excluded without substituting foreground time), `parallel` takes `+2558 ms` longer (`95%` cluster CI `[+2035, +3108]`) once background drain, coordination overhead, and recovery are included.
 
 ### 2. Paired single-factor stage ablations and interactions (n = 6 fixtures on orchestrated baseline)
 
-| Ablation preset | Dropped stages | Foreground ms | Verified usable ms | Mean tokens | Mean list USD | Pass | Missed blockers / Reg |
+| Ablation preset | Dropped stages | Foreground ms | Verified usable ms (complete n) | Mean tokens | Mean list USD | Pass | Missed blockers / Reg |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `baseline_full` | none | 15400 | 21467 | 110833 | $0.2566 | 6/6 | 0 / 0 |
-| `minus_spec` | `spec` | 13552 | 20673 | 108537 | $0.2457 | 5/6 | 2 / 1 |
-| `minus_research` | `research` | 11088 | 18530 | 105476 | $0.2311 | 5/6 | 2 / 1 |
-| `minus_second_reviewer` | `second_reviewer` | 12628 | 19749 | 107389 | $0.2402 | 5/6 | 1 / 1 |
-| `minus_memory` | `memory` | 14168 | 20235 | 92503 | $0.2468 | 6/6 | 0 / 0 |
-| `minus_captain` | `captain` | 13860 | 17500 | 87360 | $0.1915 | 6/6 | 0 / 0 |
-| `interaction_no_spec_no_second_reviewer` | `spec`, `second_reviewer` | 11113 | 19288 | 105507 | $0.2313 | 4/6 | 3 / 2 |
-| `interaction_research_only_no_captain_no_memory` | `captain`, `memory` | 12751 | 16391 | 69182 | $0.1824 | 6/6 | 0 / 0 |
+| `baseline_full` | none | 15400 | 21467 (n=6) | 110833 | $0.2566 | 6/6 | 0 / 0 |
+| `minus_spec` | `spec` | 13552 | 19675 (n=5) | 108537 | $0.2457 | 5/6 | 2 / 1 |
+| `minus_research` | `research` | 11088 | 16174 (n=5) | 105476 | $0.2311 | 5/6 | 2 / 1 |
+| `minus_second_reviewer` | `second_reviewer` | 12628 | 18748 (n=5) | 107389 | $0.2402 | 5/6 | 1 / 1 |
+| `minus_memory` | `memory` | 14168 | 20235 (n=6) | 92503 | $0.2468 | 6/6 | 0 / 0 |
+| `minus_captain` | `captain` | 13860 | 17500 (n=6) | 87360 | $0.1915 | 6/6 | 0 / 0 |
+| `interaction_no_spec_no_second_reviewer` | `spec`, `second_reviewer` | 11113 | 17302 (n=4) | 105507 | $0.2313 | 4/6 | 3 / 2 |
+| `interaction_research_only_no_captain_no_memory` | `captain`, `memory` | 12751 | 16391 (n=6) | 69182 | $0.1824 | 6/6 | 0 / 0 |
 
 ### 3. Synthetic context-format comparison (standing prose vs decision-local evidence)
 
@@ -138,3 +138,9 @@ The tables below price future live frontier runs directly from [runner/pricing/p
 | **GPT-6.3 Astra family (all 6 setups combined)** | **all 6** | **$3.5773** | **$35.77** | **$71.55** | **$71.55** | **$143.09** |
 
 Live runs require an explicit approved budget cap, a pre-run plan merged before the first counted trial, and isolated per-trial API leases via `openOrchestrationLiveLease`.
+
+## Changelog
+
+### 2026-12-18: first version and pre-merge hardening
+
+Added the offline orchestration topology evaluation harness (`runner/orchestration/`), synthetic dev fixtures (`tasks/repo/warp-orchestration-v1/dev/`), synthetic context-format comparison, and priced paid-expansion tables. Hardened the pre-task git guard with a strict local subcommand allowlist blocking `-c`/`config` alias overrides, restricted `total_time_to_verified_usable_ms` strictly to passing `verified_usable_complete` outcomes without foreground substitution, included newly created files in blind patch exports via `git add -N`, and enforced fail-closed `stopped_budget_cap` gating inside the shared budget contract. Why: establishes keyless mechanical verification and priced expansion budgets before any live spend.

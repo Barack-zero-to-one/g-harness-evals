@@ -248,6 +248,7 @@ export interface CostBreakdown {
 export type UsableOutcomeStatus =
   | 'verified_usable_complete'
   | 'incomplete_background_pending'
+  | 'stopped_budget_cap'
   | 'failed_hidden_checks'
   | 'failed_guard_violation'
   | 'abandoned';
@@ -280,6 +281,7 @@ export interface ObjectiveIttRollup {
   recovery_attempt_count: number;
   abandoned_work_count: number;
   incomplete_background_count: number;
+  budget_cap_stopped_count: number;
   itt_outcome_rate: number;
   itt_total_tokens: number;
   itt_total_list_usd: number;
