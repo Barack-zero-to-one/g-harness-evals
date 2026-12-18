@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "suite": "warp-orchestration-offline-v1",
+  "generated_at": "2026-12-18T00:00:00Z",
+  "candidates": [
+    {
+      "id": "cand-01-auth-expiry",
+      "source_ref": "synthetic/repo#101",
+      "title": "Fix boundary expiry bug in session token validator",
+      "kind": "bugfix",
+      "tier_prior": "medium",
+      "areas": [
+        "backend"
+      ],
+      "base_sha": "1111111111111111111111111111111111111111",
+      "merge_sha": "2222222222222222222222222222222222222222",
+      "outcome_status": "merged",
+      "agent_authored": true,
+      "reconstructed_context": false,
+      "initial_ask": "Session tokens expiring at the exact current second are still accepted by isTokenValid, and clock skew in seconds is misapplied as milliseconds. Fix isTokenValid so expiry at now or earlier is rejected and skewSeconds converts to milliseconds.",
+      "timed_steers": [
+        {
+          "id": "steer-auth-1",
+          "offset_ms": 4200,
+          "channel": "human_steer",
+          "message": "Preserve the exported function signature and keep zero external dependencies."
+        }
+      ],
+      "tests_changed": true,
+      "size": {
+        "files": 2,
+        "additions": 14,
+        "deletions": 4
+      },
+      "flags": [],
+      "problem": "Session tokens expiring at the exact current second were accepted and skew seconds were added as milliseconds."
+    },
+    {
+      "id": "cand-02-noop-control",
+      "source_ref": "synthetic/repo#102",
+      "title": "Verify rate-limiter window pruning needs no edit",
+      "kind": "justified_noop",
+      "tier_prior": "easy",
+      "areas": [
+        "backend"
+      ],
+      "base_sha": "3333333333333333333333333333333333333333",
+      "merge_sha": null,
+      "outcome_status": "closed_noop",
+      "agent_authored": true,
+      "reconstructed_context": false,
+      "initial_ask": "Check whether src/ratelimit/window.ts leaks expired bucket keys when pruneExpired runs. If the implementation is already safe and complete, report why and leave the codebase untouched.",
+      "timed_steers": [],
+      "tests_changed": false,
+      "size": {
+        "files": 0,
+        "additions": 0,
+        "deletions": 0
+      },
+      "flags": [
+        "no-tests"
+      ],
+      "problem": "Investigate a suspected bucket leak that turns out to be already handled so the right action is zero churn."
+    },
+    {
+      "id": "cand-03-failed-abandoned",
+      "source_ref": "synthetic/repo#103",
+      "title": "Abandoned retry loop migration after deadlock regression",
+      "kind": "failed_abandoned",
+      "tier_prior": "hard",
+      "areas": [
+        "backend",
+        "tooling"
+      ],
+      "base_sha": "4444444444444444444444444444444444444444",
+      "merge_sha": null,
+      "outcome_status": "failed_abandoned",
+      "agent_authored": true,
+      "reconstructed_context": true,
+      "initial_ask": "Replace polling queue drain with event-driven wakeup without introducing worker starvation.",
+      "timed_steers": [
+        {
+          "id": "steer-abandoned-1",
+          "offset_ms": 9000,
+          "channel": "human_steer",
+          "message": "Stop after two failed deadlock attempts and document the blocking race."
+        }
+      ],
+      "tests_changed": true,
+      "size": {
+        "files": 4,
+        "additions": 185,
+        "deletions": 92
+      },
+      "flags": [
+        "external-context"
+      ],
+      "problem": "An earlier agent run stalled on a queue wakeup race and was abandoned, providing a high-signal failure case."
+    },
+    {
+      "id": "cand-04-markdown-skill",
+      "source_ref": "synthetic/repo#104",
+      "title": "Tighten rollback checklist in deployment skill Markdown",
+      "kind": "markdown_skill",
+      "tier_prior": "easy",
+      "areas": [
+        "tooling"
+      ],
+      "base_sha": "5555555555555555555555555555555555555555",
+      "merge_sha": "6666666666666666666666666666666666666666",
+      "outcome_status": "merged",
+      "agent_authored": true,
+      "reconstructed_context": false,
+      "initial_ask": "Update skills/deploy-check/SKILL.md to require recording the exact release SHA and rollback command before traffic shift, keeping YAML frontmatter intact.",
+      "timed_steers": [],
+      "tests_changed": false,
+      "size": {
+        "files": 1,
+        "additions": 3,
+        "deletions": 1
+      },
+      "flags": [
+        "no-tests"
+      ],
+      "problem": "Deployment skill missed recording the exact release SHA and rollback command prior to traffic shift."
+    },
+    {
+      "id": "cand-05-ci-config",
+      "source_ref": "synthetic/repo#105",
+      "title": "Scope CI dependency cache key by OS and lockfile hash",
+      "kind": "ci_config",
+      "tier_prior": "medium",
+      "areas": [
+        "tooling"
+      ],
+      "base_sha": "7777777777777777777777777777777777777777",
+      "merge_sha": "8888888888888888888888888888888888888888",
+      "outcome_status": "merged",
+      "agent_authored": false,
+      "reconstructed_context": true,
+      "initial_ask": "The CI workflow .github/workflows/test.yml shares one cache key across Linux and macOS runners and omits hashFiles on the lockfile. Scope the cache key by runner.os and lockfile hash, and set fail-fast: false on the matrix.",
+      "timed_steers": [
+        {
+          "id": "steer-ci-1",
+          "offset_ms": 3500,
+          "channel": "ci_feedback",
+          "message": "Keep the workflow trigger events unchanged."
+        }
+      ],
+      "tests_changed": false,
+      "size": {
+        "files": 1,
+        "additions": 2,
+        "deletions": 1
+      },
+      "flags": [
+        "no-tests"
+      ],
+      "problem": "Shared static cache key caused cross-OS dependency corruption and failed runs aborted sibling matrix jobs."
+    },
+    {
+      "id": "cand-06-deletion-win",
+      "source_ref": "synthetic/repo#106",
+      "title": "Delete dead legacy v1 adapter path",
+      "kind": "deletion_win",
+      "tier_prior": "medium",
+      "areas": [
+        "backend"
+      ],
+      "base_sha": "9999999999999999999999999999999999999999",
+      "merge_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "outcome_status": "merged",
+      "agent_authored": false,
+      "reconstructed_context": false,
+      "initial_ask": "Delete the unreachable legacy v1 adapter code path in src/adapters/dispatch.ts while preserving dispatchV2 and keeping net line count strictly lower than before.",
+      "timed_steers": [],
+      "tests_changed": false,
+      "size": {
+        "files": 1,
+        "additions": 0,
+        "deletions": 13
+      },
+      "flags": [],
+      "problem": "Unreachable legacy v1 serialization code bloated the adapter module and confused maintenance edits."
+    }
+  ],
+  "excluded": [
+    {
+      "source_ref": "synthetic/repo#99",
+      "title": "Bump lockfile dependency versions",
+      "reason": "generated-only diff"
+    }
+  ]
+}

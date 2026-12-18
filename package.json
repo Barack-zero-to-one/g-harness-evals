@@ -17,7 +17,8 @@
     "validate": "python3 scripts/check-links.py",
     "verify": "bun scripts/verify/verify.ts",
     "quick-eval": "bun scripts/quick-eval/cli.ts",
-    "knowing-doing": "bun runner/knowing-doing/run.ts"
+    "knowing-doing": "bun runner/knowing-doing/run.ts",
+    "warp-orchestration": "bun runner/orchestration/cli.ts"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
