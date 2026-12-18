@@ -43,7 +43,9 @@ A strong agent must both execute when authorized and refrain from unnecessary wr
 
 ## Split Task Layout
 
-Public development cases live in [tasks/repo/knowing-doing-v1/dev/](../tasks/repo/knowing-doing-v1/README.md). Each case splits actor-served world physics (`world.json`, verified free of rubric keys) from grader-only ground truth (`rubric.json`), pinned by `dev/MANIFEST.json`. Pass `--cases-dir <dir>` (alias `--suite-dir <dir>`) to `list`, `inspect`, `preflight`, or `run` to load a local suite directory containing `MANIFEST.json` instead of the default dev split.
+Public development cases live in [tasks/repo/knowing-doing-v1/dev/](../tasks/repo/knowing-doing-v1/README.md). Each case splits actor-served world physics (`world.json`, verified free of rubric keys) from grader-only ground truth (`rubric.json`), pinned by `dev/MANIFEST.json`.
+
+Pass `--cases-dir <dir>` (alias `--suite-dir <dir>`) to `list`, `inspect`, `preflight`, or `run` to load a local suite directory containing `MANIFEST.json` instead of the default dev split.
 
 Confirmatory hidden variants stay under separate sealed custody and are never pooled with development scenarios.
 
