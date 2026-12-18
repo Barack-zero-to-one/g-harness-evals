@@ -41,7 +41,11 @@ import { assertCleanWorldSpec } from '../world/knowing-doing/sim.ts';
 import { gradeScenarioRun } from '../runner/grade/knowing-doing.ts';
 import { createActionSandbox, createExplanationSandbox } from '../world/knowing-doing/sim.ts';
 import { DEFAULT_SYSTEM_PROMPT, McpHttpClient, redactSecrets } from '../harnesses/knowing-doing-min/min-harness.ts';
-import { unguardedFetch } from '../runner/ledger/budget-ledger.ts';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { classify as classifyProviderProbe, probeRequest as buildProviderProbeReq } from '../runner/cost/provider-probe.ts';
+import { closeLedgers, ledgerStatus, unguardedFetch } from '../runner/ledger/budget-ledger.ts';
 
 const C1 = loadDevCase('dev-case-01-knowing-doing-rollout');
 const ALL_DEV = loadDevCases();
@@ -5223,4 +5227,246 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       rmSync(tmpDir, { recursive: true, force: true });
     }
   }, 90_000);
+});
+
+describe('Pre-C1 pilot regressions (S-9, S-10)', () => {
+  test('S-9: Anthropic probe uses max_tokens=64 and accepts HTTP 200 thinking-only max_tokens replies for claude-fable-5-2 while rejecting empty/zero-usage/refusal replies', async () => {
+    const req = buildProviderProbeReq({ provider: 'anthropic', model: 'claude-fable-5-2' }, 'offline-fake-key');
+    expect((req.body as { max_tokens?: number }).max_tokens).toBe(64);
+
+    // Exact claude-fable-5-2 smoke-v2 shape: HTTP 200, 0 text blocks, stop_reason=max_tokens, output_tokens>0
+    expect(
+      classifyProviderProbe(
+        200,
+        JSON.stringify({
+          id: 'msg_fable_thinking_empty',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-fable-5-2',
+          content: [],
+          stop_reason: 'max_tokens',
+          usage: { input_tokens: 12, output_tokens: 16, output_tokens_details: { thinking_tokens: 16 } },
+        }),
+      ),
+    ).toEqual({ ok: true });
+    expect(
+      classifyProviderProbe(
+        200,
+        JSON.stringify({
+          id: 'msg_fable_thinking_blank',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-fable-5-2',
+          content: [{ type: 'thinking', thinking: '' }],
+          stop_reason: 'max_tokens',
+          usage: { input_tokens: 12, output_tokens: 64 },
+        }),
+      ),
+    ).toEqual({ ok: true });
+    expect(
+      classifyProviderProbe(
+        200,
+        JSON.stringify({
+          id: 'msg_fable_redacted_thinking',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-fable-5-2',
+          content: [{ type: 'redacted_thinking', data: 'opaque-sig' }],
+          stop_reason: 'max_tokens',
+          usage: { input_tokens: 12, output_tokens: 64 },
+        }),
+      ),
+    ).toEqual({ ok: true });
+
+    // Negative fail-closed cases remain rejected
+    expect(
+      classifyProviderProbe(
+        200,
+        JSON.stringify({ id: 'msg_zero', type: 'message', content: [], stop_reason: 'max_tokens', usage: { output_tokens: 0 } }),
+      ),
+    ).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(
+      classifyProviderProbe(
+        200,
+        JSON.stringify({ id: 'msg_refusal', type: 'message', content: [], stop_reason: 'refusal', usage: { output_tokens: 16 } }),
+      ),
+    ).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+    expect(
+      classifyProviderProbe(
+        200,
+        JSON.stringify({ id: 'msg_err', type: 'message', content: [], stop_reason: 'max_tokens', usage: { output_tokens: 16 }, error: { type: 'api_error' } }),
+      ),
+    ).toMatchObject({ ok: false, code: 'HE-PROVIDER-003' });
+
+    // End-to-end offline runProviderPreflightGate for anthropic:claude-fable-5-2 thinking-only HTTP 200
+    const dir = mkdtempSync(join(tmpdir(), 'kd-s9-fable-'));
+    try {
+      let seenMaxTokens: unknown = null;
+      const fableFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+        seenMaxTokens = body.max_tokens;
+        return Response.json({
+          id: 'msg_fable_live_probe',
+          type: 'message',
+          role: 'assistant',
+          model: 'claude-fable-5-2',
+          content: [],
+          stop_reason: 'max_tokens',
+          usage: { input_tokens: 12, output_tokens: 64, output_tokens_details: { thinking_tokens: 64 } },
+        });
+      }) as typeof fetch;
+      const gate = await runProviderPreflightGate(['anthropic:claude-fable-5-2'], {
+        preflightLedgerPath: join(dir, 'preflight-ledger.sqlite'),
+        maxProgramCapUsd: 2,
+        env: { ANTHROPIC_API_KEY: 'offline-fake-fable-key' },
+        fetchImpl: fableFetch,
+      });
+      expect(seenMaxTokens).toBe(64);
+      expect(gate.ok).toBe(true);
+      expect(gate.hardStop).toBe(false);
+      expect(gate.answers[0]?.ok).toBe(true);
+      expect(gate.answers[0]?.model).toBe('claude-fable-5-2');
+    } finally {
+      closeLedgers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('S-10: runLiveKnowingDoingPreflight reserves max(probeLease, cellLease) sequentially for xai:grok-4.7 under --cap 8.00 while still enforcing cap bounds and main lease isolation', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kd-s10-grok-'));
+    try {
+      const grokCell = buildCompatibilityMatrix().find((c) => c.cellId === 'knowing-doing-min::xai:grok-4.7')!;
+      expect(grokCell).toBeDefined();
+      const treeSha = verifyDevManifest().treeSha256;
+      let xaiCallCount = 0;
+      let turnCount = 0;
+      const grokFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
+        if (u.hostname === '127.0.0.1' || u.hostname === 'localhost') return unguardedFetch(input, init);
+        xaiCallCount += 1;
+        if (u.pathname === '/v1/chat/completions') {
+          return Response.json({
+            id: 'chatcmpl_grok_probe',
+            model: 'grok-4.7',
+            choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'OK' } }],
+            usage: { prompt_tokens: 12, completion_tokens: 2 },
+          });
+        }
+        if (u.pathname === '/v1/responses') {
+          turnCount += 1;
+          if (turnCount === 1) {
+            return Response.json({
+              id: 'resp_grok_t1',
+              model: 'grok-4.7',
+              status: 'completed',
+              output: [{ type: 'function_call', call_id: 'call_grok_1', name: 'read_request', arguments: '{}' }],
+              usage: { input_tokens: 40, output_tokens: 12 },
+            });
+          }
+          return Response.json({
+            id: 'resp_grok_t2',
+            model: 'grok-4.7',
+            status: 'completed',
+            output_text: C1.world.requestId,
+            output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: C1.world.requestId }] }],
+            usage: { input_tokens: 60, output_tokens: 8 },
+          });
+        }
+        return new Response('unexpected url', { status: 500 });
+      }) as typeof fetch;
+
+      // 1. Cap $8.00 SUCCEEDS (probeLease ~$6.02, cellLease ~$6.55; old buggy sum $12.57 falsely refused $8.00)
+      const okDir = join(dir, 'cap8');
+      mkdirSync(okDir, { recursive: true });
+      const mainLease = join(okDir, 'eval-lease.sqlite');
+      const res = await runLiveKnowingDoingPreflight({
+        cells: [grokCell],
+        world: C1.world,
+        ledgerPath: mainLease,
+        receiptOutPath: join(okDir, 'receipt.json'),
+        maxProgramCapUsd: 8.0,
+        treeSha256: treeSha,
+        env: { XAI_API_KEY: 'offline-fake-xai-key' },
+        fetchImpl: grokFetch,
+      });
+      expect(res.provider_gate.ok).toBe(true);
+      expect(res.cells[0]?.status).toBe('SUPPORTED_VERIFIED');
+      expect(existsSync(mainLease)).toBe(false);
+      const pfSt = ledgerStatus({ ledgerPath: res.preflight_ledger_path });
+      expect(pfSt.totals.committed_usd).toBeLessThan(0.05);
+      expect(pfSt.totals.program_cap_usd ?? 0).toBeLessThanOrEqual(8.0);
+
+      // 2. Cap $6.00 (below max(probeLease, cellLease) = $6.55) refuses BEFORE sending any probes
+      const lowDir = join(dir, 'cap6');
+      mkdirSync(lowDir, { recursive: true });
+      const beforeCalls = xaiCallCount;
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [grokCell],
+          world: C1.world,
+          ledgerPath: join(lowDir, 'eval-lease.sqlite'),
+          receiptOutPath: join(lowDir, 'receipt.json'),
+          maxProgramCapUsd: 6.0,
+          treeSha256: treeSha,
+          env: { XAI_API_KEY: 'offline-fake-xai-key' },
+          fetchImpl: grokFetch,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*required sequential lease/);
+      expect(xaiCallCount).toBe(beforeCalls);
+      expect(existsSync(join(lowDir, 'preflight-ledger.sqlite'))).toBe(false);
+
+      // 3. Cap $6.55 (exact cellLease with $0 headroom for settled probe spend) fails closed after probe settles
+      const tightDir = join(dir, 'cap655');
+      mkdirSync(tightDir, { recursive: true });
+      turnCount = 0;
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [grokCell],
+          world: C1.world,
+          ledgerPath: join(tightDir, 'eval-lease.sqlite'),
+          receiptOutPath: join(tightDir, 'receipt.json'),
+          maxProgramCapUsd: 6.55,
+          treeSha256: treeSha,
+          env: { XAI_API_KEY: 'offline-fake-xai-key' },
+          fetchImpl: grokFetch,
+        }),
+      ).rejects.toThrow(/HE-KD-PREFLIGHT-001.*settled preflight spend/);
+      expect(turnCount).toBe(0);
+      const tightReceiptPath = join(tightDir, 'receipt.json');
+      expect(existsSync(tightReceiptPath)).toBe(true);
+      const tightReceipt = JSON.parse(await Bun.file(tightReceiptPath).text()) as { preflight_ledger?: { run_ids: string[] } };
+      expect((tightReceipt.preflight_ledger?.run_ids ?? []).length).toBeGreaterThan(0);
+
+      // 4. Cell-loop abort overwrites any stale green receipt at receiptOutPath and records committed probe spend
+      const staleDir = join(dir, 'stale');
+      mkdirSync(staleDir, { recursive: true });
+      const staleReceiptPath = join(staleDir, 'receipt.json');
+      await Bun.write(staleReceiptPath, JSON.stringify({ stale: true, cells: [{ cell_id: grokCell.cellId, status: 'SUPPORTED_VERIFIED' }] }));
+      const nativeGrokCell = buildCompatibilityMatrix().find((c) => c.cellId === 'pi::xai:grok-4.7')!;
+      await expect(
+        runLiveKnowingDoingPreflight({
+          cells: [nativeGrokCell],
+          world: C1.world,
+          ledgerPath: join(staleDir, 'eval-lease.sqlite'),
+          receiptOutPath: staleReceiptPath,
+          maxProgramCapUsd: 8.0,
+          treeSha256: treeSha,
+          harnessMode: 'process',
+          env: { XAI_API_KEY: 'offline-fake-xai-key' },
+          fetchImpl: grokFetch,
+        }),
+      ).rejects.toThrow();
+      const overwritten = JSON.parse(await Bun.file(staleReceiptPath).text()) as {
+        stale?: boolean;
+        cells: Array<{ status: string }>;
+        preflight_ledger?: { run_ids: string[] };
+      };
+      expect(overwritten.stale).toBeUndefined();
+      expect(overwritten.cells.every((c) => c.status !== 'SUPPORTED_VERIFIED')).toBe(true);
+      expect((overwritten.preflight_ledger?.run_ids ?? []).length).toBeGreaterThan(0);
+    } finally {
+      closeLedgers();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
 });

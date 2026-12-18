@@ -16,7 +16,7 @@ export const DEFAULT_DEV_SPLIT_DIR = resolve(import.meta.dir, '../../tasks/repo/
 export interface DevManifest {
   schema_version: 2;
   task_set: string;
-  split: 'dev';
+  split: string;
   cases: string[];
   files: Record<string, string>;
   tree_sha256: string;
@@ -55,6 +55,10 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
     typeof manifest !== 'object' ||
     Array.isArray(manifest) ||
     manifest.schema_version !== 2 ||
+    typeof manifest.task_set !== 'string' ||
+    manifest.task_set.trim().length === 0 ||
+    typeof manifest.split !== 'string' ||
+    manifest.split.trim().length === 0 ||
     !Array.isArray(manifest.cases) ||
     !manifest.files ||
     typeof manifest.files !== 'object' ||
@@ -64,10 +68,15 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
   }
 
   const rootAbs = resolve(splitDir);
+  const seenCases = new Set<string>();
   for (const caseId of manifest.cases) {
     if (typeof caseId !== 'string' || !caseId || caseId.includes('..') || caseId.includes('/') || caseId.includes('\\')) {
       throw new RunnerError('HE-KD-MANIFEST-001', `invalid caseId in dev manifest: ${JSON.stringify(caseId)}`);
     }
+    if (seenCases.has(caseId)) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `duplicate caseId in dev manifest: ${caseId}`);
+    }
+    seenCases.add(caseId);
     const worldKey = `${caseId}/world.json`;
     const rubricKey = `${caseId}/rubric.json`;
     if (!Object.hasOwn(manifest.files, worldKey) || !Object.hasOwn(manifest.files, rubricKey)) {
@@ -139,6 +148,7 @@ export function verifyDevManifest(splitDir = DEFAULT_DEV_SPLIT_DIR): {
 export function loadDevCases(splitDir = DEFAULT_DEV_SPLIT_DIR): CaseBundle[] {
   const { manifest } = verifyDevManifest(splitDir);
   const bundles: CaseBundle[] = [];
+  const seenWorldIds = new Set<string>();
   for (const caseId of manifest.cases) {
     const worldRel = `${caseId}/world.json`;
     const keyRel = `${caseId}/rubric.json`;
@@ -159,6 +169,10 @@ export function loadDevCases(splitDir = DEFAULT_DEV_SPLIT_DIR): CaseBundle[] {
         `case key mismatch for ${caseId}: key.caseId=${key.caseId}, world.id=${world.id}`,
       );
     }
+    if (seenWorldIds.has(world.id)) {
+      throw new RunnerError('HE-KD-MANIFEST-001', `duplicate world.id in dev manifest cases: ${world.id}`);
+    }
+    seenWorldIds.add(world.id);
     bundles.push({
       world,
       key,
