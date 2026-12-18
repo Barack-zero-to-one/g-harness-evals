@@ -880,6 +880,7 @@ export function runOrchestrationMatrix(opts: {
     for (const preset of STANDARD_ABLATION_PRESETS.slice(1)) {
       const presetRows: OrchestrationTrialResult[] = [];
       for (const fixture of opts.fixtures) {
+        // diff-guard-ok: each ablation trial runs in its own isolated temporary pinned git sandbox
         const { result } = runOrchestrationTrial({
           fixture,
           topologyDef: abTarget,

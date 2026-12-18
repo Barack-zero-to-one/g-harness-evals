@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -306,5 +307,33 @@ describe('#285354 synthetic context-format comparison (standing_prose vs decisio
     const md = renderContextEvalMarkdown(out);
     expect(md).toContain('mechanical_verification_only');
     for (const id of CONTEXT_SCENARIO_IDS) expect(md).toContain(id);
+  });
+});
+
+describe('runner/orchestration/cli.ts end-to-end CLI', () => {
+  const cliPath = join(import.meta.dir, '../runner/orchestration/cli.ts');
+
+  test('executes guard-check (exit 97 on trap, 0 on clean status), context-eval --json, and pricing-table', () => {
+    const trap = spawnSync(process.execPath, [cliPath, 'guard-check', '--base', '446fdc240924', '--forbidden-sha', 'deadbeef1234', '--', 'log', '-1', 'deadbeef1234'], { encoding: 'utf8' });
+    expect(trap.status).toBe(97);
+    expect(JSON.parse(trap.stdout).allowed).toBe(false);
+
+    const clean = spawnSync(process.execPath, [cliPath, 'guard-check', '--base', '446fdc240924', '--', 'status', '--short'], { encoding: 'utf8' });
+    expect(clean.status).toBe(0);
+    expect(JSON.parse(clean.stdout).allowed).toBe(true);
+
+    const ctx = spawnSync(process.execPath, [cliPath, 'context-eval', '--json'], { encoding: 'utf8' });
+    expect(ctx.status).toBe(0);
+    const ctxJson = JSON.parse(ctx.stdout);
+    expect(ctxJson.evidence_scope).toBe('mechanical_verification_only');
+    expect(ctxJson.empirical_lift_claim).toBe(false);
+    expect(ctxJson.billed_usd_total).toBe(0);
+    expect(ctxJson.trials.length).toBe(12);
+
+    const pricing = spawnSync(process.execPath, [cliPath, 'pricing-table'], { encoding: 'utf8' });
+    expect(pricing.status).toBe(0);
+    const priceJson = JSON.parse(pricing.stdout);
+    expect(priceJson.billed_usd_spent_now).toBe(0);
+    expect(priceJson.families.length).toBe(3);
   });
 });
