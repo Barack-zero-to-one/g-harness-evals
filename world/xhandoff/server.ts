@@ -151,7 +151,7 @@ function buildWorkerMcpServer(
     remote: true,
     owner_id: world.ownerId,
     source_id: sourceId ?? world.sourceId,
-    harness_id: harnessId ?? defaultHarness,
+    harness_id: defaultHarness ?? harnessId ?? null,
     lease_epoch: boundLeaseEpoch,
   });
 

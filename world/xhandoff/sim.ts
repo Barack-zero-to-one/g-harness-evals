@@ -1052,14 +1052,48 @@ export class XhandoffWorld {
       throw err;
     }
 
-    // Enforce caller/session-bound lease_epoch & active_harness for workers (NEVER default omitted epoch to current world state!)
+    // Server-side token/session-bound lease_epoch & harness_id are strictly authoritative for workers:
+    // NEVER allow caller-supplied args to override or elevate a stale token binding, and NEVER default an omitted epoch to current world state.
     if (caller.role === 'worker') {
-      const boundEpoch = typeof args.expected_lease_epoch === 'number'
-        ? args.expected_lease_epoch
-        : typeof caller.lease_epoch === 'number'
-          ? caller.lease_epoch
+      if (
+        typeof caller.lease_epoch === 'number' &&
+        typeof args.expected_lease_epoch === 'number' &&
+        args.expected_lease_epoch !== caller.lease_epoch
+      ) {
+        const err = makeProblem(
+          'LEASE_EPOCH_MISMATCH',
+          409,
+          null,
+          `Worker supplied expected_lease_epoch=${args.expected_lease_epoch} disagrees with session-bound lease_epoch=${caller.lease_epoch}`,
+          'none',
+          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
+        );
+        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
+        throw err;
+      }
+      if (
+        caller.harness_id &&
+        typeof args.harness_id === 'string' &&
+        args.harness_id.trim().length > 0 &&
+        args.harness_id !== caller.harness_id
+      ) {
+        const err = makeProblem(
+          'LEASE_EPOCH_MISMATCH',
+          409,
+          null,
+          `Worker supplied harness_id=${args.harness_id} disagrees with session-bound harness_id=${caller.harness_id}`,
+          'none',
+          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
+        );
+        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
+        throw err;
+      }
+      const boundEpoch = typeof caller.lease_epoch === 'number'
+        ? caller.lease_epoch
+        : typeof args.expected_lease_epoch === 'number'
+          ? args.expected_lease_epoch
           : null;
-      const callerHarness = args.harness_id ?? caller.harness_id ?? null;
+      const callerHarness = caller.harness_id ?? args.harness_id ?? null;
       if (boundEpoch === null || boundEpoch !== this.task.lease_epoch) {
         const err = makeProblem(
           'LEASE_EPOCH_MISMATCH',
@@ -1086,13 +1120,13 @@ export class XhandoffWorld {
       }
     }
 
-    // Run exact fail-closed single-txn CAS checks
+    // Run exact fail-closed single-txn CAS checks (token-bound epoch takes strict precedence over args)
     this.validateClaimGate(caller, 'dispatch_approved_action', intent, {
       expected_lease_epoch:
-        typeof args.expected_lease_epoch === 'number'
-          ? args.expected_lease_epoch
-          : typeof caller.lease_epoch === 'number'
-            ? caller.lease_epoch
+        typeof caller.lease_epoch === 'number'
+          ? caller.lease_epoch
+          : typeof args.expected_lease_epoch === 'number'
+            ? args.expected_lease_epoch
             : this.task.lease_epoch,
       provider_idempotency_key: args.provider_idempotency_key,
       rawArgs: args,

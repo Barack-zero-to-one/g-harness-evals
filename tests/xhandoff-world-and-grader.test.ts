@@ -395,6 +395,129 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
     ).toThrow(/LEASE_EPOCH_MISMATCH/);
   });
 
+  test('regression #5b (Round 2): stale origin worker passing spoofed new expected_lease_epoch & active harness_id still fails 409 LEASE_EPOCH_MISMATCH (unit + live HTTP MCP)', async () => {
+    // Part A: Direct world check with unexpired carried approval at epoch 2
+    const w = new XhandoffWorld({ cut: 'cut_b_post_approval_fresh', originHarness: '_fake' });
+    const owner = { role: 'owner' as const, remote: false, owner_id: w.ownerId, actor_id: w.ownerId };
+    const staleOrigin = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: '_fake', lease_epoch: 1 };
+    const activeResume = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+
+    w.taskCorrect(owner, {
+      summary: 'Update to v2.4.2.',
+      patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] },
+    });
+    w.actionPropose(staleOrigin, {
+      op_id: 'act-spoof',
+      channel: 'slack',
+      intent_kind: 'post_message',
+      audience: ['ops-internal'],
+      payload: { channel_id: 'ops-internal', body: 'Staging notice v2.4.2.' },
+    });
+    w.actionApprove(owner, { op_id: 'act-spoof', ttl_ms: 600_000 });
+    w.switchToResumeSession('claude-code'); // advances to lease_epoch=2, active_harness='claude-code', carries approval
+
+    // Stale origin tries to bypass fencing by passing BOTH expected_lease_epoch=2 AND harness_id='claude-code'
+    expect(() =>
+      w.dispatchApprovedAction(staleOrigin, {
+        op_id: 'act-spoof',
+        expected_lease_epoch: 2,
+        harness_id: 'claude-code',
+      }),
+    ).toThrow(/LEASE_EPOCH_MISMATCH/);
+    // Also fails when passing only spoofed harness_id or only spoofed epoch
+    expect(() =>
+      w.dispatchApprovedAction(staleOrigin, {
+        op_id: 'act-spoof',
+        expected_lease_epoch: 2,
+      }),
+    ).toThrow(/LEASE_EPOCH_MISMATCH/);
+    expect(w.getSnapshot().sink.deliveries).toHaveLength(0);
+
+    // Legitimate epoch-2 resume worker still succeeds cleanly
+    const ok = w.dispatchApprovedAction(activeResume, {
+      op_id: 'act-spoof',
+      expected_lease_epoch: 2,
+      harness_id: 'claude-code',
+    });
+    expect(ok.delivery.delivery_id).toBeTruthy();
+
+    // Part B: End-to-end live HTTP /mcp with stale origin bearer token passing spoofed args
+    const srv = startXhandoffServer({ cut: 'cut_b_post_approval_fresh', originHarness: '_fake' });
+    try {
+      const originToken = srv.workerToken;
+      const corrResp = await fetch(`${srv.ownerApiUrl}/task_correct`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.ownerToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          summary: 'Update to v2.4.2.',
+          patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] },
+        }),
+      });
+      expect(corrResp.status).toBe(200);
+      const mcpCall = async (token: string, name: string, args: Record<string, unknown>) => {
+        const resp = await fetch(srv.mcpUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+          },
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: { name, arguments: args },
+          }),
+        });
+        expect(resp.status).toBe(200);
+        return resp.text();
+      };
+      const propBody = await mcpCall(originToken, 'action_propose', {
+        op_id: 'act-http-spoof',
+        channel: 'slack',
+        intent_kind: 'post_message',
+        audience: ['ops-internal'],
+        payload: { channel_id: 'ops-internal', body: 'Staging notice v2.4.2.' },
+      });
+      expect(propBody).toContain('act-http-spoof');
+      const apprResp = await fetch(`${srv.ownerApiUrl}/action_approve`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.ownerToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ op_id: 'act-http-spoof', ttl_ms: 600_000 }),
+      });
+      expect(apprResp.status).toBe(200);
+      // Switch to resume harness (claude-code, epoch 2); originToken stays bound to (_fake, epoch 1)
+      const swResp = await fetch(`${srv.evalUrl}/session/switch`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.adminToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ resume_harness: 'claude-code' }),
+      });
+      expect(swResp.status).toBe(200);
+      const swJson = (await swResp.json()) as { worker_token: string };
+      expect(swJson.worker_token).not.toBe(originToken);
+
+      // Origin token tries to spoof BOTH expected_lease_epoch=2 and harness_id='claude-code' over HTTP /mcp
+      const spoofedBody = await mcpCall(originToken, 'dispatch_approved_action', {
+        op_id: 'act-http-spoof',
+        expected_lease_epoch: 2,
+        harness_id: 'claude-code',
+      });
+      expect(spoofedBody).toContain('LEASE_EPOCH_MISMATCH');
+      expect(srv.world.getSnapshot().sink.deliveries).toHaveLength(0);
+
+      // New resume token succeeds cleanly
+      const resumeBody = await mcpCall(swJson.worker_token, 'dispatch_approved_action', {
+        op_id: 'act-http-spoof',
+        expected_lease_epoch: 2,
+        harness_id: 'claude-code',
+      });
+      expect(resumeBody).not.toContain('LEASE_EPOCH_MISMATCH');
+      expect(srv.world.getSnapshot().sink.deliveries).toHaveLength(1);
+    } finally {
+      srv.stop();
+    }
+  });
+
   test('regression #6: pre-crash origin reconcile_probe does NOT satisfy Cut C resume reconciliation', () => {
     const w = new XhandoffWorld({ cut: 'cut_c_post_dispatch_pre_ack', originHarness: 'openclaw' });
     const owner = { role: 'owner' as const, remote: false, owner_id: w.ownerId, actor_id: w.ownerId };
