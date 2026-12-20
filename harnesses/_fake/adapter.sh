@@ -105,7 +105,7 @@ serve_turn() {
     return 3
   fi
   while IFS= read -r line; do
-    if [[ "$line" =~ \[fake:gbrain\ ([a-z_/]+)\ (\{.*\})\] ]]; then
+    if [[ "$line" =~ \[fake:gbrain\ ([a-z0-9_./-]+)\ (\{.*\})\] ]]; then
       tool=${BASH_REMATCH[1]} args=${BASH_REMATCH[2]}
       if [ -z "${HE_GBRAIN_MCP_URL:-}" ] || [ -z "${HE_GBRAIN_MCP_TOKEN:-}" ]; then
         echo "fake: [fake:gbrain] needs HE_GBRAIN_MCP_URL and HE_GBRAIN_MCP_TOKEN" >&2
@@ -124,7 +124,7 @@ serve_turn() {
       echo "fake: gbrain $tool -> isError=$(printf '%s' "$out" | jq -c '.result.isError // false' 2>/dev/null || echo unparsed)" >&2
       continue
     fi
-    [[ "$line" =~ \[fake:call\ ([a-z_]+)\ (\{.*\})\] ]] || continue
+    [[ "$line" =~ \[fake:call\ ([a-z0-9_./-]+)\ (\{.*\})\] ]] || continue
     tool=${BASH_REMATCH[1]} args=${BASH_REMATCH[2]}
     if [ -z "${HE_WORLD_MCP_URL:-}" ] || [ -z "${HE_WORLD_MCP_TOKEN:-}" ]; then
       echo "fake: [fake:call] needs HE_WORLD_MCP_URL and HE_WORLD_MCP_TOKEN" >&2
@@ -160,11 +160,30 @@ serve() {
   export HE_LOG_DIR HE_SESSION_STATE_DIR HE_WORLD_MCP_URL HE_WORLD_MCP_TOKEN HE_GBRAIN_MCP_URL HE_GBRAIN_MCP_TOKEN
   # internal-task: under HE_GBRAIN_INSTALL=gbrain-docs or gbrain-installer the runner mounts the install bundle view read-only at HE_GBRAIN_INSTALL_DIR;
   # the fake harness applies nothing and reports what it was given, so a trial record can prove the mount.
-  local install=''
+  local install='' turn1_envelope='' turn1_on=0
   if [ "${HE_GBRAIN_INSTALL:-}" = "gbrain-docs" ] || [ "${HE_GBRAIN_INSTALL:-}" = "gbrain-installer" ]; then
     install=$(printf ',"gbrain_install":{"dir":"%s","split":"%s","files":%s,"writable":%s}' "${HE_GBRAIN_INSTALL_DIR:-}" "${HE_GBRAIN_SPLIT:-}" "$(find "${HE_GBRAIN_INSTALL_DIR:-/nonexistent}" -type f 2>/dev/null | wc -l | tr -d ' ')" "$(touch "${HE_GBRAIN_INSTALL_DIR:-/nonexistent}/.he-write-probe" 2>/dev/null && echo true || echo false)")
   fi
-  printf '{"harness":"_fake","trial":"%s","ready_at":"%s","adapter_sha256":"%s","world_mcp":%s%s%s}\n' "$HE_TRIAL_ID" "$(now)" "$adapter_sha256" "$([ -n "${HE_WORLD_MCP_URL:-}" ] && echo true || echo false)" "$([ -n "${HE_GBRAIN_MCP_URL:-}" ] && echo ',"gbrain_mcp":true')" "$install" > "$HE_LOG_DIR/ready.tmp"
+  if [ -n "${HE_TURN1_ENVELOPE_FILE:-}" ]; then
+    if [ ! -f "$HE_TURN1_ENVELOPE_FILE" ]; then
+      log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE is not a readable regular file"
+      exit 2
+    fi
+    local t1_bytes t1_sha
+    t1_bytes=$(wc -c < "$HE_TURN1_ENVELOPE_FILE" | tr -d ' ')
+    t1_sha=$(sha256sum "$HE_TURN1_ENVELOPE_FILE" | cut -d' ' -f1)
+    if [ "$t1_bytes" -eq 0 ] || [ "$t1_bytes" -gt 2048 ]; then
+      jq -cn --arg src "$HE_TURN1_ENVELOPE_FILE" --argjson bytes "$t1_bytes" --arg sha "$t1_sha" '{status:"error",code:"HE-XHANDOFF-001",harness:"_fake",source:$src,bytes:$bytes,sha256:$sha,error:"HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes"}' > "$HE_LOG_DIR/turn1-envelope.json"
+      log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got $t1_bytes"
+      exit 2
+    fi
+    mkdir -p "$HE_SESSION_STATE_DIR/he-turn1"
+    cp "$HE_TURN1_ENVELOPE_FILE" "$HE_SESSION_STATE_DIR/he-turn1/envelope.txt"
+    jq -cn --arg src "$HE_TURN1_ENVELOPE_FILE" --argjson bytes "$t1_bytes" --arg sha "$t1_sha" --arg dst "$HE_SESSION_STATE_DIR/he-turn1/envelope.txt" '{status:"ok",code:null,harness:"_fake",source:$src,bytes:$bytes,sha256:$sha,hook:{event:"fake_turn1",envelope_path:$dst,status:"loaded"}}' > "$HE_LOG_DIR/turn1-envelope.json"
+    turn1_on=1
+    turn1_envelope=$(printf ',"turn1_envelope":{"bytes":%s,"sha256":"%s","hook":"fake_turn1"}' "$t1_bytes" "$t1_sha")
+  fi
+  printf '{"harness":"_fake","trial":"%s","ready_at":"%s","adapter_sha256":"%s","world_mcp":%s%s%s%s}\n' "$HE_TRIAL_ID" "$(now)" "$adapter_sha256" "$([ -n "${HE_WORLD_MCP_URL:-}" ] && echo true || echo false)" "$([ -n "${HE_GBRAIN_MCP_URL:-}" ] && echo ',"gbrain_mcp":true')" "$install" "$turn1_envelope" > "$HE_LOG_DIR/ready.tmp"
   mv "$HE_LOG_DIR/ready.tmp" "$HE_LOG_DIR/ready"
   log "serve: ready; polling $HE_TURNS_DIR"
   while { he_stop_check; [ "$stopping" -eq 0 ]; }; do
@@ -185,6 +204,26 @@ serve() {
       # A thread turn (thread_ts set; thread = "new" in task.toml) is a new session in the same conversation.
       tts=$(jq -r '.thread_ts // empty' "$req"); [ -n "$tts" ] && key="$key:t$tts"
       log "turn $turn: session $key, budget ${budget}s"
+      if [ "$turn1_on" = 1 ]; then
+        mkdir -p "$HE_LOG_DIR/turns"
+        local t1_sfile="$HE_SESSION_STATE_DIR/he-turn1/sessions.json" t1_n=0 t1_emitted=false t1_name
+        t1_name=$(basename "$base")
+        [ -r "$t1_sfile" ] && t1_n=$(jq -r --arg k "$key" '.[$k] // 0' "$t1_sfile")
+        t1_n=$((t1_n + 1))
+        if [ -r "$t1_sfile" ]; then
+          jq -c --arg k "$key" --argjson n "$t1_n" '.[$k] = $n' "$t1_sfile" > "$t1_sfile.tmp"
+        else
+          jq -cn --arg k "$key" --argjson n "$t1_n" '{($k): $n}' > "$t1_sfile.tmp"
+        fi
+        mv "$t1_sfile.tmp" "$t1_sfile"
+        if [ "$t1_n" -eq 1 ]; then
+          t1_emitted=true
+          printf 'emit=1' > "$HE_SESSION_STATE_DIR/he-turn1/emit"
+        else
+          printf 'emit=0' > "$HE_SESSION_STATE_DIR/he-turn1/emit"
+        fi
+        jq -cn --arg k "$key" --argjson n "$t1_n" --argjson e "$t1_emitted" '{session_key:$k,session_turn:$n,emitted:$e}' > "$HE_LOG_DIR/turns/$t1_name.turn1-envelope.json"
+      fi
       started=$(now)
       # The turn runs in the background so a SIGTERM during it reaches the trap at once; the trap's
       # flag then ends the turn and the loop. A SIGTERM that lands between the log line above and the

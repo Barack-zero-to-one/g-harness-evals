@@ -527,6 +527,57 @@ JS
   owner_card_json=$(printf ',"owner_card":{"file":"%s","card_sha256":"%s","appended_to_existing":%s}' "$CLAUDE_CONFIG_DIR/CLAUDE.md" "$owner_card_sha" "$owner_card_existed")
 fi
 
+# Continuity Turn-1 <= 2048 B push envelope (CF-6): when HE_TURN1_ENVELOPE_FILE is set, validate non-empty <= 2048 B,
+# copy into $HE_SESSION_STATE_DIR/he-turn1/envelope.txt, append a UserPromptSubmit hook group running routes/he-route-hook.sh
+# on Turn 1 of each cold session (emit=1 on session_turn 1, emit=0 thereafter), self-test both states, and record turn1-envelope.json.
+# Unset: nothing runs and no files change.
+turn1_envelope_json=''
+turn1_envelope_on=0
+if [ -n "${HE_TURN1_ENVELOPE_FILE:-}" ]; then
+  set +e
+  turn1_line=$(node - "$CLAUDE_CONFIG_DIR/settings.json" "$harness_dir/routes/he-route-hook.sh" "$HE_SESSION_STATE_DIR/he-turn1" "$HE_LOG_DIR/turn1-envelope.json" "$HE_TURN1_ENVELOPE_FILE" <<'JS'
+const fs = require("fs"), path = require("path"), crypto = require("crypto"), cp = require("child_process");
+const [settingsPath, hookScript, stateDir, recPath, srcPath] = process.argv.slice(2);
+const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+const rec = { status: "error", code: "HE-XHANDOFF-001", harness: "claude-code", source: srcPath, bytes: null, sha256: null, hook: null, error: null };
+const fail = (msg) => { rec.error = msg; fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n"); console.log("HE-XHANDOFF-001 " + msg); process.exit(2); };
+let raw;
+try { const st = fs.statSync(srcPath); if (!st.isFile()) fail("HE_TURN1_ENVELOPE_FILE is not a regular file"); raw = fs.readFileSync(srcPath); } catch (e) { fail("unreadable HE_TURN1_ENVELOPE_FILE: " + e.message); }
+rec.bytes = raw.length; rec.sha256 = sha(raw);
+if (raw.length === 0 || raw.length > 2048) fail("HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got " + raw.length);
+if (!fs.existsSync(hookScript)) fail("missing hook script: " + hookScript);
+fs.mkdirSync(stateDir, { recursive: true });
+const envCopy = path.join(stateDir, "envelope.txt"), emitFlag = path.join(stateDir, "emit");
+fs.writeFileSync(envCopy, raw);
+if (/\s/.test(hookScript + emitFlag + envCopy)) fail("hook path contains whitespace");
+const command = "sh " + hookScript + " " + emitFlag + " " + envCopy;
+const s = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf8")) : {};
+s.hooks = s.hooks || {};
+s.hooks.UserPromptSubmit = [...(s.hooks.UserPromptSubmit || []), { hooks: [{ type: "command", command, _he: "turn1-envelope-v1" }] }];
+fs.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + "\n");
+fs.writeFileSync(emitFlag, "emit=1");
+const r1 = cp.spawnSync("sh", ["-c", command], { input: JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "", session_id: "he-turn1-check" }), encoding: "utf8", timeout: 30000 });
+fs.writeFileSync(emitFlag, "emit=0");
+const r0 = cp.spawnSync("sh", ["-c", command], { input: JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "", session_id: "he-turn1-check" }), encoding: "utf8", timeout: 30000 });
+fs.rmSync(emitFlag, { force: true });
+let ctx1 = null;
+try { ctx1 = JSON.parse(r1.stdout).hookSpecificOutput.additionalContext; } catch {}
+if (r1.status !== 0 || ctx1 !== raw.toString("utf8")) fail("turn1 hook self-check failed with emit=1");
+if (r0.status !== 0 || r0.stdout.trim() !== "") fail("turn1 hook self-check emitted output with emit=0");
+rec.status = "ok"; rec.code = null; rec.hook = { event: "UserPromptSubmit", command, emit_flag: emitFlag, envelope_path: envCopy };
+fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n");
+console.log("ok " + rec.bytes + " " + rec.sha256);
+JS
+)
+  turn1_code=$?
+  set -e
+  log "turn1 envelope: ${turn1_line:-HE-XHANDOFF-001 turn1 envelope wiring failed}"
+  [ "$turn1_code" -eq 0 ] || exit 2
+  read -r _ turn1_bytes turn1_sha <<< "$turn1_line"
+  turn1_envelope_on=1
+  turn1_envelope_json=$(printf ',"turn1_envelope":{"bytes":%s,"sha256":"%s","hook":"UserPromptSubmit"}' "$turn1_bytes" "$turn1_sha")
+fi
+
 # internal-task, the skill-resolver arms (scripts/skill-resolver/ARMS.md). HE_HARNESS_CONFIG skills-<arm> reads the kit at
 # ${HE_SKILL_KIT_DIR:-/opt/skill-resolver} (scripts/skill-resolver/build-kit.ts):
 #   skills-native      the catalog in $CLAUDE_CONFIG_DIR/skills; a UserPromptSubmit lane of its own runs the hook wrapper with
@@ -805,6 +856,22 @@ process.stdout.write([x.slice(0, 8), x.slice(8, 12), x.slice(12, 16), x.slice(16
     if ! skill_status=$(skills_turn "$prefix" "$HE_TURNS_DIR/${prefix##*/}.request.json" "$key" "$window_key"); then turn_code=2; turn_detail="the skills turn context for this turn could not be written"; return 0; fi
     log "session $key: skills arm $skill_arm $skill_status"
   fi
+  if [ "$turn1_envelope_on" = 1 ]; then
+    node - "$HE_SESSION_STATE_DIR/he-turn1" "$key" "$prefix.turn1-envelope.json" <<'JS'
+const fs = require("fs"), path = require("path");
+const [stateDir, key, out] = process.argv.slice(2);
+const sp = path.join(stateDir, "sessions.json");
+let sessions = {};
+try { sessions = JSON.parse(fs.readFileSync(sp, "utf8")); } catch {}
+const n = (sessions[key] || 0) + 1;
+sessions[key] = n;
+fs.writeFileSync(sp + ".tmp", JSON.stringify(sessions)); fs.renameSync(sp + ".tmp", sp);
+const emitted = n === 1;
+const ef = path.join(stateDir, "emit");
+fs.writeFileSync(ef + ".tmp", emitted ? "emit=1" : "emit=0"); fs.renameSync(ef + ".tmp", ef);
+fs.writeFileSync(out + ".tmp", JSON.stringify({ session_key: key, session_turn: n, emitted })); fs.renameSync(out + ".tmp", out);
+JS
+  fi
   [ "$route" != route-system ] || route_args=(--append-system-prompt "$route_system_text")
   if [ "$install_mode" = 1 ]; then
     turn_cmd=(claude -p --output-format stream-json --verbose --model "$HE_MODEL_NAME" --permission-mode bypassPermissions "$flag" "$sid")
@@ -919,7 +986,7 @@ fs.renameSync(resp + ".tmp", resp);' "$@"
 }
 
 printf '{"harness":"claude-code","version":"%s","trial":"%s","ready_at":"%s","session_keys":"claude -p --session-id|--resume UUIDv5(dm:<member> | channel:<id>)","mcp_servers":"%s","adapter_sha256":"%s"%s}\n' \
-  "$claude_version" "$HE_TRIAL_ID" "$(now)" "${mcp_servers[*]}" "$adapter_sha256" "$official_minimal_json$gbrain_install_json$route_json$owner_card_json$sdk_json$skill_arm_json$sas_arm_json$install_json$oi_capture_json" > "$HE_LOG_DIR/ready.tmp"
+  "$claude_version" "$HE_TRIAL_ID" "$(now)" "${mcp_servers[*]}" "$adapter_sha256" "$official_minimal_json$gbrain_install_json$route_json$owner_card_json$turn1_envelope_json$sdk_json$skill_arm_json$sas_arm_json$install_json$oi_capture_json" > "$HE_LOG_DIR/ready.tmp"
 mv "$HE_LOG_DIR/ready.tmp" "$HE_LOG_DIR/ready"
 log "serve: ready; polling $HE_TURNS_DIR"
 while { he_stop_check; [ "$stopping" -eq 0 ]; }; do
