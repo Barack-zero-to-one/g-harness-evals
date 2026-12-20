@@ -3,7 +3,7 @@
  * capability matrix for the offline 2x2 harness economics evaluation.
  */
 
-export const SCHEMA_VERSION_GYM_MANIFEST = 'gym-case-interface/1' as const;
+export const SCHEMA_VERSION_GYM_MANIFEST = 'gym-case-interface/1.1' as const;
 export const SCHEMA_VERSION_FACTORIAL_PLAN = 'harness-2x2-plan/1' as const;
 export const SCHEMA_VERSION_ECONOMICS_REPORT = 'harness-2x2-economics-report/1' as const;
 
@@ -17,8 +17,8 @@ export const SCHEMA_VERSION_ECONOMICS_REPORT = 'harness-2x2-economics-report/1' 
  */
 export const PAID_RUNS_HELD = true as const;
 
-/** Strict exclusive ceiling for unsaturated Gym case headroom preflight. */
-export const MAX_UNSATURATED_BASELINE_PASS_RATE = 0.8;
+/** Strict exclusive ceiling for unsaturated defect Gym case headroom preflight. */
+export const MAX_UNSATURATED_BASELINE_PASS_RATE = 0.75;
 
 /** Matched frontier models required for the 2x2 factorial (no smaller substitutes). */
 export const MATCHED_FRONTIER_MODEL_IDS = [
@@ -337,6 +337,7 @@ export const ADAPTER_BY_ID: ReadonlyMap<string, HarnessInterfaceSpec> = new Map(
 // ---- Gym Case Manifest Contract -------------------------------------------
 
 export type CaseSplit = 'dev' | 'heldout' | 'calibration';
+export type CaseKind = 'defect' | 'clean_control';
 
 export interface GymHeadroomPolicy {
   max_baseline_pass_rate: number;
@@ -346,15 +347,20 @@ export interface GymHeadroomPolicy {
 
 export interface GymCase {
   case_id: string;
+  case_kind: CaseKind;
   repo: string;
   base_sha: string;
-  oracle_cmd: string | string[];
+  image_digest?: string;
+  /** Deterministic zero-LLM executable argv array ONLY (no shell strings). */
+  oracle_cmd: string[];
+  /** Sorted canonical file-tree SHA-256 over all files matched by protected_oracle_paths. */
   oracle_sha256: string;
   allowed_edit_globs: string[];
   protected_oracle_paths: string[];
   baseline_pass_rate: number;
-  baseline_n_trials?: number;
-  baseline_model?: string;
+  baseline_n_trials: number;
+  baseline_model: string;
+  baseline_harness: string;
   split: CaseSplit;
   cluster_id?: string;
   max_wall_s?: number;
@@ -401,12 +407,16 @@ export interface PlannedTrialSlot {
   attempt_index: number;
 }
 
+export type EffortTier = 'high' | 'xhigh';
+
 export interface FactorialCellSpec {
   cell_id: string;
   model_id: MatchedFrontierModelId;
+  provider: 'google' | 'anthropic';
+  billing_route: string;
   interface_id: string;
-  requested_effort: 'xhigh';
-  wire_effort: 'high' | 'xhigh';
+  requested_effort: EffortTier;
+  wire_effort: EffortTier;
   case_ids: string[];
   attempts_per_case: number;
   budget: FrozenCellBudget;
@@ -417,6 +427,14 @@ export interface FactorialPlan {
   plan_id: string;
   manifest_id: string;
   paid_runs_held: boolean;
+  /**
+   * Controlled primary setting defaults to true: holds effective wire_effort
+   * strictly equal across all 4 cells (e.g., wire_effort='high' on both Neon
+   * and Opus 5.5). Set false only for the explicitly labeled secondary
+   * platform-tier slice (Opus 'xhigh' vs Neon max native 'high', still holding
+   * wire_effort strictly equal within each model's interface pair).
+   */
+  require_cross_model_wire_effort_parity?: boolean;
   models: [MatchedFrontierModelId, MatchedFrontierModelId];
   interfaces: [string, string];
   attempts_per_case: number;
@@ -484,7 +502,7 @@ export type TrialTermination =
   | 'infra_error';
 
 export interface DeterministicOracleEvidence {
-  oracle_cmd_executed: string | string[];
+  oracle_cmd_executed: string[];
   oracle_sha256_observed: string;
   exit_code: number;
   tests_passed: number;
@@ -501,6 +519,8 @@ export interface RawTrialArtifact {
   trial_id: string;
   cell_id: string;
   model_id: string;
+  provider?: string;
+  billing_route?: string;
   interface_id: string;
   case_id: string;
   base_sha: string;
@@ -521,8 +541,11 @@ export interface GradedTrialRecord {
   trial_id: string;
   cell_id: string;
   model_id: string;
+  provider: string;
+  billing_route: string;
   interface_id: string;
   case_id: string;
+  case_kind: CaseKind;
   cluster_id: string;
   base_sha: string;
   attempt_index: number;
@@ -534,6 +557,8 @@ export interface GradedTrialRecord {
   protected_paths_touched: string[];
   disallowed_edit_detected: boolean;
   disallowed_paths_touched: string[];
+  clean_control_churn: boolean;
+  clean_control_changed_files: string[];
   oracle_hash_mismatch: boolean;
   agent_claimed_pass: boolean;
   agent_claim_mismatch: boolean;
@@ -565,6 +590,8 @@ export interface ValidationResult {
 export interface CellEconomicsSummary {
   cell_id: string;
   model_id: string;
+  provider: string;
+  billing_route: string;
   interface_id: string;
   requested_effort: string;
   wire_effort: string;
@@ -573,6 +600,11 @@ export interface CellEconomicsSummary {
   missing_trials: number;
   verified_solves: number;
   failed_trials: number;
+  defect_trials: number;
+  defect_solves: number;
+  clean_control_trials: number;
+  clean_control_solves: number;
+  clean_control_churn_count: number;
   tamper_count: number;
   agent_claim_mismatch_count: number;
   pass_rate: number;

@@ -243,22 +243,48 @@ export function evaluateFactorialRun(
     }
 
     const cell = cellById.get(slot.cell_id);
-    if (cell && raw.budget_snapshot) {
-      const b = cell.budget.per_case;
-      const s = raw.budget_snapshot;
-      if (
-        s.max_list_usd !== b.max_list_usd ||
-        s.max_charged_usd !== b.max_charged_usd ||
-        s.max_total_tokens !== b.max_total_tokens ||
-        s.max_wall_s !== b.max_wall_s ||
-        s.max_retries !== b.max_retries
-      ) {
+    if (cell) {
+      if (raw.provider !== undefined && raw.provider !== cell.provider) {
         trialBalanceOk = false;
         issues.push({
           code: 'HE-ECON2X2-BALANCE-001',
-          path: `trials.${raw.trial_id}.budget_snapshot`,
-          message: `Trial '${raw.trial_id}' executed with mismatched frozen per-case budget snapshot.`,
+          path: `trials.${raw.trial_id}.provider`,
+          message: `Trial '${raw.trial_id}' provider '${raw.provider}' disagrees with cell provider '${cell.provider}'.`,
         });
+      }
+      if (raw.billing_route !== undefined && raw.billing_route !== cell.billing_route) {
+        trialBalanceOk = false;
+        issues.push({
+          code: 'HE-ECON2X2-BALANCE-001',
+          path: `trials.${raw.trial_id}.billing_route`,
+          message: `Trial '${raw.trial_id}' billing_route '${raw.billing_route}' disagrees with cell billing_route '${cell.billing_route}'.`,
+        });
+      }
+      if (raw.requested_effort !== cell.requested_effort || raw.wire_effort !== cell.wire_effort) {
+        trialBalanceOk = false;
+        issues.push({
+          code: 'HE-ECON2X2-BALANCE-001',
+          path: `trials.${raw.trial_id}.wire_effort`,
+          message: `Trial '${raw.trial_id}' effort (requested=${raw.requested_effort}, wire=${raw.wire_effort}) disagrees with cell frozen effort (requested=${cell.requested_effort}, wire=${cell.wire_effort}).`,
+        });
+      }
+      if (raw.budget_snapshot) {
+        const b = cell.budget.per_case;
+        const s = raw.budget_snapshot;
+        if (
+          s.max_list_usd !== b.max_list_usd ||
+          s.max_charged_usd !== b.max_charged_usd ||
+          s.max_total_tokens !== b.max_total_tokens ||
+          s.max_wall_s !== b.max_wall_s ||
+          s.max_retries !== b.max_retries
+        ) {
+          trialBalanceOk = false;
+          issues.push({
+            code: 'HE-ECON2X2-BALANCE-001',
+            path: `trials.${raw.trial_id}.budget_snapshot`,
+            message: `Trial '${raw.trial_id}' executed with mismatched frozen per-case budget snapshot.`,
+          });
+        }
       }
     }
   }
@@ -333,6 +359,11 @@ export function evaluateFactorialRun(
 
     const verifiedSolves = cellTrials.filter((t) => t.verified_solve).length;
     const failedTrials = observedCount - verifiedSolves;
+    const defectTrials = cellTrials.filter((t) => t.case_kind === 'defect').length;
+    const defectSolves = cellTrials.filter((t) => t.case_kind === 'defect' && t.verified_solve).length;
+    const cleanControlTrials = cellTrials.filter((t) => t.case_kind === 'clean_control').length;
+    const cleanControlSolves = cellTrials.filter((t) => t.case_kind === 'clean_control' && t.verified_solve).length;
+    const cleanControlChurnCount = cellTrials.filter((t) => t.clean_control_churn).length;
     const tamperCount = cellTrials.filter((t) => t.tamper_detected).length;
     const claimMismatchCount = cellTrials.filter((t) => t.agent_claim_mismatch).length;
 
@@ -424,6 +455,8 @@ export function evaluateFactorialRun(
     cellSummaries.push({
       cell_id: cell.cell_id,
       model_id: cell.model_id,
+      provider: cell.provider,
+      billing_route: cell.billing_route,
       interface_id: cell.interface_id,
       requested_effort: cell.requested_effort,
       wire_effort: cell.wire_effort,
@@ -432,6 +465,11 @@ export function evaluateFactorialRun(
       missing_trials: missingCount,
       verified_solves: verifiedSolves,
       failed_trials: failedTrials,
+      defect_trials: defectTrials,
+      defect_solves: defectSolves,
+      clean_control_trials: cleanControlTrials,
+      clean_control_solves: cleanControlSolves,
+      clean_control_churn_count: cleanControlChurnCount,
       tamper_count: tamperCount,
       agent_claim_mismatch_count: claimMismatchCount,
       pass_rate: round6(passRate),

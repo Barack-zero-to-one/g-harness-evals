@@ -12,6 +12,7 @@
 
 import {
   ADAPTER_BY_ID,
+  FRONTIER_MODEL_SPECS,
   MATCHED_FRONTIER_MODEL_IDS,
   MAX_UNSATURATED_BASELINE_PASS_RATE,
   SCHEMA_VERSION_FACTORIAL_PLAN,
@@ -30,8 +31,10 @@ const MANIFEST_ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/;
 const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
 const SHA64_RE = /^[0-9a-f]{64}$/;
+const IMAGE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const TRAVERSAL_RE = /(^|\/)\.\.(\/|$)/;
 const VALID_SPLITS = new Set(['dev', 'heldout', 'calibration']);
+const VALID_CASE_KINDS = new Set(['defect', 'clean_control']);
 const NON_FRONTIER_SUB_RE = /(?:^|[-_/.:])(haiku|sonnet|mini|flash|nano|lite|hydrogen|small)(?:$|[-_/.:])/i;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -87,8 +90,10 @@ const HEADROOM_POLICY_KEYS = new Set([
 
 const CASE_KEYS = new Set([
   'case_id',
+  'case_kind',
   'repo',
   'base_sha',
+  'image_digest',
   'oracle_cmd',
   'oracle_sha256',
   'allowed_edit_globs',
@@ -96,6 +101,7 @@ const CASE_KEYS = new Set([
   'baseline_pass_rate',
   'baseline_n_trials',
   'baseline_model',
+  'baseline_harness',
   'split',
   'cluster_id',
   'max_wall_s',
@@ -169,7 +175,7 @@ export function validateGymCaseManifest(
       issues.push({
         code: 'HE-ECON2X2-SATURATED-001',
         path: 'headroom_policy.max_baseline_pass_rate',
-        message: `max_baseline_pass_rate must lie in (0, ${MAX_UNSATURATED_BASELINE_PASS_RATE}]; saturated thresholds >= 0.80 are forbidden.`,
+        message: `max_baseline_pass_rate must lie in (0, ${MAX_UNSATURATED_BASELINE_PASS_RATE}]; saturated defect thresholds >= 0.75 are forbidden.`,
       });
     } else {
       maxBaselinePassRate = hp.max_baseline_pass_rate;
@@ -240,6 +246,17 @@ export function validateGymCaseManifest(
       });
     }
 
+    const caseKind = typeof entry.case_kind === 'string' && VALID_CASE_KINDS.has(entry.case_kind)
+      ? (entry.case_kind as 'defect' | 'clean_control')
+      : null;
+    if (!caseKind) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.case_kind`,
+        message: "case_kind is required and must be 'defect' or 'clean_control'.",
+      });
+    }
+
     if (typeof entry.base_sha !== 'string' || !SHA40_RE.test(entry.base_sha)) {
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
@@ -248,16 +265,23 @@ export function validateGymCaseManifest(
       });
     }
 
+    if (entry.image_digest !== undefined && (typeof entry.image_digest !== 'string' || !IMAGE_DIGEST_RE.test(entry.image_digest))) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.image_digest`,
+        message: 'image_digest must match ^sha256:[0-9a-f]{64}$ when present.',
+      });
+    }
+
     const validCmd =
-      (typeof entry.oracle_cmd === 'string' && entry.oracle_cmd.trim().length > 0) ||
-      (Array.isArray(entry.oracle_cmd) &&
-        entry.oracle_cmd.length > 0 &&
-        entry.oracle_cmd.every((t) => typeof t === 'string' && t.trim().length > 0));
+      Array.isArray(entry.oracle_cmd) &&
+      entry.oracle_cmd.length > 0 &&
+      entry.oracle_cmd.every((t) => typeof t === 'string' && t.trim().length > 0);
     if (!validCmd) {
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
         path: `${base}.oracle_cmd`,
-        message: 'oracle_cmd must be a non-empty command string or non-empty string[] argv.',
+        message: 'oracle_cmd must be a non-empty string[] argv array (shell strings are disallowed to prevent quoting drift).',
       });
     }
 
@@ -302,6 +326,14 @@ export function validateGymCaseManifest(
         path: `${base}.baseline_pass_rate`,
         message: `baseline_pass_rate must be in [0, 1], got ${entry.baseline_pass_rate}.`,
       });
+    } else if (caseKind === 'clean_control') {
+      if (Math.abs(entry.baseline_pass_rate - 1.0) > 1e-12) {
+        issues.push({
+          code: 'HE-ECON2X2-CLEANCTRL-001',
+          path: `${base}.baseline_pass_rate`,
+          message: `Clean-control case '${String(entry.case_id)}' must be untouched-base green (baseline_pass_rate === 1.0), got ${entry.baseline_pass_rate}.`,
+        });
+      }
     } else if (
       entry.baseline_pass_rate >= MAX_UNSATURATED_BASELINE_PASS_RATE ||
       entry.baseline_pass_rate >= maxBaselinePassRate
@@ -309,23 +341,29 @@ export function validateGymCaseManifest(
       issues.push({
         code: 'HE-ECON2X2-SATURATED-001',
         path: `${base}.baseline_pass_rate`,
-        message: `Case '${String(entry.case_id)}' is saturated: baseline_pass_rate=${entry.baseline_pass_rate} >= ${Math.min(maxBaselinePassRate, MAX_UNSATURATED_BASELINE_PASS_RATE)} headroom ceiling.`,
+        message: `Defect case '${String(entry.case_id)}' is saturated: baseline_pass_rate=${entry.baseline_pass_rate} >= ${Math.min(maxBaselinePassRate, MAX_UNSATURATED_BASELINE_PASS_RATE)} headroom ceiling.`,
       });
     }
 
-    if (requireProvenance) {
-      if (!isPositiveInt(entry.baseline_n_trials) || entry.baseline_n_trials < minBaselineTrials) {
-        issues.push({
-          code: 'HE-ECON2X2-SATURATED-001',
-          path: `${base}.baseline_n_trials`,
-          message: `Case '${String(entry.case_id)}' lacks baseline headroom proof: baseline_n_trials must be an integer >= ${minBaselineTrials}.`,
-        });
-      }
-    } else if (entry.baseline_n_trials !== undefined && !isPositiveInt(entry.baseline_n_trials)) {
+    if (!isPositiveInt(entry.baseline_n_trials) || (requireProvenance && entry.baseline_n_trials < minBaselineTrials)) {
       issues.push({
-        code: 'HE-ECON2X2-SCHEMA-001',
+        code: 'HE-ECON2X2-SATURATED-001',
         path: `${base}.baseline_n_trials`,
-        message: 'baseline_n_trials must be a positive integer when present.',
+        message: `Case '${String(entry.case_id)}' lacks baseline headroom proof: baseline_n_trials must be an integer >= ${requireProvenance ? minBaselineTrials : 1}.`,
+      });
+    }
+    if (typeof entry.baseline_model !== 'string' || entry.baseline_model.trim().length === 0) {
+      issues.push({
+        code: 'HE-ECON2X2-SATURATED-001',
+        path: `${base}.baseline_model`,
+        message: `Case '${String(entry.case_id)}' lacks required baseline_model provenance.`,
+      });
+    }
+    if (typeof entry.baseline_harness !== 'string' || entry.baseline_harness.trim().length === 0) {
+      issues.push({
+        code: 'HE-ECON2X2-SATURATED-001',
+        path: `${base}.baseline_harness`,
+        message: `Case '${String(entry.case_id)}' lacks required baseline_harness provenance.`,
       });
     }
 
@@ -519,6 +557,9 @@ export function validateFactorialPlan(
   const seenCellIds = new Set<string>();
   const seenPairs = new Set<string>();
   const refBudget = plan.cells[0]!.budget;
+  const requireCrossModelWireParity = plan.require_cross_model_wire_effort_parity ?? true;
+  const refWireEffort = plan.cells[0]!.wire_effort;
+  const perModelControl = new Map<string, { cell_id: string; provider: string; billing_route: string; requested_effort: string; wire_effort: string }>();
 
   plan.cells.forEach((cell, idx) => {
     const p = `cells[${idx}]`;
@@ -541,11 +582,27 @@ export function validateFactorialPlan(
       });
     }
 
-    if (cell.requested_effort !== 'xhigh') {
+    const expectedProvider = FRONTIER_MODEL_SPECS[cell.model_id]?.provider;
+    if (!expectedProvider || cell.provider !== expectedProvider) {
+      issues.push({
+        code: 'HE-ECON2X2-BALANCE-001',
+        path: `${p}.provider`,
+        message: `Cell '${cell.cell_id}' provider '${String(cell.provider)}' does not match native provider '${String(expectedProvider)}' for '${cell.model_id}'.`,
+      });
+    }
+    if (typeof cell.billing_route !== 'string' || cell.billing_route.trim().length === 0) {
+      issues.push({
+        code: 'HE-ECON2X2-BALANCE-001',
+        path: `${p}.billing_route`,
+        message: `Cell '${cell.cell_id}' must declare a non-empty billing_route.`,
+      });
+    }
+
+    if (cell.requested_effort !== 'high' && cell.requested_effort !== 'xhigh') {
       issues.push({
         code: 'HE-ECON2X2-BALANCE-001',
         path: `${p}.requested_effort`,
-        message: `Cell '${cell.cell_id}' requested_effort must be 'xhigh', got '${String(cell.requested_effort)}'.`,
+        message: `Cell '${cell.cell_id}' requested_effort must be 'high' or 'xhigh', got '${String(cell.requested_effort)}'.`,
       });
     }
     if (cell.model_id === 'google/gemini-4-neon' && cell.wire_effort !== 'high') {
@@ -560,6 +617,56 @@ export function validateFactorialPlan(
         code: 'HE-ECON2X2-BALANCE-001',
         path: `${p}.wire_effort`,
         message: `Cell '${cell.cell_id}' anthropic/claude-opus-5-5 wire_effort must be 'xhigh' or 'high', got '${String(cell.wire_effort)}'.`,
+      });
+    }
+
+    // Hold provider, billing_route, requested_effort, and wire_effort strictly constant within each model's interface pair
+    const prevForModel = perModelControl.get(cell.model_id);
+    if (!prevForModel) {
+      perModelControl.set(cell.model_id, {
+        cell_id: cell.cell_id,
+        provider: cell.provider,
+        billing_route: cell.billing_route,
+        requested_effort: cell.requested_effort,
+        wire_effort: cell.wire_effort,
+      });
+    } else {
+      if (cell.provider !== prevForModel.provider) {
+        issues.push({
+          code: 'HE-ECON2X2-BALANCE-001',
+          path: `${p}.provider`,
+          message: `Cell '${cell.cell_id}' provider '${cell.provider}' differs from paired cell '${prevForModel.cell_id}' ('${prevForModel.provider}').`,
+        });
+      }
+      if (cell.billing_route !== prevForModel.billing_route) {
+        issues.push({
+          code: 'HE-ECON2X2-BALANCE-001',
+          path: `${p}.billing_route`,
+          message: `Cell '${cell.cell_id}' billing_route '${cell.billing_route}' differs from paired cell '${prevForModel.cell_id}' ('${prevForModel.billing_route}'); never mix billing routes across compared cells.`,
+        });
+      }
+      if (cell.requested_effort !== prevForModel.requested_effort) {
+        issues.push({
+          code: 'HE-ECON2X2-BALANCE-001',
+          path: `${p}.requested_effort`,
+          message: `Cell '${cell.cell_id}' requested_effort '${cell.requested_effort}' differs from paired cell '${prevForModel.cell_id}' ('${prevForModel.requested_effort}').`,
+        });
+      }
+      if (cell.wire_effort !== prevForModel.wire_effort) {
+        issues.push({
+          code: 'HE-ECON2X2-BALANCE-001',
+          path: `${p}.wire_effort`,
+          message: `Cell '${cell.cell_id}' wire_effort '${cell.wire_effort}' differs from paired cell '${prevForModel.cell_id}' ('${prevForModel.wire_effort}'); effective reasoning effort must be held constant across compared interfaces.`,
+        });
+      }
+    }
+
+    // Hold wire_effort strictly constant across all 4 cells when cross-model wire-effort parity is required (primary controlled mode)
+    if (requireCrossModelWireParity && idx > 0 && cell.wire_effort !== refWireEffort) {
+      issues.push({
+        code: 'HE-ECON2X2-BALANCE-001',
+        path: `${p}.wire_effort`,
+        message: `Cell '${cell.cell_id}' wire_effort='${cell.wire_effort}' differs from '${plan.cells[0]!.cell_id}' wire_effort='${refWireEffort}' under require_cross_model_wire_effort_parity=true.`,
       });
     }
     if (cell.attempts_per_case !== plan.attempts_per_case) {

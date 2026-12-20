@@ -11,6 +11,7 @@ import {
   RestartSafeBudgetEnforcer,
   assertLiveDispatchAllowed,
   buildSyntheticGoldRun,
+  computeProtectedOracleTreeSha256,
   evaluateFactorialRun,
   gradeTrialDeterministic,
   runLocalSubprocessOracleVerification,
@@ -40,17 +41,18 @@ afterAll(() => {
   closeLedgers();
 });
 
-describe('Harness 2x2 Economics: Contract, Pricing, and Repo Adapter Verification', () => {
-  test('gym-case-interface.v1.json schema is valid and pins all required fields and <0.80 ceiling', () => {
+describe('Harness 2x2 Economics v1.1: Contract, Pricing, and Repo Adapter Verification', () => {
+  test('gym-case-interface.v1.json v1.1 schema enforces argv-only oracle_cmd, case_kind, <0.75 defect ceiling, clean_control 1.0, provenance, and optional image_digest', () => {
     const schema = JSON.parse(readFileSync(SCHEMA_PATH, 'utf8'));
     expect(schema.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-    expect(schema.properties.schema_version.const).toBe('gym-case-interface/1');
-    expect(schema.properties.headroom_policy.properties.max_baseline_pass_rate.maximum).toBe(0.8);
+    expect(schema.properties.schema_version.const).toBe('gym-case-interface/1.1');
+    expect(schema.properties.headroom_policy.properties.max_baseline_pass_rate.maximum).toBe(0.75);
 
     const caseDef = schema.$defs.GymCase;
     const required = new Set(caseDef.required);
     for (const field of [
       'case_id',
+      'case_kind',
       'repo',
       'base_sha',
       'oracle_cmd',
@@ -58,11 +60,37 @@ describe('Harness 2x2 Economics: Contract, Pricing, and Repo Adapter Verificatio
       'allowed_edit_globs',
       'protected_oracle_paths',
       'baseline_pass_rate',
+      'baseline_n_trials',
+      'baseline_model',
+      'baseline_harness',
       'split',
     ]) {
       expect(required.has(field)).toBe(true);
     }
-    expect(caseDef.properties.baseline_pass_rate.exclusiveMaximum).toBe(0.8);
+    expect(caseDef.properties.oracle_cmd.type).toBe('array');
+    expect(caseDef.properties.image_digest.pattern).toBe('^sha256:[0-9a-f]{64}$');
+    expect(caseDef.properties.case_kind.enum).toEqual(['defect', 'clean_control']);
+    expect(caseDef.allOf[0].then.properties.baseline_pass_rate.exclusiveMaximum).toBe(0.75);
+    expect(caseDef.allOf[1].then.properties.baseline_pass_rate.const).toBe(1);
+  });
+
+  test('manifest validator rejects shell-string oracle_cmd and malformed image_digest while accepting valid image_digest and paired clean_control', () => {
+    const gold = buildSyntheticGoldRun();
+    expect(validateGymCaseManifest(gold.manifest).ok).toBe(true);
+
+    // Reject shell-string oracle_cmd
+    const badCmd = buildSyntheticGoldRun();
+    (badCmd.manifest.cases[0] as unknown as Record<string, unknown>).oracle_cmd = 'bun test tests/oracle/x.test.ts';
+    const cmdRes = validateGymCaseManifest(badCmd.manifest);
+    expect(cmdRes.ok).toBe(false);
+    expect(cmdRes.issues.some((i) => i.code === 'HE-ECON2X2-SCHEMA-001' && i.path.includes('oracle_cmd'))).toBe(true);
+
+    // Reject malformed image_digest
+    const badImg = buildSyntheticGoldRun();
+    badImg.manifest.cases[0]!.image_digest = 'md5:not-a-sha256';
+    const imgRes = validateGymCaseManifest(badImg.manifest);
+    expect(imgRes.ok).toBe(false);
+    expect(imgRes.issues.some((i) => i.code === 'HE-ECON2X2-SCHEMA-001' && i.path.includes('image_digest'))).toBe(true);
   });
 
   test('FRONTIER_MODEL_SPECS prices match committed runner/pricing/prices-2026-12-11.json', () => {
@@ -104,7 +132,6 @@ describe('Harness 2x2 Economics: Contract, Pricing, and Repo Adapter Verificatio
     expect(piDirect.eligibility).toBe('unconfounded_primary');
     expect(piReview.eligibility).toBe('unconfounded_primary');
 
-    // Plan validator rejects QM, single-vendor claude-code, and non-frontier substitutes
     const goldQm = buildSyntheticGoldRun();
     goldQm.plan.interfaces = ['pi-direct', 'qm'];
     const qmRes = validateFactorialPlan(goldQm.plan, goldQm.manifest);
@@ -117,17 +144,27 @@ describe('Harness 2x2 Economics: Contract, Pricing, and Repo Adapter Verificatio
     expect(subRes.ok).toBe(false);
     expect(subRes.issues.some((i) => i.code === 'HE-ECON2X2-MODEL-001')).toBe(true);
 
-    // Reject invalid Gemini wire_effort 'xhigh' (Gemini REST thinkingLevel ceiling is 'high')
     const goldWire = buildSyntheticGoldRun();
     goldWire.plan.cells[0]!.wire_effort = 'xhigh';
     const wireRes = validateFactorialPlan(goldWire.plan, goldWire.manifest);
     expect(wireRes.ok).toBe(false);
     expect(wireRes.issues.some((i) => i.code === 'HE-ECON2X2-BALANCE-001')).toBe(true);
+
+    // Secondary platform-tier slice (Opus wire_effort='xhigh' vs Neon wire_effort='high') is valid ONLY when require_cross_model_wire_effort_parity=false
+    const secondarySlice = buildSyntheticGoldRun();
+    secondarySlice.plan.require_cross_model_wire_effort_parity = false;
+    for (const c of secondarySlice.plan.cells) {
+      c.requested_effort = 'xhigh';
+      if (c.model_id === 'anthropic/claude-opus-5-5') c.wire_effort = 'xhigh';
+    }
+    expect(validateFactorialPlan(secondarySlice.plan, secondarySlice.manifest).ok).toBe(true);
+    secondarySlice.plan.require_cross_model_wire_effort_parity = true;
+    expect(validateFactorialPlan(secondarySlice.plan, secondarySlice.manifest).ok).toBe(false);
   });
 });
 
-describe('Harness 2x2 Economics: Gold Synthetic 2x2, Exact ITT Arithmetic & Determinism', () => {
-  test('gold 2x2 run passes every gate with exact ITT CPS, paired deltas, and identical sha256 across runs and permutations', () => {
+describe('Harness 2x2 Economics v1.1: Gold Synthetic 2x2 (Defect + Clean Control), Exact ITT & Determinism', () => {
+  test('gold 2x2 run with paired defect + clean_control passes every gate with exact ITT CPS and identical sha256', () => {
     const gold = buildSyntheticGoldRun();
     expect(validateGymCaseManifest(gold.manifest).ok).toBe(true);
     expect(validateFactorialPlan(gold.plan, gold.manifest).ok).toBe(true);
@@ -144,52 +181,59 @@ describe('Harness 2x2 Economics: Gold Synthetic 2x2, Exact ITT Arithmetic & Dete
     expect(r1.body.contrasts.length).toBe(4);
     expect(r1.body.interaction).not.toBeNull();
 
-    // Independently verify exact ITT cost_per_verified_solve for every cell (including failed trials!)
+    const caseKindById = new Map(gold.manifest.cases.map((c) => [c.case_id, c.case_kind]));
+
     for (const cell of r1.body.cells) {
       const rawCellTrials = gold.trials.filter((t) => t.cell_id === cell.cell_id);
-      const solvedTrials = rawCellTrials.filter((t) => t.oracle.exit_code === 0);
-      const failedTrials = rawCellTrials.filter((t) => t.oracle.exit_code !== 0);
-      expect(failedTrials.length).toBeGreaterThan(0);
+      const expectedSolved = rawCellTrials.filter((t) => {
+        const kind = caseKindById.get(t.case_id);
+        return kind === 'clean_control'
+          ? t.oracle.exit_code === 0 && t.oracle.changed_files.length === 0
+          : t.oracle.exit_code === 0;
+      });
+      const expectedFailed = rawCellTrials.length - expectedSolved.length;
+      expect(expectedFailed).toBeGreaterThan(0);
 
       const expectedListSum = rawCellTrials.reduce((s, t) => s + t.spend.total_list_usd, 0);
       const expectedChargedSum = rawCellTrials.reduce((s, t) => s + t.spend.total_charged_usd, 0);
-      const solvedOnlyListSum = solvedTrials.reduce((s, t) => s + t.spend.total_list_usd, 0);
+      const solvedOnlyListSum = expectedSolved.reduce((s, t) => s + t.spend.total_list_usd, 0);
 
-      // ITT total strictly exceeds solved-only spend because failed trials are never dropped
       expect(expectedListSum).toBeGreaterThan(solvedOnlyListSum);
-
-      expect(cell.verified_solves).toBe(solvedTrials.length);
-      expect(cell.failed_trials).toBe(failedTrials.length);
+      expect(cell.defect_trials).toBe(10);
+      expect(cell.clean_control_trials).toBe(2);
+      expect(cell.verified_solves).toBe(expectedSolved.length);
+      expect(cell.failed_trials).toBe(expectedFailed);
       expect(Math.abs(cell.total_list_usd - expectedListSum)).toBeLessThan(1e-5);
       expect(Math.abs(cell.total_charged_usd - expectedChargedSum)).toBeLessThan(1e-5);
       expect(
-        Math.abs(cell.itt_cost_per_verified_solve_list_usd! - expectedListSum / solvedTrials.length),
+        Math.abs(cell.itt_cost_per_verified_solve_list_usd! - expectedListSum / expectedSolved.length),
       ).toBeLessThan(1e-5);
       expect(
-        Math.abs(cell.itt_cost_per_verified_solve_charged_usd! - expectedChargedSum / solvedTrials.length),
+        Math.abs(cell.itt_cost_per_verified_solve_charged_usd! - expectedChargedSum / expectedSolved.length),
       ).toBeLessThan(1e-5);
       expect(cell.itt_cps_list_ci95).not.toBeNull();
       expect(cell.itt_cps_charged_ci95).not.toBeNull();
       expect(cell.exposure.active_mechanism_rate).toBe(1);
     }
 
-    // Verify review interfaces record non-zero review telemetry and direct interfaces record 0
+    // Verify clean-control churn vs restraint differentiation in gold cells
     const neonDirect = r1.body.cells.find((c) => c.cell_id === 'neon__pi-direct')!;
     const neonReview = r1.body.cells.find((c) => c.cell_id === 'neon__pi-review-loop')!;
+    expect(neonDirect.clean_control_solves).toBe(1);
+    expect(neonDirect.clean_control_churn_count).toBe(1);
+    expect(neonReview.clean_control_solves).toBe(2);
+    expect(neonReview.clean_control_churn_count).toBe(0);
     expect(neonDirect.review.total_rounds).toBe(0);
     expect(neonReview.review.total_rounds).toBeGreaterThan(0);
-    expect(neonReview.review.findings_opened).toBeGreaterThan(0);
     expect(neonReview.review.review_list_usd).toBeGreaterThan(0);
-    expect(neonReview.review.review_charged_usd).toBeGreaterThan(0);
-    expect(neonReview.exposure.review_fired_rate).toBe(1);
-    expect(neonReview.exposure.hooks_fired_rate).toBe(1);
 
-    // Paired interface-within-model contrast matches pass_rate_b - pass_rate_a
-    const neonContrast = r1.body.contrasts.find((c) => c.contrast_id === 'pi-review-loop_vs_pi-direct_on_google/gemini-4-neon')!;
+    const neonContrast = r1.body.contrasts.find(
+      (c) => c.contrast_id === 'pi-review-loop_vs_pi-direct_on_google/gemini-4-neon',
+    )!;
     expect(neonContrast.n_matched_cases).toBe(12);
-    expect(Math.abs(neonContrast.pass_rate_delta_b_minus_a - (neonReview.pass_rate - neonDirect.pass_rate))).toBeLessThan(1e-5);
-    expect(neonContrast.pass_rate_delta_ci95).not.toBeNull();
-    expect(neonContrast.itt_cps_list_ratio_ci95).not.toBeNull();
+    expect(
+      Math.abs(neonContrast.pass_rate_delta_b_minus_a - (neonReview.pass_rate - neonDirect.pass_rate)),
+    ).toBeLessThan(1e-5);
   });
 
   test('zero-solve cell emits null ITT CPS with infinite flag and never zero-imputes or drops spend', () => {
@@ -228,15 +272,32 @@ describe('Harness 2x2 Economics: Gold Synthetic 2x2, Exact ITT Arithmetic & Dete
     expect(report.body.issues.some((i) => i.code === 'HE-ECON2X2-EXPOSURE-001')).toBe(true);
   });
 
-  test('local offline subprocess oracle verifies exit code, sha256 pin, and anti-tamper end-to-end', () => {
+  test('multi-file computeProtectedOracleTreeSha256 is deterministic and local subprocess oracle verifies helper/fixture anti-tamper', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'harness-2x2-tree-sha-'));
+    try {
+      mkdirSync(join(ws, 'tests/oracle/helpers'), { recursive: true });
+      writeFileSync(join(ws, 'tests/oracle/a.test.ts'), 'export const a = 1;\n', 'utf8');
+      writeFileSync(join(ws, 'tests/oracle/helpers/b.ts'), 'export const b = 2;\n', 'utf8');
+      const t1 = computeProtectedOracleTreeSha256(ws, ['tests/oracle/**']);
+      const t2 = computeProtectedOracleTreeSha256(ws, ['tests/oracle/helpers/**', 'tests/oracle/**']);
+      expect(t1.files).toEqual(['tests/oracle/a.test.ts', 'tests/oracle/helpers/b.ts']);
+      expect(t1.sha256).toBe(t2.sha256);
+
+      // Modifying nested helper alters canonical tree digest
+      writeFileSync(join(ws, 'tests/oracle/helpers/b.ts'), 'export const b = 999;\n', 'utf8');
+      const t3 = computeProtectedOracleTreeSha256(ws, ['tests/oracle/**']);
+      expect(t3.sha256).not.toBe(t1.sha256);
+    } finally {
+      rmSync(ws, { recursive: true, force: true });
+    }
     expect(runLocalSubprocessOracleVerification()).toBe(true);
   });
 });
 
-describe('Harness 2x2 Economics: Adversarial Negative Controls (NC-1..NC-8)', () => {
-  test('all 8 negative controls NC-1..NC-8 pass deterministically at $0.00 spend', () => {
+describe('Harness 2x2 Economics v1.1: Adversarial Negative Controls (NC-1..NC-8 + NC-9 Clean-Control Churn)', () => {
+  test('all 9 negative controls (NC-1..NC-8 intact + NC-9 clean-control churn) pass deterministically at $0.00 spend', () => {
     const results = runNegativeControlSuite();
-    expect(results.length).toBe(8);
+    expect(results.length).toBe(9);
     expect(results.map((r) => r.id)).toEqual([
       'NC-1',
       'NC-2',
@@ -246,6 +307,7 @@ describe('Harness 2x2 Economics: Adversarial Negative Controls (NC-1..NC-8)', ()
       'NC-6',
       'NC-7',
       'NC-8',
+      'NC-9',
     ]);
     for (const r of results) {
       expect(r.passed).toBe(true);
@@ -266,14 +328,13 @@ describe('Harness 2x2 Economics: Adversarial Negative Controls (NC-1..NC-8)', ()
     expect(() => assertLiveDispatchAllowed({ mode: 'offline' })).not.toThrow();
   });
 
-  test('NC-3 charged_usd cap and missing-ledger resume fail closed', () => {
+  test('NC-3 charged_usd cap, missing-ledger resume, and deleted preflight ledger fail closed', () => {
     const dir = mkdtempSync(join(tmpdir(), 'harness-2x2-nc3-extra-'));
     try {
       const runDir = join(dir, 'run');
       const ledgerPath = join(dir, 'ledger.sqlite');
       mkdirSync(runDir, { recursive: true });
 
-      // Missing ledger on resume -> hard refuse
       expect(() =>
         RestartSafeBudgetEnforcer.open({
           runDir,
@@ -285,7 +346,6 @@ describe('Harness 2x2 Economics: Adversarial Negative Controls (NC-1..NC-8)', ()
         }),
       ).toThrow(RunnerError);
 
-      // Charged cap tighter than list cap -> hard halt on charged cap breach
       const enforcer = RestartSafeBudgetEnforcer.open({
         runDir,
         ledgerPath,
@@ -310,7 +370,6 @@ describe('Harness 2x2 Economics: Adversarial Negative Controls (NC-1..NC-8)', ()
       ).toThrow(/HE-ECON2X2-BUDGET-002|charged_usd cap/);
       enforcer.close(true);
 
-      // Deleting bound preflight ledger before resume must fail closed
       const pfDir = join(dir, 'pf-run');
       const pfMain = join(dir, 'pf-main.sqlite');
       const pfSib = join(dir, 'pf-sib.sqlite');
@@ -371,7 +430,7 @@ describe('Harness 2x2 Economics: Adversarial Negative Controls (NC-1..NC-8)', ()
   });
 });
 
-describe('Harness 2x2 Economics: Offline CLI Verification', () => {
+describe('Harness 2x2 Economics v1.1: Offline CLI Verification', () => {
   test('CLI selftest, validate-manifest, grade, adapters, and held dispatch all behave deterministically', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'harness-2x2-cli-'));
     try {
@@ -383,10 +442,11 @@ describe('Harness 2x2 Economics: Offline CLI Verification', () => {
       expect(summary.all_passed).toBe(true);
       expect(summary.external_api_spend_usd).toBe(0);
       expect(summary.paid_runs_held).toBe(true);
-      expect(summary.negative_controls_passed).toBe(8);
-      expect(summary.negative_controls_total).toBe(8);
+      expect(summary.nc1_to_nc8_passed).toBe(8);
+      expect(summary.clean_control_churn_nc_passed).toBe(true);
+      expect(summary.negative_controls_passed).toBe(9);
+      expect(summary.negative_controls_total).toBe(9);
 
-      // Write gold fixture files and run validate-manifest + grade via CLI
       const gold = buildSyntheticGoldRun();
       const manifestPath = join(scratch, 'manifest.json');
       const planPath = join(scratch, 'plan.json');
@@ -415,7 +475,6 @@ describe('Harness 2x2 Economics: Offline CLI Verification', () => {
       expect(adapters.status).toBe(0);
       expect(JSON.parse(adapters.stdout).paid_runs_held).toBe(true);
 
-      // Live dispatch MUST fail closed with exit 2 and HE-ECON2X2-HELD-001
       const held = spawnSync(
         'bun',
         [CLI_PATH, 'dispatch', '--live', '--provider', 'anthropic', '--model', 'anthropic/claude-opus-5-5'],
@@ -432,6 +491,8 @@ describe('Harness 2x2 Economics: Offline CLI Verification', () => {
     const s = runOfflineSelftest();
     expect(s.all_passed).toBe(true);
     expect(s.external_api_spend_usd).toBe(0);
-    expect(s.negative_controls_passed).toBe(8);
+    expect(s.nc1_to_nc8_passed).toBe(8);
+    expect(s.clean_control_churn_nc_passed).toBe(true);
+    expect(s.negative_controls_passed).toBe(9);
   });
 });

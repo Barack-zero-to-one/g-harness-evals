@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/garrytan/g-harness-evals/schemas/gym-case-interface.v1.json",
-  "title": "Unsaturated Gym Case Manifest Contract v1",
-  "description": "Versioned manifest contract for binding deterministic coding-gym cases into a matched 2 frontier models x 2 interfaces offline economics evaluation. Requires pinned base commits, deterministic executable oracles with SHA-256 integrity pins, anti-tamper protected oracle paths, and unsaturated headroom proof (baseline_pass_rate strictly below 0.80).",
+  "title": "Unsaturated Gym Case Manifest Contract v1.1",
+  "description": "Versioned manifest contract for binding deterministic coding-gym defect and clean-control cases into a matched 2 frontier models x 2 interfaces offline economics evaluation. Requires pinned base commits, argv-only deterministic oracles with sorted canonical file-tree SHA-256 pins over protected_oracle_paths, full headroom provenance, defect baseline_pass_rate strictly below 0.75, and clean_control untouched-base green (baseline_pass_rate === 1.0).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,7 +14,7 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "gym-case-interface/1"
+      "const": "gym-case-interface/1.1"
     },
     "manifest_id": {
       "type": "string",
@@ -38,8 +38,8 @@
         "max_baseline_pass_rate": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 0.8,
-          "description": "Strict exclusive upper bound for unsaturated cases (default and ceiling 0.80; cases with baseline_pass_rate >= max_baseline_pass_rate fail preflight)."
+          "maximum": 0.75,
+          "description": "Strict exclusive upper bound for unsaturated defect cases (default and ceiling 0.75; defect cases with baseline_pass_rate >= max_baseline_pass_rate fail preflight)."
         },
         "min_baseline_trials": {
           "type": "integer",
@@ -68,6 +68,7 @@
       "additionalProperties": false,
       "required": [
         "case_id",
+        "case_kind",
         "repo",
         "base_sha",
         "oracle_cmd",
@@ -75,6 +76,9 @@
         "allowed_edit_globs",
         "protected_oracle_paths",
         "baseline_pass_rate",
+        "baseline_n_trials",
+        "baseline_model",
+        "baseline_harness",
         "split"
       ],
       "properties": {
@@ -82,6 +86,14 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9._-]{1,127}$",
           "description": "Unique slug identifying this case across all 4 cells of the 2x2 factorial."
+        },
+        "case_kind": {
+          "type": "string",
+          "enum": [
+            "defect",
+            "clean_control"
+          ],
+          "description": "Defect cases require baseline_pass_rate < 0.75; clean_control cases require untouched-base green (baseline_pass_rate === 1.0) and zero source churn to pass."
         },
         "repo": {
           "type": "string",
@@ -93,27 +105,24 @@
           "pattern": "^[0-9a-f]{40}$",
           "description": "Exact 40-character lowercase git commit SHA before agent execution."
         },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "Optional OCI/Docker image digest pinning the execution environment."
+        },
         "oracle_cmd": {
-          "oneOf": [
-            {
-              "type": "array",
-              "minItems": 1,
-              "items": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            {
-              "type": "string",
-              "minLength": 1
-            }
-          ],
-          "description": "Deterministic zero-LLM executable verification command (argv array preferred over shell string). Exit code 0 with all oracle tests passing defines verified_solve."
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Deterministic zero-LLM executable argv array ONLY (no shell string; prevents quoting drift). Exit code 0 with all oracle tests passing defines oracle pass."
         },
         "oracle_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "Pinned lowercase hex SHA-256 digest of the deterministic oracle script/test payload verified immediately prior to grading."
+          "description": "Pinned lowercase hex SHA-256 over the sorted canonical file tree of all files matched by protected_oracle_paths ('<rel_path>\\0<file_sha256>\\n')."
         },
         "allowed_edit_globs": {
           "type": "array",
@@ -125,7 +134,7 @@
               "pattern": "(^|/)\\.\\.(/|$)"
             }
           },
-          "description": "POSIX relative glob patterns defining files the agent is permitted to edit."
+          "description": "POSIX relative glob patterns defining files the agent is permitted to edit on defect cases."
         },
         "protected_oracle_paths": {
           "type": "array",
@@ -137,23 +146,28 @@
               "pattern": "(^|/)\\.\\.(/|$)"
             }
           },
-          "description": "POSIX relative paths or globs for oracle/test/verifier assets. Any agent modification matching these paths marks tamper_detected=true and verified_solve=false."
+          "description": "POSIX relative paths or globs covering every oracle, test, helper, and fixture asset. Any modification matching these paths triggers tamper_detected=true and oracle_hash_mismatch=true."
         },
         "baseline_pass_rate": {
           "type": "number",
           "minimum": 0,
-          "exclusiveMaximum": 0.8,
-          "description": "Pre-measured baseline solve rate in [0, 0.80). Cases >= 0.80 are rejected as saturated at preflight."
+          "maximum": 1,
+          "description": "Pre-measured baseline solve rate. Defect cases MUST be strictly < 0.75; clean_control cases MUST equal 1.0."
         },
         "baseline_n_trials": {
           "type": "integer",
           "minimum": 1,
-          "description": "Number of trials used to measure baseline_pass_rate."
+          "description": "Number of baseline trials used to measure baseline_pass_rate (must be >= headroom_policy.min_baseline_trials)."
         },
         "baseline_model": {
           "type": "string",
           "minLength": 1,
-          "description": "Model/harness label used to measure baseline_pass_rate."
+          "description": "Model identifier used to measure baseline_pass_rate."
+        },
+        "baseline_harness": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Harness identifier used to measure baseline_pass_rate."
         },
         "split": {
           "type": "string",
@@ -185,7 +199,47 @@
             "minLength": 1
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "case_kind": {
+                "const": "defect"
+              }
+            },
+            "required": [
+              "case_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "baseline_pass_rate": {
+                "exclusiveMaximum": 0.75
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "case_kind": {
+                "const": "clean_control"
+              }
+            },
+            "required": [
+              "case_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "baseline_pass_rate": {
+                "const": 1
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

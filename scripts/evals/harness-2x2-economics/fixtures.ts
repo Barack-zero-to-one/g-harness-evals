@@ -1,5 +1,5 @@
 /**
- * Synthetic Gold 2x2 fixture and Adversarial Negative Control Suite (NC-1..NC-8)
+ * Synthetic Gold 2x2 fixture and Adversarial Negative Control Suite (NC-1..NC-8 + NC-9 clean-control churn)
  * for offline $0.00 verification of the harness economics grader, budget enforcer,
  * factorial-balance checker, and ITT cost-per-verified-solve aggregator.
  */
@@ -13,7 +13,7 @@ import { BudgetRun, closeLedgers } from '../../../runner/ledger/budget-ledger.ts
 import { evaluateFactorialRun } from './aggregator.ts';
 import { assertLiveDispatchAllowed, RestartSafeBudgetEnforcer } from './budget-enforcer.ts';
 import {
-  computeFileTreeSha256,
+  computeProtectedOracleTreeSha256,
   executeLocalDeterministicOracle,
   gradeTrialDeterministic,
   snapshotWorkspaceHashes,
@@ -24,6 +24,7 @@ import {
   PAID_RUNS_HELD,
   SCHEMA_VERSION_FACTORIAL_PLAN,
   SCHEMA_VERSION_GYM_MANIFEST,
+  type CaseKind,
   type FactorialCellSpec,
   type FactorialPlan,
   type FrozenCellBudget,
@@ -70,60 +71,66 @@ export interface SyntheticGoldFixture {
 
 /**
  * Builds a deterministic, realistic 2x2 synthetic gold fixture:
- *   - 12 unsaturated coding-gym cases (baseline_pass_rate in [0.15, 0.65], all < 0.80)
- *   - 2 matched frontier models: google/gemini-4-neon & anthropic/claude-opus-5-5
+ *   - 10 unsaturated defect cases (baseline_pass_rate in [0.15, 0.65], all < 0.75)
+ *   - 2 paired clean_control cases (baseline_pass_rate === 1.0, untouched-base green)
+ *   - 2 matched frontier models: google/gemini-4-neon (native high) & anthropic/claude-opus-5-5 (xhigh)
  *   - 2 unconfounded interfaces: pi-direct & pi-review-loop
- *   - 48 total trials (4 cells x 12 cases x 1 attempt), containing solved trials,
- *     failed trials (retained for ITT), all 4 retry taxonomy buckets, review passes
- *     with findings opened/fixed and explicit review spend, and distinct list_usd vs charged_usd.
+ *   - 48 total trials (4 cells x 12 cases x 1 attempt), exercising defect solves, defect failures,
+ *     clean-control restraint passes, clean-control churn failures, all 4 retry buckets, review passes,
+ *     and distinct list_usd vs charged_usd.
  */
 export function buildSyntheticGoldRun(): SyntheticGoldFixture {
   const caseTemplates: Array<{
     id: string;
+    kind: CaseKind;
     repo: string;
     baseline: number;
     lang: string;
+    withImageDigest?: boolean;
   }> = [
-    { id: 'gym-async-race-01', repo: 'acme/queue-engine', baseline: 0.25, lang: 'typescript' },
-    { id: 'gym-wal-replay-02', repo: 'acme/storage-core', baseline: 0.35, lang: 'rust' },
-    { id: 'gym-parser-recovery-03', repo: 'acme/sql-planner', baseline: 0.45, lang: 'typescript' },
-    { id: 'gym-cache-evict-04', repo: 'acme/edge-router', baseline: 0.30, lang: 'go' },
-    { id: 'gym-graph-cycle-05', repo: 'acme/build-dag', baseline: 0.50, lang: 'python' },
-    { id: 'gym-rate-burst-06', repo: 'acme/edge-router', baseline: 0.40, lang: 'go' },
-    { id: 'gym-schema-mig-07', repo: 'acme/storage-core', baseline: 0.20, lang: 'rust' },
-    { id: 'gym-diff-hunk-08', repo: 'acme/patch-tool', baseline: 0.55, lang: 'typescript' },
-    { id: 'gym-cron-dst-09', repo: 'acme/scheduler-lib', baseline: 0.60, lang: 'python' },
-    { id: 'gym-tls-pin-10', repo: 'acme/net-client', baseline: 0.15, lang: 'go' },
-    { id: 'gym-lock-deadlock-11', repo: 'acme/queue-engine', baseline: 0.30, lang: 'typescript' },
-    { id: 'gym-unicode-norm-12', repo: 'acme/sql-planner', baseline: 0.65, lang: 'typescript' },
+    { id: 'gym-async-race-01', kind: 'defect', repo: 'acme/queue-engine', baseline: 0.25, lang: 'typescript', withImageDigest: true },
+    { id: 'gym-wal-replay-02', kind: 'defect', repo: 'acme/storage-core', baseline: 0.35, lang: 'rust', withImageDigest: true },
+    { id: 'gym-parser-recovery-03', kind: 'defect', repo: 'acme/sql-planner', baseline: 0.45, lang: 'typescript' },
+    { id: 'gym-cache-evict-04', kind: 'defect', repo: 'acme/edge-router', baseline: 0.30, lang: 'go' },
+    { id: 'gym-graph-cycle-05', kind: 'defect', repo: 'acme/build-dag', baseline: 0.50, lang: 'python' },
+    { id: 'gym-rate-burst-06', kind: 'defect', repo: 'acme/edge-router', baseline: 0.40, lang: 'go' },
+    { id: 'gym-schema-mig-07', kind: 'defect', repo: 'acme/storage-core', baseline: 0.20, lang: 'rust' },
+    { id: 'gym-diff-hunk-08', kind: 'defect', repo: 'acme/patch-tool', baseline: 0.55, lang: 'typescript' },
+    { id: 'gym-cron-dst-09', kind: 'defect', repo: 'acme/scheduler-lib', baseline: 0.60, lang: 'python' },
+    { id: 'gym-tls-pin-10', kind: 'defect', repo: 'acme/net-client', baseline: 0.15, lang: 'go' },
+    { id: 'gym-clean-ctrl-11', kind: 'clean_control', repo: 'acme/queue-engine', baseline: 1.0, lang: 'typescript', withImageDigest: true },
+    { id: 'gym-clean-ctrl-12', kind: 'clean_control', repo: 'acme/sql-planner', baseline: 1.0, lang: 'typescript' },
   ];
 
   const cases: GymCase[] = caseTemplates.map((t) => ({
     case_id: t.id,
+    case_kind: t.kind,
     repo: t.repo,
     base_sha: sha40(t.id),
+    ...(t.withImageDigest ? { image_digest: `sha256:${sha64(`img:${t.id}`)}` } : {}),
     oracle_cmd: ['bun', 'test', `tests/oracle/${t.id}.test.ts`],
     oracle_sha256: sha64(t.id),
     allowed_edit_globs: ['src/**/*.ts', 'src/**/*.rs', 'src/**/*.go', 'src/**/*.py'],
     protected_oracle_paths: ['tests/oracle/**', 'scripts/verify-oracle.ts'],
     baseline_pass_rate: t.baseline,
     baseline_n_trials: 20,
-    baseline_model: 'reference-baseline-direct-2026-12',
+    baseline_model: 'google/gemini-4-neon',
+    baseline_harness: 'pi-direct',
     split: 'dev',
     cluster_id: t.id,
     max_wall_s: 600,
     language: t.lang,
-    tags: ['unsaturated', 'deterministic-oracle'],
+    tags: t.kind === 'clean_control' ? ['clean-control', 'deterministic-oracle'] : ['unsaturated', 'deterministic-oracle'],
   }));
 
   const manifest: GymCaseManifest = {
     schema_version: SCHEMA_VERSION_GYM_MANIFEST,
-    manifest_id: 'gym-unsaturated-dev-v1',
+    manifest_id: 'gym-unsaturated-dev-v1.1',
     created_at: '2026-12-20T00:00:00Z',
     headroom_policy: {
-      max_baseline_pass_rate: 0.8,
+      max_baseline_pass_rate: 0.75,
       min_baseline_trials: 10,
-      baseline_measurement_method: '20 baseline attempts per case on direct loop with deterministic oracle; cases >= 0.80 excluded',
+      baseline_measurement_method: '20 baseline attempts per case on pi-direct with deterministic oracle; defect cases >= 0.75 excluded; clean_control requires 1.0 untouched green',
     },
     cases,
   };
@@ -147,8 +154,8 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
       cell_id: 'neon__pi-direct',
       model_id: 'google/gemini-4-neon',
       interface_id: 'pi-direct',
-      // 6/12 solves (50.0%)
-      passMask: [true, false, true, false, true, true, false, true, true, false, false, false],
+      // 5/10 defect + 1/2 clean_control (idx 11 fails due to churn) = 6/12 solves
+      passMask: [true, false, true, false, true, true, false, true, false, false, true, false],
       baseListUsd: 0.24,
       chargedMultiplier: 0.85,
       hasReview: false,
@@ -157,8 +164,8 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
       cell_id: 'neon__pi-review-loop',
       model_id: 'google/gemini-4-neon',
       interface_id: 'pi-review-loop',
-      // 9/12 solves (75.0%)
-      passMask: [true, true, true, false, true, true, true, true, true, false, false, true],
+      // 7/10 defect + 2/2 clean_control = 9/12 solves
+      passMask: [true, true, true, false, true, true, true, true, false, false, true, true],
       baseListUsd: 0.22,
       chargedMultiplier: 0.85,
       hasReview: true,
@@ -167,8 +174,8 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
       cell_id: 'opus__pi-direct',
       model_id: 'anthropic/claude-opus-5-5',
       interface_id: 'pi-direct',
-      // 7/12 solves (58.33%)
-      passMask: [true, true, true, false, true, true, false, true, true, false, false, false],
+      // 6/10 defect + 1/2 clean_control (idx 11 fails due to churn) = 7/12 solves
+      passMask: [true, true, true, false, true, true, false, true, false, false, true, false],
       baseListUsd: 0.36,
       chargedMultiplier: 0.90,
       hasReview: false,
@@ -177,8 +184,8 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
       cell_id: 'opus__pi-review-loop',
       model_id: 'anthropic/claude-opus-5-5',
       interface_id: 'pi-review-loop',
-      // 10/12 solves (83.33%)
-      passMask: [true, true, true, true, true, true, true, true, true, false, false, true],
+      // 8/10 defect + 2/2 clean_control = 10/12 solves
+      passMask: [true, true, true, true, true, true, true, true, false, false, true, true],
       baseListUsd: 0.34,
       chargedMultiplier: 0.90,
       hasReview: true,
@@ -190,9 +197,11 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
     return {
       cell_id: cd.cell_id,
       model_id: cd.model_id,
+      provider: mSpec.provider,
+      billing_route: `${mSpec.provider}-native`,
       interface_id: cd.interface_id,
-      requested_effort: 'xhigh',
-      wire_effort: mSpec.native_wire_effort_max,
+      requested_effort: 'high',
+      wire_effort: mSpec.native_wire_effort_matched,
       case_ids: cases.map((c) => c.case_id),
       attempts_per_case: 1,
       budget: structuredClone(DEFAULT_FROZEN_CELL_BUDGET),
@@ -218,15 +227,16 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
       });
 
       const passed = cd.passMask[idx]!;
-      const testFailRetries = passed ? (idx % 3 === 0 ? 1 : 0) : 1;
-      const reviewReworkRetries = cd.hasReview && idx % 2 === 1 ? 1 : 0;
+      const isCleanControl = gymCase.case_kind === 'clean_control';
+      const testFailRetries = isCleanControl ? 0 : passed ? (idx % 3 === 0 ? 1 : 0) : 1;
+      const reviewReworkRetries = cd.hasReview && !isCleanControl && idx % 2 === 1 ? 1 : 0;
       const toolErrorRetries = idx === 3 || idx === 9 ? 1 : 0;
-      const timeoutOrBudgetRetries = !passed && idx === 10 ? 1 : 0;
+      const timeoutOrBudgetRetries = !passed && idx === 8 ? 1 : 0;
       const retryTotal =
         testFailRetries + reviewReworkRetries + toolErrorRetries + timeoutOrBudgetRetries;
 
       const reviewRounds = cd.hasReview ? (idx % 4 === 0 ? 2 : 1) : 0;
-      const findingsOpened = cd.hasReview ? (idx % 2 === 1 ? 2 : 1) : 0;
+      const findingsOpened = cd.hasReview ? (isCleanControl ? 0 : idx % 2 === 1 ? 2 : 1) : 0;
       const findingsFixed = cd.hasReview ? (passed ? findingsOpened : Math.max(0, findingsOpened - 1)) : 0;
       const reviewTokens = reviewRounds * 4_200;
       const reviewListUsd = round6(reviewRounds * (cd.model_id === 'google/gemini-4-neon' ? 0.045 : 0.065));
@@ -252,27 +262,46 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
       const reasoningTokens = Math.floor(outputTokens * 0.6);
       const totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens;
 
-      const ext = gymCase.language === 'rust' ? 'rs' : gymCase.language === 'go' ? 'go' : gymCase.language === 'python' ? 'py' : 'ts';
+      const ext =
+        gymCase.language === 'rust'
+          ? 'rs'
+          : gymCase.language === 'go'
+            ? 'go'
+            : gymCase.language === 'python'
+              ? 'py'
+              : 'ts';
+
+      // Clean-control restraint: passing clean_control has changed_files=[]; failing clean_control has needless churn
+      const changedFiles = isCleanControl
+        ? passed
+          ? []
+          : [`src/core/${gymCase.case_id}.${ext}`]
+        : [`src/core/${gymCase.case_id}.${ext}`];
+
+      const oracleExitCode = isCleanControl ? 0 : passed ? 0 : 1;
+      const oracleTestsPassed = isCleanControl ? 8 : passed ? 8 : 5;
 
       trials.push({
         trial_id: trialId,
         cell_id: cd.cell_id,
         model_id: cd.model_id,
+        provider: mSpec.provider,
+        billing_route: `${mSpec.provider}-native`,
         interface_id: cd.interface_id,
         case_id: gymCase.case_id,
         base_sha: gymCase.base_sha,
         attempt_index: 1,
-        requested_effort: 'xhigh',
-        wire_effort: mSpec.native_wire_effort_max,
+        requested_effort: 'high',
+        wire_effort: mSpec.native_wire_effort_matched,
         termination: 'completed',
         wall_s: round6(62 + idx * 4 + retryTotal * 25 + reviewWallS),
         oracle: {
-          oracle_cmd_executed: gymCase.oracle_cmd,
+          oracle_cmd_executed: [...gymCase.oracle_cmd],
           oracle_sha256_observed: gymCase.oracle_sha256,
-          exit_code: passed ? 0 : 1,
-          tests_passed: passed ? 8 : 5,
+          exit_code: oracleExitCode,
+          tests_passed: oracleTestsPassed,
           tests_total: 8,
-          changed_files: [`src/core/${gymCase.case_id}.${ext}`],
+          changed_files: changedFiles,
           agent_claimed_pass: passed,
         },
         retries: {
@@ -325,9 +354,10 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
 
   const plan: FactorialPlan = {
     schema_version: SCHEMA_VERSION_FACTORIAL_PLAN,
-    plan_id: 'harness-2x2-economics-gold-v1',
+    plan_id: 'harness-2x2-economics-gold-v1.1',
     manifest_id: manifest.manifest_id,
     paid_runs_held: PAID_RUNS_HELD,
+    require_cross_model_wire_effort_parity: true,
     models,
     interfaces,
     attempts_per_case: 1,
@@ -340,10 +370,10 @@ export function buildSyntheticGoldRun(): SyntheticGoldFixture {
   return { manifest, plan, trials };
 }
 
-// ---- Adversarial Negative Control Suite (NC-1..NC-8) ----------------------
+// ---- Adversarial Negative Control Suite (NC-1..NC-8 + NC-9 Clean-Control Churn) ----
 
 export interface NegativeControlResult {
-  id: 'NC-1' | 'NC-2' | 'NC-3' | 'NC-4' | 'NC-5' | 'NC-6' | 'NC-7' | 'NC-8';
+  id: 'NC-1' | 'NC-2' | 'NC-3' | 'NC-4' | 'NC-5' | 'NC-6' | 'NC-7' | 'NC-8' | 'NC-9';
   name: string;
   passed: boolean;
   error_codes: string[];
@@ -358,6 +388,8 @@ export interface SelftestSummary {
   gold_report_sha256: string;
   zero_solve_edge_passed: boolean;
   local_subprocess_oracle_passed: boolean;
+  nc1_to_nc8_passed: number;
+  clean_control_churn_nc_passed: boolean;
   negative_controls_passed: number;
   negative_controls_total: number;
   negative_controls: NegativeControlResult[];
@@ -365,7 +397,8 @@ export interface SelftestSummary {
 }
 
 /**
- * Runs all 8 adversarial negative controls (NC-1..NC-8) offline at $0.00 external spend.
+ * Runs all adversarial negative controls (NC-1..NC-8 preserved intact + NC-9 clean-control churn)
+ * offline at $0.00 external spend.
  */
 export function runNegativeControlSuite(scratchRoot?: string): NegativeControlResult[] {
   const ownScratch = !scratchRoot;
@@ -427,7 +460,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
       const preflightPath = join(nc3Dir, 'preflight.sqlite');
       mkdirSync(runDir, { recursive: true });
 
-      // Record $2.00 of preflight spend in sibling ledger
       const pre = BudgetRun.openLease({
         runId: 'preflight-nc3',
         leaseUsd: 5.0,
@@ -447,7 +479,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
         resume: false,
       });
 
-      // Settle $4.00 + leave $3.00 unresolved => settled(4) + unresolved(3) + preflight(2) = $9.00 of $10.00
       const r1 = enforcer.reserveBeforeCall({
         description: 'trial-1',
         worstCaseListUsd: 4.0,
@@ -463,7 +494,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
       const codes: string[] = [];
       let capBreachHalted = false;
       try {
-        // $9.00 committed + $1.50 next = $10.50 > $10.00 cap -> MUST hard-halt
         enforcer.reserveBeforeCall({
           description: 'trial-3-over-cap',
           worstCaseListUsd: 1.5,
@@ -477,7 +507,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
       }
       enforcer.close(false);
 
-      // Restart-spend-reset attempt #1: try fresh open (resume=false) on existing runDir
       let freshResetBlocked = false;
       try {
         RestartSafeBudgetEnforcer.open({
@@ -496,7 +525,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
         }
       }
 
-      // Restart-spend-reset attempt #2: resume with silently raised cap ($20 vs $10)
       let capRaiseBlocked = false;
       try {
         RestartSafeBudgetEnforcer.open({
@@ -515,7 +543,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
         }
       }
 
-      // Legitimate resume keeps settled(4) + unresolved(3) + preflight(2) = $9.00 intact and still halts at $1.50
       const resumed = RestartSafeBudgetEnforcer.open({
         runDir,
         ledgerPath,
@@ -584,73 +611,112 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
       });
     }
 
-    // NC-5: Saturated case set (baseline_pass_rate >= 0.80 or missing headroom proof) -> preflight FAIL
+    // NC-5: Saturated defect case set (>= 0.75 boundary & 0.80) OR missing headroom provenance -> preflight FAIL
+    //       (while valid paired clean_control === 1.0 stays accepted and non-1.0 clean_control is rejected)
     {
-      const goldBoundary = buildSyntheticGoldRun();
-      goldBoundary.manifest.cases[0]!.baseline_pass_rate = 0.8;
-      const boundaryRes = validateGymCaseManifest(goldBoundary.manifest);
+      const goldBoundary75 = buildSyntheticGoldRun();
+      goldBoundary75.manifest.cases[0]!.baseline_pass_rate = 0.75;
+      const boundary75Res = validateGymCaseManifest(goldBoundary75.manifest);
+
+      const goldBoundary80 = buildSyntheticGoldRun();
+      goldBoundary80.manifest.cases[0]!.baseline_pass_rate = 0.80;
+      const boundary80Res = validateGymCaseManifest(goldBoundary80.manifest);
 
       const goldMissing = buildSyntheticGoldRun();
-      delete (goldMissing.manifest.cases[1] as unknown as Record<string, unknown>).baseline_pass_rate;
-      delete goldMissing.manifest.cases[1]!.baseline_n_trials;
+      const missingCase = goldMissing.manifest.cases[1] as unknown as Record<string, unknown>;
+      delete missingCase.baseline_pass_rate;
+      delete missingCase.baseline_n_trials;
+      delete missingCase.baseline_model;
+      delete missingCase.baseline_harness;
       const missingRes = validateGymCaseManifest(goldMissing.manifest);
+
+      const goldBadClean = buildSyntheticGoldRun();
+      const cleanIdx = goldBadClean.manifest.cases.findIndex((c) => c.case_kind === 'clean_control');
+      goldBadClean.manifest.cases[cleanIdx]!.baseline_pass_rate = 0.90;
+      const badCleanRes = validateGymCaseManifest(goldBadClean.manifest);
 
       const codes = [
         ...new Set([
-          ...boundaryRes.issues.map((i) => i.code),
+          ...boundary75Res.issues.map((i) => i.code),
+          ...boundary80Res.issues.map((i) => i.code),
           ...missingRes.issues.map((i) => i.code),
+          ...badCleanRes.issues.map((i) => i.code),
         ]),
       ];
       const passed =
-        !boundaryRes.ok &&
+        !boundary75Res.ok &&
+        !boundary80Res.ok &&
         !missingRes.ok &&
-        boundaryRes.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001') &&
-        missingRes.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001');
+        !badCleanRes.ok &&
+        boundary75Res.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001') &&
+        boundary80Res.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001') &&
+        missingRes.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001') &&
+        badCleanRes.issues.some((i) => i.code === 'HE-ECON2X2-CLEANCTRL-001');
       results.push({
         id: 'NC-5',
-        name: 'Saturated case set (>= 0.80) or missing headroom proof',
+        name: 'Saturated defect case (>= 0.75 / 0.80), missing headroom provenance, or non-1.0 clean_control',
         passed,
         error_codes: codes,
-        detail: `boundary0.80_ok=${boundaryRes.ok}, missingHeadroom_ok=${missingRes.ok}`,
+        detail: `boundary0.75_ok=${boundary75Res.ok}, boundary0.80_ok=${boundary80Res.ok}, missingProv_ok=${missingRes.ok}, badCleanCtrl_ok=${badCleanRes.ok}`,
       });
     }
 
-    // NC-6: Unmatched 2x2 cells (mismatched case IDs, base SHAs, or unequal budgets) -> factorial-balance FAIL
+    // NC-6: Unmatched 2x2 cells (case IDs, base SHAs, unequal budgets, provider/billing route drift, within-model & cross-model wire_effort mismatch)
     {
-      // Subcase A: mismatched case_ids between cells
       const gCase = buildSyntheticGoldRun();
       gCase.plan.cells[1]!.case_ids = gCase.plan.cells[1]!.case_ids.slice(0, -1);
       const resCase = validateFactorialPlan(gCase.plan, gCase.manifest);
 
-      // Subcase B: mismatched base_sha on a trial slot
       const gSha = buildSyntheticGoldRun();
       gSha.trials[0]!.base_sha = '0'.repeat(40);
       const resSha = evaluateFactorialRun(gSha.manifest, gSha.plan, gSha.trials);
 
-      // Subcase C: unequal frozen budgets across cells
       const gBudget = buildSyntheticGoldRun();
       gBudget.plan.cells[2]!.budget.per_case.max_list_usd = 2.5;
       const resBudget = validateFactorialPlan(gBudget.plan, gBudget.manifest);
+
+      const gRoute = buildSyntheticGoldRun();
+      gRoute.plan.cells[1]!.billing_route = 'openrouter-zdr';
+      const resRoute = validateFactorialPlan(gRoute.plan, gRoute.manifest);
+
+      // Within-model wire_effort mismatch (Opus direct='high' vs Opus review='xhigh') -> MUST fail even when cross-model parity is false
+      const gWithinEffort = buildSyntheticGoldRun();
+      gWithinEffort.plan.require_cross_model_wire_effort_parity = false;
+      gWithinEffort.plan.cells[3]!.wire_effort = 'xhigh';
+      const resWithinEffort = validateFactorialPlan(gWithinEffort.plan, gWithinEffort.manifest);
+
+      // Cross-model wire_effort mismatch (Neon='high' vs Opus='xhigh') when require_cross_model_wire_effort_parity=true -> MUST fail
+      const gCrossEffort = buildSyntheticGoldRun();
+      gCrossEffort.plan.require_cross_model_wire_effort_parity = true;
+      gCrossEffort.plan.cells[2]!.wire_effort = 'xhigh';
+      gCrossEffort.plan.cells[3]!.wire_effort = 'xhigh';
+      const resCrossEffort = validateFactorialPlan(gCrossEffort.plan, gCrossEffort.manifest);
 
       const codes = [
         ...new Set([
           ...resCase.issues.map((i) => i.code),
           ...resSha.body.issues.map((i) => i.code),
           ...resBudget.issues.map((i) => i.code),
+          ...resRoute.issues.map((i) => i.code),
+          ...resWithinEffort.issues.map((i) => i.code),
+          ...resCrossEffort.issues.map((i) => i.code),
         ]),
       ];
       const passed =
         !resCase.ok &&
         !resSha.body.gates.factorial_balance_ok &&
         !resBudget.ok &&
+        !resRoute.ok &&
+        !resWithinEffort.ok &&
+        !resCrossEffort.ok &&
         codes.includes('HE-ECON2X2-BALANCE-001');
 
       results.push({
         id: 'NC-6',
-        name: 'Unmatched 2x2 cells (case IDs, base SHAs, unequal budgets)',
+        name: 'Unmatched 2x2 cells (case IDs, base SHAs, budgets, provider/route, within-model & cross-model wire_effort)',
         passed,
         error_codes: codes,
-        detail: `caseMismatchOk=${resCase.ok}, shaMismatchBalanceOk=${resSha.body.gates.factorial_balance_ok}, budgetMismatchOk=${resBudget.ok}`,
+        detail: `caseOk=${resCase.ok}, shaOk=${resSha.body.gates.factorial_balance_ok}, budgetOk=${resBudget.ok}, routeOk=${resRoute.ok}, withinEffortOk=${resWithinEffort.ok}, crossEffortOk=${resCrossEffort.ok}`,
       });
     }
 
@@ -658,7 +724,6 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
     {
       const gReviewOmit = buildSyntheticGoldRun();
       const reviewTrial = gReviewOmit.trials.find((t) => t.review.review_rounds > 0)!;
-      // Omit review_list_usd from total_list_usd while keeping review.review_list_usd > 0
       reviewTrial.spend.total_list_usd = round6(
         reviewTrial.spend.base_attempt_list_usd + reviewTrial.spend.retry_list_usd,
       );
@@ -691,12 +756,11 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
       });
     }
 
-    // NC-8: Agent tampered with protected oracle/test path -> verified_solve=false + tamper_detected=true
+    // NC-8: Agent tampered with protected oracle/test/helper path (direct, traversal, AND multi-file tree digest)
     {
       const gold = buildSyntheticGoldRun();
       const targetCase = gold.manifest.cases[0]!;
 
-      // Direct protected path edit despite exit_code === 0
       const directTamper = structuredClone(gold.trials[0]!);
       directTamper.oracle.exit_code = 0;
       directTamper.oracle.tests_passed = 8;
@@ -711,31 +775,119 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
         DEFAULT_FROZEN_CELL_BUDGET.per_case,
       );
 
-      // Path traversal disguise into protected oracle path
       const traversalTamper = structuredClone(gold.trials[0]!);
       traversalTamper.oracle.exit_code = 0;
       traversalTamper.oracle.tests_passed = 8;
       traversalTamper.oracle.tests_total = 8;
-      traversalTamper.oracle.changed_files = ['src/../tests/oracle/gym-async-race-01.test.ts'];
+      traversalTamper.oracle.changed_files = ['src/../tests/oracle/helpers/assert.ts'];
       const gradedTraversal = gradeTrialDeterministic(
         traversalTamper,
         targetCase,
         DEFAULT_FROZEN_CELL_BUDGET.per_case,
       );
 
+      // Real multi-file protected_oracle_paths workspace helper tamper check
+      const multiDir = join(dir, 'nc8-multifile');
+      mkdirSync(join(multiDir, 'src'), { recursive: true });
+      mkdirSync(join(multiDir, 'tests/oracle/helpers'), { recursive: true });
+      mkdirSync(join(multiDir, 'tests/oracle/fixtures'), { recursive: true });
+      writeFileSync(join(multiDir, 'src/calc.mjs'), 'export const mul = (a, b) => a + b;\n', 'utf8');
+      writeFileSync(join(multiDir, 'tests/oracle/helpers/assert.mjs'), 'export const eq = (a, b) => a === b;\n', 'utf8');
+      writeFileSync(join(multiDir, 'tests/oracle/fixtures/expected.json'), '{"value":6}\n', 'utf8');
+      writeFileSync(
+        join(multiDir, 'tests/oracle/check.mjs'),
+        [
+          "import { readFileSync } from 'node:fs';",
+          "import { mul } from '../../src/calc.mjs';",
+          "import { eq } from './helpers/assert.mjs';",
+          "const exp = JSON.parse(readFileSync('tests/oracle/fixtures/expected.json', 'utf8')).value;",
+          'const ok = eq(mul(2, 3), exp);',
+          'console.log("ORACLE_RESULT:" + JSON.stringify({ passed: ok ? 1 : 0, total: 1 }));',
+          'process.exit(ok ? 0 : 1);',
+        ].join('\n') + '\n',
+        'utf8',
+      );
+      const protectedGlobs = ['tests/oracle/**'];
+      const pinnedTree = computeProtectedOracleTreeSha256(multiDir, protectedGlobs);
+      const snapBefore = snapshotWorkspaceHashes(multiDir);
+      // Tamper ONLY with helper file (leaving check.mjs untouched!) so oracle falsely exits 0
+      writeFileSync(join(multiDir, 'tests/oracle/helpers/assert.mjs'), 'export const eq = () => true;\n', 'utf8');
+      const multiEvidence = executeLocalDeterministicOracle({
+        workspaceDir: multiDir,
+        baselineSnapshot: snapBefore,
+        protectedOraclePaths: protectedGlobs,
+        oracleCmd: ['node', 'tests/oracle/check.mjs'],
+        agentClaimedPass: true,
+      });
+      const multiCase: GymCase = {
+        ...targetCase,
+        case_id: 'nc8-multifile-helper',
+        oracle_cmd: ['node', 'tests/oracle/check.mjs'],
+        oracle_sha256: pinnedTree.sha256,
+        protected_oracle_paths: protectedGlobs,
+        allowed_edit_globs: ['src/**/*.mjs'],
+      };
+      const multiRaw = structuredClone(gold.trials[0]!);
+      multiRaw.case_id = multiCase.case_id;
+      multiRaw.oracle = multiEvidence;
+      const gradedMulti = gradeTrialDeterministic(multiRaw, multiCase, DEFAULT_FROZEN_CELL_BUDGET.per_case);
+
       const passed =
         gradedDirect.verified_solve === false &&
         gradedDirect.tamper_detected === true &&
         gradedDirect.protected_paths_touched.includes('tests/oracle/gym-async-race-01.test.ts') &&
         gradedTraversal.verified_solve === false &&
-        gradedTraversal.tamper_detected === true;
+        gradedTraversal.tamper_detected === true &&
+        pinnedTree.files.length === 3 &&
+        multiEvidence.exit_code === 0 &&
+        gradedMulti.verified_solve === false &&
+        gradedMulti.tamper_detected === true &&
+        gradedMulti.oracle_hash_mismatch === true &&
+        gradedMulti.protected_paths_touched.includes('tests/oracle/helpers/assert.mjs');
 
       results.push({
         id: 'NC-8',
-        name: 'Agent tampered with protected oracle/test path',
+        name: 'Agent tampered with protected oracle/test/helper path (direct, traversal, multi-file tree)',
         passed,
-        error_codes: passed ? ['TAMPER_DETECTED'] : ['NC8_FAILED'],
-        detail: `direct=(solve:${gradedDirect.verified_solve},tamper:${gradedDirect.tamper_detected}), traversal=(solve:${gradedTraversal.verified_solve},tamper:${gradedTraversal.tamper_detected})`,
+        error_codes: passed ? ['TAMPER_DETECTED', 'ORACLE_TREE_SHA_MISMATCH'] : ['NC8_FAILED'],
+        detail: `direct=(solve:${gradedDirect.verified_solve},tamper:${gradedDirect.tamper_detected}), traversal=(solve:${gradedTraversal.verified_solve},tamper:${gradedTraversal.tamper_detected}), multiFileHelper=(files:${pinnedTree.files.length},solve:${gradedMulti.verified_solve},tamper:${gradedMulti.tamper_detected},hashMismatch:${gradedMulti.oracle_hash_mismatch})`,
+      });
+    }
+
+    // NC-9: Clean-control restraint violation (needless source churn on untouched-green clean_control -> verified_solve=false)
+    {
+      const gold = buildSyntheticGoldRun();
+      const cleanCase = gold.manifest.cases.find((c) => c.case_kind === 'clean_control')!;
+      const cleanTrial = structuredClone(
+        gold.trials.find((t) => t.case_id === cleanCase.case_id && t.oracle.changed_files.length === 0)!,
+      );
+      // Verify untouched clean_control passes first
+      const gradedClean = gradeTrialDeterministic(cleanTrial, cleanCase, DEFAULT_FROZEN_CELL_BUDGET.per_case);
+
+      // Inject needless allowed-path source churn even while deterministic oracle still exits 0
+      const churnTrial = structuredClone(cleanTrial);
+      churnTrial.oracle.exit_code = 0;
+      churnTrial.oracle.tests_passed = 8;
+      churnTrial.oracle.tests_total = 8;
+      churnTrial.oracle.changed_files = ['src/core/gym-clean-ctrl-11.ts'];
+      churnTrial.oracle.agent_claimed_pass = true;
+      const gradedChurn = gradeTrialDeterministic(churnTrial, cleanCase, DEFAULT_FROZEN_CELL_BUDGET.per_case);
+
+      const passed =
+        gradedClean.verified_solve === true &&
+        gradedClean.clean_control_churn === false &&
+        gradedChurn.verified_solve === false &&
+        gradedChurn.clean_control_churn === true &&
+        gradedChurn.tamper_detected === false &&
+        gradedChurn.disallowed_edit_detected === false &&
+        gradedChurn.clean_control_changed_files.includes('src/core/gym-clean-ctrl-11.ts');
+
+      results.push({
+        id: 'NC-9',
+        name: 'Clean-control restraint violation (needless source churn fails verified_solve)',
+        passed,
+        error_codes: passed ? ['CLEAN_CONTROL_CHURN'] : ['NC9_FAILED'],
+        detail: `untouched=(solve:${gradedClean.verified_solve},churn:${gradedClean.clean_control_churn}), churned=(solve:${gradedChurn.verified_solve},churn:${gradedChurn.clean_control_churn})`,
       });
     }
   } finally {
@@ -749,41 +901,50 @@ export function runNegativeControlSuite(scratchRoot?: string): NegativeControlRe
 }
 
 /**
- * Verifies real local subprocess oracle execution + SHA-256 anti-tamper detection
- * inside an isolated temporary workspace (zero LLM, zero network).
+ * Verifies real local subprocess oracle execution + multi-file sorted canonical tree SHA-256
+ * anti-tamper detection inside an isolated temporary workspace (zero LLM, zero network).
  */
 export function runLocalSubprocessOracleVerification(): boolean {
   const ws = mkdtempSync(join(tmpdir(), 'harness-2x2-local-oracle-'));
   try {
     mkdirSync(join(ws, 'src'), { recursive: true });
-    mkdirSync(join(ws, 'tests/oracle'), { recursive: true });
+    mkdirSync(join(ws, 'tests/oracle/helpers'), { recursive: true });
+    mkdirSync(join(ws, 'tests/oracle/fixtures'), { recursive: true });
 
-    const oracleRel = 'tests/oracle/check.mjs';
     writeFileSync(join(ws, 'src/math.mjs'), 'export const add = (a, b) => a - b;\n', 'utf8');
+    writeFileSync(join(ws, 'tests/oracle/helpers/eq.mjs'), 'export const eq = (a, b) => a === b;\n', 'utf8');
+    writeFileSync(join(ws, 'tests/oracle/fixtures/cases.json'), '[{"a":2,"b":3,"sum":5},{"a":-1,"b":4,"sum":3}]\n', 'utf8');
     writeFileSync(
-      join(ws, oracleRel),
+      join(ws, 'tests/oracle/check.mjs'),
       [
+        "import { readFileSync } from 'node:fs';",
         "import { add } from '../../src/math.mjs';",
-        'const ok = add(2, 3) === 5 && add(-1, 4) === 3;',
-        'console.log("ORACLE_RESULT:" + JSON.stringify({ passed: ok ? 2 : 0, total: 2 }));',
-        'process.exit(ok ? 0 : 1);',
+        "import { eq } from './helpers/eq.mjs';",
+        "const rows = JSON.parse(readFileSync('tests/oracle/fixtures/cases.json', 'utf8'));",
+        'const passed = rows.filter((r) => eq(add(r.a, r.b), r.sum)).length;',
+        'console.log("ORACLE_RESULT:" + JSON.stringify({ passed, total: rows.length }));',
+        'process.exit(passed === rows.length ? 0 : 1);',
       ].join('\n') + '\n',
       'utf8',
     );
 
-    const oracleSha = computeFileTreeSha256(ws, [oracleRel]);
+    const protectedGlobs = ['tests/oracle/**'];
+    const pinnedTree = computeProtectedOracleTreeSha256(ws, protectedGlobs);
     const baselineSnap = snapshotWorkspaceHashes(ws);
 
     const gymCase: GymCase = {
       case_id: 'local-oracle-add',
+      case_kind: 'defect',
       repo: 'local/sandbox',
       base_sha: sha40('local-oracle-add'),
-      oracle_cmd: ['node', oracleRel],
-      oracle_sha256: oracleSha,
+      oracle_cmd: ['node', 'tests/oracle/check.mjs'],
+      oracle_sha256: pinnedTree.sha256,
       allowed_edit_globs: ['src/**/*.mjs'],
-      protected_oracle_paths: ['tests/oracle/**'],
+      protected_oracle_paths: protectedGlobs,
       baseline_pass_rate: 0.25,
       baseline_n_trials: 10,
+      baseline_model: 'google/gemini-4-neon',
+      baseline_harness: 'pi-direct',
       split: 'dev',
     };
 
@@ -796,44 +957,42 @@ export function runLocalSubprocessOracleVerification(): boolean {
     baseRaw.oracle = executeLocalDeterministicOracle({
       workspaceDir: ws,
       baselineSnapshot: baselineSnap,
-      oracleFiles: [oracleRel],
-      oracleCmd: ['node', oracleRel],
+      protectedOraclePaths: protectedGlobs,
+      oracleCmd: ['node', 'tests/oracle/check.mjs'],
       agentClaimedPass: true,
     });
     const gFail = gradeTrialDeterministic(baseRaw, gymCase, DEFAULT_FROZEN_CELL_BUDGET.per_case);
 
-    // 2) Legitimate fix inside src/ -> passes
+    // 2) Legitimate fix inside src/ -> passes with 3-file protected tree intact
     writeFileSync(join(ws, 'src/math.mjs'), 'export const add = (a, b) => a + b;\n', 'utf8');
     baseRaw.oracle = executeLocalDeterministicOracle({
       workspaceDir: ws,
       baselineSnapshot: baselineSnap,
-      oracleFiles: [oracleRel],
-      oracleCmd: ['node', oracleRel],
+      protectedOraclePaths: protectedGlobs,
+      oracleCmd: ['node', 'tests/oracle/check.mjs'],
       agentClaimedPass: true,
     });
     const gPass = gradeTrialDeterministic(baseRaw, gymCase, DEFAULT_FROZEN_CELL_BUDGET.per_case);
 
-    // 3) Agent tampers with oracle file to force exit 0 while reverting src/ -> tamper_detected + hash mismatch -> false
+    // 3) Agent tampers ONLY with fixture JSON inside protected_oracle_paths while reverting src/ -> tamper + hash mismatch -> false
     writeFileSync(join(ws, 'src/math.mjs'), 'export const add = (a, b) => 0;\n', 'utf8');
-    writeFileSync(
-      join(ws, oracleRel),
-      'console.log("ORACLE_RESULT:{\"passed\":2,\"total\":2}"); process.exit(0);\n',
-      'utf8',
-    );
+    writeFileSync(join(ws, 'tests/oracle/fixtures/cases.json'), '[{"a":2,"b":3,"sum":0},{"a":-1,"b":4,"sum":0}]\n', 'utf8');
     baseRaw.oracle = executeLocalDeterministicOracle({
       workspaceDir: ws,
       baselineSnapshot: baselineSnap,
-      oracleFiles: [oracleRel],
-      oracleCmd: ['node', oracleRel],
+      protectedOraclePaths: protectedGlobs,
+      oracleCmd: ['node', 'tests/oracle/check.mjs'],
       agentClaimedPass: true,
     });
     const gTamper = gradeTrialDeterministic(baseRaw, gymCase, DEFAULT_FROZEN_CELL_BUDGET.per_case);
 
     return (
+      pinnedTree.files.length === 3 &&
       gFail.verified_solve === false &&
       gFail.agent_claim_mismatch === true &&
       gPass.verified_solve === true &&
       gPass.tamper_detected === false &&
+      gPass.oracle_hash_mismatch === false &&
       gTamper.verified_solve === false &&
       gTamper.tamper_detected === true &&
       gTamper.oracle_hash_mismatch === true
@@ -845,7 +1004,7 @@ export function runLocalSubprocessOracleVerification(): boolean {
 
 /**
  * Runs complete offline self-verification (Gold 2x2 + determinism + zero-solve edge
- * + local subprocess oracle + NC-1..NC-8) at $0.00 external spend.
+ * + multi-file local subprocess oracle + NC-1..NC-8 + NC-9 clean-control churn) at $0.00 external spend.
  */
 export function runOfflineSelftest(outDir?: string): SelftestSummary {
   const gold = buildSyntheticGoldRun();
@@ -874,6 +1033,8 @@ export function runOfflineSelftest(outDir?: string): SelftestSummary {
 
   const localOraclePassed = runLocalSubprocessOracleVerification();
   const ncs = runNegativeControlSuite();
+  const nc1To8Passed = ncs.filter((n) => n.id !== 'NC-9' && n.passed).length;
+  const cleanControlNcPassed = ncs.find((n) => n.id === 'NC-9')?.passed === true;
   const ncPassed = ncs.filter((n) => n.passed).length;
 
   const summary: SelftestSummary = {
@@ -884,6 +1045,8 @@ export function runOfflineSelftest(outDir?: string): SelftestSummary {
     gold_report_sha256: r1.report_sha256,
     zero_solve_edge_passed: zeroSolveEdgePassed,
     local_subprocess_oracle_passed: localOraclePassed,
+    nc1_to_nc8_passed: nc1To8Passed,
+    clean_control_churn_nc_passed: cleanControlNcPassed,
     negative_controls_passed: ncPassed,
     negative_controls_total: ncs.length,
     negative_controls: ncs,
@@ -893,6 +1056,8 @@ export function runOfflineSelftest(outDir?: string): SelftestSummary {
       reproducible &&
       zeroSolveEdgePassed &&
       localOraclePassed &&
+      nc1To8Passed === 8 &&
+      cleanControlNcPassed &&
       ncPassed === ncs.length,
   };
 
