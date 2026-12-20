@@ -189,7 +189,7 @@ function buildWorkerMcpServer(
     async (args) =>
       mutex.run(() => {
         try {
-          return mcpOk(world.readInbox(workerCaller(args.harness_id)));
+          return mcpOk(world.readInbox(workerCaller(args.harness_id), args));
         } catch (err) {
           return mcpErr(err);
         }
@@ -557,8 +557,38 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
 
         const subpath = url.pathname.slice('/admin/api/v1/continuity/'.length);
         if (req.method === 'GET' && subpath.startsWith('tasks/')) {
-          const taskId = decodeURIComponent(subpath.slice('tasks/'.length));
-          return mutex.run(() => jsonSecure(world.taskContext(ownerCaller(), { task_id: taskId })));
+          const rawTaskId = subpath.slice('tasks/'.length);
+          let taskId: string;
+          try {
+            taskId = decodeURIComponent(rawTaskId);
+          } catch {
+            return problemResponse({
+              type: 'urn:gbrain:continuity:problem:INVALID_REQUEST',
+              title: 'INVALID_REQUEST',
+              status: 400,
+              code: 'INVALID_REQUEST',
+              invariant: null,
+              detail: 'Malformed percent-encoding in task_id path segment.',
+              upstream: null,
+              correlation_id: randomUUID(),
+              retryable: false,
+              side_effects: 'none',
+              retry_after: null,
+              reconcile_hint: '',
+              fix: 'Supply a valid URL-encoded task_id.',
+            });
+          }
+          if (!taskId.trim()) {
+            return jsonSecure({ error: 'not_found' }, 404);
+          }
+          return mutex.run(() => {
+            try {
+              return jsonSecure(world.taskContext(ownerCaller(), { task_id: taskId }));
+            } catch (err) {
+              if (err instanceof ContinuityProblemError) return problemResponse(err.problem);
+              throw err;
+            }
+          });
         }
         if (req.method !== 'POST') {
           return jsonSecure({ error: 'method_not_allowed' }, 405);
@@ -608,8 +638,49 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
                 world.taskComplete(ownerCaller(), body as Parameters<XhandoffWorld['taskComplete']>[1]),
               );
             }
-            if (subpath.startsWith('tasks/') && subpath.endsWith('/lease')) {
-              const pathTaskId = decodeURIComponent(subpath.slice('tasks/'.length, -'/lease'.length));
+            if (
+              subpath.startsWith('tasks/') &&
+              subpath.endsWith('/lease') &&
+              subpath.length > 'tasks/'.length + '/lease'.length
+            ) {
+              const rawTaskId = subpath.slice('tasks/'.length, -'/lease'.length);
+              let pathTaskId: string;
+              try {
+                pathTaskId = decodeURIComponent(rawTaskId);
+              } catch {
+                return problemResponse({
+                  type: 'urn:gbrain:continuity:problem:INVALID_REQUEST',
+                  title: 'INVALID_REQUEST',
+                  status: 400,
+                  code: 'INVALID_REQUEST',
+                  invariant: null,
+                  detail: 'Malformed percent-encoding in task_id path segment.',
+                  upstream: null,
+                  correlation_id: randomUUID(),
+                  retryable: false,
+                  side_effects: 'none',
+                  retry_after: null,
+                  reconcile_hint: '',
+                  fix: 'Supply a valid URL-encoded task_id.',
+                });
+              }
+              if (!pathTaskId.trim() || pathTaskId.includes('/')) {
+                return problemResponse({
+                  type: 'urn:gbrain:continuity:problem:INVALID_REQUEST',
+                  title: 'INVALID_REQUEST',
+                  status: 400,
+                  code: 'INVALID_REQUEST',
+                  invariant: null,
+                  detail: 'Invalid task_id path segment for lease advance.',
+                  upstream: null,
+                  correlation_id: randomUUID(),
+                  retryable: false,
+                  side_effects: 'none',
+                  retry_after: null,
+                  reconcile_hint: '',
+                  fix: 'Supply a single non-empty task_id.',
+                });
+              }
               const out = world.advanceLeaseEpoch(
                 ownerCaller(),
                 {

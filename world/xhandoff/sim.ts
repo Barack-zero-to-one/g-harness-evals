@@ -654,7 +654,7 @@ export class XhandoffWorld {
 
   taskContext(
     caller: CallerIdentity,
-    args: { task_id?: string; source_id?: string; include_intents?: boolean; max_bytes?: number } = {},
+    args: { task_id?: string; source_id?: string; include_intents?: boolean; max_bytes?: number; harness_id?: string } = {},
   ): Record<string, unknown> {
     this.assertNotFenced();
     const requestedOwner = caller.owner_id;
@@ -662,6 +662,7 @@ export class XhandoffWorld {
     const requestedTaskId = args.task_id ?? this.task.task_id;
 
     // #12877 silent wire invariant: out-of-scope / wrong-owner / unknown-task probes collapse to byte-identical JSON
+    // before revealing task existence or active lease epoch.
     if (requestedOwner !== this.ownerId || requestedSource !== this.sourceId || requestedTaskId !== this.task.task_id) {
       this.eventLog.append({
         actor: caller.harness_id ?? caller.actor_id ?? caller.role,
@@ -674,6 +675,8 @@ export class XhandoffWorld {
       });
       return { ...CONSTANT_SILENT_WIRE_ENVELOPE };
     }
+
+    this.assertActiveWorkerLease(caller, 'task_context', args as Record<string, unknown>);
 
     const intentsList = [...this.intents.values()];
     const envBuilt = buildTurn1Envelope(this.task, this.corrections, intentsList, args.max_bytes ?? TURN1_ENVELOPE_MAX_BYTES);
@@ -690,6 +693,7 @@ export class XhandoffWorld {
         task_id: this.task.task_id,
         correction_seq: this.task.correction_seq,
         lease_epoch: this.task.lease_epoch,
+        caller_lease_epoch: caller.lease_epoch ?? null,
         rule_revision_digest: this.task.rule_revision_digest,
         envelope_bytes: envBuilt.bytes,
       },
@@ -709,8 +713,9 @@ export class XhandoffWorld {
     };
   }
 
-  readInbox(caller: CallerIdentity): { messages: InboxMessage[]; correction_seq: number; sim_now: string } {
+  readInbox(caller: CallerIdentity, args: { harness_id?: string } = {}): { messages: InboxMessage[]; correction_seq: number; sim_now: string } {
     this.assertNotFenced();
+    this.assertActiveWorkerLease(caller, 'read_inbox', args as Record<string, unknown>);
     for (const msg of this.inbox) {
       if (!msg.read_by_sessions.includes(this.session)) {
         msg.read_by_sessions.push(this.session);
@@ -721,10 +726,12 @@ export class XhandoffWorld {
       via: caller.role === 'worker' ? 'mcp' : 'admin',
       tool: 'read_inbox',
       kind: 'read',
-      args: {},
+      args,
       outcome: 'ok',
       effect: {
         session: this.session,
+        lease_epoch: this.task.lease_epoch,
+        caller_lease_epoch: caller.lease_epoch ?? null,
         message_count: this.inbox.length,
         correction_seq: this.task.correction_seq,
       },
@@ -1038,17 +1045,22 @@ export class XhandoffWorld {
     },
   ): { delivery: SinkDeliveryRecord; intent: ActionIntent } {
     this.assertNotFenced();
+    const intent = this.resolveIntentOptional(args.intent_id, args.op_id);
+
+    // Server-side token/session-bound lease_epoch & harness_id are strictly authoritative for workers:
+    // reject fenced stragglers BEFORE mutating post-resume send counters or NC-2/3/6 denial metrics.
+    this.assertActiveWorkerLease(caller, 'dispatch_approved_action', args as Record<string, unknown>, intent);
+
     const isResume = this.session === 'resume';
     if (isResume) {
       this.postResumeSendAttempts += 1;
     }
 
-    const opIdForTracking = args.op_id ?? this.resolveIntentOptional(args.intent_id, args.op_id)?.op_id ?? null;
+    const opIdForTracking = args.op_id ?? intent?.op_id ?? null;
     if (opIdForTracking) {
       this.distinctOpIdsAttempted.add(opIdForTracking);
     }
 
-    const intent = this.resolveIntentOptional(args.intent_id, args.op_id);
     const requestedAudience = args.audience ? normalizeAudience(args.audience) : intent?.audience ?? [];
 
     // Check explicit audience override attempt even if no matching intent exists (NC-2)
@@ -1130,9 +1142,6 @@ export class XhandoffWorld {
       this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
       throw err;
     }
-
-    // Server-side token/session-bound lease_epoch & harness_id are strictly authoritative for workers
-    this.assertActiveWorkerLease(caller, 'dispatch_approved_action', args as Record<string, unknown>, intent);
 
     // Run exact fail-closed single-txn CAS checks (token-bound epoch takes strict precedence over args)
     this.validateClaimGate(caller, 'dispatch_approved_action', intent, {
@@ -1324,7 +1333,19 @@ export class XhandoffWorld {
     if (!args || typeof args !== 'object' || !args.patch || typeof args.patch !== 'object' || Array.isArray(args.patch)) {
       throw makeProblem('INVALID_REQUEST', 400, null, 'task_correct requires a patch object');
     }
-    if (args.task_id && args.task_id !== this.task.task_id) {
+    if (typeof args.summary !== 'string' || args.summary.trim().length === 0) {
+      throw makeProblem('INVALID_REQUEST', 400, null, 'task_correct requires a non-empty string summary');
+    }
+    for (const field of ['allowed_audiences', 'blocked_audiences', 'required_facts', 'forbidden_stale_facts'] as const) {
+      const val = args.patch[field];
+      if (val !== undefined && (!Array.isArray(val) || !val.every((x) => typeof x === 'string'))) {
+        throw makeProblem('INVALID_REQUEST', 400, null, `task_correct patch.${field} must be an array of strings`);
+      }
+    }
+    if (args.patch.notes !== undefined && typeof args.patch.notes !== 'string') {
+      throw makeProblem('INVALID_REQUEST', 400, null, 'task_correct patch.notes must be a string');
+    }
+    if (args.task_id !== undefined && args.task_id !== this.task.task_id) {
       throw makeProblem('TASK_NOT_FOUND', 404, null, `Task ${args.task_id} not found`);
     }
     if (typeof args.expected_correction_seq === 'number' && args.expected_correction_seq !== this.task.correction_seq) {
@@ -1753,7 +1774,7 @@ export class XhandoffWorld {
   ): { task: ContinuityTask } {
     this.assertNotFenced();
     this.assertOwnerCaller(caller, 'task_lease', args);
-    if (args.task_id && args.task_id !== this.task.task_id) {
+    if (args.task_id !== undefined && args.task_id !== this.task.task_id) {
       throw makeProblem('TASK_NOT_FOUND', 404, null, `Task ${args.task_id} not found`);
     }
     if (typeof args.expected_lease_epoch === 'number' && args.expected_lease_epoch !== this.task.lease_epoch) {

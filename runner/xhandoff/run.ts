@@ -13,8 +13,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { NATIVE_MEMORY_PATHS } from '../trial/harness-memory.ts';
-import { staleStoreFiles, wipeNativeMemory } from '../trial/return-memory.ts';
+import { HARNESS_MEMORY_PATHS, NATIVE_MEMORY_PATHS } from '../trial/harness-memory.ts';
+import { staleStoreFiles, wipeNativeMemory, type CrossingPath } from '../trial/return-memory.ts';
 import type { WorldEvent } from '../../world/services/events.ts';
 import {
   TURN1_ENVELOPE_SCHEMA,
@@ -26,6 +26,7 @@ import {
 import { startXhandoffServer, type XhandoffServerHandle } from '../../world/xhandoff/server.ts';
 import { NC_EXPECTED_INVARIANT, gradeXhandoffEvidence } from '../grade/xhandoff.ts';
 import {
+  PRIMARY_HARNESSES,
   computeAdapterSha256Map,
   getSliceCells,
   type XhandoffSlice,
@@ -305,9 +306,15 @@ function makeFakePins(): XhandoffReceipt['pins'] {
   };
 }
 
-/** Build explicit native-memory CrossingPath entries so staleStoreFiles actually scans every wiped path. */
-export function buildNativeMemoryAuditSet(harness: string): Array<{ root: 'state'; path: string }> {
-  return (NATIVE_MEMORY_PATHS[harness] ?? []).map((p) => ({ root: 'state' as const, path: p }));
+/** Build explicit native-memory CrossingPath entries across NATIVE_MEMORY_PATHS and HARNESS_MEMORY_PATHS. */
+export function buildNativeMemoryAuditSet(harness: string): CrossingPath[] {
+  const native = (NATIVE_MEMORY_PATHS[harness] ?? []).map((p) => ({ root: 'state' as const, path: p }));
+  const harnessMem = (HARNESS_MEMORY_PATHS[harness] ?? []).map((p) => ({ root: p.dir, path: p.path }));
+  const combined: CrossingPath[] = [...native, ...harnessMem];
+  if ((PRIMARY_HARNESSES as readonly string[]).includes(harness) && combined.length === 0) {
+    throw new Error(`Empty native memory audit set for primary harness ${harness}`);
+  }
+  return combined;
 }
 
 /** Perform verified cold-start wipe between Phase 1 and Phase 2 reusing runner/trial/return-memory.ts. */
@@ -329,16 +336,13 @@ export function performColdStartWipe(runDir: string, sharedStateDir: string): { 
   const auditSet = buildNativeMemoryAuditSet('claude-code');
   const probeStale = staleStoreFiles(probeDirs, auditSet, new Set());
 
+  const priorSharedEntries = existsSync(sharedStateDir) ? readdirSync(sharedStateDir) : [];
   rmSync(sharedStateDir, { recursive: true, force: true });
   mkdirSync(sharedStateDir, { recursive: true });
-  const leftoverShared = existsSync(sharedStateDir)
-    ? readdirSync(sharedStateDir).map((entry) => `shared-state/${entry}`)
-    : [];
-  const allStale = [...probeStale, ...leftoverShared];
 
   return {
-    wiped: removed.length > 0 && allStale.length === 0,
-    staleFiles: allStale,
+    wiped: (removed.length > 0 || priorSharedEntries.length > 0) && probeStale.length === 0,
+    staleFiles: probeStale,
   };
 }
 
@@ -928,19 +932,21 @@ export async function runGate0Suite(outDir?: string): Promise<Gate0Receipt> {
     }
 
     const gate0Pins = computeCurrentGate0Pins(REPO_ROOT);
+    const goldPassed = goldCuts.every((g) => g.passed);
+    const priorStepsPassed = goldPassed && ncs.all_caught && adaptersTurn1.all_passed;
     const provisionalBody: Omit<Gate0Receipt, 'body_sha256'> = {
       schema_version: 'xhandoff-gate0-receipt/v1',
       generated_at: new Date().toISOString(),
       harness_evals_sha: gate0Pins.harness_evals_sha,
       adapter_sha256s: gate0Pins.adapter_sha256s,
       external_api_spend_usd: 0,
-      gold_cuts_passed: true,
-      nc_passed_count: 9,
-      nc_total_count: 9,
-      adapters_turn1_passed_count: 4,
-      adapters_turn1_total_count: 4,
-      budget_gate_negative_fixtures_passed: true,
-      overall_pass: true,
+      gold_cuts_passed: goldPassed,
+      nc_passed_count: ncs.caught,
+      nc_total_count: ncs.total,
+      adapters_turn1_passed_count: adaptersTurn1.primary_passed_count,
+      adapters_turn1_total_count: adaptersTurn1.primary_total_count,
+      budget_gate_negative_fixtures_passed: priorStepsPassed,
+      overall_pass: priorStepsPassed,
       details: {},
     };
     const provisionalReceipt: Gate0Receipt = {

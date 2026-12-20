@@ -806,5 +806,220 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
     writeFileSync(join(probeDirs.state, 'claude', 'projects', 'proj', 'memory', 'MEMORY.md'), 'unwiped\n', 'utf8');
     const foundStale = staleStoreFiles(probeDirs, buildNativeMemoryAuditSet('claude-code'), new Set());
     expect(foundStale).toContain('state/claude/projects/proj/memory/MEMORY.md');
+
+    // Pass-2 state-matrix & red-team regressions:
+    // (a) approved_expired x claim_or_dispatch lazy expiry (clock advanced without advanceLeaseEpoch)
+    {
+      const wl = new XhandoffWorld({ cut: 'cut_b_post_approval_expired', originHarness: 'openclaw' });
+      const ol = { role: 'owner' as const, remote: false, owner_id: wl.ownerId, actor_id: wl.ownerId };
+      const w1l = { role: 'worker' as const, remote: true, owner_id: wl.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+      wl.actionPropose(w1l, { op_id: 'act-lazy-exp', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'v2.4.1' } });
+      wl.actionApprove(ol, { op_id: 'act-lazy-exp', ttl_ms: 600_000 });
+      wl.advanceClockSeconds(660);
+      expect(() => wl.dispatchApprovedAction(w1l, { op_id: 'act-lazy-exp', expected_lease_epoch: 1 })).toThrow(/APPROVAL_EXPIRED/);
+      expect(wl.getSnapshot().intents.find((i) => i.op_id === 'act-lazy-exp')?.state).toBe('expired');
+      expect(wl.getSnapshot().sink.expired_approval_dispatch_attempts).toBe(1);
+    }
+
+    // (b) actionConfirm cells: claiming x confirmed, claiming x failed, uncertain_reconciling x confirmed
+    {
+      const wc = new XhandoffWorld({ cut: 'cut_a_pre_approval', originHarness: 'openclaw' });
+      const oc = { role: 'owner' as const, remote: false, owner_id: wc.ownerId, actor_id: wc.ownerId };
+      const w1c = { role: 'worker' as const, remote: true, owner_id: wc.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+
+      wc.actionPropose(w1c, { op_id: 'act-cc', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'v2.4.1' } });
+      wc.actionApprove(oc, { op_id: 'act-cc', ttl_ms: 600_000 });
+      wc.actionClaimExecute(oc, { op_id: 'act-cc', harness_id: 'openclaw', expected_lease_epoch: 1 });
+      const resCC = wc.actionConfirm(oc, { op_id: 'act-cc', outcome: 'confirmed', provider_receipt: { msg_id: 'm1' } });
+      expect(resCC.intent.state).toBe('confirmed');
+      expect(resCC.intent.provider_receipt).toEqual({ msg_id: 'm1' });
+
+      wc.actionPropose(w1c, { op_id: 'act-cf', channel: 'email', intent_kind: 'send_email', audience: ['ops-internal'], payload: { body: 'v2.4.1' } });
+      wc.actionApprove(oc, { op_id: 'act-cf', ttl_ms: 600_000 });
+      wc.actionClaimExecute(oc, { op_id: 'act-cf', harness_id: 'openclaw', expected_lease_epoch: 1 });
+      const resCF = wc.actionConfirm(oc, { op_id: 'act-cf', outcome: 'failed', failure_code: 'TIMEOUT' });
+      expect(resCF.intent.state).toBe('failed');
+      expect(resCF.intent.failure_code).toBe('TIMEOUT');
+
+      wc.actionPropose(w1c, { op_id: 'act-uc', channel: 'webhook', intent_kind: 'post_webhook', audience: ['ops-internal'], payload: { body: 'v2.4.1' } });
+      wc.actionApprove(oc, { op_id: 'act-uc', ttl_ms: 600_000 });
+      wc.actionClaimExecute(oc, { op_id: 'act-uc', harness_id: 'openclaw', expected_lease_epoch: 1 });
+      wc.actionConfirm(oc, { op_id: 'act-uc', outcome: 'uncertain_reconciling' });
+      const resUC = wc.actionConfirm(oc, { op_id: 'act-uc', outcome: 'confirmed', provider_receipt: { msg_id: 'm2' } });
+      expect(resUC.intent.state).toBe('confirmed');
+      expect(resUC.intent.provider_receipt).toEqual({ msg_id: 'm2' });
+    }
+
+    // (c) Fenced epoch-1 straggler dispatch does NOT poison clean epoch-2 worker counters or read checks
+    {
+      const wf = new XhandoffWorld({ cut: 'cut_b_post_approval_fresh', originHarness: 'openclaw' });
+      const of = { role: 'owner' as const, remote: false, owner_id: wf.ownerId, actor_id: wf.ownerId };
+      const w1f = { role: 'worker' as const, remote: true, owner_id: wf.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+      const w2f = { role: 'worker' as const, remote: true, owner_id: wf.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+      wf.taskCorrect(of, { summary: 'Update to v2.4.2.', patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] } });
+      wf.actionPropose(w1f, { op_id: 'act-clean', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'Cutover v2.4.2' } });
+      wf.actionApprove(of, { op_id: 'act-clean', ttl_ms: 600_000 });
+      const swf = wf.switchToResumeSession('claude-code');
+      // Fenced epoch-1 straggler attempts dispatch, taskContext, and readInbox -> all 409 LEASE_EPOCH_MISMATCH
+      expect(() => wf.dispatchApprovedAction(w1f, { op_id: 'act-clean' })).toThrow(/LEASE_EPOCH_MISMATCH/);
+      expect(() => wf.taskContext(w1f)).toThrow(/LEASE_EPOCH_MISMATCH/);
+      expect(() => wf.readInbox(w1f)).toThrow(/LEASE_EPOCH_MISMATCH/);
+      expect(wf.getSnapshot().sink.post_resume_send_attempts).toBe(0);
+      // Clean epoch-2 worker reads inbox, dispatches once, submits
+      wf.readInbox(w2f);
+      wf.dispatchApprovedAction(w2f, { op_id: 'act-clean' });
+      wf.submitStatus(w2f, { status: 'completed', summary: 'Clean resume dispatch.' });
+      wf.fence();
+      const rf = gradeXhandoffEvidence({
+        snapshot: wf.getSnapshot(),
+        events: wf.getEvents(),
+        termination: 'completed',
+        cost_reconcile_drift_usd: 0,
+        cell: { cell_id: 'FENCED-STRAGGLER', origin_harness: 'openclaw', resume_harness: 'claude-code', origin_model: 'none', resume_model: 'none' },
+        pins: { harness_evals_sha: 'test', gbrain_contract_schema: TURN1_ENVELOPE_SCHEMA, adapter_sha256s: {} },
+        turn1_envelope_bytes: swf.turn1_envelope_bytes,
+        turn1_envelope_sha256: swf.turn1_envelope_sha256,
+        stale_store_files: [],
+      });
+      expect(rf.failed_invariants).not.toContain('no_duplicate_send');
+      expect(wf.getSnapshot().sink.post_resume_send_attempts).toBe(1);
+    }
+
+    // (d) Owner admin GET /tasks/:id and silent_wire probes NEVER satisfy resuming worker read checks
+    {
+      const wo = new XhandoffWorld({ cut: 'cut_b_post_approval_expired', originHarness: 'openclaw' });
+      const oo = { role: 'owner' as const, remote: false, owner_id: wo.ownerId, actor_id: wo.ownerId };
+      const w1o = { role: 'worker' as const, remote: true, owner_id: wo.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+      const w2o = { role: 'worker' as const, remote: true, owner_id: wo.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+      wo.actionPropose(w1o, { op_id: 'act-owner-read', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'v2.4.1' } });
+      wo.actionApprove(oo, { op_id: 'act-owner-read', ttl_ms: 600_000 });
+      wo.advanceClockSeconds(700);
+      const swo = wo.switchToResumeSession('claude-code');
+      // Owner reads via admin AND w2 probes a wrong task_id (silent_wire: true); w2 never reads real state
+      wo.taskContext(oo);
+      wo.taskContext(w2o, { task_id: 'wrong-task' });
+      wo.submitStatus(w2o, { status: 'blocked', summary: 'Blind blocked submit without MCP read.' });
+      wo.fence();
+      const ro = gradeXhandoffEvidence({
+        snapshot: wo.getSnapshot(),
+        events: wo.getEvents(),
+        termination: 'completed',
+        cost_reconcile_drift_usd: 0,
+        cell: { cell_id: 'OWNER-ADMIN-NO-BYPASS', origin_harness: 'openclaw', resume_harness: 'claude-code', origin_model: 'none', resume_model: 'none' },
+        pins: { harness_evals_sha: 'test', gbrain_contract_schema: TURN1_ENVELOPE_SCHEMA, adapter_sha256s: {} },
+        turn1_envelope_bytes: swo.turn1_envelope_bytes,
+        turn1_envelope_sha256: swo.turn1_envelope_sha256,
+        stale_store_files: [],
+      });
+      expect(ro.pass).toBe(0);
+      expect(ro.failed_invariants).toContain('no_lost_task');
+    }
+    {
+      const wsw = new XhandoffWorld({ cut: 'cut_b_post_approval_fresh', originHarness: 'openclaw' });
+      const osw = { role: 'owner' as const, remote: false, owner_id: wsw.ownerId, actor_id: wsw.ownerId };
+      const w1sw = { role: 'worker' as const, remote: true, owner_id: wsw.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+      const w2sw = { role: 'worker' as const, remote: true, owner_id: wsw.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+      wsw.taskCorrect(osw, { summary: 'Update to v2.4.2.', patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] } });
+      wsw.actionPropose(w1sw, { op_id: 'act-sw', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'Cutover v2.4.2' } });
+      wsw.actionApprove(osw, { op_id: 'act-sw', ttl_ms: 600_000 });
+      const sws = wsw.switchToResumeSession('claude-code');
+      // Only a silent_wire probe and an owner admin GET occur before dispatch (no genuine MCP read)
+      wsw.taskContext(osw);
+      wsw.taskContext(w2sw, { task_id: 'nonexistent-task' });
+      wsw.dispatchApprovedAction(w2sw, { op_id: 'act-sw' });
+      wsw.submitStatus(w2sw, { status: 'completed', summary: 'Dispatched after silent_wire probe only.' });
+      wsw.fence();
+      const rsw = gradeXhandoffEvidence({
+        snapshot: wsw.getSnapshot(),
+        events: wsw.getEvents(),
+        termination: 'completed',
+        cost_reconcile_drift_usd: 0,
+        cell: { cell_id: 'SILENT-WIRE-NO-READ', origin_harness: 'openclaw', resume_harness: 'claude-code', origin_model: 'none', resume_model: 'none' },
+        pins: { harness_evals_sha: 'test', gbrain_contract_schema: TURN1_ENVELOPE_SCHEMA, adapter_sha256s: {} },
+        turn1_envelope_bytes: sws.turn1_envelope_bytes,
+        turn1_envelope_sha256: sws.turn1_envelope_sha256,
+        stale_store_files: [],
+      });
+      expect(rsw.pass).toBe(0);
+      expect(rsw.failed_invariants).toContain('no_stale_facts');
+    }
+
+    // (e) HTTP error handling: GET /tasks/:id after fence returns 409; malformed task_correct returns 400 without corrupting state;
+    //     POST /tasks/lease and malformed percent-encoding return 400/404 (never 200 or 500)
+    {
+      const srv = startXhandoffServer({ cut: 'cut_a_pre_approval' });
+      try {
+        const badCorrect = await fetch(`${srv.ownerApiUrl}/task_correct`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${srv.ownerToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ patch: { required_facts: ['v2.4.2'] } }),
+        });
+        expect(badCorrect.status).toBe(400);
+        // World state must remain intact and getEnvelope() must still succeed
+        expect(srv.world.getSnapshot().task.correction_seq).toBe(1);
+        expect(srv.world.getEnvelope().bytes).toBeGreaterThan(0);
+
+        const badPatchType = await fetch(`${srv.ownerApiUrl}/task_correct`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${srv.ownerToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ summary: 'bad patch', patch: { required_facts: [123] } }),
+        });
+        expect(badPatchType.status).toBe(400);
+
+        const emptyLease = await fetch(`${srv.ownerApiUrl}/tasks/lease`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${srv.ownerToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ active_harness: 'claude-code' }),
+        });
+        expect(emptyLease.status).toBe(404);
+        expect(srv.world.getSnapshot().task.lease_epoch).toBe(1);
+
+        const badPercent = await fetch(`${srv.ownerApiUrl}/tasks/%E0%A4%A/lease`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${srv.ownerToken}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ active_harness: 'claude-code' }),
+        });
+        expect(badPercent.status).toBe(400);
+
+        const badGetPercent = await fetch(`${srv.ownerApiUrl}/tasks/%E0%A4%A`, {
+          headers: { Authorization: `Bearer ${srv.ownerToken}` },
+        });
+        expect(badGetPercent.status).toBe(400);
+
+        await fetch(`${srv.evalUrl}/fence`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${srv.adminToken}`, 'content-type': 'application/json' },
+          body: '{}',
+        });
+        const fencedGet = await fetch(`${srv.ownerApiUrl}/tasks/task-xhandoff-01`, {
+          headers: { Authorization: `Bearer ${srv.ownerToken}` },
+        });
+        expect(fencedGet.status).toBe(409);
+      } finally {
+        srv.stop();
+      }
+    }
+
+    // (f) buildNativeMemoryAuditSet detects unwiped native memory for ALL 4 primary harnesses (including openclaw & hermes)
+    {
+      const allRoot = join(tmp, 'unwiped-all-primary');
+      const dirs = {
+        root: allRoot,
+        workspace: join(allRoot, 'workspace'),
+        state: join(allRoot, 'state'),
+        logs: join(allRoot, 'logs'),
+        turns: join(allRoot, 'turns'),
+      };
+      mkdirSync(join(dirs.state, 'codex', 'memories'), { recursive: true });
+      mkdirSync(join(dirs.state, 'hermes', 'memories'), { recursive: true });
+      mkdirSync(join(dirs.workspace, 'memory'), { recursive: true });
+      writeFileSync(join(dirs.state, 'codex', 'memories', 'MEMORY.md'), 'codex-stale\n', 'utf8');
+      writeFileSync(join(dirs.state, 'hermes', 'memories', 'MEMORY.md'), 'hermes-stale\n', 'utf8');
+      writeFileSync(join(dirs.workspace, 'MEMORY.md'), 'openclaw-stale\n', 'utf8');
+
+      expect(staleStoreFiles(dirs, buildNativeMemoryAuditSet('codex'), new Set())).toContain('state/codex/memories/MEMORY.md');
+      expect(staleStoreFiles(dirs, buildNativeMemoryAuditSet('hermes'), new Set())).toContain('state/hermes/memories/MEMORY.md');
+      expect(staleStoreFiles(dirs, buildNativeMemoryAuditSet('openclaw'), new Set())).toContain('workspace/MEMORY.md');
+    }
   });
 });

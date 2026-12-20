@@ -15,9 +15,10 @@
 //      hash-verified passing Gate-0 receipt (gold + 7/7 NC-1..NC-7 + 4/4 Turn-1 adapters) exists.
 
 import { Database } from 'bun:sqlite';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, rmSync, statSync, writeSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { RunnerError } from '../errors.ts';
 import {
@@ -26,10 +27,11 @@ import {
   closeLedgers,
   ledgerPaths,
   ledgerStatus,
+  readLedger,
   verifyLedger,
 } from '../ledger/budget-ledger.ts';
 import { parseProxyArgs, startLeaseProxy, type MeteringProxy } from '../proxy/metering-proxy.ts';
-import { computeAdapterSha256Map, type XhandoffSlice } from './cells.ts';
+import { PRIMARY_HARNESSES, computeAdapterSha256Map, type XhandoffSlice } from './cells.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
 
@@ -80,7 +82,11 @@ export function computeGate0ReceiptBodySha256(receipt: Omit<Gate0Receipt, 'body_
   return createHash('sha256').update(JSON.stringify(receipt), 'utf8').digest('hex');
 }
 
-export function verifyGate0Receipt(receiptPath: string | null | undefined): Gate0Receipt {
+const GIT_SHA40_RE = /^[0-9a-f]{40}$/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const REQUIRED_ADAPTER_PIN_HARNESSES = [...PRIMARY_HARNESSES, '_fake'] as const;
+
+export function verifyGate0Receipt(receiptPath: string | null | undefined, repoRoot: string = REPO_ROOT): Gate0Receipt {
   if (!receiptPath || !receiptPath.trim()) {
     throw new RunnerError(
       'HE-XHANDOFF-GATE0-001',
@@ -132,8 +138,18 @@ export function verifyGate0Receipt(receiptPath: string | null | undefined): Gate
       `Gate 0 receipt at ${abs} did not pass all required checks (gold=${String(parsed.gold_cuts_passed)}, nc=${String(parsed.nc_passed_count)}/${String(parsed.nc_total_count)}, adapters=${String(parsed.adapters_turn1_passed_count)}/${String(parsed.adapters_turn1_total_count)}, budget_fixtures=${String(parsed.budget_gate_negative_fixtures_passed)}).`,
     );
   }
-  const currentPins = computeCurrentGate0Pins();
-  if (typeof parsed.harness_evals_sha !== 'string' || parsed.harness_evals_sha !== currentPins.harness_evals_sha) {
+  const currentPins = computeCurrentGate0Pins(repoRoot);
+  if (!GIT_SHA40_RE.test(currentPins.harness_evals_sha)) {
+    throw new RunnerError(
+      'HE-XHANDOFF-GATE0-001',
+      `Cannot verify Gate 0 receipt commit binding: current repository HEAD resolved to non-SHA '${currentPins.harness_evals_sha}' in ${repoRoot}.`,
+    );
+  }
+  if (
+    typeof parsed.harness_evals_sha !== 'string' ||
+    !GIT_SHA40_RE.test(parsed.harness_evals_sha) ||
+    parsed.harness_evals_sha !== currentPins.harness_evals_sha
+  ) {
     throw new RunnerError(
       'HE-XHANDOFF-GATE0-001',
       `Gate 0 receipt commit mismatch at ${abs} (recorded ${String(parsed.harness_evals_sha)}, current HEAD ${currentPins.harness_evals_sha}); rerun Gate 0 on current HEAD.`,
@@ -142,11 +158,19 @@ export function verifyGate0Receipt(receiptPath: string | null | undefined): Gate
   if (!parsed.adapter_sha256s || typeof parsed.adapter_sha256s !== 'object') {
     throw new RunnerError('HE-XHANDOFF-GATE0-001', `Gate 0 receipt at ${abs} is missing adapter_sha256s bindings.`);
   }
-  for (const [harness, expectedAdapterSha] of Object.entries(currentPins.adapter_sha256s)) {
-    if (parsed.adapter_sha256s[harness] !== expectedAdapterSha) {
+  for (const harness of REQUIRED_ADAPTER_PIN_HARNESSES) {
+    const expectedAdapterSha = currentPins.adapter_sha256s[harness];
+    if (typeof expectedAdapterSha !== 'string' || !SHA256_HEX_RE.test(expectedAdapterSha)) {
       throw new RunnerError(
         'HE-XHANDOFF-GATE0-001',
-        `Gate 0 receipt adapter_sha256 mismatch for ${harness} (recorded ${String(parsed.adapter_sha256s[harness])}, current ${expectedAdapterSha}); rerun Gate 0.`,
+        `Cannot verify Gate 0 receipt adapter binding: harnesses/${harness}/adapter.sh missing or unreadable in ${repoRoot}.`,
+      );
+    }
+    const recordedAdapterSha = parsed.adapter_sha256s[harness];
+    if (typeof recordedAdapterSha !== 'string' || !SHA256_HEX_RE.test(recordedAdapterSha) || recordedAdapterSha !== expectedAdapterSha) {
+      throw new RunnerError(
+        'HE-XHANDOFF-GATE0-001',
+        `Gate 0 receipt adapter_sha256 mismatch for ${harness} (recorded ${String(recordedAdapterSha)}, current ${expectedAdapterSha}); rerun Gate 0.`,
       );
     }
   }
@@ -171,47 +195,130 @@ export function resolveSiblingPreflightLedgerPath(ledgerPath: string): string {
   return join(dirname(resolved), 'preflight-ledger.sqlite');
 }
 
-function withBudgetGateLock<T>(ledgerPath: string, fn: () => T): T {
+interface GateLockOwner {
+  pid: number;
+  host: string;
+  nonce: string;
+  created_at?: string;
+}
+
+const GATE_LOCK_WAIT_MS = 90_000;
+const GATE_LOCK_STALE_MS = 90_000;
+const SLEEP_SAB = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms: number): void {
+  Atomics.wait(SLEEP_SAB, 0, 0, ms);
+}
+
+function pidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+function readGateLockOwner(lockPath: string): GateLockOwner | null {
+  try {
+    const o = JSON.parse(readFileSync(lockPath, 'utf8')) as Partial<GateLockOwner>;
+    if (typeof o?.nonce === 'string' && typeof o?.pid === 'number' && typeof o?.host === 'string') {
+      return o as GateLockOwner;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function withBudgetGateLock<T>(ledgerPath: string, fn: () => T, opts: { createDir?: boolean } = {}): T {
   const mainPath = ledgerPaths(ledgerPath).ledger;
-  mkdirSync(dirname(mainPath), { recursive: true });
+  const dir = dirname(mainPath);
+  if (opts.createDir !== false) {
+    mkdirSync(dir, { recursive: true });
+  } else if (!existsSync(dir)) {
+    return fn();
+  }
   const lockPath = `${mainPath}.xhandoff.lock`;
-  let fd: number | null = null;
-  const deadline = Date.now() + 10_000;
-  while (fd === null) {
+  const nonce = randomUUID();
+  const host = hostname();
+  const deadline = Date.now() + GATE_LOCK_WAIT_MS;
+  const seen = { key: '', since: 0 };
+
+  for (;;) {
+    let fd: number | null = null;
     try {
       fd = openSync(lockPath, 'wx');
-      writeFileSync(fd, `${process.pid}:${Date.now()}\n`, 'utf8');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
       try {
-        const st = statSync(lockPath);
-        if (Date.now() - st.mtimeMs > 30_000) {
-          rmSync(lockPath, { force: true });
-          continue;
+        writeSync(fd, JSON.stringify({ pid: process.pid, host, nonce, created_at: new Date().toISOString() }) + '\n');
+        fsyncSync(fd);
+      } catch (writeErr) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore
         }
+        fd = null;
+        rmSync(lockPath, { force: true });
+        throw writeErr;
+      }
+      closeSync(fd);
+      fd = null;
+      break;
+    } catch (err) {
+      if (fd !== null) {
+        try {
+          closeSync(fd);
+        } catch {
+          // ignore
+        }
+      }
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
+      const owner = readGateLockOwner(lockPath);
+      let key: string;
+      try {
+        key = owner?.nonce ?? `mtime:${statSync(lockPath).mtimeMs}`;
       } catch {
         continue;
       }
+      const sameHost = owner !== null && owner.host === host;
+      const deadOwner = sameHost && !pidAlive(owner.pid);
+      if (seen.key !== key) {
+        seen.key = key;
+        seen.since = Date.now();
+      }
+      const stale = Date.now() - seen.since > GATE_LOCK_STALE_MS && !(sameHost && pidAlive(owner.pid));
+      if (deadOwner || stale) {
+        const currentKey =
+          readGateLockOwner(lockPath)?.nonce ??
+          `mtime:${(() => {
+            try {
+              return statSync(lockPath).mtimeMs;
+            } catch {
+              return -1;
+            }
+          })()}`;
+        if (currentKey === key) {
+          rmSync(lockPath, { force: true });
+        }
+        continue;
+      }
       if (Date.now() > deadline) {
-        throw new RunnerError('HE-XHANDOFF-BUDGET-002', `Timed out waiting for budget-gate lock ${lockPath} ($0.00 spent)`);
+        throw new RunnerError(
+          'HE-XHANDOFF-BUDGET-002',
+          `Timed out waiting for budget-gate lock ${lockPath} held by ${owner ? `pid ${owner.pid} on ${owner.host}` : 'unknown process'} ($0.00 spent)`,
+        );
       }
-      const waitUntil = Date.now() + 25;
-      while (Date.now() < waitUntil) {
-        // brief synchronous backoff
-      }
+      sleepSyncMs(25);
     }
   }
   try {
     return fn();
   } finally {
-    if (fd !== null) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore
-      }
+    if (readGateLockOwner(lockPath)?.nonce === nonce) {
+      rmSync(lockPath, { force: true });
     }
-    rmSync(lockPath, { force: true });
   }
 }
 
@@ -228,18 +335,31 @@ export function inspectCumulativeBudgetState(ledgerPath: string): CumulativeLedg
   let mainCommitted = 0;
   let recordedProgramCapUsd = 0;
 
+  const effectiveRecordedCap = (targetPath: string, st: ReturnType<typeof ledgerStatus>): number => {
+    if (st.totals.program_cap_usd !== null) return st.totals.program_cap_usd;
+    if (st.state === 'legacy') {
+      const snap = readLedger(targetPath);
+      const sumBudgets = snap.runs.reduce(
+        (acc, r) => acc + (typeof r.budget_usd === 'number' && Number.isFinite(r.budget_usd) ? r.budget_usd : 0),
+        0,
+      );
+      return Number(sumBudgets.toFixed(6));
+    }
+    return 0;
+  };
+
   if (ledgerExists) {
     const st = ledgerStatus({ ledgerPath: mainPath });
     settledUsd += st.totals.settled_usd;
     unresolvedUsd += st.totals.inflight_reserved_usd;
     mainCommitted = st.totals.committed_usd;
-    recordedProgramCapUsd = st.totals.program_cap_usd ?? 0;
+    recordedProgramCapUsd = effectiveRecordedCap(mainPath, st);
   }
 
   let preflightCommittedUsd = 0;
   if (preflightExists) {
     const pst = ledgerStatus({ ledgerPath: preflightPath });
-    const openPreflightCap = pst.open_runs > 0 ? (pst.totals.program_cap_usd ?? 0) : 0;
+    const openPreflightCap = pst.open_runs > 0 ? effectiveRecordedCap(preflightPath, pst) : 0;
     preflightCommittedUsd = Math.max(pst.totals.committed_usd, openPreflightCap);
     settledUsd += pst.totals.settled_usd;
     unresolvedUsd += pst.totals.inflight_reserved_usd;
@@ -358,23 +478,46 @@ export function openXhandoffBudgetGate(opts: OpenXhandoffBudgetLeaseOptions): Op
 
     if (!opts.resume) {
       let existingCapOnMain = 0;
+      let existingRun = null as ReturnType<typeof ledgerStatus>['run'];
       if (auditBefore.ledgerExists) {
         const existingStatus = ledgerStatus({ ledgerPath: auditBefore.ledgerPath, runId: opts.runId });
-        const isSameExistingRun = Boolean(existingStatus.run);
-        if (!isSameExistingRun) {
+        existingRun = existingStatus.run;
+        if (!existingRun) {
           isTransitioningStage = true;
           existingCapOnMain = auditBefore.recordedProgramCapUsd;
         }
       }
-      const maxAllowedIncrementalUsd = Number(
-        Math.max(0, HARD_CUMULATIVE_CAP_USD - existingCapOnMain - auditBefore.preflightCommittedUsd).toFixed(6),
-      );
-      effectiveLeaseUsd = Number(Math.min(opts.stageCapUsd, maxAllowedIncrementalUsd).toFixed(6));
-      if (effectiveLeaseUsd <= 0 || effectiveLeaseUsd + 1e-9 < opts.worstCaseReservationUsd) {
-        throw new RunnerError(
-          'HE-XHANDOFF-BUDGET-002',
-          `Remaining cumulative authorization ($${maxAllowedIncrementalUsd.toFixed(4)} after prior cap $${existingCapOnMain.toFixed(2)} and preflight $${auditBefore.preflightCommittedUsd.toFixed(4)}) is below worst-case reservation $${opts.worstCaseReservationUsd.toFixed(4)} under hard cap $${HARD_CUMULATIVE_CAP_USD.toFixed(2)} ($0.00 spent).`,
+      if (existingRun) {
+        effectiveLeaseUsd = existingRun.budget_usd;
+        if (effectiveLeaseUsd > opts.stageCapUsd + 1e-9 || effectiveLeaseUsd > maxStageCap + 1e-9) {
+          throw new RunnerError(
+            'HE-XHANDOFF-BUDGET-002',
+            `Existing lease budget ($${effectiveLeaseUsd.toFixed(2)}) exceeds ${opts.slice} stage cap ($${Math.min(opts.stageCapUsd, maxStageCap).toFixed(2)}) ($0.00 spent).`,
+          );
+        }
+        if (existingRun.committed_usd + opts.worstCaseReservationUsd > effectiveLeaseUsd + 1e-9) {
+          throw new RunnerError(
+            'HE-XHANDOFF-BUDGET-002',
+            `Existing lease remaining budget ($${(effectiveLeaseUsd - existingRun.committed_usd).toFixed(4)}) is below worst-case reservation ($${opts.worstCaseReservationUsd.toFixed(4)}) ($0.00 spent).`,
+          );
+        }
+        if (auditBefore.recordedProgramCapUsd + auditBefore.preflightCommittedUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
+          throw new RunnerError(
+            'HE-XHANDOFF-BUDGET-002',
+            `Existing ledger cap ($${auditBefore.recordedProgramCapUsd.toFixed(2)}) + sibling preflight ($${auditBefore.preflightCommittedUsd.toFixed(4)}) exceeds hard ceiling $${HARD_CUMULATIVE_CAP_USD.toFixed(2)}.`,
+          );
+        }
+      } else {
+        const maxAllowedIncrementalUsd = Number(
+          Math.max(0, HARD_CUMULATIVE_CAP_USD - existingCapOnMain - auditBefore.preflightCommittedUsd).toFixed(6),
         );
+        effectiveLeaseUsd = Number(Math.min(opts.stageCapUsd, maxAllowedIncrementalUsd).toFixed(6));
+        if (effectiveLeaseUsd <= 0 || effectiveLeaseUsd + 1e-9 < opts.worstCaseReservationUsd) {
+          throw new RunnerError(
+            'HE-XHANDOFF-BUDGET-002',
+            `Remaining cumulative authorization ($${maxAllowedIncrementalUsd.toFixed(4)} after prior cap $${existingCapOnMain.toFixed(2)} and preflight $${auditBefore.preflightCommittedUsd.toFixed(4)}) is below worst-case reservation $${opts.worstCaseReservationUsd.toFixed(4)} under hard cap $${HARD_CUMULATIVE_CAP_USD.toFixed(2)} ($0.00 spent).`,
+          );
+        }
       }
     } else {
       const existingStatus = ledgerStatus({ ledgerPath: auditBefore.ledgerPath, runId: opts.runId });
@@ -426,6 +569,11 @@ export function openXhandoffBudgetGate(opts: OpenXhandoffBudgetLeaseOptions): Op
     }
 
     if (lease.programCapUsd + auditBefore.preflightCommittedUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
+      try {
+        lease.close({ finish: true });
+      } catch {
+        // best-effort close before fail-closed throw
+      }
       throw new RunnerError(
         'HE-XHANDOFF-BUDGET-002',
         `Post-open combined cap ($${lease.programCapUsd.toFixed(2)} + preflight $${auditBefore.preflightCommittedUsd.toFixed(4)}) breached hard ceiling $${HARD_CUMULATIVE_CAP_USD.toFixed(2)}`,
@@ -439,7 +587,7 @@ export function openXhandoffBudgetGate(opts: OpenXhandoffBudgetLeaseOptions): Op
       cumulativeHardCapUsd: HARD_CUMULATIVE_CAP_USD,
       reservedPreflightId: null,
     };
-  });
+  }, { createDir: !opts.resume });
 }
 
 /**
@@ -526,14 +674,21 @@ export function startMeteredXhandoffProxy(opts: {
   runId: string;
   stageCapUsd: number;
   resume: boolean;
-  gate0ReceiptPath?: string;
+  gate0ReceiptPath: string;
   listen?: string;
   allowModels: string[];
   usageLog?: string;
   env?: Record<string, string | undefined>;
 }): MeteringProxy {
-  if (opts.gate0ReceiptPath !== undefined) {
-    verifyGate0Receipt(opts.gate0ReceiptPath);
+  verifyGate0Receipt(opts.gate0ReceiptPath);
+  if (!Number.isFinite(opts.stageCapUsd) || opts.stageCapUsd <= 0) {
+    throw new RunnerError('HE-XHANDOFF-BUDGET-002', `Invalid proxy stage cap: ${opts.stageCapUsd} ($0.00 spent)`);
+  }
+  if (opts.stageCapUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
+    throw new RunnerError(
+      'HE-XHANDOFF-BUDGET-002',
+      `Requested proxy stage cap $${opts.stageCapUsd.toFixed(2)} exceeds hard cumulative ceiling $${HARD_CUMULATIVE_CAP_USD.toFixed(2)} ($0.00 spent).`,
+    );
   }
   return withBudgetGateLock(opts.ledgerPath, () => {
     const audit = inspectCumulativeBudgetState(opts.ledgerPath);
@@ -619,7 +774,7 @@ export function startMeteredXhandoffProxy(opts: {
       );
     }
     return proxy;
-  });
+  }, { createDir: !opts.resume });
 }
 
 export interface BudgetGateNegativeFixtureResult {

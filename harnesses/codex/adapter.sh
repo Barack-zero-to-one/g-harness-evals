@@ -572,7 +572,18 @@ h.hooks.UserPromptSubmit = nextGroups;
 fs.writeFileSync(hooksJson, JSON.stringify(h, null, 2) + "\n");
 const { trustTable } = require(path.join(harnessDir, "trust-hash.cjs"));
 const trust = trustTable(hooksJson, idx, command, timeout);
-fs.appendFileSync(configToml, "\n" + trust);
+const trustHeader = trust.trim().split(/\r?\n/)[0];
+const prevToml = fs.existsSync(configToml) ? fs.readFileSync(configToml, "utf8") : "";
+const keptLines = [];
+let skipping = false;
+for (const line of prevToml.split(/\r?\n/)) {
+  const trimmed = line.trim();
+  if (trimmed === trustHeader) { skipping = true; continue; }
+  if (skipping && /^\[/.test(trimmed)) skipping = false;
+  if (!skipping) keptLines.push(line);
+}
+const cleanedToml = keptLines.join("\n").replace(/\n+$/, "");
+fs.writeFileSync(configToml, (cleanedToml ? cleanedToml + "\n\n" : "") + trust.trim() + "\n");
 fs.writeFileSync(emitFlag, "emit=1");
 const r1 = cp.spawnSync("sh", ["-c", command], { input: JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "", session_id: "he-turn1-check" }), encoding: "utf8", timeout: 30000 });
 fs.writeFileSync(emitFlag, "emit=0");

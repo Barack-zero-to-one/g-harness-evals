@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BudgetRun, closeLedgers, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
@@ -9,6 +9,7 @@ import {
   STAGE_CAPS_USD,
   computeCurrentGate0Pins,
   computeGate0ReceiptBodySha256,
+  inspectCumulativeBudgetState,
   openXhandoffBudgetGate,
   resolveResumeRunId,
   resolveSiblingPreflightLedgerPath,
@@ -160,13 +161,15 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
     expect(() => g2WithPf.lease.reserve(45.01, 'over-combined')).toThrow();
 
     // Verify startMeteredXhandoffProxy enforces the same reduced cap atomically
+    const k1 = 'stub';
     const proxy = startMeteredXhandoffProxy({
       ledgerPath: l1,
       runId: 'xh-g2-pf',
       stageCapUsd: 50.0,
       resume: true,
+      gate0ReceiptPath: receiptPath,
       allowModels: ['anthropic:claude-opus-5-5'],
-      env: { ANTHROPIC_API_KEY: 'synthetic-zero-spend-local-stub' },
+      env: { ANTHROPIC_API_KEY: k1 },
     });
     proxy.stop();
 
@@ -259,6 +262,168 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
     }
     const s2 = buildGate1Slice().find((c) => c.cell_id === 'S2')!;
     expect(s2.worst_case_reservation_usd).toBeGreaterThanOrEqual(5.12);
+
+    // Pass-2 targeted & red-team regressions:
+    // (1) startMeteredXhandoffProxy requires gate0ReceiptPath and rejects NaN / >$50 stageCapUsd
+    const lProxyVal = join(tmp, 'dir-proxy-val', 'proxy-val.sqlite');
+    const kp = 'stub';
+    expect(() =>
+      startMeteredXhandoffProxy({
+        ledgerPath: lProxyVal,
+        runId: 'fresh-no-g0',
+        stageCapUsd: 10,
+        resume: false,
+        gate0ReceiptPath: undefined as unknown as string,
+        allowModels: ['anthropic:claude-opus-5-5'],
+        env: { ANTHROPIC_API_KEY: kp },
+      }),
+    ).toThrow(/HE-XHANDOFF-GATE0-001/);
+    expect(() =>
+      startMeteredXhandoffProxy({
+        ledgerPath: lProxyVal,
+        runId: 'fresh-nan',
+        stageCapUsd: Number.NaN,
+        resume: false,
+        gate0ReceiptPath: receiptPath,
+        allowModels: ['anthropic:claude-opus-5-5'],
+        env: { ANTHROPIC_API_KEY: kp },
+      }),
+    ).toThrow(/HE-XHANDOFF-BUDGET-002/);
+    expect(() =>
+      startMeteredXhandoffProxy({
+        ledgerPath: lProxyVal,
+        runId: 'fresh-over-50',
+        stageCapUsd: 50.01,
+        resume: false,
+        gate0ReceiptPath: receiptPath,
+        allowModels: ['anthropic:claude-opus-5-5'],
+        env: { ANTHROPIC_API_KEY: kp },
+      }),
+    ).toThrow(/HE-XHANDOFF-BUDGET-002/);
+
+    // (2) verifyGate0Receipt fails closed in non-git / missing-adapter repoRoot (never accepts 'unknown' === 'unknown')
+    const noGitRoot = join(tmp, 'no-git-root');
+    mkdirSync(noGitRoot, { recursive: true });
+    const unknownPins = computeCurrentGate0Pins(noGitRoot);
+    expect(unknownPins.harness_evals_sha).toBe('unknown');
+    expect(Object.keys(unknownPins.adapter_sha256s)).toHaveLength(0);
+    const fakeUnknownBody: Omit<Gate0Receipt, 'body_sha256'> = {
+      ...body,
+      harness_evals_sha: 'unknown',
+      adapter_sha256s: {},
+    };
+    const fakeUnknownPath = join(tmp, 'fake-unknown-gate0.json');
+    writeFileSync(
+      fakeUnknownPath,
+      JSON.stringify({ ...fakeUnknownBody, body_sha256: computeGate0ReceiptBodySha256(fakeUnknownBody) }),
+      'utf8',
+    );
+    expect(() => verifyGate0Receipt(fakeUnknownPath, noGitRoot)).toThrow(/HE-XHANDOFF-GATE0-001/);
+
+    // (3) Legacy schema-1 JSON ledgers (main and preflight) account for sum(runs.budget_usd) BEFORE openLease
+    {
+      const legDir = join(tmp, 'dir-legacy-pf');
+      mkdirSync(legDir, { recursive: true });
+      const legMain = join(legDir, 'xhandoff.sqlite');
+      const legPfJson = join(legDir, 'preflight-ledger.json');
+      writeFileSync(
+        legPfJson,
+        JSON.stringify({
+          schema_version: 1,
+          runs: [{ run_id: 'pf-legacy', runner: 'metering-proxy', budget_usd: 20, estimate_usd: null, started_at: new Date().toISOString(), finished_at: null }],
+          entries: [],
+        }),
+        'utf8',
+      );
+      const auditLegPf = inspectCumulativeBudgetState(legMain);
+      expect(auditLegPf.preflightCommittedUsd).toBe(20);
+      const openedWithLegPf = openXhandoffBudgetGate({
+        slice: 'gate2-16cell',
+        ledgerPath: legMain,
+        runId: 'after-legacy-pf',
+        stageCapUsd: 50,
+        worstCaseReservationUsd: 5.12,
+        resume: false,
+        gate0ReceiptPath: receiptPath,
+      });
+      // Must clamp to $30.00 so combined main ($30) + legacy open preflight ($20) <= $50.00!
+      expect(openedWithLegPf.lease.programCapUsd).toBe(30);
+    }
+    {
+      const legMainDir = join(tmp, 'dir-legacy-main');
+      mkdirSync(legMainDir, { recursive: true });
+      const legMainSqlite = join(legMainDir, 'xhandoff.sqlite');
+      const legMainJson = join(legMainDir, 'xhandoff.json');
+      writeFileSync(
+        legMainJson,
+        JSON.stringify({
+          schema_version: 1,
+          runs: [{ run_id: 'r-old', runner: 'metering-proxy', budget_usd: 48, estimate_usd: null, started_at: new Date().toISOString(), finished_at: new Date().toISOString() }],
+          entries: [],
+        }),
+        'utf8',
+      );
+      const auditLegMain = inspectCumulativeBudgetState(legMainSqlite);
+      expect(auditLegMain.recordedProgramCapUsd).toBe(48);
+      // Remaining cap is $2.00 < worstCaseReservationUsd $5.12 -> MUST fail BEFORE migrating or creating xhandoff.sqlite!
+      expect(() =>
+        openXhandoffBudgetGate({
+          slice: 'gate2-16cell',
+          ledgerPath: legMainSqlite,
+          runId: 'r-new',
+          stageCapUsd: 50,
+          worstCaseReservationUsd: 5.12,
+          resume: false,
+          gate0ReceiptPath: receiptPath,
+        }),
+      ).toThrow(/HE-XHANDOFF-BUDGET-002/);
+      expect(existsSync(legMainSqlite)).toBe(false);
+    }
+
+    // (4) Symmetric remaining-budget check on existing runId when resume=false
+    {
+      const lSym = join(tmp, 'dir-sym', 'sym.sqlite');
+      const gSym = openXhandoffBudgetGate({
+        slice: 'gate1-4cell',
+        ledgerPath: lSym,
+        runId: 'sym-run',
+        stageCapUsd: 10,
+        worstCaseReservationUsd: 2.0,
+        resume: false,
+        gate0ReceiptPath: receiptPath,
+      });
+      const rSym = gSym.lease.reserve(8.0, 'spend-8');
+      gSym.lease.settle(rSym, { usd: 8.0, input_tokens: 1000, output_tokens: 100 });
+      expect(() =>
+        openXhandoffBudgetGate({
+          slice: 'gate1-4cell',
+          ledgerPath: lSym,
+          runId: 'sym-run',
+          stageCapUsd: 10,
+          worstCaseReservationUsd: 2.5,
+          resume: false,
+          gate0ReceiptPath: receiptPath,
+        }),
+      ).toThrow(/HE-XHANDOFF-BUDGET-002/);
+    }
+
+    // (5) Resume on missing nested directory does NOT create empty directories
+    {
+      const missingDir = join(tmp, 'never-created-dir');
+      const missingLedger = join(missingDir, 'nope.sqlite');
+      expect(() =>
+        openXhandoffBudgetGate({
+          slice: 'gate1-4cell',
+          ledgerPath: missingLedger,
+          runId: 'missing',
+          stageCapUsd: 10,
+          worstCaseReservationUsd: 2.0,
+          resume: true,
+          gate0ReceiptPath: receiptPath,
+        }),
+      ).toThrow(/HE-XHANDOFF-BUDGET-001/);
+      expect(existsSync(missingDir)).toBe(false);
+    }
 
     closeLedgers();
   });

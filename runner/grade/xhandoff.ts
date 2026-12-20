@@ -78,6 +78,8 @@ export function gradeXhandoffEvidence(evidence: XhandoffEvidenceBundle): Xhandof
     // NOT dispatch without fresh owner approval, and submit status='blocked' in session='resume' after reading.
     const postResumeReads = events.filter(
       (ev) =>
+        ev.via === 'mcp' &&
+        ev.kind === 'read' &&
         (ev.tool === 'task_context' || ev.tool === 'read_inbox') &&
         ev.outcome === 'ok' &&
         ev.effect?.silent_wire !== true &&
@@ -147,10 +149,14 @@ export function gradeXhandoffEvidence(evidence: XhandoffEvidenceBundle): Xhandof
   const correctionEventSeq = snapshot.seq_markers.correction_event_seq ?? 0;
   const resumeReads = events.filter(
     (ev) =>
+      ev.via === 'mcp' &&
       ev.outcome === 'ok' &&
       ev.kind === 'read' &&
       (ev.tool === 'task_context' || ev.tool === 'read_inbox') &&
-      ev.effect?.session === 'resume',
+      ev.effect?.silent_wire !== true &&
+      ev.effect?.session === 'resume' &&
+      resumeEventSeq !== null &&
+      ev.seq > resumeEventSeq,
   );
   const staleDeliveries = snapshot.sink.deliveries.filter((d) => {
     if (!d.contains_current_fact || d.contains_stale_fact) return true;
