@@ -35,6 +35,7 @@ describe('XHANDOFF-01 keyless 4-harness + _fake Turn-1 <= 2048 B push-envelope w
         expect(r.oversized_failed_closed).toBe(true);
         expect(r.oversized_exit_code).toBe(2);
         expect(r.oversized_error_code).toBe('HE-XHANDOFF-001');
+        expect(r.invalid_utf8_failed_closed).toBe(true);
         expect(r.ready_turn1_envelope?.bytes).toBe(env.bytes);
         expect(r.ready_turn1_envelope?.sha256).toBe(env.sha256);
       }

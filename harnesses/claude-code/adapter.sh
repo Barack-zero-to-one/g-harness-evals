@@ -545,6 +545,8 @@ let raw;
 try { const st = fs.statSync(srcPath); if (!st.isFile()) fail("HE_TURN1_ENVELOPE_FILE is not a regular file"); raw = fs.readFileSync(srcPath); } catch (e) { fail("unreadable HE_TURN1_ENVELOPE_FILE: " + e.message); }
 rec.bytes = raw.length; rec.sha256 = sha(raw);
 if (raw.length === 0 || raw.length > 2048) fail("HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got " + raw.length);
+let decoded;
+try { decoded = new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { fail("HE_TURN1_ENVELOPE_FILE is not valid UTF-8"); }
 if (!fs.existsSync(hookScript)) fail("missing hook script: " + hookScript);
 fs.mkdirSync(stateDir, { recursive: true });
 const envCopy = path.join(stateDir, "envelope.txt"), emitFlag = path.join(stateDir, "emit");
@@ -562,7 +564,7 @@ const r0 = cp.spawnSync("sh", ["-c", command], { input: JSON.stringify({ hook_ev
 fs.rmSync(emitFlag, { force: true });
 let ctx1 = null;
 try { ctx1 = JSON.parse(r1.stdout).hookSpecificOutput.additionalContext; } catch {}
-if (r1.status !== 0 || ctx1 !== raw.toString("utf8")) fail("turn1 hook self-check failed with emit=1");
+if (r1.status !== 0 || ctx1 !== decoded) fail("turn1 hook self-check failed with emit=1");
 if (r0.status !== 0 || r0.stdout.trim() !== "") fail("turn1 hook self-check emitted output with emit=0");
 rec.status = "ok"; rec.code = null; rec.hook = { event: "UserPromptSubmit", command, emit_flag: emitFlag, envelope_path: envCopy };
 fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n");

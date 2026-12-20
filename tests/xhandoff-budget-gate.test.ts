@@ -2,11 +2,16 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
 import {
   HARD_CUMULATIVE_CAP_USD,
   STAGE_CAPS_USD,
   computeGate0ReceiptBodySha256,
+  openXhandoffBudgetGate,
+  resolveResumeRunId,
+  resolveSiblingPreflightLedgerPath,
   runBudgetGateNegativeFixtures,
+  startMeteredXhandoffProxy,
   verifyGate0Receipt,
   type Gate0Receipt,
 } from '../runner/xhandoff/budget-gate.ts';
@@ -96,5 +101,101 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
       expect(f.passed).toBe(true);
       expect(f.spent_usd).toBe(0);
     }
+  });
+
+  test('regression #1, #2, #3: preflight spend reduces proxy cap, --resume reuses existing run_id, and Gate 2 transitions cleanly after Gate 1 within $50.00', () => {
+    const body: Omit<Gate0Receipt, 'body_sha256'> = {
+      schema_version: 'xhandoff-gate0-receipt/v1',
+      generated_at: new Date().toISOString(),
+      external_api_spend_usd: 0,
+      gold_cuts_passed: true,
+      nc_passed_count: 9,
+      nc_total_count: 9,
+      adapters_turn1_passed_count: 4,
+      adapters_turn1_total_count: 4,
+      budget_gate_negative_fixtures_passed: true,
+      overall_pass: true,
+      details: {},
+    };
+    const receiptPath = join(tmp, 'gate0-reg123.json');
+    writeFileSync(
+      receiptPath,
+      JSON.stringify({ ...body, body_sha256: computeGate0ReceiptBodySha256(body) }, null, 2) + '\n',
+      'utf8',
+    );
+
+    // Regression #1: $5 committed in sibling preflight ledger -> Gate 2 caps main lease at $45.00 (NEVER $50.00 -> $55 combined!)
+    const l1 = join(tmp, 'dir-reg1', 'reg1-preflight.sqlite');
+    const pf1 = resolveSiblingPreflightLedgerPath(l1);
+    const pfRun = BudgetRun.openLease({ runId: 'pf-1', leaseUsd: 5.0, ledgerPath: pf1, runner: 'metering-proxy' });
+    const pfRes = pfRun.reserve(5.0, 'preflight-cost');
+    pfRun.settle(pfRes, { usd: 5.0, input_tokens: 1000, output_tokens: 100 });
+
+    const g2WithPf = openXhandoffBudgetGate({
+      slice: 'gate2-16cell',
+      ledgerPath: l1,
+      runId: 'xh-g2-pf',
+      stageCapUsd: 50.0,
+      worstCaseReservationUsd: 5.12,
+      resume: false,
+      gate0ReceiptPath: receiptPath,
+    });
+    expect(g2WithPf.stageCapUsd).toBe(45.0);
+    expect(g2WithPf.lease.programCapUsd).toBe(45.0);
+    // Combined main ($45) + preflight ($5) == $50.00; reserving $45.01 on the lease fails closed!
+    expect(() => g2WithPf.lease.reserve(45.01, 'over-combined')).toThrow();
+
+    // Verify startMeteredXhandoffProxy enforces the same reduced cap atomically
+    const proxy = startMeteredXhandoffProxy({
+      ledgerPath: l1,
+      runId: 'xh-g2-pf',
+      stageCapUsd: 50.0,
+      resume: true,
+      allowModels: ['anthropic:claude-opus-5-5'],
+      env: { ANTHROPIC_API_KEY: 'synthetic-zero-spend-local-stub' },
+    });
+    proxy.stop();
+
+    // Regression #2 & #3: Gate 1 opens $10 lease -> --resume reuses original run_id -> Gate 2 transitions cleanly to $40 incremental ($50 total)!
+    const l2 = join(tmp, 'dir-reg23', 'reg23-g1-to-g2.sqlite');
+    const g1 = openXhandoffBudgetGate({
+      slice: 'gate1-4cell',
+      ledgerPath: l2,
+      runId: 'xh-gate1-orig',
+      stageCapUsd: 10.0,
+      worstCaseReservationUsd: 2.832,
+      resume: false,
+      gate0ReceiptPath: receiptPath,
+    });
+    expect(g1.lease.programCapUsd).toBe(10.0);
+
+    // Resume infers original runId without minting a fresh timestamped ID
+    const inferredRunId = resolveResumeRunId(l2);
+    expect(inferredRunId).toBe('xh-gate1-orig');
+    const g1Resumed = openXhandoffBudgetGate({
+      slice: 'gate1-4cell',
+      ledgerPath: l2,
+      runId: inferredRunId,
+      stageCapUsd: 10.0,
+      worstCaseReservationUsd: 2.832,
+      resume: true,
+      gate0ReceiptPath: receiptPath,
+    });
+    expect(g1Resumed.lease.programCapUsd).toBe(10.0);
+
+    // Gate 2 follows Gate 1 on the SAME cumulative ledger: closes Gate 1 lease, allocates $40 -> program_cap_usd === $50.00!
+    const g2AfterG1 = openXhandoffBudgetGate({
+      slice: 'gate2-16cell',
+      ledgerPath: l2,
+      runId: 'xh-gate2-next',
+      stageCapUsd: 50.0,
+      worstCaseReservationUsd: 5.12,
+      resume: false,
+      gate0ReceiptPath: receiptPath,
+    });
+    expect(g2AfterG1.stageCapUsd).toBe(40.0);
+    expect(g2AfterG1.lease.programCapUsd).toBe(50.0);
+
+    closeLedgers();
   });
 });

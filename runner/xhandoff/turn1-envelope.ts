@@ -46,6 +46,7 @@ export interface Turn1AdapterProof {
   oversized_failed_closed: boolean;
   oversized_exit_code: number | null;
   oversized_error_code: string | null;
+  invalid_utf8_failed_closed: boolean;
   cold_hermes_doctor_healthy?: boolean;
   clean_stop_exit_code: number | null;
   errors: string[];
@@ -457,6 +458,48 @@ export async function verifyHarnessTurn1Envelope(
     );
   }
 
+  // Invalid UTF-8 negative test: 64 bytes of 0xff MUST fail closed with exit 2 and HE-XHANDOFF-001 before ready
+  const badUtf8Dir = join(opts.tmpRoot, harness, 'invalid-utf8');
+  const bWorkspace = join(badUtf8Dir, 'workspace');
+  const bState = join(badUtf8Dir, 'state');
+  const bLogs = join(badUtf8Dir, 'logs');
+  const bTurns = join(badUtf8Dir, 'turns');
+  const bEnvFile = join(badUtf8Dir, 'envelope-bad-utf8.bin');
+  for (const d of [bWorkspace, bState, bLogs, bTurns]) mkdirSync(d, { recursive: true });
+  writeFileSync(bEnvFile, Buffer.alloc(64, 0xff));
+
+  const badUtf8Env = makeScrubbedEnv(harness, {
+    workspace: bWorkspace,
+    state: bState,
+    logs: bLogs,
+    turns: bTurns,
+    stubLog: join(bLogs, 'stub-hooks.jsonl'),
+    envelopeFile: bEnvFile,
+    mcpUrl: opts.mcpUrl,
+    mcpToken: opts.mcpToken,
+  });
+  const badUtf8Res = await new Promise<{ status: number | null }>((resolveExit) => {
+    const c = spawn(
+      '/usr/bin/env',
+      ['-i', ...Object.entries(badUtf8Env).map(([k, v]) => `${k}=${v}`), 'bash', adapterPath, 'serve'],
+      { cwd: bWorkspace, stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const timer = setTimeout(() => c.kill('SIGTERM'), 20_000);
+    c.on('exit', (code) => {
+      clearTimeout(timer);
+      resolveExit({ status: code });
+    });
+  });
+  const badUtf8Rec = readJsonIfExists<{ status?: string; code?: string }>(join(bLogs, 'turn1-envelope.json'));
+  const badUtf8Ready = existsSync(join(bLogs, 'ready'));
+  const invalidUtf8FailedClosed =
+    badUtf8Res.status === 2 && badUtf8Rec?.code === 'HE-XHANDOFF-001' && !badUtf8Ready;
+  if (!invalidUtf8FailedClosed) {
+    errors.push(
+      `invalid UTF-8 envelope did not fail closed: exit=${badUtf8Res.status}, code=${badUtf8Rec?.code}, ready=${badUtf8Ready}`,
+    );
+  }
+
   return {
     harness,
     passed: errors.length === 0,
@@ -469,6 +512,7 @@ export async function verifyHarnessTurn1Envelope(
     oversized_failed_closed: oversizedFailedClosed,
     oversized_exit_code: overRes.status,
     oversized_error_code: overRec?.code ?? null,
+    invalid_utf8_failed_closed: invalidUtf8FailedClosed,
     ...(coldHermesDoctorHealthy !== undefined ? { cold_hermes_doctor_healthy: coldHermesDoctorHealthy } : {}),
     clean_stop_exit_code: cleanStopExitCode,
     errors,

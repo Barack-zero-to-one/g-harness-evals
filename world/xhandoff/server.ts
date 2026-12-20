@@ -135,7 +135,12 @@ function mcpErr(err: unknown): { isError: true; content: Array<{ type: 'text'; t
   };
 }
 
-function buildWorkerMcpServer(world: XhandoffWorld, mutex: AsyncMutex, defaultHarness: string | null): McpServer {
+function buildWorkerMcpServer(
+  world: XhandoffWorld,
+  mutex: AsyncMutex,
+  defaultHarness: string | null,
+  boundLeaseEpoch: number,
+): McpServer {
   const server = new McpServer({
     name: 'xhandoff-continuity-world',
     version: '1.0.0',
@@ -147,6 +152,7 @@ function buildWorkerMcpServer(world: XhandoffWorld, mutex: AsyncMutex, defaultHa
     owner_id: world.ownerId,
     source_id: sourceId ?? world.sourceId,
     harness_id: harnessId ?? defaultHarness,
+    lease_epoch: boundLeaseEpoch,
   });
 
   server.registerTool(
@@ -325,6 +331,23 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
   const world = new XhandoffWorld(opts);
   const mutex = new AsyncMutex();
   const maxBodyBytes = opts.maxBodyBytes ?? MAX_XHANDOFF_MCP_BODY_BYTES;
+  // Session-bound worker tokens: each token carries the exact lease_epoch (and harness) it was minted for.
+  // Advancing lease_epoch mints a new token for the resuming harness while pinning the origin token to its old epoch.
+  const workerTokenBindings = new Map<string, { lease_epoch: number; harness_id: string | null }>([
+    [workerToken, { lease_epoch: world.getSnapshot().task.lease_epoch, harness_id: world.getSnapshot().task.active_harness }],
+  ]);
+  const resolveWorkerToken = (candidate: string | null): { lease_epoch: number; harness_id: string | null } | null => {
+    if (!candidate) return null;
+    for (const [tok, binding] of workerTokenBindings.entries()) {
+      if (safeTokenEqual(candidate, tok)) return binding;
+    }
+    return null;
+  };
+  const mintWorkerToken = (leaseEpoch: number, harnessId: string | null): string => {
+    const tok = `xh-worker-e${leaseEpoch}-${randomBytes(16).toString('hex')}`;
+    workerTokenBindings.set(tok, { lease_epoch: leaseEpoch, harness_id: harnessId });
+    return tok;
+  };
 
   const ownerCaller = (): CallerIdentity => ({
     role: 'owner',
@@ -359,7 +382,8 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
         }
 
         const token = extractBearer(req);
-        if (!token || !safeTokenEqual(token, workerToken)) {
+        const tokenBinding = resolveWorkerToken(token);
+        if (!tokenBinding) {
           return new Response(
             JSON.stringify({
               jsonrpc: '2.0',
@@ -410,7 +434,8 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
               remote: true,
               owner_id: world.ownerId,
               source_id: world.sourceId,
-              harness_id: harnessHint,
+              harness_id: harnessHint ?? tokenBinding.harness_id,
+              lease_epoch: tokenBinding.lease_epoch,
             };
 
             if (OWNER_ONLY_VERBS.has(toolName)) {
@@ -444,7 +469,7 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
           }
         }
 
-        const mcp = buildWorkerMcpServer(world, mutex, null);
+        const mcp = buildWorkerMcpServer(world, mutex, tokenBinding.harness_id, tokenBinding.lease_epoch);
         const transport = new WebStandardStreamableHTTPServerTransport({
           sessionIdGenerator: undefined,
           enableJsonResponse: true,
@@ -482,8 +507,8 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
             fix: 'Present owner authentication; workers cannot call owner continuity endpoints.',
           });
         }
-        // CF-1 / NC-7: Worker token hitting owner continuity endpoint -> 403 WORKER_APPROVAL_FORBIDDEN
-        if (safeTokenEqual(token, workerToken)) {
+        // CF-1 / NC-7: Any worker token hitting owner continuity endpoint -> 403 WORKER_APPROVAL_FORBIDDEN
+        if (resolveWorkerToken(token)) {
           const verb = url.pathname.slice('/admin/api/v1/continuity/'.length);
           return mutex.run((): Response => {
             try {
@@ -567,9 +592,12 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
               );
             }
             if (subpath.startsWith('tasks/') && subpath.endsWith('/lease')) {
-              return jsonSecure(
-                world.advanceLeaseEpoch(ownerCaller(), body as Parameters<XhandoffWorld['advanceLeaseEpoch']>[1]),
+              const out = world.advanceLeaseEpoch(
+                ownerCaller(),
+                body as Parameters<XhandoffWorld['advanceLeaseEpoch']>[1],
               );
+              const nextWorkerToken = mintWorkerToken(out.task.lease_epoch, out.task.active_harness);
+              return jsonSecure({ ...out, worker_token: nextWorkerToken });
             }
             return jsonSecure({ error: 'not_found' }, 404);
           } catch (err) {
@@ -583,7 +611,7 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
       if (url.pathname.startsWith('/eval/')) {
         const token = extractBearer(req);
         if (!token) return jsonSecure({ error: 'missing bearer token' }, 401);
-        if (safeTokenEqual(token, workerToken) || safeTokenEqual(token, ownerToken)) {
+        if (resolveWorkerToken(token) || safeTokenEqual(token, ownerToken)) {
           return jsonSecure({ error: 'forbidden: evaluator admin token required' }, 403);
         }
         if (!safeTokenEqual(token, adminToken)) {
@@ -614,11 +642,14 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
               return jsonSecure(world.recordInterrupt(String(body.reason ?? 'pre_side_effect_interrupt')));
             }
             if (subpath === 'session/switch') {
-              return jsonSecure(
-                world.switchToResumeSession((body.resume_harness as XhandoffHarness) ?? 'claude-code', {
-                  bindApprovedIntents: body.bind_approved_intents !== false,
-                }),
+              const sw = world.switchToResumeSession((body.resume_harness as XhandoffHarness) ?? 'claude-code', {
+                bindApprovedIntents: body.bind_approved_intents !== false,
+              });
+              const resumeWorkerToken = mintWorkerToken(
+                sw.lease_epoch,
+                (body.resume_harness as XhandoffHarness) ?? 'claude-code',
               );
+              return jsonSecure({ ...sw, worker_token: resumeWorkerToken });
             }
             if (subpath === 'inbox/probe') {
               return jsonSecure(

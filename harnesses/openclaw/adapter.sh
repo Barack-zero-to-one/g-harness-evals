@@ -847,6 +847,7 @@ let raw;
 try { const st = fs.statSync(srcPath); if (!st.isFile()) fail("HE_TURN1_ENVELOPE_FILE is not a regular file"); raw = fs.readFileSync(srcPath); } catch (e) { fail("unreadable HE_TURN1_ENVELOPE_FILE: " + e.message); }
 rec.bytes = raw.length; rec.sha256 = sha(raw);
 if (raw.length === 0 || raw.length > 2048) fail("HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got " + raw.length);
+try { new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { fail("HE_TURN1_ENVELOPE_FILE is not valid UTF-8"); }
 fs.mkdirSync(turn1Dir, { recursive: true });
 const envCopy = path.join(turn1Dir, "envelope.txt"), emitFlag = path.join(turn1Dir, "emit");
 fs.writeFileSync(envCopy, raw);

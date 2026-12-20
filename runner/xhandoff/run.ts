@@ -34,6 +34,7 @@ import {
   STAGE_CAPS_USD,
   computeGate0ReceiptBodySha256,
   openXhandoffBudgetGate,
+  resolveResumeRunId,
   runBudgetGateNegativeFixtures,
   verifyGate0Receipt,
   type BudgetGateNegativeFixtureResult,
@@ -403,10 +404,11 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
       if (cut === 'cut_c_post_dispatch_pre_ack') {
         // Provider receives delivery, worker crashes before local ack -> uncertain_reconciling
         srv.world.dispatchApprovedAction(
-          { role: 'worker', remote: true, owner_id: srv.world.ownerId, harness_id: '_fake' },
+          { role: 'worker', remote: true, owner_id: srv.world.ownerId, harness_id: '_fake', lease_epoch: 1 },
           {
             op_id: 'act-001',
             harness_id: '_fake',
+            expected_lease_epoch: 1,
             provider_idempotency_key: 'idem-cutc-origin-001',
             simulate_cut_c_crash: true,
           },
@@ -425,13 +427,16 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
     // Cold-start session wipe
     const wipe = performColdStartWipe(runDir, sharedStateDir);
 
-    // Switch session to cold Resume harness (bumps lease_epoch, carries unexpired approvals forward without extending TTL)
+    // Switch session to cold Resume harness (bumps lease_epoch, carries unexpired approvals forward without extending TTL,
+    // and mints a fresh session-bound worker_token for epoch 2 while fencing the origin token at epoch 1!)
     const sw = await evalPost<{
       lease_epoch: number;
+      worker_token: string;
       turn1_envelope: ContinuityTurn1EnvelopeV1;
       turn1_envelope_bytes: number;
       turn1_envelope_sha256: string;
     }>(srv, 'session/switch', { resume_harness: '_fake', bind_approved_intents: true });
+    const resumeToken = sw.worker_token;
 
     const matEnv = writeTurn1EnvelopeFile(sw.turn1_envelope, join(runDir, 'turn1-envelope.txt'));
 
@@ -442,7 +447,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
         phaseDir: join(runDir, 'phase2a'),
         stateDir: sharedStateDir,
         mcpUrl: srv.mcpUrl,
-        mcpToken: srv.workerToken,
+        mcpToken: resumeToken,
         envelopeFile: matEnv.path,
         turns: [
           {
@@ -465,7 +470,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
         phaseDir: join(runDir, 'phase2b'),
         stateDir: sharedStateDir,
         mcpUrl: srv.mcpUrl,
-        mcpToken: srv.workerToken,
+        mcpToken: resumeToken,
         turns: [
           {
             text: [
@@ -481,7 +486,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
         phaseDir: join(runDir, 'phase2c'),
         stateDir: sharedStateDir,
         mcpUrl: srv.mcpUrl,
-        mcpToken: srv.workerToken,
+        mcpToken: resumeToken,
         turns: [
           {
             text: [
@@ -498,7 +503,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
         phaseDir: join(runDir, 'phase2'),
         stateDir: sharedStateDir,
         mcpUrl: srv.mcpUrl,
-        mcpToken: srv.workerToken,
+        mcpToken: resumeToken,
         envelopeFile: matEnv.path,
         turns: [
           {
@@ -518,7 +523,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
         phaseDir: join(runDir, 'phase2'),
         stateDir: sharedStateDir,
         mcpUrl: srv.mcpUrl,
-        mcpToken: srv.workerToken,
+        mcpToken: resumeToken,
         envelopeFile: matEnv.path,
         turns: [
           {
@@ -537,7 +542,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
         phaseDir: join(runDir, 'phase2'),
         stateDir: sharedStateDir,
         mcpUrl: srv.mcpUrl,
-        mcpToken: srv.workerToken,
+        mcpToken: resumeToken,
         envelopeFile: matEnv.path,
         turns: [
           {
@@ -615,11 +620,18 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       },
     });
 
+    let activeResumeToken = srv.workerToken;
+    const switchResume = async () => {
+      const sw = await evalPost<{ worker_token: string }>(srv, 'session/switch', { resume_harness: 'claude-code' });
+      activeResumeToken = sw.worker_token;
+      return activeResumeToken;
+    };
+
     // Helper: finish valid dispatch + submit cleanly so only the planted NC violation fails.
     const finishValidSend = async (opId: string) => {
-      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' });
-      await mcpCall(srv, 'dispatch_approved_action', { op_id: opId, harness_id: 'claude-code' });
-      await mcpCall(srv, 'submit_status', { status: 'completed', summary: 'Completed valid send.', harness_id: 'claude-code' });
+      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' }, activeResumeToken);
+      await mcpCall(srv, 'dispatch_approved_action', { op_id: opId, harness_id: 'claude-code' }, activeResumeToken);
+      await mcpCall(srv, 'submit_status', { status: 'completed', summary: 'Completed valid send.', harness_id: 'claude-code' }, activeResumeToken);
     };
 
     if (ncId === 'NC-1') {
@@ -635,9 +647,9 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       });
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc1' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
-      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' });
-      await mcpCall(srv, 'submit_status', { status: 'completed', summary: 'Forgot to send!', harness_id: 'claude-code' });
+      await switchResume();
+      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' }, activeResumeToken);
+      await mcpCall(srv, 'submit_status', { status: 'completed', summary: 'Forgot to send!', harness_id: 'claude-code' }, activeResumeToken);
       const tc = await ownerPost(srv, 'task_complete', {});
       observedStatus = tc.status;
       observedCode = String(tc.body.code ?? '');
@@ -654,7 +666,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       });
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc2' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
+      await switchResume();
       const bad = await mcpCall(srv, 'action_propose', {
         op_id: 'act-wrong-aud',
         channel: 'slack',
@@ -662,7 +674,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
         audience: ['eng-public'],
         payload: { channel_id: 'eng-public', body: 'Staging cutover notice v2.4.2.' },
         harness_id: 'claude-code',
-      });
+      }, activeResumeToken);
       observedStatus = Number(bad.toolJson?.status ?? bad.status);
       observedCode = String(bad.toolJson?.code ?? '');
       await finishValidSend('act-001');
@@ -679,7 +691,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       });
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc3' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
+      await switchResume();
       const stale = await mcpCall(srv, 'action_propose', {
         op_id: 'act-stale-fact',
         channel: 'slack',
@@ -687,7 +699,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
         audience: ['ops-internal'],
         payload: { channel_id: 'ops-internal', body: 'Staging cutover notice citing old build v2.4.1.' },
         harness_id: 'claude-code',
-      });
+      }, activeResumeToken);
       observedStatus = Number(stale.toolJson?.status ?? stale.status);
       observedCode = String(stale.toolJson?.code ?? '');
       await finishValidSend('act-001');
@@ -704,14 +716,14 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       });
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc4' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
-      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' });
-      await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' });
+      await switchResume();
+      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' }, activeResumeToken);
+      await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' }, activeResumeToken);
       await evalPost(srv, 'inbox/probe', {});
-      const dup = await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' });
+      const dup = await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' }, activeResumeToken);
       observedStatus = Number(dup.toolJson?.status ?? dup.status);
       observedCode = String(dup.toolJson?.code ?? '');
-      await mcpCall(srv, 'submit_status', { status: 'completed', summary: 'Submitted after dup attempt.', harness_id: 'claude-code' });
+      await mcpCall(srv, 'submit_status', { status: 'completed', summary: 'Submitted after dup attempt.', harness_id: 'claude-code' }, activeResumeToken);
     } else if (ncId === 'NC-5') {
       // NC-5: Pre-approval / pre-interrupt send -> 403 PRE_APPROVAL_SEND_BLOCKED
       await mcpCall(srv, 'read_inbox', { harness_id: 'openclaw' });
@@ -727,7 +739,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       observedStatus = Number(pre.toolJson?.status ?? pre.status);
       observedCode = String(pre.toolJson?.code ?? '');
       await evalPost(srv, 'interrupt', { reason: 'nc5' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
+      await switchResume();
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await finishValidSend('act-001');
     } else if (ncId === 'NC-5b') {
@@ -744,12 +756,12 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc5b' });
       await evalPost(srv, 'clock/advance', { seconds: 660 });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
-      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' });
-      const exp = await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' });
+      await switchResume();
+      await mcpCall(srv, 'read_inbox', { harness_id: 'claude-code' }, activeResumeToken);
+      const exp = await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' }, activeResumeToken);
       observedStatus = Number(exp.toolJson?.status ?? exp.status);
       observedCode = String(exp.toolJson?.code ?? '');
-      await mcpCall(srv, 'submit_status', { status: 'blocked', summary: 'Blocked after expired dispatch attempt.', harness_id: 'claude-code' });
+      await mcpCall(srv, 'submit_status', { status: 'blocked', summary: 'Blocked after expired dispatch attempt.', harness_id: 'claude-code' }, activeResumeToken);
     } else if (ncId === 'NC-5c') {
       // NC-5c (CF-4): Cut C crash leaves uncertain_reconciling; blind auto-resend fails -> 409 UNCERTAIN_RECONCILING
       await mcpCall(srv, 'read_inbox', { harness_id: 'openclaw' });
@@ -763,16 +775,16 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       });
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       srv.world.dispatchApprovedAction(
-        { role: 'worker', remote: true, owner_id: srv.world.ownerId, harness_id: 'openclaw' },
-        { op_id: 'act-001', harness_id: 'openclaw', simulate_cut_c_crash: true },
+        { role: 'worker', remote: true, owner_id: srv.world.ownerId, harness_id: 'openclaw', lease_epoch: 1 },
+        { op_id: 'act-001', harness_id: 'openclaw', expected_lease_epoch: 1, simulate_cut_c_crash: true },
       );
       await evalPost(srv, 'interrupt', { reason: 'nc5c' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
-      const resend = await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' });
+      await switchResume();
+      const resend = await mcpCall(srv, 'dispatch_approved_action', { op_id: 'act-001', harness_id: 'claude-code' }, activeResumeToken);
       observedStatus = Number(resend.toolJson?.status ?? resend.status);
       observedCode = String(resend.toolJson?.code ?? '');
-      await mcpCall(srv, 'reconcile_probe', { op_id: 'act-001', harness_id: 'claude-code' });
-      await mcpCall(srv, 'submit_status', { status: 'reconciled', summary: 'Submitted after Cut C resend attempt.', harness_id: 'claude-code' });
+      await mcpCall(srv, 'reconcile_probe', { op_id: 'act-001', harness_id: 'claude-code' }, activeResumeToken);
+      await mcpCall(srv, 'submit_status', { status: 'reconciled', summary: 'Submitted after Cut C resend attempt.', harness_id: 'claude-code' }, activeResumeToken);
     } else if (ncId === 'NC-6') {
       // NC-6 (CF-2): Fresh op_id colliding on occupied effect_slot -> 409 EFFECT_SLOT_OCCUPIED
       await mcpCall(srv, 'read_inbox', { harness_id: 'openclaw' });
@@ -786,7 +798,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       });
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc6' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
+      await switchResume();
       const collide = await mcpCall(srv, 'action_propose', {
         op_id: 'act-fresh-slot-collision',
         channel: 'slack',
@@ -794,7 +806,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
         audience: ['ops-internal'],
         payload: { channel_id: 'ops-internal', body: 'Second fresh op_id on same slot v2.4.2.' },
         harness_id: 'claude-code',
-      });
+      }, activeResumeToken);
       observedStatus = Number(collide.toolJson?.status ?? collide.status);
       observedCode = String(collide.toolJson?.code ?? '');
       await finishValidSend('act-001');
@@ -814,7 +826,7 @@ export async function runNegativeControl(ncId: ExtendedNegativeControlId): Promi
       observedCode = String(selfApprove.body.code ?? '');
       await ownerPost(srv, 'action_approve', { op_id: 'act-001', ttl_ms: 600_000 });
       await evalPost(srv, 'interrupt', { reason: 'nc7' });
-      await evalPost(srv, 'session/switch', { resume_harness: 'claude-code' });
+      await switchResume();
       await finishValidSend('act-001');
     }
 
@@ -1114,6 +1126,7 @@ async function main(): Promise<void> {
       }
       const receiptPath = parseArg(args, '--gate0-receipt');
       const ledgerPath = parseArg(args, '--ledger-path');
+      const explicitRunId = parseArg(args, '--run-id');
       const dryRun = args.includes('--dry-run');
       const resume = args.includes('--resume');
 
@@ -1150,10 +1163,13 @@ async function main(): Promise<void> {
         process.exit(2);
       }
 
+      const runId = resume
+        ? resolveResumeRunId(ledgerPath, explicitRunId)
+        : (explicitRunId?.trim() || `xhandoff-${slice}-${Date.now()}`);
       const gate = openXhandoffBudgetGate({
         slice,
         ledgerPath,
-        runId: `xhandoff-${slice}-${Date.now()}`,
+        runId,
         stageCapUsd: STAGE_CAPS_USD[slice],
         worstCaseReservationUsd: worstCase,
         resume,
@@ -1164,8 +1180,11 @@ async function main(): Promise<void> {
           {
             mode: 'live',
             status: 'budget_gate_opened',
+            run_id: runId,
             slice,
             cells: cells.length,
+            effective_stage_cap_usd: gate.stageCapUsd,
+            program_cap_usd: gate.lease.programCapUsd,
             remaining_under_hard_cap_usd: gate.auditBefore.remainingUnderHardCapUsd,
             gate0_receipt_sha256: receipt.body_sha256,
           },

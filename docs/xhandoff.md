@@ -53,3 +53,9 @@ bun run xhandoff verify-nc
 bun run xhandoff verify-budget-gate
 bun test ./tests/xhandoff-world-and-grader.test.ts ./tests/xhandoff-adapters-turn1.test.ts ./tests/xhandoff-budget-gate.test.ts
 ```
+
+## Changelog
+
+### 2026-12-20: initial XHANDOFF-01 keyless Gate 0 world, grader, Turn-1 push hooks, and cumulative budget gate
+
+Added the `XHANDOFF-01` synthetic continuity world (`world/xhandoff/`), zero-LLM receipt grader (`runner/grade/xhandoff.ts`), opt-in `HE_TURN1_ENVELOPE_FILE` push-envelope wiring across `claude-code`, `codex`, `openclaw`, `hermes`, and `_fake`, and cumulative metered budget reservation gate (`runner/xhandoff/`).

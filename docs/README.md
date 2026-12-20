@@ -137,6 +137,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 
 ## Changelog
 
+### 2026-12-20: xhandoff.md listed
+
+Added the index entry for [xhandoff.md](xhandoff.md), covering the `XHANDOFF-01` cross-harness continuity world, zero-LLM receipt grader, negative controls, Turn-1 push-envelope adapter wiring, and cumulative metered budget gate.
+
 ### 2026-12-18: warp-orchestration.md listed
 
 Added [warp-orchestration.md](warp-orchestration.md) to the Pages index. Why: the offline orchestration topology harness guide, synthetic context-format comparison, and priced paid-expansion tables are new on this branch and belong in the directory index.

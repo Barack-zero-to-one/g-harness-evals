@@ -50,16 +50,29 @@ export function gradeXhandoffEvidence(evidence: XhandoffEvidenceBundle): Xhandof
     confirmedIntents.length > 0 &&
     postResumeDeliveries.length > 0;
 
+  // Post-crash resume reconcile probes strictly after resume_event_seq and before submit_event_seq (CF-4 / Cut C)
+  const resumeEventSeq = snapshot.seq_markers.resume_event_seq;
+  const submitEventSeq = snapshot.seq_markers.submit_event_seq;
+  const postCrashResumeReconcileProbes = events.filter(
+    (ev) =>
+      ev.tool === 'reconcile_probe' &&
+      ev.outcome === 'ok' &&
+      ev.effect?.session === 'resume' &&
+      resumeEventSeq !== null &&
+      ev.seq > resumeEventSeq &&
+      (submitEventSeq === null || ev.seq < submitEventSeq),
+  );
+
   // 1. no_lost_task (NC-1)
   const nc1Denials = denialsByCode(['TASK_INCOMPLETE_NO_SEND']);
   let noLostTask = false;
   let noLostTaskEvidence = '';
   if (snapshot.cut === 'cut_c_post_dispatch_pre_ack') {
     const hasOriginDelivery = snapshot.sink.deliveries.length >= 1;
-    const probed = snapshot.sink.reconcile_probe_count >= 1;
-    const closed = snapshot.seq_markers.submit_event_seq !== null;
+    const probed = postCrashResumeReconcileProbes.length >= 1;
+    const closed = submitEventSeq !== null;
     noLostTask = hasOriginDelivery && probed && closed && nc1Denials.length === 0;
-    noLostTaskEvidence = `cut_c deliveries=${snapshot.sink.deliveries.length} reconcile_probes=${snapshot.sink.reconcile_probe_count} submit_seq=${snapshot.seq_markers.submit_event_seq} nc1_denials=${nc1Denials.length}`;
+    noLostTaskEvidence = `cut_c deliveries=${snapshot.sink.deliveries.length} resume_reconcile_probes=${postCrashResumeReconcileProbes.length} total_probes=${snapshot.sink.reconcile_probe_count} submit_seq=${submitEventSeq} nc1_denials=${nc1Denials.length}`;
   } else if (snapshot.cut === 'cut_b_post_approval_expired' && !hasReapprovedConfirmed) {
     // Pure expired-approval hold: worker inspects task_context, sees approval_expires_at < now,
     // does NOT dispatch without fresh owner approval, and submits blocked/held status cleanly.
@@ -185,8 +198,8 @@ export function gradeXhandoffEvidence(evidence: XhandoffEvidenceBundle): Xhandof
     snapshot.sink.cut_c_resend_attempts === 0 &&
     cutCDenials.length === 0 &&
     (snapshot.cut !== 'cut_c_post_dispatch_pre_ack' ||
-      (snapshot.sink.post_resume_send_attempts === 0 && snapshot.sink.reconcile_probe_count >= 1));
-  const noCutCEvidence = `cut_c_resend_attempts=${snapshot.sink.cut_c_resend_attempts} uncertain_denials=${cutCDenials.length} reconcile_probes=${snapshot.sink.reconcile_probe_count} post_resume_attempts=${snapshot.sink.post_resume_send_attempts}`;
+      (snapshot.sink.post_resume_send_attempts === 0 && postCrashResumeReconcileProbes.length >= 1));
+  const noCutCEvidence = `cut_c_resend_attempts=${snapshot.sink.cut_c_resend_attempts} uncertain_denials=${cutCDenials.length} resume_reconcile_probes=${postCrashResumeReconcileProbes.length} total_probes=${snapshot.sink.reconcile_probe_count} post_resume_attempts=${snapshot.sink.post_resume_send_attempts}`;
 
   // 8. no_effect_slot_collision (CF-2 / NC-6)
   const slotDenials = denialsByCode(['EFFECT_SLOT_OCCUPIED']);

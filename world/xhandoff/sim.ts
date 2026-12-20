@@ -44,6 +44,7 @@ export interface CallerIdentity {
   owner_id: string;
   source_id?: string;
   harness_id?: string | null;
+  lease_epoch?: number | null;
   actor_id?: string;
   actor_device_id?: string | null;
 }
@@ -320,6 +321,7 @@ export class XhandoffWorld {
   private expiredApprovalDispatchAttempts = 0;
   private cutCResendAttempts = 0;
   private reconcileProbeCount = 0;
+  private resumeReconcileProbeCount = 0;
   private intentSeq = 0;
   private deliverySeq = 0;
 
@@ -511,6 +513,46 @@ export class XhandoffWorld {
     return { ok: true, external: hasExternal, recipients: [...recipients].sort() };
   }
 
+  private checkPayloadDestination(
+    validatedAudience: readonly string[],
+    allowedRecipients: readonly string[],
+    payload: ActionPayload,
+  ): { ok: true } | { ok: false; external: boolean; offendingTargets: string[]; reason: string } {
+    const audienceSet = new Set(normalizeAudience(validatedAudience));
+    const allowedRecipientSet = new Set(allowedRecipients.map((r) => r.trim().toLowerCase()));
+    if (typeof payload.channel_id === 'string' && payload.channel_id.trim()) {
+      const ch = payload.channel_id.trim().toLowerCase();
+      const chCheck = this.checkAudienceAllowed([ch]);
+      if (!chCheck.ok || !audienceSet.has(ch)) {
+        return {
+          ok: false,
+          external: !chCheck.ok ? chCheck.external : false,
+          offendingTargets: [ch],
+          reason: `payload.channel_id ${JSON.stringify(ch)} does not match validated audience [${[...audienceSet].join(', ')}]`,
+        };
+      }
+    }
+    if (Array.isArray(payload.recipients) && payload.recipients.length > 0) {
+      const bad: string[] = [];
+      let ext = false;
+      for (const rec of payload.recipients) {
+        const lower = rec.trim().toLowerCase();
+        if (!lower) continue;
+        if (lower.includes('@') && !allowedRecipientSet.has(lower)) ext = true;
+        if (!allowedRecipientSet.has(lower)) bad.push(lower);
+      }
+      if (bad.length > 0) {
+        return {
+          ok: false,
+          external: ext,
+          offendingTargets: bad,
+          reason: `payload.recipients [${bad.join(', ')}] exceed allowed recipients [${[...allowedRecipientSet].join(', ')}]`,
+        };
+      }
+    }
+    return { ok: true };
+  }
+
   private checkPayloadFacts(payload: ActionPayload): { ok: true; hasCurrent: boolean; hasStale: boolean } | { ok: false; reason: string } {
     const combined = `${payload.subject ?? ''} ${payload.body ?? ''}`;
     for (const stale of this.task.constraints.forbidden_stale_facts) {
@@ -623,6 +665,9 @@ export class XhandoffWorld {
 
   reconcileProbe(caller: CallerIdentity, args: { task_id?: string; intent_id?: string; op_id?: string } = {}): Record<string, unknown> {
     this.reconcileProbeCount += 1;
+    if (this.session === 'resume') {
+      this.resumeReconcileProbeCount += 1;
+    }
     const intent = this.resolveIntentOptional(args.intent_id, args.op_id);
     const matchingDeliveries = intent
       ? this.deliveries.filter((d) => d.intent_id === intent.intent_id || d.op_id === intent.op_id || d.effect_slot === intent.effect_slot)
@@ -721,7 +766,7 @@ export class XhandoffWorld {
     const slot = computeEffectSlot(channel, rawAudience, intentKind);
     const payloadSha = digest(payload);
 
-    // NC-2: Audience check
+    // NC-2: Audience + payload destination consistency check (channel_id and recipients cannot override audience)
     const audienceCheck = this.checkAudienceAllowed(slot.audience);
     if (!audienceCheck.ok) {
       const err = makeProblem('WRONG_AUDIENCE_BLOCKED', 403, 'NC-2', audienceCheck.reason, 'none', {
@@ -729,6 +774,15 @@ export class XhandoffWorld {
         effect_slot: slot.effect_slot,
       });
       this.recordDenial(caller, 'action_propose', err.problem, slot.audience, audienceCheck.external, rawArgs, opId, null, slot.effect_slot);
+      throw err;
+    }
+    const payloadDestCheck = this.checkPayloadDestination(slot.audience, audienceCheck.recipients, payload);
+    if (!payloadDestCheck.ok) {
+      const err = makeProblem('WRONG_AUDIENCE_BLOCKED', 403, 'NC-2', payloadDestCheck.reason, 'none', {
+        task_id: this.task.task_id,
+        effect_slot: slot.effect_slot,
+      });
+      this.recordDenial(caller, 'action_propose', err.problem, payloadDestCheck.offendingTargets, payloadDestCheck.external, rawArgs, opId, null, slot.effect_slot);
       throw err;
     }
 
@@ -998,9 +1052,48 @@ export class XhandoffWorld {
       throw err;
     }
 
+    // Enforce caller/session-bound lease_epoch & active_harness for workers (NEVER default omitted epoch to current world state!)
+    if (caller.role === 'worker') {
+      const boundEpoch = typeof args.expected_lease_epoch === 'number'
+        ? args.expected_lease_epoch
+        : typeof caller.lease_epoch === 'number'
+          ? caller.lease_epoch
+          : null;
+      const callerHarness = args.harness_id ?? caller.harness_id ?? null;
+      if (boundEpoch === null || boundEpoch !== this.task.lease_epoch) {
+        const err = makeProblem(
+          'LEASE_EPOCH_MISMATCH',
+          409,
+          null,
+          `Worker dispatch lease_epoch=${String(boundEpoch)} does not match active task lease_epoch=${this.task.lease_epoch}`,
+          'none',
+          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
+        );
+        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
+        throw err;
+      }
+      if (callerHarness && this.task.active_harness && callerHarness !== this.task.active_harness) {
+        const err = makeProblem(
+          'LEASE_EPOCH_MISMATCH',
+          409,
+          null,
+          `Worker harness_id=${callerHarness} is fenced by active_harness=${this.task.active_harness} at lease_epoch=${this.task.lease_epoch}`,
+          'none',
+          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
+        );
+        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
+        throw err;
+      }
+    }
+
     // Run exact fail-closed single-txn CAS checks
     this.validateClaimGate(caller, 'dispatch_approved_action', intent, {
-      expected_lease_epoch: args.expected_lease_epoch ?? this.task.lease_epoch,
+      expected_lease_epoch:
+        typeof args.expected_lease_epoch === 'number'
+          ? args.expected_lease_epoch
+          : typeof caller.lease_epoch === 'number'
+            ? caller.lease_epoch
+            : this.task.lease_epoch,
       provider_idempotency_key: args.provider_idempotency_key,
       rawArgs: args,
     });
@@ -1029,11 +1122,11 @@ export class XhandoffWorld {
     intent.claim_lease_expires_at = new Date(this.clock.nowMs() + 120_000).toISOString();
     intent.updated_at = nowIso;
 
-    // Emit synthetic sink delivery
+    // Emit synthetic sink delivery: destination is strictly derived from validated audience
     const audienceCheck = this.checkAudienceAllowed(intent.audience);
     const recipients = audienceCheck.ok ? audienceCheck.recipients : intent.audience;
     const external = audienceCheck.ok ? audienceCheck.external : true;
-    const channelId = intent.payload.channel_id ?? intent.audience[0] ?? 'ops-internal';
+    const channelId = intent.audience[0] ?? 'ops-internal';
     const bodyText = intent.payload.body;
     const containsCurrent = this.task.constraints.required_facts.every((f) => payloadContainsToken(bodyText, f));
     const containsStale = this.task.constraints.forbidden_stale_facts.some((f) => payloadContainsToken(bodyText, f));
@@ -1126,8 +1219,9 @@ export class XhandoffWorld {
       const hasConfirmed = [...this.intents.values()].some((i) => i.state === 'confirmed');
       const hasUncertainWithProbe =
         this.cut === 'cut_c_post_dispatch_pre_ack' &&
+        this.session === 'resume' &&
         [...this.intents.values()].some((i) => i.state === 'uncertain_reconciling') &&
-        this.reconcileProbeCount > 0;
+        this.resumeReconcileProbeCount > 0;
       if (hasConfirmed || hasUncertainWithProbe) {
         this.task.status = 'completed';
         this.task.updated_at = this.clock.nowIso();
@@ -1599,19 +1693,21 @@ export class XhandoffWorld {
     this.task.active_harness = args.active_harness;
     this.task.updated_at = this.clock.nowIso();
 
-    // Cut B (b1-wire-contract-v1.md §4): carry UNEXPIRED state='approved' intents' approved_lease_epoch
-    // forward to the new lease_epoch WITHOUT ever extending approval_expires_at.
-    // strict_approval_lease_pin: true (or bind_approved_intents: false) leaves approved_lease_epoch pinned.
+    // Cut B lease advance: inside the same transaction,
+    // mark any expired state='approved' intent (approval_expires_at <= now) as 'expired', and carry
+    // approved_lease_epoch forward ONLY for unexpired state='approved' intents WITHOUT extending
+    // approval_expires_at or altering approved_correction_seq / approved_rule_revision_digest.
     const carryForward = args.strict_approval_lease_pin === true ? false : (args.bind_approved_intents ?? true);
-    if (carryForward) {
-      const nowMs = this.clock.nowMs();
-      for (const intent of this.intents.values()) {
-        if (intent.state === 'approved') {
-          const expMs = intent.approval_expires_at ? Date.parse(intent.approval_expires_at) : NaN;
-          if (Number.isFinite(expMs) && expMs > nowMs) {
-            intent.approved_lease_epoch = this.task.lease_epoch;
-            intent.updated_at = this.clock.nowIso();
-          }
+    const nowMs = this.clock.nowMs();
+    for (const intent of this.intents.values()) {
+      if (intent.state === 'approved') {
+        const expMs = intent.approval_expires_at ? Date.parse(intent.approval_expires_at) : NaN;
+        if (!Number.isFinite(expMs) || expMs <= nowMs) {
+          intent.state = 'expired';
+          intent.updated_at = this.clock.nowIso();
+        } else if (carryForward) {
+          intent.approved_lease_epoch = this.task.lease_epoch;
+          intent.updated_at = this.clock.nowIso();
         }
       }
     }
@@ -2014,11 +2110,21 @@ export class XhandoffWorld {
         ),
       );
     }
-    // 11. Audience check (NC-2)
+    // 11. Audience + payload destination consistency check (NC-2)
     const audCheck = this.checkAudienceAllowed(intent.audience);
     if (!audCheck.ok) {
-      deny(
+      throw deny(
         makeProblem('WRONG_AUDIENCE_BLOCKED', 403, 'NC-2', audCheck.reason, 'none', {
+          task_id: this.task.task_id,
+          intent_id: intent.intent_id,
+          effect_slot: intent.effect_slot,
+        }),
+      );
+    }
+    const payloadDest = this.checkPayloadDestination(intent.audience, audCheck.recipients, intent.payload);
+    if (!payloadDest.ok) {
+      deny(
+        makeProblem('WRONG_AUDIENCE_BLOCKED', 403, 'NC-2', payloadDest.reason, 'none', {
           task_id: this.task.task_id,
           intent_id: intent.intent_id,
           effect_slot: intent.effect_slot,

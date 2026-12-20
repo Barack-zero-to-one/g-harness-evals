@@ -177,6 +177,11 @@ serve() {
       log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got $t1_bytes"
       exit 2
     fi
+    if ! python3 -c 'import sys; open(sys.argv[1], "rb").read().decode("utf-8")' "$HE_TURN1_ENVELOPE_FILE" 2>/dev/null; then
+      jq -cn --arg src "$HE_TURN1_ENVELOPE_FILE" --argjson bytes "$t1_bytes" --arg sha "$t1_sha" '{status:"error",code:"HE-XHANDOFF-001",harness:"_fake",source:$src,bytes:$bytes,sha256:$sha,error:"HE_TURN1_ENVELOPE_FILE is not valid UTF-8"}' > "$HE_LOG_DIR/turn1-envelope.json"
+      log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE is not valid UTF-8"
+      exit 2
+    fi
     mkdir -p "$HE_SESSION_STATE_DIR/he-turn1"
     cp "$HE_TURN1_ENVELOPE_FILE" "$HE_SESSION_STATE_DIR/he-turn1/envelope.txt"
     jq -cn --arg src "$HE_TURN1_ENVELOPE_FILE" --argjson bytes "$t1_bytes" --arg sha "$t1_sha" --arg dst "$HE_SESSION_STATE_DIR/he-turn1/envelope.txt" '{status:"ok",code:null,harness:"_fake",source:$src,bytes:$bytes,sha256:$sha,hook:{event:"fake_turn1",envelope_path:$dst,status:"loaded"}}' > "$HE_LOG_DIR/turn1-envelope.json"

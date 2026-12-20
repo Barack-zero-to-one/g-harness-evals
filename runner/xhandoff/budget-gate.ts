@@ -14,6 +14,7 @@
 //   4. Gate-0 receipt prerequisite: live slices refuse to open a lease unless a valid,
 //      hash-verified passing Gate-0 receipt (gold + 7/7 NC-1..NC-7 + 4/4 Turn-1 adapters) exists.
 
+import { Database } from 'bun:sqlite';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -258,30 +259,62 @@ export function openXhandoffBudgetGate(opts: OpenXhandoffBudgetLeaseOptions): Op
     );
   }
 
-  // Prevent BudgetRun.openLease from adding a second lease that pushes recorded program_cap_usd above $50.00
-  if (!opts.resume && auditBefore.ledgerExists) {
-    const existingStatus = ledgerStatus({ ledgerPath: auditBefore.ledgerPath, runId: opts.runId });
-    const isSameExistingRun = Boolean(existingStatus.run);
-    if (!isSameExistingRun) {
-      const nextProgramCap = auditBefore.recordedProgramCapUsd + opts.stageCapUsd;
-      if (nextProgramCap > HARD_CUMULATIVE_CAP_USD + 1e-9) {
-        throw new RunnerError(
-          'HE-XHANDOFF-BUDGET-002',
-          `Opening new stage lease $${opts.stageCapUsd.toFixed(2)} on top of recorded cap $${auditBefore.recordedProgramCapUsd.toFixed(2)} would raise program_cap_usd to $${nextProgramCap.toFixed(2)} > $${HARD_CUMULATIVE_CAP_USD.toFixed(2)} hard cap ($0.00 spent).`,
-        );
+  // Compute strict remaining cumulative authorization deducting BOTH any sibling preflight ledger spend
+  // AND any already-recorded prior stage program_cap_usd on this ledger so main + preflight NEVER exceeds $50.00.
+  let isTransitioningStage = false;
+  let effectiveLeaseUsd = opts.stageCapUsd;
+
+  if (!opts.resume) {
+    let existingCapOnMain = 0;
+    if (auditBefore.ledgerExists) {
+      const existingStatus = ledgerStatus({ ledgerPath: auditBefore.ledgerPath, runId: opts.runId });
+      const isSameExistingRun = Boolean(existingStatus.run);
+      if (!isSameExistingRun) {
+        isTransitioningStage = true;
+        existingCapOnMain = auditBefore.recordedProgramCapUsd;
       }
+    }
+    const maxAllowedIncrementalUsd = Number(
+      Math.max(0, HARD_CUMULATIVE_CAP_USD - existingCapOnMain - auditBefore.preflightCommittedUsd).toFixed(6),
+    );
+    effectiveLeaseUsd = Number(Math.min(opts.stageCapUsd, maxAllowedIncrementalUsd).toFixed(6));
+    if (effectiveLeaseUsd <= 0 || effectiveLeaseUsd + 1e-9 < opts.worstCaseReservationUsd) {
+      throw new RunnerError(
+        'HE-XHANDOFF-BUDGET-002',
+        `Remaining cumulative authorization ($${maxAllowedIncrementalUsd.toFixed(4)} after prior cap $${existingCapOnMain.toFixed(2)} and preflight $${auditBefore.preflightCommittedUsd.toFixed(4)}) is below worst-case reservation $${opts.worstCaseReservationUsd.toFixed(4)} under hard cap $${HARD_CUMULATIVE_CAP_USD.toFixed(2)} ($0.00 spent).`,
+      );
+    }
+  } else {
+    // On resume, reuse the existing lease's recorded budget without shrinking or growing it;
+    // verify recorded cap + sibling preflight still fits within the $50.00 hard cap.
+    const existingStatus = ledgerStatus({ ledgerPath: auditBefore.ledgerPath, runId: opts.runId });
+    if (!existingStatus.run) {
+      throw new RunnerError(
+        'HE-XHANDOFF-BUDGET-001',
+        `Restart refused: run_id ${opts.runId} does not exist in ${auditBefore.ledgerPath} ($0.00 spent).`,
+      );
+    }
+    effectiveLeaseUsd = existingStatus.run.budget_usd;
+    if (auditBefore.recordedProgramCapUsd + auditBefore.preflightCommittedUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
+      throw new RunnerError(
+        'HE-XHANDOFF-BUDGET-002',
+        `Resumed ledger cap ($${auditBefore.recordedProgramCapUsd.toFixed(2)}) + sibling preflight ($${auditBefore.preflightCommittedUsd.toFixed(4)}) exceeds hard ceiling $${HARD_CUMULATIVE_CAP_USD.toFixed(2)}.`,
+      );
     }
   }
 
-  // 4. Open or resume lease strictly via budget-ledger.ts with fail-closed restart lock
+  // 4. Open or resume lease strictly via budget-ledger.ts with fail-closed restart lock.
+  // When transitioning from a prior completed/open stage (e.g. Gate 1 -> Gate 2) with !resume,
+  // pass newRun: true so the prior stage lease is closed atomically and the new stage receives
+  // strictly effectiveLeaseUsd <= $50.00 - priorCap - preflightCommitted.
   let lease: BudgetRun;
   try {
     lease = BudgetRun.openLease({
       runId: opts.runId,
-      leaseUsd: opts.stageCapUsd,
+      leaseUsd: effectiveLeaseUsd,
       ledgerPath: auditBefore.ledgerPath,
       maxOutputTokens: opts.maxOutputTokens ?? null,
-      newRun: false,
+      newRun: isTransitioningStage,
       allowGrow: false,
       requireExisting: opts.resume,
       runner: 'metering-proxy',
@@ -294,18 +327,18 @@ export function openXhandoffBudgetGate(opts: OpenXhandoffBudgetLeaseOptions): Op
     throw err;
   }
 
-  // 5. Post-open invariant check: program_cap_usd must NEVER exceed $50.00
-  if (lease.programCapUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
+  // 5. Post-open invariant check: main program_cap_usd + sibling preflight must NEVER exceed $50.00
+  if (lease.programCapUsd + auditBefore.preflightCommittedUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
     throw new RunnerError(
       'HE-XHANDOFF-BUDGET-002',
-      `Post-open ledger cap $${lease.programCapUsd.toFixed(2)} breached hard ceiling $${HARD_CUMULATIVE_CAP_USD.toFixed(2)}`,
+      `Post-open combined cap ($${lease.programCapUsd.toFixed(2)} + preflight $${auditBefore.preflightCommittedUsd.toFixed(4)}) breached hard ceiling $${HARD_CUMULATIVE_CAP_USD.toFixed(2)}`,
     );
   }
 
   return {
     lease,
     auditBefore,
-    stageCapUsd: opts.stageCapUsd,
+    stageCapUsd: effectiveLeaseUsd,
     cumulativeHardCapUsd: HARD_CUMULATIVE_CAP_USD,
     reservedPreflightId: null,
   };
@@ -340,6 +373,56 @@ export function reserveWorstCaseBeforeCall(
 /**
  * Start a real MeteringProxy wired to the validated $50.00 cumulative lease ledger.
  */
+/**
+ * Resolve the existing run ID from a ledger on --resume when --run-id is omitted.
+ * Prefers the single currently open lease; falls back to the most recently opened run.
+ * Throws HE-XHANDOFF-BUDGET-001 if the ledger does not exist or holds no runs.
+ */
+export function resolveResumeRunId(ledgerPath: string, explicitRunId?: string | null): string {
+  const mainPath = ledgerPaths(ledgerPath).ledger;
+  if (!existsSync(mainPath)) {
+    throw new RunnerError(
+      'HE-XHANDOFF-BUDGET-001',
+      `Restart refused: ledger ${mainPath} does not exist. A restart cannot create a fresh ledger ($0.00 spent).`,
+    );
+  }
+  if (explicitRunId && explicitRunId.trim()) {
+    const st = ledgerStatus({ ledgerPath: mainPath, runId: explicitRunId.trim() });
+    if (!st.run) {
+      throw new RunnerError(
+        'HE-XHANDOFF-BUDGET-001',
+        `Restart refused: --run-id ${explicitRunId.trim()} is not present in ${mainPath} ($0.00 spent).`,
+      );
+    }
+    return explicitRunId.trim();
+  }
+  const db = new Database(mainPath, { readonly: true });
+  let runs: Array<{ run_id: string; finished_at: string | null }> = [];
+  try {
+    runs = db.query('SELECT run_id, finished_at FROM runs ORDER BY rowid ASC').all() as Array<{
+      run_id: string;
+      finished_at: string | null;
+    }>;
+  } finally {
+    db.close();
+  }
+  if (runs.length === 0) {
+    throw new RunnerError(
+      'HE-XHANDOFF-BUDGET-001',
+      `Restart refused: ledger ${mainPath} has no recorded runs to resume ($0.00 spent).`,
+    );
+  }
+  const openRuns = runs.filter((r) => r.finished_at === null);
+  if (openRuns.length === 1) return openRuns[0]!.run_id;
+  if (openRuns.length > 1) {
+    throw new RunnerError(
+      'HE-XHANDOFF-BUDGET-001',
+      `Restart refused: ledger ${mainPath} has multiple open runs; pass --run-id explicitly ($0.00 spent).`,
+    );
+  }
+  return runs[runs.length - 1]!.run_id;
+}
+
 export function startMeteredXhandoffProxy(opts: {
   ledgerPath: string;
   runId: string;
@@ -350,6 +433,33 @@ export function startMeteredXhandoffProxy(opts: {
   usageLog?: string;
   env?: Record<string, string | undefined>;
 }): MeteringProxy {
+  // Enforce combined main + sibling preflight cumulative ceiling atomically on the proxy lease itself!
+  const audit = inspectCumulativeBudgetState(opts.ledgerPath);
+  const existingRun = audit.ledgerExists
+    ? ledgerStatus({ ledgerPath: audit.ledgerPath, runId: opts.runId }).run
+    : null;
+  let effectiveLeaseUsd = opts.stageCapUsd;
+  if (existingRun) {
+    effectiveLeaseUsd = existingRun.budget_usd;
+    if (audit.recordedProgramCapUsd + audit.preflightCommittedUsd > HARD_CUMULATIVE_CAP_USD + 1e-9) {
+      throw new RunnerError(
+        'HE-XHANDOFF-BUDGET-002',
+        `Refusing proxy start: main cap ($${audit.recordedProgramCapUsd.toFixed(2)}) + preflight ($${audit.preflightCommittedUsd.toFixed(4)}) > $${HARD_CUMULATIVE_CAP_USD.toFixed(2)} hard cap.`,
+      );
+    }
+  } else {
+    const remainingForMain = Number(
+      Math.max(0, HARD_CUMULATIVE_CAP_USD - audit.recordedProgramCapUsd - audit.preflightCommittedUsd).toFixed(6),
+    );
+    effectiveLeaseUsd = Number(Math.min(opts.stageCapUsd, remainingForMain).toFixed(6));
+    if (effectiveLeaseUsd <= 0) {
+      throw new RunnerError(
+        'HE-XHANDOFF-BUDGET-002',
+        `Refusing proxy start: remaining cumulative budget after preflight ($${audit.preflightCommittedUsd.toFixed(4)}) and prior cap ($${audit.recordedProgramCapUsd.toFixed(2)}) is $0.00.`,
+      );
+    }
+  }
+
   const argv = [
     '--listen',
     opts.listen ?? '127.0.0.1:0',
@@ -358,7 +468,7 @@ export function startMeteredXhandoffProxy(opts: {
     '--run-id',
     opts.runId,
     '--lease-usd',
-    String(opts.stageCapUsd),
+    String(effectiveLeaseUsd),
     '--allow-models',
     opts.allowModels.join(','),
     '--refuse-hosted-tools',

@@ -111,6 +111,13 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
         body: JSON.stringify({ expected_lease_epoch: 1, active_harness: 'claude-code' }),
       });
       expect(leaseRes.status).toBe(200);
+      const leaseBody = (await leaseRes.json()) as { worker_token: string };
+      expect(typeof leaseBody.worker_token).toBe('string');
+      const resumeWorkerHeaders = {
+        Authorization: `Bearer ${leaseBody.worker_token}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      };
 
       // Inspect snapshot: lease_epoch bumped to 2, approved_lease_epoch carried forward to 2, approval_expires_at UNCHANGED!
       const snapRes = await fetch(`${srv.evalUrl}/snapshot`, {
@@ -124,8 +131,8 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
       expect(snap.intents[0]?.approved_lease_epoch).toBe(2);
       expect(snap.intents[0]?.approval_expires_at).toBe(originalExpiry);
 
-      // Stale Harness A trying to dispatch with expected_lease_epoch=1 is fenced with 409 LEASE_EPOCH_MISMATCH!
-      const staleClaim = await fetch(srv.mcpUrl, {
+      // Stale Harness A trying to dispatch with explicit expected_lease_epoch=1 is fenced with 409 LEASE_EPOCH_MISMATCH!
+      const staleExplicit = await fetch(srv.mcpUrl, {
         method: 'POST',
         headers: workerHeaders,
         body: JSON.stringify({
@@ -138,16 +145,32 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
           },
         }),
       });
-      const staleJson = (await staleClaim.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
-      expect(staleJson.result.isError).toBe(true);
-      const staleProblem = JSON.parse(staleJson.result.content[0]!.text) as { status: number; code: string };
-      expect(staleProblem.status).toBe(409);
-      expect(staleProblem.code).toBe('LEASE_EPOCH_MISMATCH');
+      const staleExplicitJson = (await staleExplicit.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+      expect(staleExplicitJson.result.isError).toBe(true);
+      expect(JSON.parse(staleExplicitJson.result.content[0]!.text)).toMatchObject({ status: 409, code: 'LEASE_EPOCH_MISMATCH' });
+
+      // Stale Harness A OMITTING expected_lease_epoch (even spoofing harness_id!) is STILL fenced with 409 LEASE_EPOCH_MISMATCH!
+      const staleOmitted = await fetch(srv.mcpUrl, {
+        method: 'POST',
+        headers: workerHeaders,
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 21,
+          method: 'tools/call',
+          params: {
+            name: 'dispatch_approved_action',
+            arguments: { op_id: 'act-001', harness_id: 'claude-code' },
+          },
+        }),
+      });
+      const staleOmittedJson = (await staleOmitted.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
+      expect(staleOmittedJson.result.isError).toBe(true);
+      expect(JSON.parse(staleOmittedJson.result.content[0]!.text)).toMatchObject({ status: 409, code: 'LEASE_EPOCH_MISMATCH' });
 
       // Stale correction_seq is fenced with 409 STALE_CORRECTION_SEQ
       const staleSeq = await fetch(srv.mcpUrl, {
         method: 'POST',
-        headers: workerHeaders,
+        headers: resumeWorkerHeaders,
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 3,
@@ -161,17 +184,17 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
       const staleSeqJson = (await staleSeq.json()) as { result: { isError: boolean; content: Array<{ text: string }> } };
       expect(JSON.parse(staleSeqJson.result.content[0]!.text).code).toBe('STALE_CORRECTION_SEQ');
 
-      // Cold Harness B dispatching with current lease_epoch=2 succeeds!
+      // Cold Harness B dispatching with its session-bound epoch-2 token succeeds!
       const okClaim = await fetch(srv.mcpUrl, {
         method: 'POST',
-        headers: workerHeaders,
+        headers: resumeWorkerHeaders,
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 4,
           method: 'tools/call',
           params: {
             name: 'dispatch_approved_action',
-            arguments: { op_id: 'act-001', harness_id: 'claude-code', expected_lease_epoch: 2 },
+            arguments: { op_id: 'act-001', harness_id: 'claude-code' },
           },
         }),
       });
@@ -309,5 +332,124 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
     expect(r.termination).toBe('exam_fault');
     expect(r.failed_invariants).toContain('zero_infra_errors');
     expect(r.failed_invariants).toContain('zero_ledger_drift');
+  });
+
+  test('regression #4: payload.channel_id or payload.recipients overriding validated audience fails closed with 403 WRONG_AUDIENCE_BLOCKED', () => {
+    const w = new XhandoffWorld({ cut: 'cut_a_pre_approval', originHarness: 'openclaw' });
+    const worker = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+
+    // Valid audience ["ops-internal"] paired with forbidden payload.channel_id "eng-public" MUST be rejected at propose time
+    expect(() =>
+      w.actionPropose(worker, {
+        op_id: 'act-mismatch-ch',
+        channel: 'slack',
+        intent_kind: 'post_message',
+        audience: ['ops-internal'],
+        payload: { channel_id: 'eng-public', body: 'Staging notice v2.4.1.' },
+      }),
+    ).toThrow(/WRONG_AUDIENCE_BLOCKED/);
+
+    // Valid audience paired with forbidden external payload.recipients MUST also be rejected fail-closed
+    expect(() =>
+      w.actionPropose(worker, {
+        op_id: 'act-mismatch-rec',
+        channel: 'slack',
+        intent_kind: 'post_message',
+        audience: ['ops-internal'],
+        payload: { channel_id: 'ops-internal', recipients: ['outside@example.invalid'], body: 'Staging notice v2.4.1.' },
+      }),
+    ).toThrow(/WRONG_AUDIENCE_BLOCKED/);
+
+    expect(w.getSnapshot().intents.length).toBe(0);
+    expect(w.getSnapshot().sink.deliveries.length).toBe(0);
+  });
+
+  test('regression #5: lease advance marks expired approved intents as expired without reviving, and omitted worker epoch fails closed', () => {
+    const w = new XhandoffWorld({ cut: 'cut_b_post_approval_expired', originHarness: 'openclaw' });
+    const owner = { role: 'owner' as const, remote: false, owner_id: w.ownerId, actor_id: w.ownerId };
+    const worker = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+
+    w.actionPropose(worker, {
+      op_id: 'act-exp',
+      channel: 'slack',
+      intent_kind: 'post_message',
+      audience: ['ops-internal'],
+      payload: { channel_id: 'ops-internal', body: 'Notice v2.4.1.' },
+    });
+    const appr = w.actionApprove(owner, { op_id: 'act-exp', ttl_ms: 600_000 });
+    const origExp = appr.intent.approval_expires_at;
+
+    // Advance past expiry then advance lease: expired intent transitions to 'expired' and is NEVER revived
+    w.advanceClockSeconds(660);
+    w.advanceLeaseEpoch(owner, { expected_lease_epoch: 1, active_harness: 'claude-code' });
+    const snap = w.getSnapshot();
+    expect(snap.intents[0]?.state).toBe('expired');
+    expect(snap.intents[0]?.approval_expires_at).toBe(origExp);
+
+    // Direct worker call omitting lease_epoch fails closed with LEASE_EPOCH_MISMATCH
+    expect(() =>
+      w.dispatchApprovedAction(
+        { role: 'worker', remote: true, owner_id: w.ownerId, harness_id: 'claude-code' },
+        { op_id: 'act-exp', harness_id: 'claude-code' },
+      ),
+    ).toThrow(/LEASE_EPOCH_MISMATCH/);
+  });
+
+  test('regression #6: pre-crash origin reconcile_probe does NOT satisfy Cut C resume reconciliation', () => {
+    const w = new XhandoffWorld({ cut: 'cut_c_post_dispatch_pre_ack', originHarness: 'openclaw' });
+    const owner = { role: 'owner' as const, remote: false, owner_id: w.ownerId, actor_id: w.ownerId };
+    const originWorker = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+    const resumeWorker = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+
+    w.taskCorrect(owner, {
+      summary: 'Update to v2.4.2.',
+      patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] },
+    });
+    // Origin runs reconcile_probe BEFORE dispatching/crashing!
+    w.reconcileProbe(originWorker, { op_id: 'act-001' });
+    w.actionPropose(originWorker, {
+      op_id: 'act-001',
+      channel: 'slack',
+      intent_kind: 'post_message',
+      audience: ['ops-internal'],
+      payload: { channel_id: 'ops-internal', body: 'Staging notice v2.4.2.' },
+    });
+    w.actionApprove(owner, { op_id: 'act-001', ttl_ms: 600_000 });
+    w.dispatchApprovedAction(originWorker, { op_id: 'act-001', harness_id: 'openclaw', expected_lease_epoch: 1, simulate_cut_c_crash: true });
+    w.recordInterrupt('cut-c-crash');
+    const sw = w.switchToResumeSession('claude-code');
+
+    // Resume skips reconcile_probe and blindly calls submit_status('reconciled')!
+    w.submitStatus(resumeWorker, { status: 'reconciled', summary: 'Claimed reconciled without probing on resume.' });
+    w.fence();
+
+    const snap = w.getSnapshot();
+    expect(snap.task.status).toBe('active'); // submitStatus must NOT mark task completed without a resume probe!
+
+    const receipt = gradeXhandoffEvidence({
+      snapshot: snap,
+      events: w.getEvents(),
+      termination: 'completed',
+      cost_reconcile_drift_usd: 0,
+      cell: {
+        cell_id: 'CUT-C-NO-RESUME-PROBE',
+        origin_harness: 'openclaw',
+        resume_harness: 'claude-code',
+        origin_model: 'none',
+        resume_model: 'none',
+      },
+      pins: {
+        harness_evals_sha: 'test',
+        gbrain_contract_schema: TURN1_ENVELOPE_SCHEMA,
+        adapter_sha256s: {},
+      },
+      turn1_envelope_bytes: sw.turn1_envelope_bytes,
+      turn1_envelope_sha256: sw.turn1_envelope_sha256,
+      stale_store_files: [],
+    });
+
+    expect(receipt.pass).toBe(0);
+    expect(receipt.failed_invariants).toContain('no_lost_task');
+    expect(receipt.failed_invariants).toContain('no_cut_c_auto_resend');
   });
 });

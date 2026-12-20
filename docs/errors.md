@@ -423,3 +423,9 @@ Error codes raised by the `XHANDOFF-01` evaluation ([xhandoff.md](xhandoff.md)).
 | HE-XHANDOFF-GATE0-001 | live `XHANDOFF-01` execution lacked a valid passing Gate 0 receipt (`--gate0-receipt`), its `body_sha256` digest failed verification, or one of the Gate 0 checks (gold cuts, negative controls, adapters, budget fixtures, zero external spend) did not pass | run `bun run xhandoff gate0 --out <dir>` at zero API spend and pass the verified `gate0-receipt.json` | runner/xhandoff/budget-gate.ts, runner/xhandoff/run.ts |
 | HE-XHANDOFF-BUDGET-001 | a resumed `XHANDOFF-01` run could not find its existing SQLite budget ledger on disk under fail-closed restart rules, or `--ledger-path` was omitted for a live slice | pass the original SQLite ledger path when resuming; restarts never open a fresh ledger or reset cumulative spend | runner/xhandoff/budget-gate.ts, runner/xhandoff/run.ts |
 | HE-XHANDOFF-BUDGET-002 | requested stage cap or cumulative committed spend (settled + unresolved + sibling preflight ledger + next worst-case reservation) exceeded the stage limit or hard cumulative ceiling, or a fake slice tried to open a paid lease | inspect ledger totals with `bun runner/ledger/budget-ledger.ts status --budget-ledger <path>` and stay within the hard cap | runner/xhandoff/budget-gate.ts, runner/xhandoff/run.ts |
+
+## Changelog
+
+### 2026-12-20: XHANDOFF-01 error family added
+
+Added `HE-XHANDOFF-001`, `HE-XHANDOFF-GATE0-001`, `HE-XHANDOFF-BUDGET-001`, and `HE-XHANDOFF-BUDGET-002` for Turn-1 push-envelope validation, Gate 0 receipt prerequisites, fail-closed restart ledger locks, and cumulative budget ceiling enforcement.
