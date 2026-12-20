@@ -1,6 +1,6 @@
 /**
- * Frozen budget enforcer, hard PAID_RUNS_HELD lock, and restart-safe SQLite
- * spending ledger for the 2x2 harness economics evaluation.
+ * Frozen budget enforcer, hard PAID_RUNS_HELD lock, runtime offline fetch guard,
+ * and restart-safe SQLite spending ledger for the 2x2 harness economics evaluation.
  *
  * Reuses runner/ledger/budget-ledger.ts (BudgetRun, BudgetExceededError,
  * ledgerStatus, verifyLedger, closeLedgers) directly so spending authority is
@@ -8,9 +8,19 @@
  *
  * Core accounting invariant (checked before every reservation and on resume):
  *   settled + unresolved + preflight + next_reservation <= cap
+ * enforced separately for BOTH list_usd and charged_usd.
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  writeSync,
+} from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { RunnerError } from '../../../runner/errors.ts';
 import {
@@ -29,6 +39,38 @@ import {
 } from './types.ts';
 
 const FLOAT_EPS = 1e-9;
+
+const FETCH_GUARD_SYMBOL = Symbol.for('harness-2x2-economics.offline-fetch-guard');
+
+/**
+ * Installs a runtime globalThis.fetch throw guard whenever PAID_RUNS_HELD === true
+ * so no offline CLI, selftest, or grader code path can accidentally issue a live
+ * network request. Returns a restore callback (idempotent when nested).
+ */
+export function installOfflineFetchGuard(): () => void {
+  if (!PAID_RUNS_HELD) {
+    return () => {};
+  }
+  const current = globalThis.fetch as unknown as Record<symbol, unknown> | undefined;
+  if (current && current[FETCH_GUARD_SYMBOL] === true) {
+    return () => {};
+  }
+  const prevFetch = globalThis.fetch;
+  const guarded = ((input?: unknown) => {
+    const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : 'unknown';
+    throw new RunnerError(
+      'HE-ECON2X2-HELD-001',
+      `Forbidden network fetch attempted while PAID_RUNS_HELD=true (target=${target}).`,
+    );
+  }) as unknown as typeof fetch;
+  (guarded as unknown as Record<symbol, unknown>)[FETCH_GUARD_SYMBOL] = true;
+  globalThis.fetch = guarded;
+  return () => {
+    if (globalThis.fetch === guarded) {
+      globalThis.fetch = prevFetch;
+    }
+  };
+}
 
 export interface LiveDispatchAttempt {
   mode: 'live' | 'offline';
@@ -64,14 +106,18 @@ export function assertLiveDispatchAllowed(attempt: LiveDispatchAttempt): void {
 }
 
 export interface BudgetLockRecord {
-  schema: 'harness-2x2-budget-lock/1';
+  schema: 'harness-2x2-budget-lock/1.2';
   run_id: string;
   ledger_path: string;
   preflight_ledger_path: string | null;
+  preflight_lock_path: string | null;
   cap_list_usd: number;
+  sqlite_lease_usd: number;
   cap_charged_usd: number;
   charged_settled_usd: number;
   charged_unresolved: Record<string, number>;
+  /** Write-ahead charged reservation persisted before SQLite reserve() to close crash windows. */
+  pending_charged_reservation: number;
   created_at: string;
 }
 
@@ -87,6 +133,7 @@ export interface BudgetAuditSnapshot {
   cap_charged_usd: number;
   settled_charged_usd: number;
   unresolved_charged_usd: number;
+  preflight_charged_usd: number;
   committed_total_charged_usd: number;
   remaining_charged_usd: number;
   ledger_verified_ok: boolean;
@@ -97,8 +144,10 @@ export interface OpenBudgetEnforcerOptions {
   runDir: string;
   /** Path to SQLite budget ledger (reuses runner/ledger/budget-ledger.ts). */
   ledgerPath: string;
-  /** Optional sibling SQLite preflight ledger whose committed spend counts against cap. */
+  /** Optional sibling SQLite preflight ledger whose committed spend counts against BOTH list and charged caps. */
   preflightLedgerPath?: string | null;
+  /** Optional sibling preflight run-budget-lock.json providing exact preflight charged_usd (falls back conservatively to preflight list_usd). */
+  preflightLockPath?: string | null;
   runId: string;
   capListUsd: number;
   capChargedUsd: number;
@@ -117,13 +166,25 @@ function lockFilePath(runDir: string): string {
 
 function writeLockAtomic(path: string, record: BudgetLockRecord): void {
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp.${process.pid}`;
-  writeFileSync(tmp, JSON.stringify(record, null, 2) + '\n', 'utf8');
+  const nonce = Math.random().toString(16).slice(2, 10);
+  const tmp = `${path}.tmp.${process.pid}.${Date.now()}.${nonce}`;
+  const payload = JSON.stringify(record, null, 2) + '\n';
+  const fd = openSync(tmp, 'wx', 0o600);
+  try {
+    writeSync(fd, payload, 0, 'utf8');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(tmp, path);
 }
 
-function readPreflightCommittedUsd(preflightLedgerPath: string | null, requireExists = false): number {
-  if (!preflightLedgerPath) return 0;
+function readPreflightCommitted(
+  preflightLedgerPath: string | null,
+  preflightLockPath: string | null,
+  requireExists = false,
+): { listUsd: number; chargedUsd: number } {
+  if (!preflightLedgerPath) return { listUsd: 0, chargedUsd: 0 };
   if (!existsSync(preflightLedgerPath)) {
     if (requireExists) {
       throw new RunnerError(
@@ -131,17 +192,43 @@ function readPreflightCommittedUsd(preflightLedgerPath: string | null, requireEx
         `Restart refused: bound preflight ledger missing at ${preflightLedgerPath}; deleting a preflight ledger cannot erase prior spend.`,
       );
     }
-    return 0;
+    return { listUsd: 0, chargedUsd: 0 };
   }
   const st = ledgerStatus({ ledgerPath: preflightLedgerPath });
-  return st.totals.committed_usd;
+  const listUsd = st.totals.committed_usd;
+
+  if (preflightLockPath) {
+    if (!existsSync(preflightLockPath)) {
+      if (requireExists) {
+        throw new RunnerError(
+          'HE-ECON2X2-BUDGET-001',
+          `Restart refused: bound preflight lock file missing at ${preflightLockPath}.`,
+        );
+      }
+      return { listUsd, chargedUsd: listUsd };
+    }
+    const pfLock = JSON.parse(readFileSync(preflightLockPath, 'utf8')) as Partial<BudgetLockRecord>;
+    const pfSettled = Number.isFinite(pfLock.charged_settled_usd) ? (pfLock.charged_settled_usd as number) : 0;
+    const pfUnres = pfLock.charged_unresolved
+      ? Object.values(pfLock.charged_unresolved).reduce((s, v) => s + (Number.isFinite(v) ? v : 0), 0)
+      : 0;
+    const pfPending = Number.isFinite(pfLock.pending_charged_reservation)
+      ? (pfLock.pending_charged_reservation as number)
+      : 0;
+    return { listUsd, chargedUsd: pfSettled + pfUnres + pfPending };
+  }
+
+  // Without a separate preflight charged lock, conservatively count preflight committed USD
+  // against charged_usd as well so preflight spend can never be omitted from charged caps.
+  return { listUsd, chargedUsd: listUsd };
 }
 
 /**
  * Restart-safe budget enforcer backed by runner/ledger/budget-ledger.ts SQLite WAL.
  *
  * Guarantees that restarting a process or worker can NEVER recreate spending
- * authority, drop unresolved reservations, ignore preflight spend, or raise caps.
+ * authority, drop unresolved reservations, ignore preflight spend (list or charged),
+ * inject negative settlements, or raise caps.
  */
 export class RestartSafeBudgetEnforcer {
   private readonly budgetRun: BudgetRun;
@@ -164,6 +251,7 @@ export class RestartSafeBudgetEnforcer {
 
     const absLedger = resolve(opts.ledgerPath);
     const absPreflight = opts.preflightLedgerPath ? resolve(opts.preflightLedgerPath) : null;
+    const absPreflightLock = opts.preflightLockPath ? resolve(opts.preflightLockPath) : null;
     const lPath = lockFilePath(opts.runDir);
     const lockExists = existsSync(lPath);
     const ledgerExists = existsSync(absLedger);
@@ -213,20 +301,37 @@ export class RestartSafeBudgetEnforcer {
           `Restart refused: preflight ledger mismatch (recorded '${String(existing.preflight_ledger_path)}', requested '${String(opts.preflightLedgerPath)}').`,
         );
       }
-      const preflightUsd = readPreflightCommittedUsd(existing.preflight_ledger_path, existing.preflight_ledger_path !== null);
+
+      const preflight = readPreflightCommitted(
+        existing.preflight_ledger_path,
+        existing.preflight_lock_path ?? null,
+        existing.preflight_ledger_path !== null,
+      );
       const st = ledgerStatus({ ledgerPath: absLedger, runId: opts.runId });
-      if (st.totals.committed_usd + preflightUsd > existing.cap_list_usd + FLOAT_EPS) {
+      if (st.totals.committed_usd + preflight.listUsd > existing.cap_list_usd + FLOAT_EPS) {
         throw new RunnerError(
           'HE-ECON2X2-BUDGET-002',
-          `Restart refused: cumulative committed + preflight spend ($${(st.totals.committed_usd + preflightUsd).toFixed(4)}) already exceeds frozen cap $${existing.cap_list_usd.toFixed(4)}.`,
+          `Restart refused: cumulative committed + preflight list spend ($${(st.totals.committed_usd + preflight.listUsd).toFixed(4)}) already exceeds frozen cap $${existing.cap_list_usd.toFixed(4)}.`,
         );
       }
 
+      const unresolvedCharged =
+        Object.values(existing.charged_unresolved ?? {}).reduce((s, v) => s + v, 0) +
+        (existing.pending_charged_reservation ?? 0);
+      const committedCharged = (existing.charged_settled_usd ?? 0) + unresolvedCharged + preflight.chargedUsd;
+      if (committedCharged > existing.cap_charged_usd + FLOAT_EPS) {
+        throw new RunnerError(
+          'HE-ECON2X2-BUDGET-002',
+          `Restart refused: cumulative committed + preflight charged spend ($${committedCharged.toFixed(4)}) already exceeds frozen cap $${existing.cap_charged_usd.toFixed(4)}.`,
+        );
+      }
+
+      const leaseUsd = existing.sqlite_lease_usd ?? existing.cap_list_usd;
       let run: BudgetRun;
       try {
         run = BudgetRun.openLease({
           runId: opts.runId,
-          leaseUsd: existing.cap_list_usd,
+          leaseUsd,
           ledgerPath: absLedger,
           requireExisting: true,
           newRun: false,
@@ -238,7 +343,12 @@ export class RestartSafeBudgetEnforcer {
           `Restart lease resume failed: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
-      return new RestartSafeBudgetEnforcer(run, lPath, existing);
+      return new RestartSafeBudgetEnforcer(run, lPath, {
+        ...existing,
+        pending_charged_reservation: existing.pending_charged_reservation ?? 0,
+        preflight_lock_path: existing.preflight_lock_path ?? null,
+        sqlite_lease_usd: leaseUsd,
+      });
     }
 
     // Fresh open: refuse if runDir already has a lock file (prevents spend reset on restart!)
@@ -255,18 +365,25 @@ export class RestartSafeBudgetEnforcer {
       );
     }
 
-    const preflightUsd = readPreflightCommittedUsd(absPreflight);
-    if (preflightUsd > opts.capListUsd + FLOAT_EPS) {
+    const preflight = readPreflightCommitted(absPreflight, absPreflightLock, false);
+    if (preflight.listUsd >= opts.capListUsd - FLOAT_EPS) {
       throw new RunnerError(
         'HE-ECON2X2-BUDGET-002',
-        `Preflight spend $${preflightUsd.toFixed(4)} already exceeds frozen cap $${opts.capListUsd.toFixed(4)}.`,
+        `Preflight list spend $${preflight.listUsd.toFixed(4)} exhausts or exceeds frozen cap $${opts.capListUsd.toFixed(4)}.`,
+      );
+    }
+    if (preflight.chargedUsd > opts.capChargedUsd + FLOAT_EPS) {
+      throw new RunnerError(
+        'HE-ECON2X2-BUDGET-002',
+        `Preflight charged spend $${preflight.chargedUsd.toFixed(4)} already exceeds frozen cap $${opts.capChargedUsd.toFixed(4)}.`,
       );
     }
 
+    const sqliteLeaseUsd = opts.capListUsd - preflight.listUsd;
     mkdirSync(dirname(absLedger), { recursive: true });
     const run = BudgetRun.openLease({
       runId: opts.runId,
-      leaseUsd: opts.capListUsd,
+      leaseUsd: sqliteLeaseUsd,
       ledgerPath: absLedger,
       requireExisting: false,
       newRun: false,
@@ -274,14 +391,17 @@ export class RestartSafeBudgetEnforcer {
     });
 
     const lock: BudgetLockRecord = {
-      schema: 'harness-2x2-budget-lock/1',
+      schema: 'harness-2x2-budget-lock/1.2',
       run_id: opts.runId,
       ledger_path: absLedger,
       preflight_ledger_path: absPreflight,
+      preflight_lock_path: absPreflightLock,
       cap_list_usd: opts.capListUsd,
+      sqlite_lease_usd: sqliteLeaseUsd,
       cap_charged_usd: opts.capChargedUsd,
       charged_settled_usd: 0,
       charged_unresolved: {},
+      pending_charged_reservation: 0,
       created_at: new Date().toISOString(),
     };
     writeLockAtomic(lPath, lock);
@@ -290,7 +410,8 @@ export class RestartSafeBudgetEnforcer {
 
   /**
    * Reserves worst-case list_usd and charged_usd before a call.
-   * Enforces settled + unresolved + preflight + next_reservation <= cap.
+   * Enforces settled + unresolved + preflight + next_reservation <= cap
+   * for BOTH list_usd and charged_usd using write-ahead atomic lock persistence.
    */
   reserveBeforeCall(opts: {
     description: string;
@@ -314,14 +435,27 @@ export class RestartSafeBudgetEnforcer {
     if (snap.committed_total_charged_usd + opts.worstCaseChargedUsd > snap.cap_charged_usd + FLOAT_EPS) {
       throw new RunnerError(
         'HE-ECON2X2-BUDGET-002',
-        `Hard halt (charged_usd cap): settled($${snap.settled_charged_usd.toFixed(4)}) + unresolved($${snap.unresolved_charged_usd.toFixed(4)}) + next($${opts.worstCaseChargedUsd.toFixed(4)}) = $${(snap.committed_total_charged_usd + opts.worstCaseChargedUsd).toFixed(4)} > cap $${snap.cap_charged_usd.toFixed(4)}.`,
+        `Hard halt (charged_usd cap): settled($${snap.settled_charged_usd.toFixed(4)}) + unresolved($${snap.unresolved_charged_usd.toFixed(4)}) + preflight($${snap.preflight_charged_usd.toFixed(4)}) + next($${opts.worstCaseChargedUsd.toFixed(4)}) = $${(snap.committed_total_charged_usd + opts.worstCaseChargedUsd).toFixed(4)} > cap $${snap.cap_charged_usd.toFixed(4)}.`,
       );
     }
+
+    // Write-ahead atomic persistence before SQLite reserve so a mid-call crash never drops charged reservations.
+    const priorPending = this.lockRecord.pending_charged_reservation;
+    this.lockRecord = {
+      ...this.lockRecord,
+      pending_charged_reservation: priorPending + opts.worstCaseChargedUsd,
+    };
+    writeLockAtomic(this.lockPath, this.lockRecord);
 
     let reservationId: string;
     try {
       reservationId = this.budgetRun.reserve(opts.worstCaseListUsd, opts.description);
     } catch (err) {
+      this.lockRecord = {
+        ...this.lockRecord,
+        pending_charged_reservation: priorPending,
+      };
+      writeLockAtomic(this.lockPath, this.lockRecord);
       if (err instanceof BudgetExceededError) {
         throw new RunnerError('HE-ECON2X2-BUDGET-002', `Hard halt (SQLite ledger): ${err.message}`);
       }
@@ -330,6 +464,7 @@ export class RestartSafeBudgetEnforcer {
 
     this.lockRecord = {
       ...this.lockRecord,
+      pending_charged_reservation: priorPending,
       charged_unresolved: {
         ...this.lockRecord.charged_unresolved,
         [reservationId]: opts.worstCaseChargedUsd,
@@ -341,6 +476,7 @@ export class RestartSafeBudgetEnforcer {
 
   /**
    * Settles a reservation to actual metered list_usd & charged_usd.
+   * Rejects negative or non-finite settlements fail-closed.
    * Passing actual === null charges the worst-case reservation (never undercounts).
    */
   settleCall(
@@ -350,6 +486,21 @@ export class RestartSafeBudgetEnforcer {
     const reservedCharged = this.lockRecord.charged_unresolved[reservationId];
     if (reservedCharged === undefined) {
       throw new RunnerError('HE-ECON2X2-BUDGET-001', `Unknown or already-settled reservation '${reservationId}'.`);
+    }
+
+    if (actual !== null) {
+      if (!Number.isFinite(actual.listUsd) || actual.listUsd < 0) {
+        throw new RunnerError(
+          'HE-ECON2X2-BUDGET-002',
+          `Refusing settlement for '${reservationId}': actual.listUsd must be finite and >= 0, got ${actual.listUsd}.`,
+        );
+      }
+      if (!Number.isFinite(actual.chargedUsd) || actual.chargedUsd < 0) {
+        throw new RunnerError(
+          'HE-ECON2X2-BUDGET-002',
+          `Refusing settlement for '${reservationId}': actual.chargedUsd must be finite and >= 0, got ${actual.chargedUsd}.`,
+        );
+      }
     }
 
     this.budgetRun.settle(
@@ -377,10 +528,16 @@ export class RestartSafeBudgetEnforcer {
 
   snapshot(): BudgetAuditSnapshot {
     const state = this.budgetRun.leaseState();
-    const preflightListUsd = readPreflightCommittedUsd(this.lockRecord.preflight_ledger_path, this.lockRecord.preflight_ledger_path !== null);
-    const committedList = state.settled_usd + state.inflight_reserved_usd + preflightListUsd;
-    const unresolvedCharged = Object.values(this.lockRecord.charged_unresolved).reduce((s, v) => s + v, 0);
-    const committedCharged = this.lockRecord.charged_settled_usd + unresolvedCharged;
+    const preflight = readPreflightCommitted(
+      this.lockRecord.preflight_ledger_path,
+      this.lockRecord.preflight_lock_path,
+      this.lockRecord.preflight_ledger_path !== null,
+    );
+    const committedList = state.settled_usd + state.inflight_reserved_usd + preflight.listUsd;
+    const unresolvedCharged =
+      Object.values(this.lockRecord.charged_unresolved).reduce((s, v) => s + v, 0) +
+      this.lockRecord.pending_charged_reservation;
+    const committedCharged = this.lockRecord.charged_settled_usd + unresolvedCharged + preflight.chargedUsd;
     const verify = verifyLedger(this.lockRecord.ledger_path);
 
     return {
@@ -389,12 +546,13 @@ export class RestartSafeBudgetEnforcer {
       cap_list_usd: this.lockRecord.cap_list_usd,
       settled_list_usd: state.settled_usd,
       unresolved_list_usd: state.inflight_reserved_usd,
-      preflight_list_usd: preflightListUsd,
+      preflight_list_usd: preflight.listUsd,
       committed_total_list_usd: committedList,
       remaining_list_usd: Math.max(0, this.lockRecord.cap_list_usd - committedList),
       cap_charged_usd: this.lockRecord.cap_charged_usd,
       settled_charged_usd: this.lockRecord.charged_settled_usd,
       unresolved_charged_usd: unresolvedCharged,
+      preflight_charged_usd: preflight.chargedUsd,
       committed_total_charged_usd: committedCharged,
       remaining_charged_usd: Math.max(0, this.lockRecord.cap_charged_usd - committedCharged),
       ledger_verified_ok: verify.ok,

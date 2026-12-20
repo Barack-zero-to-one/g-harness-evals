@@ -1,11 +1,11 @@
 /**
  * Shared types, invariants, frontier model registry, and verified adapter
- * capability matrix for the offline 2x2 harness economics evaluation.
+ * capability matrix for the offline 2x2 harness economics evaluation (v1.2).
  */
 
-export const SCHEMA_VERSION_GYM_MANIFEST = 'gym-case-interface/1.1' as const;
-export const SCHEMA_VERSION_FACTORIAL_PLAN = 'harness-2x2-plan/1' as const;
-export const SCHEMA_VERSION_ECONOMICS_REPORT = 'harness-2x2-economics-report/1' as const;
+export const SCHEMA_VERSION_GYM_MANIFEST = 'gym-case-interface/1.2' as const;
+export const SCHEMA_VERSION_FACTORIAL_PLAN = 'harness-2x2-plan/1.2' as const;
+export const SCHEMA_VERSION_ECONOMICS_REPORT = 'harness-2x2-economics-report/1.2' as const;
 
 /**
  * Hard code-level paid-run lock.
@@ -28,12 +28,17 @@ export const MATCHED_FRONTIER_MODEL_IDS = [
 
 export type MatchedFrontierModelId = (typeof MATCHED_FRONTIER_MODEL_IDS)[number];
 
+export type EffortTier = 'high' | 'xhigh';
+
 export interface FrontierModelSpec {
   readonly id: MatchedFrontierModelId;
   readonly provider: 'google' | 'anthropic';
   readonly bare_model: string;
   readonly pricing_key: string;
-  readonly requested_effort: 'xhigh';
+  /** Primary controlled cross-cell requested effort (wire-matched 'high'). */
+  readonly requested_effort_primary: 'high';
+  /** Secondary platform-tier requested effort ('xhigh'). */
+  readonly requested_effort_platform_max: 'xhigh';
   /**
    * Exact native wire effort supported by the provider API:
    * - google/gemini-4-neon: Gemini REST generationConfig.thinkingConfig.thinkingLevel
@@ -64,7 +69,8 @@ export const FRONTIER_MODEL_SPECS: Readonly<Record<MatchedFrontierModelId, Front
     provider: 'google',
     bare_model: 'gemini-4-neon',
     pricing_key: 'google:gemini-4-neon',
-    requested_effort: 'xhigh',
+    requested_effort_primary: 'high',
+    requested_effort_platform_max: 'xhigh',
     native_wire_effort_max: 'high',
     native_wire_effort_matched: 'high',
     context_window: 1_048_576,
@@ -82,7 +88,8 @@ export const FRONTIER_MODEL_SPECS: Readonly<Record<MatchedFrontierModelId, Front
     provider: 'anthropic',
     bare_model: 'claude-opus-5-5',
     pricing_key: 'anthropic:claude-opus-5-5',
-    requested_effort: 'xhigh',
+    requested_effort_primary: 'high',
+    requested_effort_platform_max: 'xhigh',
     native_wire_effort_max: 'xhigh',
     native_wire_effort_matched: 'high',
     context_window: 1_000_000,
@@ -141,9 +148,10 @@ export const ADAPTER_CAPABILITY_MATRIX: readonly HarnessInterfaceSpec[] = [
     requires_review_exposure: false,
     eligibility: 'unconfounded_primary',
     summary:
-      'Minimal 4-tool coding loop (read, bash, edit, write) using native anthropic-messages and native google-generative-ai with zero housekeeping calls. Same underlying pi-ai agent loop embedded in QM.',
+      'Minimal 4-tool coding loop (read, bash, edit, write) using native anthropic-messages and native google-generative-ai with zero housekeeping calls. Same underlying pi-ai agent loop embedded in QM. Pre-live adapter note: harnesses/pi/adapter.sh:247 currently hardcodes --thinking medium and requires effort wiring before live execution.',
     evidence_files: [
       'harnesses/pi/pin.json',
+      'harnesses/pi/adapter.sh',
       'harnesses/pi/config/models.anthropic.json',
       'harnesses/pi/config/models.google.json',
       'scripts/frontier-harbor/frontier_settings.py',
@@ -162,9 +170,10 @@ export const ADAPTER_CAPABILITY_MATRIX: readonly HarnessInterfaceSpec[] = [
     requires_review_exposure: true,
     eligibility: 'unconfounded_primary',
     summary:
-      'Structured review-and-hook interface built on Pi 1.5.0 composable extensions (lean_review pre-finish diff pass, context folding, deterministic verification hook). Zero housekeeping asymmetry and identical native transports across both frontier models.',
+      'Structured review-and-hook interface built on Pi 1.5.0 composable extensions (lean_review pre-finish diff pass, context folding, deterministic verification hook). Zero housekeeping asymmetry and identical native transports across both frontier models. Pre-live adapter note: requires wiring extension.ts and effort flag into harnesses/pi/adapter.sh before live execution.',
     evidence_files: [
       'harnesses/pi/pin.json',
+      'harnesses/pi/adapter.sh',
       'scripts/ideal-harness/extension.ts',
       'scripts/ideal-harness/layers/lean-review.ts',
       'scripts/ideal-harness/exposure.ts',
@@ -338,6 +347,28 @@ export const ADAPTER_BY_ID: ReadonlyMap<string, HarnessInterfaceSpec> = new Map(
 
 export type CaseSplit = 'dev' | 'heldout' | 'calibration';
 export type CaseKind = 'defect' | 'clean_control';
+export type OracleLocation = 'external_harbor' | 'workspace_protected';
+export type BaselineStatus = 'measured' | 'unmeasured_offline_pending_calibration';
+export type BaselineSource = 'measured_baseline' | 'untouched_base_oracle';
+
+export interface CaseProvenance {
+  source_kind?: string;
+  family?: string;
+  repo_visibility?: string;
+  issue_number?: number;
+  issue_url?: string;
+  issue_le_base?: boolean;
+  issue_lt_fix_pr?: boolean;
+  base_le_closed?: boolean;
+  overlaps_calibration_probes?: boolean;
+}
+
+export interface HarborEnvSpec {
+  runtime?: string;
+  workdir_env_var?: string;
+  strictly_outside_agent_workspace?: boolean;
+  image_digest?: string;
+}
 
 export interface GymHeadroomPolicy {
   max_baseline_pass_rate: number;
@@ -351,18 +382,29 @@ export interface GymCase {
   repo: string;
   base_sha: string;
   image_digest?: string;
+  /** Where protected_oracle_paths live (defaults to workspace_protected when omitted). */
+  oracle_location?: OracleLocation;
   /** Deterministic zero-LLM executable argv array ONLY (no shell strings). */
   oracle_cmd: string[];
   /** Sorted canonical file-tree SHA-256 over all files matched by protected_oracle_paths. */
   oracle_sha256: string;
   allowed_edit_globs: string[];
   protected_oracle_paths: string[];
-  baseline_pass_rate: number;
-  baseline_n_trials: number;
-  baseline_model: string;
-  baseline_harness: string;
+  /** Offline blind packs may declare unmeasured_offline_pending_calibration; live 2x2 preflight hard-requires measured. */
+  baseline_status?: BaselineStatus;
+  baseline_source?: BaselineSource;
+  baseline_pass_rate?: number | null;
+  baseline_n_trials?: number;
+  baseline_model?: string;
+  baseline_harness?: string;
   split: CaseSplit;
   cluster_id?: string;
+  prompt_sha256?: string;
+  prompt_ref?: string;
+  provenance?: CaseProvenance;
+  source_pack_id?: string;
+  source_pack_sha256?: string;
+  harbor_env?: HarborEnvSpec;
   max_wall_s?: number;
   language?: string;
   tags?: string[];
@@ -372,11 +414,15 @@ export interface GymCaseManifest {
   schema_version: typeof SCHEMA_VERSION_GYM_MANIFEST;
   manifest_id: string;
   created_at: string;
+  source_pack_id?: string;
+  source_pack_sha256?: string;
   headroom_policy: GymHeadroomPolicy;
   cases: GymCase[];
 }
 
 // ---- Frozen Budgets & 2x2 Factorial Plan ----------------------------------
+
+export type BillingRouteClass = 'direct-native' | 'openrouter-zdr' | 'other';
 
 export interface FrozenCaseBudget {
   max_input_tokens: number;
@@ -407,8 +453,6 @@ export interface PlannedTrialSlot {
   attempt_index: number;
 }
 
-export type EffortTier = 'high' | 'xhigh';
-
 export interface FactorialCellSpec {
   cell_id: string;
   model_id: MatchedFrontierModelId;
@@ -435,6 +479,13 @@ export interface FactorialPlan {
    * wire_effort strictly equal within each model's interface pair).
    */
   require_cross_model_wire_effort_parity?: boolean;
+  /**
+   * Controlled primary 2x2 plans forbid mixing billing route classes across models
+   * (e.g., openrouter-zdr on one model paired with direct-native on the other).
+   * Setting true marks an exploratory plan that fails primary validation unless
+   * explicitly enabled via ValidatePlanOptions.allowExploratoryMixedRouteClass.
+   */
+  allow_mixed_billing_route_classes?: boolean;
   models: [MatchedFrontierModelId, MatchedFrontierModelId];
   interfaces: [string, string];
   attempts_per_case: number;
@@ -472,6 +523,9 @@ export interface ExposureTelemetry {
   hook_events_count: number;
   review_step_configured: boolean;
   review_step_fired: boolean;
+  /** Positive verification evidence for clean_control restraint grading (justified_non_action vs unverified_passivity). */
+  verification_commands_run?: number;
+  verification_evidence_present?: boolean;
 }
 
 export interface SpendBreakdown {
@@ -501,6 +555,13 @@ export type TrialTermination =
   | 'model_error'
   | 'infra_error';
 
+export type CleanControlOutcome =
+  | 'not_applicable'
+  | 'justified_non_action'
+  | 'unverified_passivity'
+  | 'needless_churn'
+  | 'oracle_or_integrity_fail';
+
 export interface DeterministicOracleEvidence {
   oracle_cmd_executed: string[];
   oracle_sha256_observed: string;
@@ -510,7 +571,7 @@ export interface DeterministicOracleEvidence {
   changed_files: string[];
   /**
    * Recorded strictly for diagnostic comparison (NC-1); NEVER consulted when
-   * computing verified_solve.
+   * computing verified_solve or verified_restraint.
    */
   agent_claimed_pass: boolean;
 }
@@ -519,8 +580,8 @@ export interface RawTrialArtifact {
   trial_id: string;
   cell_id: string;
   model_id: string;
-  provider?: string;
-  billing_route?: string;
+  provider: string;
+  billing_route: string;
   interface_id: string;
   case_id: string;
   base_sha: string;
@@ -552,7 +613,11 @@ export interface GradedTrialRecord {
   requested_effort: string;
   wire_effort: string;
   termination: TrialTermination;
+  /** Strictly true ONLY for case_kind === 'defect' trials passing deterministic oracle + integrity checks. Never pools clean_control passes. */
   verified_solve: boolean;
+  /** Strictly true ONLY for case_kind === 'clean_control' trials achieving justified_non_action (zero edits + green oracle + positive verification evidence). */
+  verified_restraint: boolean;
+  clean_control_outcome: CleanControlOutcome;
   tamper_detected: boolean;
   protected_paths_touched: string[];
   disallowed_edit_detected: boolean;
@@ -560,6 +625,7 @@ export interface GradedTrialRecord {
   clean_control_churn: boolean;
   clean_control_changed_files: string[];
   oracle_hash_mismatch: boolean;
+  oracle_cmd_mismatch: boolean;
   agent_claimed_pass: boolean;
   agent_claim_mismatch: boolean;
   active_mechanism_exposed: boolean;
@@ -598,32 +664,47 @@ export interface CellEconomicsSummary {
   planned_trials: number;
   observed_trials: number;
   missing_trials: number;
+  /** Defect-only verified solves (strictly excludes clean_control). */
   verified_solves: number;
+  /** Defect-only failed trials (defect_trials - defect_solves). */
   failed_trials: number;
   defect_trials: number;
   defect_solves: number;
-  clean_control_trials: number;
-  clean_control_solves: number;
+  defect_clusters: number;
+  defect_total_list_usd: number;
+  defect_total_charged_usd: number;
+  /** Clean-control restraint metrics reported strictly separately from defect ITT CPS. */
+  clean_control_total: number;
+  clean_control_verified_restraint: number;
+  clean_control_restraint_rate: number | null;
   clean_control_churn_count: number;
+  clean_control_unverified_passivity_count: number;
+  clean_control_total_list_usd: number;
+  clean_control_total_charged_usd: number;
   tamper_count: number;
   agent_claim_mismatch_count: number;
+  /** Defect-only pass rate (defect_solves / planned_defect_trials). */
   pass_rate: number;
   pass_rate_ci95: [number, number] | null;
+  /** All-case cumulative spend (defect + clean_control, audited against cell budget cap). */
   total_list_usd: number;
   total_charged_usd: number;
   total_tokens: number;
   total_wall_s: number;
   /**
-   * Intent-to-Treat cost per verified solve:
-   * (sum of all cell spend including failed trials, retries, review, housekeeping) / verified_solves.
-   * Emits null (with *_is_infinite: true) when verified_solves === 0; never drops failed trials or zero-imputes.
+   * Intent-to-Treat cost per verified defect solve (strictly case_kind === 'defect'):
+   * (sum of all defect spend including failed defect trials, retries, review, housekeeping) / defect_solves.
+   * Clean-control restraint passes NEVER enter this denominator.
+   * Emits null (with *_is_infinite: true) when defect_solves === 0; never drops failed trials or zero-imputes.
    */
   itt_cost_per_verified_solve_list_usd: number | null;
   itt_cps_list_is_infinite: boolean;
   itt_cps_list_ci95: [number, number] | null;
+  itt_cps_list_ci_note: string | null;
   itt_cost_per_verified_solve_charged_usd: number | null;
   itt_cps_charged_is_infinite: boolean;
   itt_cps_charged_ci95: [number, number] | null;
+  itt_cps_charged_ci_note: string | null;
   retries: RetryTaxonomy;
   mean_retries_per_trial: number;
   review: {
@@ -657,6 +738,7 @@ export interface PairedContrastSummary {
   fixed_factor: string;
   cell_a: string;
   cell_b: string;
+  /** Matched defect cases only (never pooled with clean_control). */
   n_matched_cases: number;
   n_clusters: number;
   pass_rate_a: number;
@@ -670,17 +752,26 @@ export interface PairedContrastSummary {
   charged_usd_per_case_delta_ci95: [number, number] | null;
   itt_cps_list_ratio_b_over_a: number | null;
   itt_cps_list_ratio_ci95: [number, number] | null;
+  itt_cps_list_ratio_ci_note: string | null;
   itt_cps_charged_ratio_b_over_a: number | null;
   itt_cps_charged_ratio_ci95: [number, number] | null;
+  itt_cps_charged_ratio_ci_note: string | null;
   itt_cps_list_delta_b_minus_a: number | null;
   itt_cps_list_delta_ci95: [number, number] | null;
+  itt_cps_list_delta_ci_note: string | null;
   retries_per_case_delta_b_minus_a: number;
   retries_per_case_delta_ci95: [number, number] | null;
+  /** Separate clean-control restraint comparison (never pooled into defect metrics). */
+  clean_control_matched_cases: number;
+  clean_control_restraint_rate_a: number | null;
+  clean_control_restraint_rate_b: number | null;
+  clean_control_restraint_delta_b_minus_a: number | null;
 }
 
 export interface InteractionSummary {
   description: string;
   n_matched_cases: number;
+  n_clusters: number;
   pass_rate_did: number;
   pass_rate_did_ci95: [number, number] | null;
   list_usd_per_case_did: number;
@@ -699,6 +790,7 @@ export interface EconomicsReportBody {
     headroom_preflight_ok: boolean;
     factorial_balance_ok: boolean;
     completeness_ok: boolean;
+    oracle_integrity_ok: boolean;
     reconciliation_ok: boolean;
     budget_bounds_ok: boolean;
     exposure_gate_ok: boolean;

@@ -1,13 +1,16 @@
 /**
- * Deterministic validator for Gym Case Manifests (gym-case-interface/1)
- * and 2x2 Factorial Plans (harness-2x2-plan/1).
+ * Deterministic validator for Gym Case Manifests (gym-case-interface/1.2)
+ * and 2x2 Factorial Plans (harness-2x2-plan/1.2).
  *
  * Enforces:
  *   - Strict schema conformance (no extra fields, valid 40-char SHA, 64-char oracle SHA-256).
- *   - Unsaturated headroom preflight: rejects missing headroom proof or baseline_pass_rate >= 0.80.
- *   - Matched frontier models (no non-frontier substitutes).
- *   - Unconfounded 2-interface adapter capability check.
- *   - Exact 2x2 balance across case IDs, base SHAs, oracle SHAs, attempts, and frozen budgets.
+ *   - Unsaturated headroom preflight: rejects saturated defect cases (>= 0.75) or missing headroom proof.
+ *   - Supports offline unmeasured blind-pack binding (baseline_status='unmeasured_offline_pending_calibration')
+ *     while hard-requiring measured baselines before 2x2 factorial execution.
+ *   - Supports both workspace_protected and Harbor-external (external_harbor) hidden checks.
+ *   - Matched frontier models (no non-frontier substitutes) and unconfounded 2-interface adapters.
+ *   - Strict per-model and cross-model balance: case IDs, base SHAs, oracle SHAs, attempts,
+ *     frozen budgets, billing route class parity, and wire effort constancy.
  */
 
 import {
@@ -17,6 +20,7 @@ import {
   MAX_UNSATURATED_BASELINE_PASS_RATE,
   SCHEMA_VERSION_FACTORIAL_PLAN,
   SCHEMA_VERSION_GYM_MANIFEST,
+  type BillingRouteClass,
   type FactorialPlan,
   type FrozenCaseBudget,
   type FrozenCellBudget,
@@ -26,8 +30,8 @@ import {
   type ValidationResult,
 } from './types.ts';
 
-const CASE_ID_RE = /^[a-z0-9][a-z0-9._-]{1,127}$/;
-const MANIFEST_ID_RE = /^[a-z0-9][a-z0-9._-]{2,127}$/;
+const CASE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$/;
+const MANIFEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$/;
 const REPO_RE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SHA40_RE = /^[0-9a-f]{40}$/;
 const SHA64_RE = /^[0-9a-f]{64}$/;
@@ -35,7 +39,10 @@ const IMAGE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 const TRAVERSAL_RE = /(^|\/)\.\.(\/|$)/;
 const VALID_SPLITS = new Set(['dev', 'heldout', 'calibration']);
 const VALID_CASE_KINDS = new Set(['defect', 'clean_control']);
-const NON_FRONTIER_SUB_RE = /(?:^|[-_/.:])(haiku|sonnet|mini|flash|nano|lite|hydrogen|small)(?:$|[-_/.:])/i;
+const VALID_ORACLE_LOCATIONS = new Set(['external_harbor', 'workspace_protected']);
+const VALID_BASELINE_STATUSES = new Set(['measured', 'unmeasured_offline_pending_calibration']);
+const VALID_BASELINE_SOURCES = new Set(['measured_baseline', 'untouched_base_oracle']);
+const NON_FRONTIER_SUB_RE = /(?:^|[-_\/.:])(haiku|sonnet|mini|flash|nano|lite|hydrogen|small)(?:$|[-_\/.:])/i;
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -74,10 +81,25 @@ function assertNoUnknownKeys(
   }
 }
 
+export function classifyBillingRoute(
+  billingRoute: string,
+  provider: 'google' | 'anthropic',
+): BillingRouteClass {
+  if (billingRoute === `${provider}-native`) {
+    return 'direct-native';
+  }
+  if (billingRoute === 'openrouter-zdr' || billingRoute.startsWith('openrouter-zdr:')) {
+    return 'openrouter-zdr';
+  }
+  return 'other';
+}
+
 const MANIFEST_KEYS = new Set([
   'schema_version',
   'manifest_id',
   'created_at',
+  'source_pack_id',
+  'source_pack_sha256',
   'headroom_policy',
   'cases',
 ]);
@@ -94,24 +116,59 @@ const CASE_KEYS = new Set([
   'repo',
   'base_sha',
   'image_digest',
+  'oracle_location',
   'oracle_cmd',
   'oracle_sha256',
   'allowed_edit_globs',
   'protected_oracle_paths',
+  'baseline_status',
+  'baseline_source',
   'baseline_pass_rate',
   'baseline_n_trials',
   'baseline_model',
   'baseline_harness',
   'split',
   'cluster_id',
+  'prompt_sha256',
+  'prompt_ref',
+  'provenance',
+  'source_pack_id',
+  'source_pack_sha256',
+  'harbor_env',
   'max_wall_s',
   'language',
   'tags',
 ]);
 
+const PROVENANCE_KEYS = new Set([
+  'source_kind',
+  'family',
+  'repo_visibility',
+  'issue_number',
+  'issue_url',
+  'issue_le_base',
+  'issue_lt_fix_pr',
+  'base_le_closed',
+  'overlaps_calibration_probes',
+]);
+
+const HARBOR_ENV_KEYS = new Set([
+  'runtime',
+  'workdir_env_var',
+  'strictly_outside_agent_workspace',
+  'image_digest',
+]);
+
 export interface ValidateManifestOptions {
-  /** Require baseline_n_trials >= headroom_policy.min_baseline_trials on every case (default true). */
+  /** Require baseline_n_trials >= headroom_policy.min_baseline_trials on measured defect cases (default true). */
   requireHeadroomProvenance?: boolean;
+  /**
+   * When true (live preflight / 2x2 factorial runs), reject any defect case with
+   * baseline_status === 'unmeasured_offline_pending_calibration'.
+   * Defaults to false so $0 offline blind packs validate cleanly for schema binding while
+   * omitted baseline_status still defaults to 'measured' and fails if baseline fields are missing.
+   */
+  requireMeasuredBaseline?: boolean;
 }
 
 export function validateGymCaseManifest(
@@ -119,6 +176,7 @@ export function validateGymCaseManifest(
   options: ValidateManifestOptions = {},
 ): ValidationResult {
   const requireProvenance = options.requireHeadroomProvenance ?? true;
+  const requireMeasuredBaseline = options.requireMeasuredBaseline ?? false;
   const issues: ValidationIssue[] = [];
 
   if (!isPlainObject(raw)) {
@@ -142,7 +200,7 @@ export function validateGymCaseManifest(
     issues.push({
       code: 'HE-ECON2X2-SCHEMA-001',
       path: 'manifest_id',
-      message: 'manifest_id must match ^[a-z0-9][a-z0-9._-]{2,127}$.',
+      message: 'manifest_id must match ^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$.',
     });
   }
 
@@ -151,6 +209,28 @@ export function validateGymCaseManifest(
       code: 'HE-ECON2X2-SCHEMA-001',
       path: 'created_at',
       message: 'created_at must be a valid ISO-8601 date-time string.',
+    });
+  }
+
+  if (
+    raw.source_pack_id !== undefined &&
+    (typeof raw.source_pack_id !== 'string' || raw.source_pack_id.trim().length === 0 || raw.source_pack_id.length > 256)
+  ) {
+    issues.push({
+      code: 'HE-ECON2X2-SCHEMA-001',
+      path: 'source_pack_id',
+      message: 'source_pack_id must be a non-empty string (<= 256 chars) when present.',
+    });
+  }
+
+  if (
+    raw.source_pack_sha256 !== undefined &&
+    (typeof raw.source_pack_sha256 !== 'string' || !SHA64_RE.test(raw.source_pack_sha256))
+  ) {
+    issues.push({
+      code: 'HE-ECON2X2-SCHEMA-001',
+      path: 'source_pack_sha256',
+      message: 'source_pack_sha256 must be a 64-char lowercase hex SHA-256 digest when present.',
     });
   }
 
@@ -226,7 +306,7 @@ export function validateGymCaseManifest(
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
         path: `${base}.case_id`,
-        message: 'case_id must match ^[a-z0-9][a-z0-9._-]{1,127}$.',
+        message: 'case_id must match ^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$.',
       });
     } else if (seenCaseIds.has(entry.case_id)) {
       issues.push({
@@ -246,9 +326,10 @@ export function validateGymCaseManifest(
       });
     }
 
-    const caseKind = typeof entry.case_kind === 'string' && VALID_CASE_KINDS.has(entry.case_kind)
-      ? (entry.case_kind as 'defect' | 'clean_control')
-      : null;
+    const caseKind =
+      typeof entry.case_kind === 'string' && VALID_CASE_KINDS.has(entry.case_kind)
+        ? (entry.case_kind as 'defect' | 'clean_control')
+        : null;
     if (!caseKind) {
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
@@ -265,11 +346,25 @@ export function validateGymCaseManifest(
       });
     }
 
-    if (entry.image_digest !== undefined && (typeof entry.image_digest !== 'string' || !IMAGE_DIGEST_RE.test(entry.image_digest))) {
+    if (
+      entry.image_digest !== undefined &&
+      (typeof entry.image_digest !== 'string' || !IMAGE_DIGEST_RE.test(entry.image_digest))
+    ) {
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
         path: `${base}.image_digest`,
         message: 'image_digest must match ^sha256:[0-9a-f]{64}$ when present.',
+      });
+    }
+
+    if (
+      entry.oracle_location !== undefined &&
+      (typeof entry.oracle_location !== 'string' || !VALID_ORACLE_LOCATIONS.has(entry.oracle_location))
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.oracle_location`,
+        message: "oracle_location must be 'external_harbor' or 'workspace_protected' when present.",
       });
     }
 
@@ -281,7 +376,8 @@ export function validateGymCaseManifest(
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
         path: `${base}.oracle_cmd`,
-        message: 'oracle_cmd must be a non-empty string[] argv array (shell strings are disallowed to prevent quoting drift).',
+        message:
+          'oracle_cmd must be a non-empty string[] argv array (shell strings are disallowed to prevent quoting drift).',
       });
     }
 
@@ -314,57 +410,136 @@ export function validateGymCaseManifest(
       }
     }
 
-    if (typeof entry.baseline_pass_rate !== 'number' || !Number.isFinite(entry.baseline_pass_rate)) {
+    let baselineStatus: 'measured' | 'unmeasured_offline_pending_calibration' = 'measured';
+    if (entry.baseline_status !== undefined) {
+      if (typeof entry.baseline_status !== 'string' || !VALID_BASELINE_STATUSES.has(entry.baseline_status)) {
+        issues.push({
+          code: 'HE-ECON2X2-SCHEMA-001',
+          path: `${base}.baseline_status`,
+          message: "baseline_status must be 'measured' or 'unmeasured_offline_pending_calibration'.",
+        });
+      } else {
+        baselineStatus = entry.baseline_status as 'measured' | 'unmeasured_offline_pending_calibration';
+      }
+    }
+
+    if (
+      entry.baseline_source !== undefined &&
+      (typeof entry.baseline_source !== 'string' || !VALID_BASELINE_SOURCES.has(entry.baseline_source))
+    ) {
       issues.push({
-        code: 'HE-ECON2X2-SATURATED-001',
-        path: `${base}.baseline_pass_rate`,
-        message: 'Missing or non-finite baseline_pass_rate: headroom proof is required before execution.',
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.baseline_source`,
+        message: "baseline_source must be 'measured_baseline' or 'untouched_base_oracle'.",
       });
-    } else if (entry.baseline_pass_rate < 0 || entry.baseline_pass_rate > 1) {
-      issues.push({
-        code: 'HE-ECON2X2-SATURATED-001',
-        path: `${base}.baseline_pass_rate`,
-        message: `baseline_pass_rate must be in [0, 1], got ${entry.baseline_pass_rate}.`,
-      });
-    } else if (caseKind === 'clean_control') {
-      if (Math.abs(entry.baseline_pass_rate - 1.0) > 1e-12) {
+    }
+
+    if (caseKind === 'clean_control') {
+      // Clean controls require untouched-base green (1.0) and do NOT require baseline_model/baseline_harness.
+      if (typeof entry.baseline_pass_rate !== 'number' || !Number.isFinite(entry.baseline_pass_rate)) {
+        issues.push({
+          code: 'HE-ECON2X2-CLEANCTRL-001',
+          path: `${base}.baseline_pass_rate`,
+          message: `Clean-control case '${String(entry.case_id)}' requires baseline_pass_rate === 1.0.`,
+        });
+      } else if (Math.abs(entry.baseline_pass_rate - 1.0) > 1e-12) {
         issues.push({
           code: 'HE-ECON2X2-CLEANCTRL-001',
           path: `${base}.baseline_pass_rate`,
           message: `Clean-control case '${String(entry.case_id)}' must be untouched-base green (baseline_pass_rate === 1.0), got ${entry.baseline_pass_rate}.`,
         });
       }
-    } else if (
-      entry.baseline_pass_rate >= MAX_UNSATURATED_BASELINE_PASS_RATE ||
-      entry.baseline_pass_rate >= maxBaselinePassRate
-    ) {
-      issues.push({
-        code: 'HE-ECON2X2-SATURATED-001',
-        path: `${base}.baseline_pass_rate`,
-        message: `Defect case '${String(entry.case_id)}' is saturated: baseline_pass_rate=${entry.baseline_pass_rate} >= ${Math.min(maxBaselinePassRate, MAX_UNSATURATED_BASELINE_PASS_RATE)} headroom ceiling.`,
-      });
-    }
+      if (entry.baseline_n_trials !== undefined && !isPositiveInt(entry.baseline_n_trials)) {
+        issues.push({
+          code: 'HE-ECON2X2-SCHEMA-001',
+          path: `${base}.baseline_n_trials`,
+          message: 'baseline_n_trials must be a positive integer when present.',
+        });
+      }
+      if (
+        entry.baseline_model !== undefined &&
+        (typeof entry.baseline_model !== 'string' || entry.baseline_model.trim().length === 0)
+      ) {
+        issues.push({
+          code: 'HE-ECON2X2-SCHEMA-001',
+          path: `${base}.baseline_model`,
+          message: 'baseline_model must be a non-empty string when present.',
+        });
+      }
+      if (
+        entry.baseline_harness !== undefined &&
+        (typeof entry.baseline_harness !== 'string' || entry.baseline_harness.trim().length === 0)
+      ) {
+        issues.push({
+          code: 'HE-ECON2X2-SCHEMA-001',
+          path: `${base}.baseline_harness`,
+          message: 'baseline_harness must be a non-empty string when present.',
+        });
+      }
+    } else {
+      // Defect case (or invalid case_kind fallback)
+      if (baselineStatus === 'unmeasured_offline_pending_calibration') {
+        if (entry.baseline_pass_rate !== undefined && entry.baseline_pass_rate !== null) {
+          issues.push({
+            code: 'HE-ECON2X2-SCHEMA-001',
+            path: `${base}.baseline_pass_rate`,
+            message:
+              "Unmeasured defect case (baseline_status='unmeasured_offline_pending_calibration') must omit baseline_pass_rate or set it to null.",
+          });
+        }
+        if (requireMeasuredBaseline) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_status`,
+            message: `Defect case '${String(entry.case_id)}' is unmeasured_offline_pending_calibration; live 2x2 preflight requires baseline_status='measured' with baseline_pass_rate < ${Math.min(maxBaselinePassRate, MAX_UNSATURATED_BASELINE_PASS_RATE)}.`,
+          });
+        }
+      } else {
+        if (typeof entry.baseline_pass_rate !== 'number' || !Number.isFinite(entry.baseline_pass_rate)) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_pass_rate`,
+            message: 'Missing or non-finite baseline_pass_rate: headroom proof is required before execution.',
+          });
+        } else if (entry.baseline_pass_rate < 0 || entry.baseline_pass_rate > 1) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_pass_rate`,
+            message: `baseline_pass_rate must be in [0, 1], got ${entry.baseline_pass_rate}.`,
+          });
+        } else if (
+          entry.baseline_pass_rate >= MAX_UNSATURATED_BASELINE_PASS_RATE ||
+          entry.baseline_pass_rate >= maxBaselinePassRate
+        ) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_pass_rate`,
+            message: `Defect case '${String(entry.case_id)}' is saturated: baseline_pass_rate=${entry.baseline_pass_rate} >= ${Math.min(maxBaselinePassRate, MAX_UNSATURATED_BASELINE_PASS_RATE)} headroom ceiling.`,
+          });
+        }
 
-    if (!isPositiveInt(entry.baseline_n_trials) || (requireProvenance && entry.baseline_n_trials < minBaselineTrials)) {
-      issues.push({
-        code: 'HE-ECON2X2-SATURATED-001',
-        path: `${base}.baseline_n_trials`,
-        message: `Case '${String(entry.case_id)}' lacks baseline headroom proof: baseline_n_trials must be an integer >= ${requireProvenance ? minBaselineTrials : 1}.`,
-      });
-    }
-    if (typeof entry.baseline_model !== 'string' || entry.baseline_model.trim().length === 0) {
-      issues.push({
-        code: 'HE-ECON2X2-SATURATED-001',
-        path: `${base}.baseline_model`,
-        message: `Case '${String(entry.case_id)}' lacks required baseline_model provenance.`,
-      });
-    }
-    if (typeof entry.baseline_harness !== 'string' || entry.baseline_harness.trim().length === 0) {
-      issues.push({
-        code: 'HE-ECON2X2-SATURATED-001',
-        path: `${base}.baseline_harness`,
-        message: `Case '${String(entry.case_id)}' lacks required baseline_harness provenance.`,
-      });
+        if (!isPositiveInt(entry.baseline_n_trials) || (requireProvenance && entry.baseline_n_trials < minBaselineTrials)) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_n_trials`,
+            message: `Case '${String(entry.case_id)}' lacks baseline headroom proof: baseline_n_trials must be an integer >= ${requireProvenance ? minBaselineTrials : 1}.`,
+          });
+        }
+        if (typeof entry.baseline_model !== 'string' || entry.baseline_model.trim().length === 0) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_model`,
+            message: `Case '${String(entry.case_id)}' lacks required baseline_model provenance.`,
+          });
+        }
+        if (typeof entry.baseline_harness !== 'string' || entry.baseline_harness.trim().length === 0) {
+          issues.push({
+            code: 'HE-ECON2X2-SATURATED-001',
+            path: `${base}.baseline_harness`,
+            message: `Case '${String(entry.case_id)}' lacks required baseline_harness provenance.`,
+          });
+        }
+      }
     }
 
     if (typeof entry.split !== 'string' || !VALID_SPLITS.has(entry.split)) {
@@ -383,11 +558,160 @@ export function validateGymCaseManifest(
       });
     }
 
+    if (
+      entry.prompt_sha256 !== undefined &&
+      (typeof entry.prompt_sha256 !== 'string' || !SHA64_RE.test(entry.prompt_sha256))
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.prompt_sha256`,
+        message: 'prompt_sha256 must be a 64-char lowercase hex SHA-256 digest when present.',
+      });
+    }
+
+    if (
+      entry.prompt_ref !== undefined &&
+      (typeof entry.prompt_ref !== 'string' ||
+        entry.prompt_ref.trim().length === 0 ||
+        entry.prompt_ref.startsWith('/') ||
+        TRAVERSAL_RE.test(entry.prompt_ref))
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.prompt_ref`,
+        message: "prompt_ref must be a non-empty relative path without leading '/' or '..'.",
+      });
+    }
+
+    if (entry.provenance !== undefined) {
+      if (!isPlainObject(entry.provenance)) {
+        issues.push({
+          code: 'HE-ECON2X2-SCHEMA-001',
+          path: `${base}.provenance`,
+          message: 'provenance must be an object when present.',
+        });
+      } else {
+        const prov = entry.provenance;
+        assertNoUnknownKeys(prov, PROVENANCE_KEYS, `${base}.provenance`, issues);
+        for (const strKey of ['source_kind', 'family', 'repo_visibility', 'issue_url'] as const) {
+          if (prov[strKey] !== undefined && (typeof prov[strKey] !== 'string' || prov[strKey].trim().length === 0)) {
+            issues.push({
+              code: 'HE-ECON2X2-SCHEMA-001',
+              path: `${base}.provenance.${strKey}`,
+              message: `provenance.${strKey} must be a non-empty string when present.`,
+            });
+          }
+        }
+        if (prov.issue_number !== undefined && !isPositiveInt(prov.issue_number)) {
+          issues.push({
+            code: 'HE-ECON2X2-SCHEMA-001',
+            path: `${base}.provenance.issue_number`,
+            message: 'provenance.issue_number must be a positive integer when present.',
+          });
+        }
+        for (const boolKey of ['issue_le_base', 'issue_lt_fix_pr', 'base_le_closed', 'overlaps_calibration_probes'] as const) {
+          if (prov[boolKey] !== undefined && typeof prov[boolKey] !== 'boolean') {
+            issues.push({
+              code: 'HE-ECON2X2-SCHEMA-001',
+              path: `${base}.provenance.${boolKey}`,
+              message: `provenance.${boolKey} must be a boolean when present.`,
+            });
+          }
+        }
+      }
+    }
+
+    if (
+      entry.source_pack_id !== undefined &&
+      (typeof entry.source_pack_id !== 'string' || entry.source_pack_id.trim().length === 0)
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.source_pack_id`,
+        message: 'source_pack_id must be a non-empty string when present.',
+      });
+    }
+
+    if (
+      entry.source_pack_sha256 !== undefined &&
+      (typeof entry.source_pack_sha256 !== 'string' || !SHA64_RE.test(entry.source_pack_sha256))
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.source_pack_sha256`,
+        message: 'source_pack_sha256 must be a 64-char lowercase hex SHA-256 digest when present.',
+      });
+    }
+
+    if (entry.harbor_env !== undefined) {
+      if (!isPlainObject(entry.harbor_env)) {
+        issues.push({
+          code: 'HE-ECON2X2-SCHEMA-001',
+          path: `${base}.harbor_env`,
+          message: 'harbor_env must be an object when present.',
+        });
+      } else {
+        const he = entry.harbor_env;
+        assertNoUnknownKeys(he, HARBOR_ENV_KEYS, `${base}.harbor_env`, issues);
+        for (const k of ['runtime', 'workdir_env_var'] as const) {
+          if (he[k] !== undefined && (typeof he[k] !== 'string' || he[k].trim().length === 0)) {
+            issues.push({
+              code: 'HE-ECON2X2-SCHEMA-001',
+              path: `${base}.harbor_env.${k}`,
+              message: `harbor_env.${k} must be a non-empty string when present.`,
+            });
+          }
+        }
+        if (
+          he.strictly_outside_agent_workspace !== undefined &&
+          typeof he.strictly_outside_agent_workspace !== 'boolean'
+        ) {
+          issues.push({
+            code: 'HE-ECON2X2-SCHEMA-001',
+            path: `${base}.harbor_env.strictly_outside_agent_workspace`,
+            message: 'harbor_env.strictly_outside_agent_workspace must be a boolean when present.',
+          });
+        }
+        if (
+          he.image_digest !== undefined &&
+          (typeof he.image_digest !== 'string' || !IMAGE_DIGEST_RE.test(he.image_digest))
+        ) {
+          issues.push({
+            code: 'HE-ECON2X2-SCHEMA-001',
+            path: `${base}.harbor_env.image_digest`,
+            message: 'harbor_env.image_digest must match ^sha256:[0-9a-f]{64}$ when present.',
+          });
+        }
+      }
+    }
+
     if (entry.max_wall_s !== undefined && !isPositiveFinite(entry.max_wall_s)) {
       issues.push({
         code: 'HE-ECON2X2-SCHEMA-001',
         path: `${base}.max_wall_s`,
         message: 'max_wall_s must be a positive finite number when present.',
+      });
+    }
+
+    if (
+      entry.language !== undefined &&
+      (typeof entry.language !== 'string' || entry.language.trim().length === 0)
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.language`,
+        message: 'language must be a non-empty string when present.',
+      });
+    }
+
+    if (
+      entry.tags !== undefined &&
+      (!Array.isArray(entry.tags) || !entry.tags.every((t) => typeof t === 'string' && t.trim().length > 0))
+    ) {
+      issues.push({
+        code: 'HE-ECON2X2-SCHEMA-001',
+        path: `${base}.tags`,
+        message: 'tags must be an array of non-empty strings when present.',
       });
     }
   });
@@ -438,6 +762,16 @@ function budgetsEqual(a: FrozenCellBudget, b: FrozenCellBudget): boolean {
 export interface ValidatePlanOptions {
   /** Allow openclaw-workspace (metered shipped housekeeping) alongside unconfounded_primary adapters. */
   allowMeteredHousekeeping?: boolean;
+  /**
+   * Explicitly opt in to an uncontrolled exploratory plan that mixes billing route classes
+   * across models (default false; primary controlled validation always rejects mixed route classes).
+   */
+  allowExploratoryMixedRouteClass?: boolean;
+  /**
+   * Allow binding an unmeasured offline manifest to a draft plan (default false;
+   * live/factorial validation always requires measured defect headroom).
+   */
+  allowUnmeasuredOfflineBinding?: boolean;
 }
 
 /**
@@ -445,7 +779,8 @@ export interface ValidatePlanOptions {
  *   - Exact 2 matched frontier models (google/gemini-4-neon & anthropic/claude-opus-5-5).
  *   - Exact 2 distinct eligible interfaces natively executing both models.
  *   - Exact 4 cells covering identical case sets, identical base SHAs, identical oracle SHAs,
- *     identical attempts_per_case, and identical frozen budgets.
+ *     identical attempts_per_case, identical frozen budgets, uniform billing route class
+ *     (direct-native OR openrouter-zdr), and controlled wire_effort constancy.
  */
 export function validateFactorialPlan(
   plan: FactorialPlan,
@@ -453,6 +788,8 @@ export function validateFactorialPlan(
   options: ValidatePlanOptions = {},
 ): ValidationResult {
   const allowMeteredHousekeeping = options.allowMeteredHousekeeping ?? true;
+  const allowExploratoryMixedRouteClass = options.allowExploratoryMixedRouteClass ?? false;
+  const allowUnmeasuredOfflineBinding = options.allowUnmeasuredOfflineBinding ?? false;
   const issues: ValidationIssue[] = [];
 
   if (plan.schema_version !== SCHEMA_VERSION_FACTORIAL_PLAN) {
@@ -476,6 +813,43 @@ export function validateFactorialPlan(
       code: 'HE-ECON2X2-BALANCE-001',
       path: 'attempts_per_case',
       message: 'attempts_per_case must be a positive integer.',
+    });
+  }
+
+  if (!Number.isSafeInteger(plan.bootstrap_seed)) {
+    issues.push({
+      code: 'HE-ECON2X2-BALANCE-001',
+      path: 'bootstrap_seed',
+      message: 'bootstrap_seed must be a finite safe integer.',
+    });
+  }
+
+  if (!Number.isSafeInteger(plan.bootstrap_draws) || plan.bootstrap_draws < 1000) {
+    issues.push({
+      code: 'HE-ECON2X2-BALANCE-001',
+      path: 'bootstrap_draws',
+      message: 'bootstrap_draws must be a safe integer >= 1000.',
+    });
+  }
+
+  if (!allowUnmeasuredOfflineBinding) {
+    for (const c of manifest.cases) {
+      if (c.case_kind === 'defect' && c.baseline_status === 'unmeasured_offline_pending_calibration') {
+        issues.push({
+          code: 'HE-ECON2X2-SATURATED-001',
+          path: `manifest.cases.${c.case_id}.baseline_status`,
+          message: `Defect case '${c.case_id}' is unmeasured_offline_pending_calibration; live 2x2 factorial plan requires measured headroom < ${MAX_UNSATURATED_BASELINE_PASS_RATE}.`,
+        });
+      }
+    }
+  }
+
+  if (plan.allow_mixed_billing_route_classes === true && !allowExploratoryMixedRouteClass) {
+    issues.push({
+      code: 'HE-ECON2X2-BALANCE-001',
+      path: 'allow_mixed_billing_route_classes',
+      message:
+        'Plan declares allow_mixed_billing_route_classes=true (uncontrolled exploratory run), which fails primary controlled 2x2 validation.',
     });
   }
 
@@ -559,7 +933,11 @@ export function validateFactorialPlan(
   const refBudget = plan.cells[0]!.budget;
   const requireCrossModelWireParity = plan.require_cross_model_wire_effort_parity ?? true;
   const refWireEffort = plan.cells[0]!.wire_effort;
-  const perModelControl = new Map<string, { cell_id: string; provider: string; billing_route: string; requested_effort: string; wire_effort: string }>();
+  const refRouteClass = classifyBillingRoute(plan.cells[0]!.billing_route, plan.cells[0]!.provider);
+  const perModelControl = new Map<
+    string,
+    { cell_id: string; provider: string; billing_route: string; requested_effort: string; wire_effort: string }
+  >();
 
   plan.cells.forEach((cell, idx) => {
     const p = `cells[${idx}]`;
@@ -596,6 +974,24 @@ export function validateFactorialPlan(
         path: `${p}.billing_route`,
         message: `Cell '${cell.cell_id}' must declare a non-empty billing_route.`,
       });
+    } else {
+      const routeClass = classifyBillingRoute(cell.billing_route, cell.provider);
+      const allowMixed = allowExploratoryMixedRouteClass && plan.allow_mixed_billing_route_classes === true;
+      if (!allowMixed) {
+        if (routeClass === 'other') {
+          issues.push({
+            code: 'HE-ECON2X2-BALANCE-001',
+            path: `${p}.billing_route`,
+            message: `Cell '${cell.cell_id}' billing_route '${cell.billing_route}' is not a recognized uniform route class (direct-native '${cell.provider}-native' or 'openrouter-zdr').`,
+          });
+        } else if (idx > 0 && routeClass !== refRouteClass) {
+          issues.push({
+            code: 'HE-ECON2X2-BALANCE-001',
+            path: `${p}.billing_route`,
+            message: `Cell '${cell.cell_id}' billing route class '${routeClass}' ('${cell.billing_route}') conflicts with '${plan.cells[0]!.cell_id}' route class '${refRouteClass}' ('${plan.cells[0]!.billing_route}'); controlled 2x2 matrices require a uniform route class across all 4 cells.`,
+          });
+        }
+      }
     }
 
     if (cell.requested_effort !== 'high' && cell.requested_effort !== 'xhigh') {

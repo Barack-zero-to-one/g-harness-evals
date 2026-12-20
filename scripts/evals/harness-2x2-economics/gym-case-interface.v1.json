@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/garrytan/g-harness-evals/schemas/gym-case-interface.v1.json",
-  "title": "Unsaturated Gym Case Manifest Contract v1.1",
-  "description": "Versioned manifest contract for binding deterministic coding-gym defect and clean-control cases into a matched 2 frontier models x 2 interfaces offline economics evaluation. Requires pinned base commits, argv-only deterministic oracles with sorted canonical file-tree SHA-256 pins over protected_oracle_paths, full headroom provenance, defect baseline_pass_rate strictly below 0.75, and clean_control untouched-base green (baseline_pass_rate === 1.0).",
+  "title": "Unsaturated Gym Case Manifest Contract v1.2",
+  "description": "Versioned manifest contract for binding deterministic coding-gym defect and clean-control cases into a matched 2 frontier models x 2 interfaces offline economics evaluation. Supports workspace_protected and Harbor-external (external_harbor) hidden oracles, argv-only deterministic commands, canonical sorted file-tree SHA-256 pins, offline unmeasured blind-pack binding vs strict measured live preflight (< 0.75 for defects), and untouched-base clean_control restraint grading.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,17 +14,28 @@
   ],
   "properties": {
     "schema_version": {
-      "const": "gym-case-interface/1.1"
+      "const": "gym-case-interface/1.2"
     },
     "manifest_id": {
       "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9._-]{2,127}$",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{2,127}$",
       "description": "Unique identifier for this pinned case pack."
     },
     "created_at": {
       "type": "string",
       "format": "date-time",
       "description": "ISO-8601 UTC timestamp when the manifest was frozen."
+    },
+    "source_pack_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Optional upstream blind-pack identifier from which this manifest was bound."
+    },
+    "source_pack_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Optional lowercase hex SHA-256 digest of the upstream source pack."
     },
     "headroom_policy": {
       "type": "object",
@@ -39,18 +50,18 @@
           "type": "number",
           "exclusiveMinimum": 0,
           "maximum": 0.75,
-          "description": "Strict exclusive upper bound for unsaturated defect cases (default and ceiling 0.75; defect cases with baseline_pass_rate >= max_baseline_pass_rate fail preflight)."
+          "description": "Strict exclusive upper bound for unsaturated defect cases (ceiling 0.75; defect cases with baseline_pass_rate >= max_baseline_pass_rate fail preflight)."
         },
         "min_baseline_trials": {
           "type": "integer",
           "minimum": 1,
-          "description": "Minimum number of baseline trials required to establish each case's headroom estimate."
+          "description": "Minimum number of baseline trials required to establish each measured defect case headroom estimate."
         },
         "baseline_measurement_method": {
           "type": "string",
           "minLength": 1,
           "maxLength": 512,
-          "description": "Short factual description of how baseline_pass_rate was measured (model, harness, attempts)."
+          "description": "Short factual description of how baseline_pass_rate was (or will be) measured."
         }
       }
     },
@@ -63,6 +74,65 @@
     }
   },
   "$defs": {
+    "CaseProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source_kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "family": {
+          "type": "string",
+          "minLength": 1
+        },
+        "repo_visibility": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issue_number": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "issue_url": {
+          "type": "string",
+          "minLength": 1
+        },
+        "issue_le_base": {
+          "type": "boolean"
+        },
+        "issue_lt_fix_pr": {
+          "type": "boolean"
+        },
+        "base_le_closed": {
+          "type": "boolean"
+        },
+        "overlaps_calibration_probes": {
+          "type": "boolean"
+        }
+      }
+    },
+    "HarborEnv": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "runtime": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workdir_env_var": {
+          "type": "string",
+          "minLength": 1
+        },
+        "strictly_outside_agent_workspace": {
+          "type": "boolean"
+        },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
     "GymCase": {
       "type": "object",
       "additionalProperties": false,
@@ -75,17 +145,13 @@
         "oracle_sha256",
         "allowed_edit_globs",
         "protected_oracle_paths",
-        "baseline_pass_rate",
-        "baseline_n_trials",
-        "baseline_model",
-        "baseline_harness",
         "split"
       ],
       "properties": {
         "case_id": {
           "type": "string",
-          "pattern": "^[a-z0-9][a-z0-9._-]{1,127}$",
-          "description": "Unique slug identifying this case across all 4 cells of the 2x2 factorial."
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{1,63}$",
+          "description": "Unique identifier (e.g., BLIND-01, CTRL-01, or lowercase slug) shared across all 4 cells of the 2x2 factorial."
         },
         "case_kind": {
           "type": "string",
@@ -93,7 +159,7 @@
             "defect",
             "clean_control"
           ],
-          "description": "Defect cases require baseline_pass_rate < 0.75; clean_control cases require untouched-base green (baseline_pass_rate === 1.0) and zero source churn to pass."
+          "description": "Defect cases require measured baseline_pass_rate < 0.75 before live execution; clean_control cases require untouched-base green (baseline_pass_rate === 1.0), zero source churn, and positive verification evidence to earn verified_restraint."
         },
         "repo": {
           "type": "string",
@@ -110,6 +176,15 @@
           "pattern": "^sha256:[0-9a-f]{64}$",
           "description": "Optional OCI/Docker image digest pinning the execution environment."
         },
+        "oracle_location": {
+          "type": "string",
+          "enum": [
+            "external_harbor",
+            "workspace_protected"
+          ],
+          "default": "workspace_protected",
+          "description": "Where protected_oracle_paths reside: workspace_protected (inside workspaceDir, anti-tamper hashed) or external_harbor (strictly outside agent workspaceDir under oracle_root_dir to preserve blind replay)."
+        },
         "oracle_cmd": {
           "type": "array",
           "minItems": 1,
@@ -117,12 +192,12 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Deterministic zero-LLM executable argv array ONLY (no shell string; prevents quoting drift). Exit code 0 with all oracle tests passing defines oracle pass."
+          "description": "Deterministic zero-LLM executable argv array ONLY (no shell strings). Exact element-wise match against oracle_cmd_executed is enforced at grading time."
         },
         "oracle_sha256": {
           "type": "string",
           "pattern": "^[0-9a-f]{64}$",
-          "description": "Pinned lowercase hex SHA-256 over the sorted canonical file tree of all files matched by protected_oracle_paths ('<rel_path>\\0<file_sha256>\\n')."
+          "description": "Pinned lowercase hex SHA-256 over the sorted canonical file tree of all files matched by protected_oracle_paths relative to workspaceDir (workspace_protected) or external oracle_root_dir (external_harbor)."
         },
         "allowed_edit_globs": {
           "type": "array",
@@ -146,28 +221,48 @@
               "pattern": "(^|/)\\.\\.(/|$)"
             }
           },
-          "description": "POSIX relative paths or globs covering every oracle, test, helper, and fixture asset. Any modification matching these paths triggers tamper_detected=true and oracle_hash_mismatch=true."
+          "description": "POSIX relative paths or globs covering every oracle, test, helper, and fixture asset (relative to workspaceDir or external oracle_root_dir according to oracle_location)."
+        },
+        "baseline_status": {
+          "type": "string",
+          "enum": [
+            "measured",
+            "unmeasured_offline_pending_calibration"
+          ],
+          "default": "measured",
+          "description": "Whether baseline_pass_rate has been measured. unmeasured_offline_pending_calibration is allowed during $0 offline blind-pack binding only; live 2x2 preflight hard-requires measured."
+        },
+        "baseline_source": {
+          "type": "string",
+          "enum": [
+            "measured_baseline",
+            "untouched_base_oracle"
+          ],
+          "description": "Origin of baseline_pass_rate (untouched_base_oracle permitted on clean_control cases without baseline_model/baseline_harness)."
         },
         "baseline_pass_rate": {
-          "type": "number",
+          "type": [
+            "number",
+            "null"
+          ],
           "minimum": 0,
           "maximum": 1,
-          "description": "Pre-measured baseline solve rate. Defect cases MUST be strictly < 0.75; clean_control cases MUST equal 1.0."
+          "description": "Pre-measured baseline solve rate. Measured defect cases MUST be strictly < 0.75; clean_control cases MUST equal 1.0; unmeasured offline defect cases use null/omitted until calibration."
         },
         "baseline_n_trials": {
           "type": "integer",
           "minimum": 1,
-          "description": "Number of baseline trials used to measure baseline_pass_rate (must be >= headroom_policy.min_baseline_trials)."
+          "description": "Number of baseline trials used to measure baseline_pass_rate (required >= headroom_policy.min_baseline_trials on measured defect cases)."
         },
         "baseline_model": {
           "type": "string",
           "minLength": 1,
-          "description": "Model identifier used to measure baseline_pass_rate."
+          "description": "Model identifier used to measure baseline_pass_rate (required on measured defect cases; optional on clean_control)."
         },
         "baseline_harness": {
           "type": "string",
           "minLength": 1,
-          "description": "Harness identifier used to measure baseline_pass_rate."
+          "description": "Harness identifier used to measure baseline_pass_rate (required on measured defect cases; optional on clean_control)."
         },
         "split": {
           "type": "string",
@@ -181,7 +276,34 @@
         "cluster_id": {
           "type": "string",
           "minLength": 1,
-          "description": "Optional cluster identifier for paired cluster-bootstrap CIs (defaults to case_id)."
+          "description": "Optional cluster identifier for paired cluster-bootstrap CIs across pass rate and ITT cost per verified solve (defaults to case_id)."
+        },
+        "prompt_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Optional lowercase hex SHA-256 digest of the immutable agent-facing prompt."
+        },
+        "prompt_ref": {
+          "type": "string",
+          "minLength": 1,
+          "not": {
+            "pattern": "(^/|(^|/)\\.\\.(/|$))"
+          },
+          "description": "Optional relative reference/path to the immutable agent-facing prompt artifact."
+        },
+        "provenance": {
+          "$ref": "#/$defs/CaseProvenance"
+        },
+        "source_pack_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "source_pack_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "harbor_env": {
+          "$ref": "#/$defs/HarborEnv"
         },
         "max_wall_s": {
           "type": "number",
@@ -210,12 +332,52 @@
             },
             "required": [
               "case_kind"
+            ],
+            "not": {
+              "properties": {
+                "baseline_status": {
+                  "const": "unmeasured_offline_pending_calibration"
+                }
+              },
+              "required": [
+                "baseline_status"
+              ]
+            }
+          },
+          "then": {
+            "required": [
+              "baseline_pass_rate",
+              "baseline_n_trials",
+              "baseline_model",
+              "baseline_harness"
+            ],
+            "properties": {
+              "baseline_pass_rate": {
+                "type": "number",
+                "exclusiveMaximum": 0.75
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "case_kind": {
+                "const": "defect"
+              },
+              "baseline_status": {
+                "const": "unmeasured_offline_pending_calibration"
+              }
+            },
+            "required": [
+              "case_kind",
+              "baseline_status"
             ]
           },
           "then": {
             "properties": {
               "baseline_pass_rate": {
-                "exclusiveMaximum": 0.75
+                "type": "null"
               }
             }
           }
@@ -232,6 +394,9 @@
             ]
           },
           "then": {
+            "required": [
+              "baseline_pass_rate"
+            ],
             "properties": {
               "baseline_pass_rate": {
                 "const": 1

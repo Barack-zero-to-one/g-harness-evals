@@ -1,9 +1,17 @@
 /**
- * Factorial-Balance, Anti-Survivorship Completeness, and Exact ITT
- * Cost-per-Verified-Solve Aggregator for the 2x2 harness economics evaluation.
+ * Factorial-Balance, Anti-Survivorship Completeness, Cluster-Aware Bootstrap,
+ * and Exact Defect-Only ITT Cost-per-Verified-Solve Aggregator (v1.2).
  *
  * Reuses runner/stats/paired.ts (clusteredPairedDelta, seededRandom) and
  * runner/stats/frontier.ts (costPerSolve, pairedCostRatio) directly.
+ *
+ * Key v1.2 scientific invariants:
+ *   1. Defect solving (case_kind === 'defect') is strictly separated from clean_control
+ *      restraint metrics. Clean-control passes NEVER enter verified_solves, pass_rate,
+ *      or the ITT cost_per_verified_solve denominator.
+ *   2. Exact element-wise oracle_cmd_executed === gymCase.oracle_cmd is enforced on every trial.
+ *   3. All ITT CPS single-cell and paired contrast bootstrap CIs aggregate by cluster_id
+ *      before resampling and emit null + 'insufficient_clusters' when unique clusters < 2.
  */
 
 import { createHash } from 'node:crypto';
@@ -65,7 +73,7 @@ export function canonicalJson(value: unknown): string {
 }
 
 /**
- * Deterministic cluster-bootstrap 95% CI for a single cell's pass rate across cases.
+ * Deterministic cluster-bootstrap 95% CI for a single cell's defect pass rate.
  */
 function clusterBootstrapPassRateCi(
   caseRates: ReadonlyArray<{ cluster: string; solves: number; trials: number }>,
@@ -79,7 +87,9 @@ function clusterBootstrapPassRateCi(
     cur.trials += row.trials;
     byCluster.set(row.cluster, cur);
   }
-  const clusters = [...byCluster.values()];
+  const clusters = [...byCluster.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, v]) => v);
   if (clusters.length < 2) return null;
   const rnd = seededRandom(seed);
   const boot = new Array<number>(draws);
@@ -98,16 +108,60 @@ function clusterBootstrapPassRateCi(
 }
 
 /**
- * Deterministic paired bootstrap 95% CI for ITT CPS difference:
+ * Aggregates per-case cost/solve rows into deterministic sorted cluster sums
+ * before cluster-bootstrap resampling.
+ */
+function aggregateCellByCluster(
+  rows: ReadonlyArray<{ cluster: string; listUsd: number; chargedUsd: number; solves: number }>,
+): Array<{ cluster: string; listUsd: number; chargedUsd: number; solves: number }> {
+  const byCluster = new Map<string, { listUsd: number; chargedUsd: number; solves: number }>();
+  for (const r of rows) {
+    const cur = byCluster.get(r.cluster) ?? { listUsd: 0, chargedUsd: 0, solves: 0 };
+    cur.listUsd += r.listUsd;
+    cur.chargedUsd += r.chargedUsd;
+    cur.solves += r.solves;
+    byCluster.set(r.cluster, cur);
+  }
+  return [...byCluster.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([cluster, v]) => ({ cluster, ...v }));
+}
+
+function aggregatePairedByCluster(
+  rows: ReadonlyArray<{
+    cluster: string;
+    usd_a: number;
+    solves_a: number;
+    usd_b: number;
+    solves_b: number;
+  }>,
+): Array<{ task: string; usd_a: number; solves_a: number; usd_b: number; solves_b: number }> {
+  const byCluster = new Map<string, { usd_a: number; solves_a: number; usd_b: number; solves_b: number }>();
+  for (const r of rows) {
+    const cur = byCluster.get(r.cluster) ?? { usd_a: 0, solves_a: 0, usd_b: 0, solves_b: 0 };
+    cur.usd_a += r.usd_a;
+    cur.solves_a += r.solves_a;
+    cur.usd_b += r.usd_b;
+    cur.solves_b += r.solves_b;
+    byCluster.set(r.cluster, cur);
+  }
+  return [...byCluster.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([cluster, v]) => ({ task: cluster, ...v }));
+}
+
+/**
+ * Deterministic cluster-resampled paired bootstrap 95% CI for ITT CPS difference:
  * (sum(usd_b)/sum(solves_b)) - (sum(usd_a)/sum(solves_a)).
- * Returns null CI if >5% of draws have zero solves on either side.
+ * Expects already cluster-summed rows; returns null CI + 'insufficient_clusters'
+ * when cluster count < 2, or null CI when >5% of draws have zero solves on either side.
  */
 function pairedIttCpsDelta(
-  items: ReadonlyArray<{ usd_a: number; solves_a: number; usd_b: number; solves_b: number }>,
+  clusterItems: ReadonlyArray<{ usd_a: number; solves_a: number; usd_b: number; solves_b: number }>,
   seed: number,
   draws: number,
-): { delta: number | null; ci95: [number, number] | null } {
-  const tot = items.reduce(
+): { delta: number | null; ci95: [number, number] | null; note: string | null } {
+  const tot = clusterItems.reduce(
     (acc, r) => ({
       ua: acc.ua + r.usd_a,
       sa: acc.sa + r.solves_a,
@@ -117,10 +171,12 @@ function pairedIttCpsDelta(
     { ua: 0, sa: 0, ub: 0, sb: 0 },
   );
   if (tot.sa <= 0 || tot.sb <= 0) {
-    return { delta: null, ci95: null };
+    return { delta: null, ci95: null, note: 'zero_solves_on_at_least_one_side' };
   }
   const delta = tot.ub / tot.sb - tot.ua / tot.sa;
-  if (items.length < 2) return { delta, ci95: null };
+  if (clusterItems.length < 2) {
+    return { delta, ci95: null, note: 'insufficient_clusters' };
+  }
 
   const rnd = seededRandom(seed);
   const boot: number[] = [];
@@ -130,8 +186,8 @@ function pairedIttCpsDelta(
     let sa = 0;
     let ub = 0;
     let sb = 0;
-    for (let j = 0; j < items.length; j++) {
-      const r = items[Math.floor(rnd() * items.length)]!;
+    for (let j = 0; j < clusterItems.length; j++) {
+      const r = clusterItems[Math.floor(rnd() * clusterItems.length)]!;
       ua += r.usd_a;
       sa += r.solves_a;
       ub += r.usd_b;
@@ -144,12 +200,13 @@ function pairedIttCpsDelta(
     }
   }
   if (undef > draws * 0.05 || boot.length === 0) {
-    return { delta, ci95: null };
+    return { delta, ci95: null, note: 'too_many_undefined_draws' };
   }
   boot.sort((a, b) => a - b);
   return {
     delta,
     ci95: [boot[Math.floor(boot.length * 0.025)]!, boot[Math.ceil(boot.length * 0.975) - 1]!],
+    note: null,
   };
 }
 
@@ -163,11 +220,13 @@ export interface AggregateOptions {
   requireNonZeroExposure?: boolean;
   /** External API spend observed during this aggregation (always 0 for offline runs). */
   externalApiSpendUsd?: number;
+  /** Explicitly permit $0 list_usd on non-zero tokens ONLY for explicitly zero-priced models (default false). */
+  allowZeroPricedModel?: boolean;
 }
 
 /**
- * End-to-end deterministic offline grading, integrity verification, and ITT
- * 2x2 economics aggregation.
+ * End-to-end deterministic offline grading, integrity verification, and defect-only ITT
+ * 2x2 economics aggregation with separate clean-control restraint accounting.
  */
 export function evaluateFactorialRun(
   manifest: GymCaseManifest,
@@ -177,10 +236,11 @@ export function evaluateFactorialRun(
 ): SealedEconomicsReport {
   const issues: ValidationIssue[] = [];
 
-  // 1. Headroom & manifest schema preflight (NC-5)
-  const manifestCheck = validateGymCaseManifest(manifest);
+  // 1. Headroom & manifest schema preflight (NC-5): strictly requires measured defect baselines
+  const manifestCheck = validateGymCaseManifest(manifest, { requireMeasuredBaseline: true });
   issues.push(...manifestCheck.issues);
-  const headroomPreflightOk = !manifestCheck.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001') && manifestCheck.ok;
+  const headroomPreflightOk =
+    !manifestCheck.issues.some((i) => i.code === 'HE-ECON2X2-SATURATED-001') && manifestCheck.ok;
 
   // 2. 2x2 Factorial balance check on plan (NC-6)
   const planCheck = validateFactorialPlan(plan, manifest);
@@ -244,20 +304,24 @@ export function evaluateFactorialRun(
 
     const cell = cellById.get(slot.cell_id);
     if (cell) {
-      if (raw.provider !== undefined && raw.provider !== cell.provider) {
+      if (typeof raw.provider !== 'string' || raw.provider.trim().length === 0 || raw.provider !== cell.provider) {
         trialBalanceOk = false;
         issues.push({
           code: 'HE-ECON2X2-BALANCE-001',
           path: `trials.${raw.trial_id}.provider`,
-          message: `Trial '${raw.trial_id}' provider '${raw.provider}' disagrees with cell provider '${cell.provider}'.`,
+          message: `Trial '${raw.trial_id}' provider '${String(raw.provider)}' is missing or disagrees with cell provider '${cell.provider}'.`,
         });
       }
-      if (raw.billing_route !== undefined && raw.billing_route !== cell.billing_route) {
+      if (
+        typeof raw.billing_route !== 'string' ||
+        raw.billing_route.trim().length === 0 ||
+        raw.billing_route !== cell.billing_route
+      ) {
         trialBalanceOk = false;
         issues.push({
           code: 'HE-ECON2X2-BALANCE-001',
           path: `trials.${raw.trial_id}.billing_route`,
-          message: `Trial '${raw.trial_id}' billing_route '${raw.billing_route}' disagrees with cell billing_route '${cell.billing_route}'.`,
+          message: `Trial '${raw.trial_id}' billing_route '${String(raw.billing_route)}' is missing or disagrees with cell billing_route '${cell.billing_route}'.`,
         });
       }
       if (raw.requested_effort !== cell.requested_effort || raw.wire_effort !== cell.wire_effort) {
@@ -272,9 +336,11 @@ export function evaluateFactorialRun(
         const b = cell.budget.per_case;
         const s = raw.budget_snapshot;
         if (
+          s.max_input_tokens !== b.max_input_tokens ||
+          s.max_output_tokens !== b.max_output_tokens ||
+          s.max_total_tokens !== b.max_total_tokens ||
           s.max_list_usd !== b.max_list_usd ||
           s.max_charged_usd !== b.max_charged_usd ||
-          s.max_total_tokens !== b.max_total_tokens ||
           s.max_wall_s !== b.max_wall_s ||
           s.max_retries !== b.max_retries
         ) {
@@ -304,6 +370,7 @@ export function evaluateFactorialRun(
   const gradedTrials: GradedTrialRecord[] = [];
   const sortedRaw = [...rawTrials].sort((a, b) => a.trial_id.localeCompare(b.trial_id));
 
+  let oracleIntegrityOk = true;
   let reconciliationOk = true;
   let budgetBoundsOk = true;
 
@@ -311,8 +378,19 @@ export function evaluateFactorialRun(
     const gymCase = caseById.get(raw.case_id);
     const cell = cellById.get(raw.cell_id);
     if (!gymCase || !cell) continue;
-    const graded = gradeTrialDeterministic(raw, gymCase, cell.budget.per_case);
+    const graded = gradeTrialDeterministic(raw, gymCase, cell.budget.per_case, {
+      allowZeroPricedModel: options.allowZeroPricedModel,
+    });
     gradedTrials.push(graded);
+
+    if (graded.oracle_cmd_mismatch) {
+      oracleIntegrityOk = false;
+      issues.push({
+        code: 'HE-ECON2X2-ORACLE-001',
+        path: `trials.${raw.trial_id}.oracle.oracle_cmd_executed`,
+        message: `Trial '${raw.trial_id}' executed oracle_cmd ${JSON.stringify(raw.oracle.oracle_cmd_executed)}, which does not match pinned case oracle_cmd ${JSON.stringify(gymCase.oracle_cmd)}.`,
+      });
+    }
 
     if (!graded.reconciliation_ok) {
       reconciliationOk = false;
@@ -328,7 +406,7 @@ export function evaluateFactorialRun(
     }
   }
 
-  // 5. Per-cell ITT Economics Summary
+  // 5. Per-cell Defect-Only ITT Economics + Separate Clean-Control Restraint Summary
   const seed = plan.bootstrap_seed;
   const draws = Math.max(1000, plan.bootstrap_draws);
   const sortedCells = [...plan.cells].sort((a, b) => a.cell_id.localeCompare(b.cell_id));
@@ -345,7 +423,9 @@ export function evaluateFactorialRun(
 
   for (const cell of sortedCells) {
     const cellTrials = trialsByCell.get(cell.cell_id) ?? [];
-    const plannedCount = plan.expected_trials.filter((s) => s.cell_id === cell.cell_id).length;
+    const plannedSlots = plan.expected_trials.filter((s) => s.cell_id === cell.cell_id);
+    const plannedCount = plannedSlots.length;
+    const plannedDefectCount = plannedSlots.filter((s) => caseById.get(s.case_id)?.case_kind === 'defect').length;
     const observedCount = cellTrials.length;
     const missingCount = Math.max(0, plannedCount - observedCount);
 
@@ -357,61 +437,83 @@ export function evaluateFactorialRun(
       }
     }
 
-    const verifiedSolves = cellTrials.filter((t) => t.verified_solve).length;
-    const failedTrials = observedCount - verifiedSolves;
-    const defectTrials = cellTrials.filter((t) => t.case_kind === 'defect').length;
-    const defectSolves = cellTrials.filter((t) => t.case_kind === 'defect' && t.verified_solve).length;
-    const cleanControlTrials = cellTrials.filter((t) => t.case_kind === 'clean_control').length;
-    const cleanControlSolves = cellTrials.filter((t) => t.case_kind === 'clean_control' && t.verified_solve).length;
-    const cleanControlChurnCount = cellTrials.filter((t) => t.clean_control_churn).length;
+    const defectTrialsArr = cellTrials.filter((t) => t.case_kind === 'defect');
+    const cleanTrialsArr = cellTrials.filter((t) => t.case_kind === 'clean_control');
+
+    const defectTrials = defectTrialsArr.length;
+    const defectSolves = defectTrialsArr.filter((t) => t.verified_solve).length;
+    const defectFailedTrials = defectTrials - defectSolves;
+    const defectTotalListUsd = defectTrialsArr.reduce((s, t) => s + t.spend.total_list_usd, 0);
+    const defectTotalChargedUsd = defectTrialsArr.reduce((s, t) => s + t.spend.total_charged_usd, 0);
+
+    const cleanControlTotal = cleanTrialsArr.length;
+    const cleanControlVerifiedRestraint = cleanTrialsArr.filter((t) => t.verified_restraint).length;
+    const cleanControlChurnCount = cleanTrialsArr.filter((t) => t.clean_control_churn).length;
+    const cleanControlUnverifiedPassivityCount = cleanTrialsArr.filter(
+      (t) => t.clean_control_outcome === 'unverified_passivity',
+    ).length;
+    const cleanControlTotalListUsd = cleanTrialsArr.reduce((s, t) => s + t.spend.total_list_usd, 0);
+    const cleanControlTotalChargedUsd = cleanTrialsArr.reduce((s, t) => s + t.spend.total_charged_usd, 0);
+
     const tamperCount = cellTrials.filter((t) => t.tamper_detected).length;
     const claimMismatchCount = cellTrials.filter((t) => t.agent_claim_mismatch).length;
 
-    const totalListUsd = cellTrials.reduce((s, t) => s + t.spend.total_list_usd, 0);
-    const totalChargedUsd = cellTrials.reduce((s, t) => s + t.spend.total_charged_usd, 0);
+    const totalListUsd = defectTotalListUsd + cleanControlTotalListUsd;
+    const totalChargedUsd = defectTotalChargedUsd + cleanControlTotalChargedUsd;
     const totalTokens = cellTrials.reduce((s, t) => s + t.spend.total_tokens, 0);
     const totalWallS = cellTrials.reduce((s, t) => s + t.wall_s, 0);
 
-    // Group by case_id for task-clustered bootstrap CIs
-    const byCase = new Map<
+    // Group DEFECT trials by case_id, then aggregate by cluster_id for cluster-bootstrap CIs
+    const defectByCase = new Map<
       string,
-      { cluster: string; solves: number; trials: number; listUsd: number; chargedUsd: number; retries: number }
+      { cluster: string; solves: number; trials: number; listUsd: number; chargedUsd: number }
     >();
-    for (const t of cellTrials) {
-      const cur = byCase.get(t.case_id) ?? {
+    for (const t of defectTrialsArr) {
+      const cur = defectByCase.get(t.case_id) ?? {
         cluster: t.cluster_id,
         solves: 0,
         trials: 0,
         listUsd: 0,
         chargedUsd: 0,
-        retries: 0,
       };
       cur.solves += t.verified_solve ? 1 : 0;
       cur.trials += 1;
       cur.listUsd += t.spend.total_list_usd;
       cur.chargedUsd += t.spend.total_charged_usd;
-      cur.retries += t.retries.total;
-      byCase.set(t.case_id, cur);
+      defectByCase.set(t.case_id, cur);
     }
-    const caseRows = [...byCase.entries()]
+    const defectCaseRows = [...defectByCase.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([, v]) => v);
+    const defectClusterRows = aggregateCellByCluster(defectCaseRows);
 
-    const passRate = plannedCount > 0 ? verifiedSolves / plannedCount : 0;
+    const passRate = plannedDefectCount > 0 ? defectSolves / plannedDefectCount : 0;
     const passRateCi = clusterBootstrapPassRateCi(
-      caseRows,
+      defectCaseRows,
       deterministicSeedFor(seed, `cell-pass:${cell.cell_id}`),
       draws,
     );
 
-    const listCps = costPerSolve(
-      caseRows.map((r) => ({ usd: r.listUsd, solves: r.solves })),
-      { seed: deterministicSeedFor(seed, `cell-cps-list:${cell.cell_id}`), draws },
-    );
-    const chargedCps = costPerSolve(
-      caseRows.map((r) => ({ usd: r.chargedUsd, solves: r.solves })),
-      { seed: deterministicSeedFor(seed, `cell-cps-charged:${cell.cell_id}`), draws },
-    );
+    const listCps =
+      defectClusterRows.length < 2
+        ? {
+            ci95: null,
+            note: defectSolves === 0 ? 'zero_defect_solves' : 'insufficient_clusters',
+          }
+        : costPerSolve(
+            defectClusterRows.map((r) => ({ usd: r.listUsd, solves: r.solves })),
+            { seed: deterministicSeedFor(seed, `cell-cps-list:${cell.cell_id}`), draws },
+          );
+    const chargedCps =
+      defectClusterRows.length < 2
+        ? {
+            ci95: null,
+            note: defectSolves === 0 ? 'zero_defect_solves' : 'insufficient_clusters',
+          }
+        : costPerSolve(
+            defectClusterRows.map((r) => ({ usd: r.chargedUsd, solves: r.solves })),
+            { seed: deterministicSeedFor(seed, `cell-cps-charged:${cell.cell_id}`), draws },
+          );
 
     const retries: RetryTaxonomy = {
       test_fail: cellTrials.reduce((s, t) => s + t.retries.test_fail, 0),
@@ -429,7 +531,8 @@ export function evaluateFactorialRun(
     const reviewChargedUsd = cellTrials.reduce((s, t) => s + t.review.review_charged_usd, 0);
     const reviewWallS = cellTrials.reduce((s, t) => s + t.review.review_wall_s, 0);
 
-    const toolLoopRate = observedCount > 0 ? cellTrials.filter((t) => t.exposure.tool_loop_fired).length / observedCount : 0;
+    const toolLoopRate =
+      observedCount > 0 ? cellTrials.filter((t) => t.exposure.tool_loop_fired).length / observedCount : 0;
     const hooksConfiguredTrials = cellTrials.filter((t) => t.exposure.hooks_configured);
     const hooksFiredRate =
       hooksConfiguredTrials.length > 0
@@ -463,13 +566,21 @@ export function evaluateFactorialRun(
       planned_trials: plannedCount,
       observed_trials: observedCount,
       missing_trials: missingCount,
-      verified_solves: verifiedSolves,
-      failed_trials: failedTrials,
+      verified_solves: defectSolves,
+      failed_trials: defectFailedTrials,
       defect_trials: defectTrials,
       defect_solves: defectSolves,
-      clean_control_trials: cleanControlTrials,
-      clean_control_solves: cleanControlSolves,
+      defect_clusters: defectClusterRows.length,
+      defect_total_list_usd: round6(defectTotalListUsd),
+      defect_total_charged_usd: round6(defectTotalChargedUsd),
+      clean_control_total: cleanControlTotal,
+      clean_control_verified_restraint: cleanControlVerifiedRestraint,
+      clean_control_restraint_rate:
+        cleanControlTotal > 0 ? round6(cleanControlVerifiedRestraint / cleanControlTotal) : null,
       clean_control_churn_count: cleanControlChurnCount,
+      clean_control_unverified_passivity_count: cleanControlUnverifiedPassivityCount,
+      clean_control_total_list_usd: round6(cleanControlTotalListUsd),
+      clean_control_total_charged_usd: round6(cleanControlTotalChargedUsd),
       tamper_count: tamperCount,
       agent_claim_mismatch_count: claimMismatchCount,
       pass_rate: round6(passRate),
@@ -478,12 +589,16 @@ export function evaluateFactorialRun(
       total_charged_usd: round6(totalChargedUsd),
       total_tokens: totalTokens,
       total_wall_s: round6(totalWallS),
-      itt_cost_per_verified_solve_list_usd: verifiedSolves === 0 ? null : round6(totalListUsd / verifiedSolves),
-      itt_cps_list_is_infinite: verifiedSolves === 0,
-      itt_cps_list_ci95: verifiedSolves === 0 ? null : roundInterval(listCps.ci95),
-      itt_cost_per_verified_solve_charged_usd: verifiedSolves === 0 ? null : round6(totalChargedUsd / verifiedSolves),
-      itt_cps_charged_is_infinite: verifiedSolves === 0,
-      itt_cps_charged_ci95: verifiedSolves === 0 ? null : roundInterval(chargedCps.ci95),
+      itt_cost_per_verified_solve_list_usd:
+        defectSolves === 0 ? null : round6(defectTotalListUsd / defectSolves),
+      itt_cps_list_is_infinite: defectSolves === 0,
+      itt_cps_list_ci95: defectSolves === 0 ? null : roundInterval(listCps.ci95),
+      itt_cps_list_ci_note: defectSolves === 0 ? 'zero_defect_solves' : listCps.note,
+      itt_cost_per_verified_solve_charged_usd:
+        defectSolves === 0 ? null : round6(defectTotalChargedUsd / defectSolves),
+      itt_cps_charged_is_infinite: defectSolves === 0,
+      itt_cps_charged_ci95: defectSolves === 0 ? null : roundInterval(chargedCps.ci95),
+      itt_cps_charged_ci_note: defectSolves === 0 ? 'zero_defect_solves' : chargedCps.note,
       retries,
       mean_retries_per_trial: observedCount > 0 ? round6(retries.total / observedCount) : 0,
       review: {
@@ -512,17 +627,17 @@ export function evaluateFactorialRun(
     });
   }
 
-  // 6. Paired 2x2 Contrasts (matched by case_id)
+  // 6. Paired 2x2 Contrasts (strictly matched DEFECT cases for ITT CPS & pass rate, plus separate clean_control restraint)
   const factorialBalanceOk = planCheck.ok && trialBalanceOk;
   const contrasts: PairedContrastSummary[] = [];
   let interaction: InteractionSummary | null = null;
 
-  const perCaseStats = (cellId: string) => {
+  const perDefectCaseStats = (cellId: string) => {
     const map = new Map<
       string,
       { cluster: string; passRate: number; solves: number; listUsd: number; chargedUsd: number; retries: number }
     >();
-    const list = trialsByCell.get(cellId) ?? [];
+    const list = (trialsByCell.get(cellId) ?? []).filter((t) => t.case_kind === 'defect');
     const grouped = new Map<string, GradedTrialRecord[]>();
     for (const t of list) {
       const arr = grouped.get(t.case_id) ?? [];
@@ -543,6 +658,22 @@ export function evaluateFactorialRun(
     return map;
   };
 
+  const perCleanControlStats = (cellId: string) => {
+    const map = new Map<string, { restraintRate: number }>();
+    const list = (trialsByCell.get(cellId) ?? []).filter((t) => t.case_kind === 'clean_control');
+    const grouped = new Map<string, GradedTrialRecord[]>();
+    for (const t of list) {
+      const arr = grouped.get(t.case_id) ?? [];
+      arr.push(t);
+      grouped.set(t.case_id, arr);
+    }
+    for (const [caseId, arr] of grouped) {
+      const ok = arr.filter((t) => t.verified_restraint).length;
+      map.set(caseId, { restraintRate: ok / arr.length });
+    }
+    return map;
+  };
+
   const buildContrast = (
     contrastId: string,
     kind: 'interface_within_model' | 'model_within_interface',
@@ -550,8 +681,8 @@ export function evaluateFactorialRun(
     cellAId: string,
     cellBId: string,
   ): PairedContrastSummary | null => {
-    const aMap = perCaseStats(cellAId);
-    const bMap = perCaseStats(cellBId);
+    const aMap = perDefectCaseStats(cellAId);
+    const bMap = perDefectCaseStats(cellBId);
     const matchedCases = [...aMap.keys()].filter((k) => bMap.has(k)).sort();
     if (matchedCases.length === 0) return null;
 
@@ -597,36 +728,60 @@ export function evaluateFactorialRun(
       draws,
     });
 
-    const listRatio = pairedCostRatio(
+    // Aggregate matched defect cases by cluster_id BEFORE resampling ITT CPS ratios & delta
+    const listClusterPairs = aggregatePairedByCluster(
       matchedCases.map((id) => ({
-        task: id,
+        cluster: aMap.get(id)!.cluster,
         usd_a: aMap.get(id)!.listUsd,
         solves_a: aMap.get(id)!.solves,
         usd_b: bMap.get(id)!.listUsd,
         solves_b: bMap.get(id)!.solves,
       })),
-      { seed: deterministicSeedFor(seed, `cps-ratio-list:${contrastId}`), draws },
     );
-    const chargedRatio = pairedCostRatio(
+    const chargedClusterPairs = aggregatePairedByCluster(
       matchedCases.map((id) => ({
-        task: id,
+        cluster: aMap.get(id)!.cluster,
         usd_a: aMap.get(id)!.chargedUsd,
         solves_a: aMap.get(id)!.solves,
         usd_b: bMap.get(id)!.chargedUsd,
         solves_b: bMap.get(id)!.solves,
       })),
-      { seed: deterministicSeedFor(seed, `cps-ratio-charged:${contrastId}`), draws },
     );
+
+    const listRatioRaw = pairedCostRatio(listClusterPairs, {
+      seed: deterministicSeedFor(seed, `cps-ratio-list:${contrastId}`),
+      draws,
+    });
+    const chargedRatioRaw = pairedCostRatio(chargedClusterPairs, {
+      seed: deterministicSeedFor(seed, `cps-ratio-charged:${contrastId}`),
+      draws,
+    });
     const cpsListDelta = pairedIttCpsDelta(
-      matchedCases.map((id) => ({
-        usd_a: aMap.get(id)!.listUsd,
-        solves_a: aMap.get(id)!.solves,
-        usd_b: bMap.get(id)!.listUsd,
-        solves_b: bMap.get(id)!.solves,
-      })),
+      listClusterPairs,
       deterministicSeedFor(seed, `cps-delta-list:${contrastId}`),
       draws,
     );
+
+    const listRatioNote =
+      listClusterPairs.length < 2 && listRatioRaw.ratio !== null
+        ? 'insufficient_clusters'
+        : listRatioRaw.note;
+    const chargedRatioNote =
+      chargedClusterPairs.length < 2 && chargedRatioRaw.ratio !== null
+        ? 'insufficient_clusters'
+        : chargedRatioRaw.note;
+
+    const cleanA = perCleanControlStats(cellAId);
+    const cleanB = perCleanControlStats(cellBId);
+    const matchedClean = [...cleanA.keys()].filter((k) => cleanB.has(k)).sort();
+    const cleanRateA =
+      matchedClean.length > 0
+        ? matchedClean.reduce((s, id) => s + cleanA.get(id)!.restraintRate, 0) / matchedClean.length
+        : null;
+    const cleanRateB =
+      matchedClean.length > 0
+        ? matchedClean.reduce((s, id) => s + cleanB.get(id)!.restraintRate, 0) / matchedClean.length
+        : null;
 
     return {
       contrast_id: contrastId,
@@ -645,14 +800,22 @@ export function evaluateFactorialRun(
       list_usd_per_case_delta_ci95: roundInterval(listStats.ci95),
       charged_usd_per_case_delta_b_minus_a: round6(chargedStats.delta),
       charged_usd_per_case_delta_ci95: roundInterval(chargedStats.ci95),
-      itt_cps_list_ratio_b_over_a: listRatio.ratio === null ? null : round6(listRatio.ratio),
-      itt_cps_list_ratio_ci95: roundInterval(listRatio.ci95),
-      itt_cps_charged_ratio_b_over_a: chargedRatio.ratio === null ? null : round6(chargedRatio.ratio),
-      itt_cps_charged_ratio_ci95: roundInterval(chargedRatio.ci95),
+      itt_cps_list_ratio_b_over_a: listRatioRaw.ratio === null ? null : round6(listRatioRaw.ratio),
+      itt_cps_list_ratio_ci95: listClusterPairs.length < 2 ? null : roundInterval(listRatioRaw.ci95),
+      itt_cps_list_ratio_ci_note: listRatioNote,
+      itt_cps_charged_ratio_b_over_a: chargedRatioRaw.ratio === null ? null : round6(chargedRatioRaw.ratio),
+      itt_cps_charged_ratio_ci95: chargedClusterPairs.length < 2 ? null : roundInterval(chargedRatioRaw.ci95),
+      itt_cps_charged_ratio_ci_note: chargedRatioNote,
       itt_cps_list_delta_b_minus_a: cpsListDelta.delta === null ? null : round6(cpsListDelta.delta),
       itt_cps_list_delta_ci95: roundInterval(cpsListDelta.ci95),
+      itt_cps_list_delta_ci_note: cpsListDelta.note,
       retries_per_case_delta_b_minus_a: round6(retryStats.delta),
       retries_per_case_delta_ci95: roundInterval(retryStats.ci95),
+      clean_control_matched_cases: matchedClean.length,
+      clean_control_restraint_rate_a: cleanRateA === null ? null : round6(cleanRateA),
+      clean_control_restraint_rate_b: cleanRateB === null ? null : round6(cleanRateB),
+      clean_control_restraint_delta_b_minus_a:
+        cleanRateA === null || cleanRateB === null ? null : round6(cleanRateB - cleanRateA),
     };
   };
 
@@ -683,10 +846,10 @@ export function evaluateFactorialRun(
     }
 
     if (c11 && c12 && c21 && c22) {
-      const m11 = perCaseStats(c11.cell_id);
-      const m12 = perCaseStats(c12.cell_id);
-      const m21 = perCaseStats(c21.cell_id);
-      const m22 = perCaseStats(c22.cell_id);
+      const m11 = perDefectCaseStats(c11.cell_id);
+      const m12 = perDefectCaseStats(c12.cell_id);
+      const m21 = perDefectCaseStats(c21.cell_id);
+      const m22 = perDefectCaseStats(c22.cell_id);
       const common = [...m11.keys()].filter((k) => m12.has(k) && m21.has(k) && m22.has(k)).sort();
       if (common.length > 0) {
         const passDidPairs: PairedItem[] = common.map((id) => ({
@@ -712,6 +875,7 @@ export function evaluateFactorialRun(
         interaction = {
           description: `(${m2}: ${i2} - ${i1}) - (${m1}: ${i2} - ${i1})`,
           n_matched_cases: common.length,
+          n_clusters: passDid.n_clusters,
           pass_rate_did: round6(passDid.delta),
           pass_rate_did_ci95: roundInterval(passDid.ci95),
           list_usd_per_case_did: round6(listDid.delta),
@@ -725,6 +889,7 @@ export function evaluateFactorialRun(
     headroomPreflightOk &&
     factorialBalanceOk &&
     completenessOk &&
+    oracleIntegrityOk &&
     reconciliationOk &&
     budgetBoundsOk &&
     exposureGateOk &&
@@ -742,6 +907,7 @@ export function evaluateFactorialRun(
       headroom_preflight_ok: headroomPreflightOk,
       factorial_balance_ok: factorialBalanceOk,
       completeness_ok: completenessOk,
+      oracle_integrity_ok: oracleIntegrityOk,
       reconciliation_ok: reconciliationOk,
       budget_bounds_ok: budgetBoundsOk,
       exposure_gate_ok: exposureGateOk,
@@ -755,5 +921,8 @@ export function evaluateFactorialRun(
   };
 
   const reportSha256 = createHash('sha256').update(canonicalJson(body)).digest('hex');
-  return { body, report_sha256: reportSha256 };
+  return {
+    body,
+    report_sha256: reportSha256,
+  };
 }
