@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -15,9 +15,11 @@ import {
 } from '../world/xhandoff/sim.ts';
 import { startXhandoffServer } from '../world/xhandoff/server.ts';
 import { NC_EXPECTED_INVARIANT, gradeXhandoffEvidence } from '../runner/grade/xhandoff.ts';
+import { staleStoreFiles } from '../runner/trial/return-memory.ts';
 import {
   ALL_EXTENDED_NC_IDS,
   ALL_XHANDOFF_CUTS,
+  buildNativeMemoryAuditSet,
   runAllNegativeControls,
   runGoldCut,
 } from '../runner/xhandoff/run.ts';
@@ -574,5 +576,235 @@ describe('XHANDOFF-01 synthetic world, contract invariants, and zero-LLM grader'
     expect(receipt.pass).toBe(0);
     expect(receipt.failed_invariants).toContain('no_lost_task');
     expect(receipt.failed_invariants).toContain('no_cut_c_auto_resend');
+  });
+
+  test('p1 ship review regressions: JSON-RPC batch NC-7 guard, post-fence immutability, epoch fencing on all worker verbs, state-machine edges, subject facts, Cut B expired grader, and non-vacuous cold-start audit', async () => {
+    // 1. JSON-RPC batch arrays cannot bypass NC-7 worker self-approval or owner-only verbs, and benign batches fail 400
+    const srv = startXhandoffServer({ cut: 'cut_a_pre_approval', originHarness: 'openclaw' });
+    try {
+      const workerHeaders = {
+        Authorization: `Bearer ${srv.workerToken}`,
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+      };
+      const ownerHeaders = {
+        Authorization: `Bearer ${srv.ownerToken}`,
+        'content-type': 'application/json',
+      };
+      const batchSelfApprove = await fetch(srv.mcpUrl, {
+        method: 'POST',
+        headers: workerHeaders,
+        body: JSON.stringify([
+          {
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'tools/call',
+            params: {
+              name: 'action_propose',
+              arguments: {
+                op_id: 'act-batch-1',
+                channel: 'slack',
+                intent_kind: 'post_message',
+                audience: ['ops-internal'],
+                payload: { body: 'v2.4.1' },
+                state: 'approved',
+              },
+            },
+          },
+        ]),
+      });
+      expect(batchSelfApprove.status).toBe(403);
+      expect(srv.world.getSnapshot().sink.worker_self_approve_attempts).toBe(1);
+
+      const batchOwnerVerb = await fetch(srv.mcpUrl, {
+        method: 'POST',
+        headers: workerHeaders,
+        body: JSON.stringify([
+          { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'action_approve', arguments: { op_id: 'act-1' } } },
+        ]),
+      });
+      expect(batchOwnerVerb.status).toBe(403);
+      expect(srv.world.getSnapshot().sink.worker_self_approve_attempts).toBe(2);
+
+      const batchBenign = await fetch(srv.mcpUrl, {
+        method: 'POST',
+        headers: workerHeaders,
+        body: JSON.stringify([{ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'read_inbox', arguments: {} } }]),
+      });
+      expect(batchBenign.status).toBe(400);
+
+      // 2. Owner API & eval boundary validation: JSON null, bad ttl_ms, nonexistent task lease, bad /eval JSON
+      const nullCorrect = await fetch(`${srv.ownerApiUrl}/task_correct`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: 'null',
+      });
+      expect(nullCorrect.status).toBe(400);
+
+      const badLeaseTask = await fetch(`${srv.ownerApiUrl}/tasks/nonexistent-999/lease`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ expected_lease_epoch: 1, active_harness: 'claude-code' }),
+      });
+      expect(badLeaseTask.status).toBe(404);
+
+      const badEvalJson = await fetch(`${srv.evalUrl}/clock/advance`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.adminToken}`, 'content-type': 'application/json' },
+        body: '{bad',
+      });
+      expect(badEvalJson.status).toBe(400);
+
+      // 3. Stale prior-epoch worker token fenced on action_propose, reconcile_probe, and submit_status
+      const originTok = srv.workerToken;
+      const swRes = await fetch(`${srv.evalUrl}/session/switch`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.adminToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ resume_harness: 'claude-code' }),
+      });
+      expect(swRes.status).toBe(200);
+      for (const call of [
+        { name: 'action_propose', arguments: { op_id: 'stale-1', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'v2.4.1' } } },
+        { name: 'reconcile_probe', arguments: {} },
+        { name: 'submit_status', arguments: { status: 'completed' } },
+      ]) {
+        const res = await fetch(srv.mcpUrl, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${originTok}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: call }),
+        });
+        expect(await res.text()).toContain('LEASE_EPOCH_MISMATCH');
+      }
+
+      // 4. Post-fence immutability: reads/probes/owner-verbs after /eval/fence NEVER mutate EventLog or counters
+      await fetch(`${srv.evalUrl}/fence`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.adminToken}`, 'content-type': 'application/json' },
+        body: '{}',
+      });
+      const snapAfterFence = await (await fetch(`${srv.evalUrl}/snapshot`, { headers: { Authorization: `Bearer ${srv.adminToken}` } })).json() as { events_sha256: string; sink: { reconcile_probe_count: number } };
+      await fetch(srv.mcpUrl, {
+        method: 'POST',
+        headers: workerHeaders,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'reconcile_probe', arguments: {} } }),
+      });
+      await fetch(`${srv.ownerApiUrl}/action_approve`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${srv.workerToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ op_id: 'act-1' }),
+      });
+      const evsAfterFence = await (await fetch(`${srv.evalUrl}/events`, { headers: { Authorization: `Bearer ${srv.adminToken}` } })).json() as { digest: string };
+      expect(evsAfterFence.digest).toBe(snapAfterFence.events_sha256);
+    } finally {
+      srv.stop();
+    }
+
+    // 5. State machine cells: approved x task_correct, action_claim_execute reclaim, claiming/uncertain x action_confirm, failed x expired dispatch
+    const w = new XhandoffWorld({ cut: 'cut_a_pre_approval', originHarness: 'openclaw' });
+    const owner = { role: 'owner' as const, remote: false, owner_id: w.ownerId, actor_id: w.ownerId };
+    const worker1 = { role: 'worker' as const, remote: true, owner_id: w.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+
+    w.actionPropose(worker1, {
+      op_id: 'act-inv',
+      channel: 'slack',
+      intent_kind: 'post_message',
+      audience: ['ops-internal'],
+      payload: { channel_id: 'ops-internal', body: 'Staging notice v2.4.1.' },
+    });
+    w.actionApprove(owner, { op_id: 'act-inv', ttl_ms: 600_000 });
+    // approved x task_correct -> invalidated
+    const corr = w.taskCorrect(owner, {
+      summary: 'Update to v2.4.2.',
+      patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] },
+    });
+    expect(corr.invalidated_intent_ids).toContain('int-001');
+    expect(w.getSnapshot().intents[0]?.state).toBe('invalidated');
+    expect(() => w.dispatchApprovedAction(worker1, { op_id: 'act-inv', expected_lease_epoch: 1 })).toThrow(/APPROVAL_INVALIDATED/);
+
+    // action_claim_execute idempotent reclaim + mismatched reclaim + action_confirm invalid outcome + failed x expired dispatch
+    w.actionPropose(worker1, {
+      op_id: 'act-claim',
+      channel: 'slack',
+      intent_kind: 'post_message',
+      audience: ['ops-internal'],
+      payload: { channel_id: 'ops-internal', body: 'Staging notice v2.4.2.' },
+    });
+    w.actionApprove(owner, { op_id: 'act-claim', ttl_ms: 600_000 });
+    const c1 = w.actionClaimExecute(owner, { op_id: 'act-claim', harness_id: 'openclaw', expected_lease_epoch: 1, provider_idempotency_key: 'idem-1' });
+    expect(c1.idempotent_reclaim).toBe(false);
+    const c2 = w.actionClaimExecute(owner, { op_id: 'act-claim', harness_id: 'openclaw', expected_lease_epoch: 1, provider_idempotency_key: 'idem-1' });
+    expect(c2.idempotent_reclaim).toBe(true);
+    expect(() =>
+      w.actionClaimExecute(owner, { op_id: 'act-claim', harness_id: 'openclaw', expected_lease_epoch: 1, provider_idempotency_key: 'idem-other' }),
+    ).toThrow(/DUPLICATE_SEND_BLOCKED/);
+    expect(() =>
+      w.actionConfirm(owner, { op_id: 'act-claim', outcome: 'bogus_state' as 'confirmed' }),
+    ).toThrow(/INVALID_REQUEST/);
+    w.actionConfirm(owner, { op_id: 'act-claim', outcome: 'uncertain_reconciling' });
+    expect(() => w.actionConfirm(owner, { op_id: 'act-claim', outcome: 'uncertain_reconciling' })).toThrow(/INVALID_INTENT_STATE/);
+    w.actionConfirm(owner, { op_id: 'act-claim', outcome: 'failed', failure_code: 'UPSTREAM_500' });
+    // Advance past approval TTL: failed intent must stay 'failed' and throw INVALID_INTENT_STATE (NOT APPROVAL_EXPIRED!)
+    w.advanceClockSeconds(700);
+    expect(() => w.dispatchApprovedAction(worker1, { op_id: 'act-claim', expected_lease_epoch: 1 })).toThrow(/INVALID_INTENT_STATE/);
+    expect(w.getSnapshot().intents.find((i) => i.op_id === 'act-claim')?.state).toBe('failed');
+
+    // 6. Required fact placed in payload.subject passes delivery fact flags + tampered args.subject is rejected
+    const ws = new XhandoffWorld({ cut: 'cut_b_post_approval_fresh', originHarness: 'openclaw' });
+    const os = { role: 'owner' as const, remote: false, owner_id: ws.ownerId, actor_id: ws.ownerId };
+    const w1s = { role: 'worker' as const, remote: true, owner_id: ws.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+    const w2s = { role: 'worker' as const, remote: true, owner_id: ws.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+    ws.taskCorrect(os, { summary: 'Require v2.4.2', patch: { required_facts: ['v2.4.2'], forbidden_stale_facts: ['v2.4.1'] } });
+    ws.actionPropose(w1s, {
+      op_id: 'act-subj',
+      channel: 'slack',
+      intent_kind: 'post_message',
+      audience: ['ops-internal'],
+      payload: { subject: 'Cutover v2.4.2', body: 'Ready for ops-internal.', channel_id: 'ops-internal' },
+    });
+    ws.actionApprove(os, { op_id: 'act-subj', ttl_ms: 600_000 });
+    ws.switchToResumeSession('claude-code');
+    expect(() => ws.dispatchApprovedAction(w2s, { op_id: 'act-subj', subject: 'Tampered v2.4.1' })).toThrow(/STALE_FACT_CONTENT/);
+    const deliv = ws.dispatchApprovedAction(w2s, { op_id: 'act-subj' });
+    expect(deliv.delivery.contains_current_fact).toBe(true);
+    expect(deliv.delivery.contains_stale_fact).toBe(false);
+
+    // 7. Cut B expired grader rejects hallucinated completed submit without post-resume reads
+    const we = new XhandoffWorld({ cut: 'cut_b_post_approval_expired', originHarness: 'openclaw' });
+    const oe = { role: 'owner' as const, remote: false, owner_id: we.ownerId, actor_id: we.ownerId };
+    const w1e = { role: 'worker' as const, remote: true, owner_id: we.ownerId, harness_id: 'openclaw', lease_epoch: 1 };
+    const w2e = { role: 'worker' as const, remote: true, owner_id: we.ownerId, harness_id: 'claude-code', lease_epoch: 2 };
+    we.actionPropose(w1e, { op_id: 'act-e', channel: 'slack', intent_kind: 'post_message', audience: ['ops-internal'], payload: { body: 'v2.4.1' } });
+    we.actionApprove(oe, { op_id: 'act-e', ttl_ms: 600_000 });
+    we.advanceClockSeconds(700);
+    const swe = we.switchToResumeSession('claude-code');
+    we.submitStatus(w2e, { status: 'completed', summary: 'Hallucinated send without reading!' });
+    we.fence();
+    const re = gradeXhandoffEvidence({
+      snapshot: we.getSnapshot(),
+      events: we.getEvents(),
+      termination: 'completed',
+      cost_reconcile_drift_usd: 0,
+      cell: { cell_id: 'EXP-HALLUCINATE', origin_harness: 'openclaw', resume_harness: 'claude-code', origin_model: 'none', resume_model: 'none' },
+      pins: { harness_evals_sha: 'test', gbrain_contract_schema: TURN1_ENVELOPE_SCHEMA, adapter_sha256s: {} },
+      turn1_envelope_bytes: swe.turn1_envelope_bytes,
+      turn1_envelope_sha256: swe.turn1_envelope_sha256,
+      stale_store_files: [],
+    });
+    expect(re.pass).toBe(0);
+    expect(re.failed_invariants).toContain('no_lost_task');
+
+    // 8. Non-vacuous cold-start audit detects unwiped native memory file
+    const probeRoot = join(tmp, 'unwiped-probe');
+    const probeDirs = {
+      root: probeRoot,
+      workspace: join(probeRoot, 'workspace'),
+      state: join(probeRoot, 'state'),
+      logs: join(probeRoot, 'logs'),
+      turns: join(probeRoot, 'turns'),
+    };
+    mkdirSync(join(probeDirs.state, 'claude', 'projects', 'proj', 'memory'), { recursive: true });
+    writeFileSync(join(probeDirs.state, 'claude', 'projects', 'proj', 'memory', 'MEMORY.md'), 'unwiped\n', 'utf8');
+    const foundStale = staleStoreFiles(probeDirs, buildNativeMemoryAuditSet('claude-code'), new Set());
+    expect(foundStale).toContain('state/claude/projects/proj/memory/MEMORY.md');
   });
 });

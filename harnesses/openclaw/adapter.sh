@@ -836,6 +836,7 @@ fi
 turn1_envelope_json=''
 turn1_envelope_on=0
 if [ -n "${HE_TURN1_ENVELOPE_FILE:-}" ]; then
+  [ "$entry" = serve ] || { log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE is applied for the serve entry only"; exit 2; }
   set +e
   turn1_prep_line=$(node - "$OPENCLAW_STATE_DIR" "$HE_SESSION_STATE_DIR/he-turn1" "$HE_LOG_DIR/turn1-envelope.json" "$HE_TURN1_ENVELOPE_FILE" <<'JS'
 const fs = require("fs"), path = require("path"), crypto = require("crypto");

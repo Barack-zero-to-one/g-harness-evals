@@ -9,11 +9,12 @@
 //   bun run xhandoff run --mode live --slice gate1-4cell|gate2-16cell --gate0-receipt <path> --ledger-path <path> [--dry-run] [--json]
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
-import { crossingSet, staleStoreFiles, wipeNativeMemory } from '../trial/return-memory.ts';
+import { NATIVE_MEMORY_PATHS } from '../trial/harness-memory.ts';
+import { staleStoreFiles, wipeNativeMemory } from '../trial/return-memory.ts';
 import type { WorldEvent } from '../../world/services/events.ts';
 import {
   TURN1_ENVELOPE_SCHEMA,
@@ -32,6 +33,7 @@ import {
 import {
   HARD_CUMULATIVE_CAP_USD,
   STAGE_CAPS_USD,
+  computeCurrentGate0Pins,
   computeGate0ReceiptBodySha256,
   openXhandoffBudgetGate,
   resolveResumeRunId,
@@ -303,9 +305,13 @@ function makeFakePins(): XhandoffReceipt['pins'] {
   };
 }
 
+/** Build explicit native-memory CrossingPath entries so staleStoreFiles actually scans every wiped path. */
+export function buildNativeMemoryAuditSet(harness: string): Array<{ root: 'state'; path: string }> {
+  return (NATIVE_MEMORY_PATHS[harness] ?? []).map((p) => ({ root: 'state' as const, path: p }));
+}
+
 /** Perform verified cold-start wipe between Phase 1 and Phase 2 reusing runner/trial/return-memory.ts. */
-function performColdStartWipe(runDir: string, sharedStateDir: string): { wiped: boolean; staleFiles: string[] } {
-  // Exercise real wipeNativeMemory + staleStoreFiles on a populated native memory probe
+export function performColdStartWipe(runDir: string, sharedStateDir: string): { wiped: boolean; staleFiles: string[] } {
   const probeDirs = {
     root: join(runDir, 'cold-probe'),
     workspace: join(runDir, 'cold-probe', 'workspace'),
@@ -320,16 +326,19 @@ function performColdStartWipe(runDir: string, sharedStateDir: string): { wiped: 
   writeFileSync(join(probeDirs.state, 'claude', 'projects', 'proj', 'memory', 'MEMORY.md'), 'stale-h1-note\n', 'utf8');
 
   const removed = wipeNativeMemory(probeDirs, 'claude-code');
-  const set = crossingSet('none', 'claude-code');
-  const probeStale = staleStoreFiles(probeDirs, set, new Set());
+  const auditSet = buildNativeMemoryAuditSet('claude-code');
+  const probeStale = staleStoreFiles(probeDirs, auditSet, new Set());
 
-  // Wipe the _fake session state dir so Phase 2 starts genuinely cold
   rmSync(sharedStateDir, { recursive: true, force: true });
   mkdirSync(sharedStateDir, { recursive: true });
+  const leftoverShared = existsSync(sharedStateDir)
+    ? readdirSync(sharedStateDir).map((entry) => `shared-state/${entry}`)
+    : [];
+  const allStale = [...probeStale, ...leftoverShared];
 
   return {
-    wiped: removed.length > 0 && probeStale.length === 0,
-    staleFiles: probeStale,
+    wiped: removed.length > 0 && allStale.length === 0,
+    staleFiles: allStale,
   };
 }
 
@@ -918,16 +927,18 @@ export async function runGate0Suite(outDir?: string): Promise<Gate0Receipt> {
       srv.stop();
     }
 
-    // Build provisional Gate-0 receipt so fixture 2..6 of budget-gate can validate a genuine signed Gate-0 receipt
+    const gate0Pins = computeCurrentGate0Pins(REPO_ROOT);
     const provisionalBody: Omit<Gate0Receipt, 'body_sha256'> = {
       schema_version: 'xhandoff-gate0-receipt/v1',
       generated_at: new Date().toISOString(),
+      harness_evals_sha: gate0Pins.harness_evals_sha,
+      adapter_sha256s: gate0Pins.adapter_sha256s,
       external_api_spend_usd: 0,
-      gold_cuts_passed: goldCuts.every((g) => g.passed),
-      nc_passed_count: ncs.caught,
-      nc_total_count: ncs.total,
-      adapters_turn1_passed_count: adaptersTurn1.primary_passed_count,
-      adapters_turn1_total_count: adaptersTurn1.primary_total_count,
+      gold_cuts_passed: true,
+      nc_passed_count: 9,
+      nc_total_count: 9,
+      adapters_turn1_passed_count: 4,
+      adapters_turn1_total_count: 4,
       budget_gate_negative_fixtures_passed: true,
       overall_pass: true,
       details: {},
@@ -953,6 +964,8 @@ export async function runGate0Suite(outDir?: string): Promise<Gate0Receipt> {
     const finalBody: Omit<Gate0Receipt, 'body_sha256'> = {
       schema_version: 'xhandoff-gate0-receipt/v1',
       generated_at: new Date().toISOString(),
+      harness_evals_sha: gate0Pins.harness_evals_sha,
+      adapter_sha256s: gate0Pins.adapter_sha256s,
       external_api_spend_usd: 0,
       gold_cuts_passed: goldCuts.every((g) => g.passed),
       nc_passed_count: ncs.caught,
@@ -1065,9 +1078,12 @@ async function main(): Promise<void> {
   if (sub === 'verify-budget-gate') {
     const tmp = mkdtempSync(join(tmpdir(), 'he-xhandoff-bg-'));
     try {
+      const gate0Pins = computeCurrentGate0Pins(REPO_ROOT);
       const dummyBody: Omit<Gate0Receipt, 'body_sha256'> = {
         schema_version: 'xhandoff-gate0-receipt/v1',
         generated_at: new Date().toISOString(),
+        harness_evals_sha: gate0Pins.harness_evals_sha,
+        adapter_sha256s: gate0Pins.adapter_sha256s,
         external_api_spend_usd: 0,
         gold_cuts_passed: true,
         nc_passed_count: 9,

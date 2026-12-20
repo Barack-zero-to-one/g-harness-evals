@@ -564,8 +564,11 @@ const hooksJson = path.join(codexHome, "hooks.json"), configToml = path.join(cod
 const h = fs.existsSync(hooksJson) ? JSON.parse(fs.readFileSync(hooksJson, "utf8")) : { hooks: {} };
 h.hooks = h.hooks || {};
 const groups = h.hooks.UserPromptSubmit || [];
-const idx = groups.length;
-h.hooks.UserPromptSubmit = [...groups, { hooks: [{ type: "command", command, timeout }] }];
+const existingIdx = groups.findIndex((g) => g && Array.isArray(g.hooks) && g.hooks.some((x) => x && typeof x.command === "string" && x.command.includes("/he-turn1/")));
+const idx = existingIdx >= 0 ? existingIdx : groups.length;
+const nextGroups = [...groups];
+nextGroups[idx] = { hooks: [{ type: "command", command, timeout }] };
+h.hooks.UserPromptSubmit = nextGroups;
 fs.writeFileSync(hooksJson, JSON.stringify(h, null, 2) + "\n");
 const { trustTable } = require(path.join(harnessDir, "trust-hash.cjs"));
 const trust = trustTable(hooksJson, idx, command, timeout);

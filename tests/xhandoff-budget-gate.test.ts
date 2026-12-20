@@ -2,10 +2,12 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
+import { BudgetRun, closeLedgers, ledgerStatus } from '../runner/ledger/budget-ledger.ts';
+import { buildCompatibilityMatrix } from '../runner/knowing-doing/matrix.ts';
 import {
   HARD_CUMULATIVE_CAP_USD,
   STAGE_CAPS_USD,
+  computeCurrentGate0Pins,
   computeGate0ReceiptBodySha256,
   openXhandoffBudgetGate,
   resolveResumeRunId,
@@ -20,6 +22,25 @@ import {
   buildGate2Matrix,
   validatePinnedPrimaryHarnesses,
 } from '../runner/xhandoff/cells.ts';
+
+function makeValidGate0Body(): Omit<Gate0Receipt, 'body_sha256'> {
+  const pins = computeCurrentGate0Pins();
+  return {
+    schema_version: 'xhandoff-gate0-receipt/v1',
+    generated_at: new Date().toISOString(),
+    harness_evals_sha: pins.harness_evals_sha,
+    adapter_sha256s: pins.adapter_sha256s,
+    external_api_spend_usd: 0,
+    gold_cuts_passed: true,
+    nc_passed_count: 9,
+    nc_total_count: 9,
+    adapters_turn1_passed_count: 4,
+    adapters_turn1_total_count: 4,
+    budget_gate_negative_fixtures_passed: true,
+    overall_pass: true,
+    details: {},
+  };
+}
 
 const tmp = mkdtempSync(join(tmpdir(), 'he-xhandoff-budget-test-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -48,20 +69,8 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
     expect(g2Expected).toBeLessThan(HARD_CUMULATIVE_CAP_USD);
   });
 
-  test('Gate 0 receipt verifier rejects tampered digest or non-zero spend', () => {
-    const body: Omit<Gate0Receipt, 'body_sha256'> = {
-      schema_version: 'xhandoff-gate0-receipt/v1',
-      generated_at: new Date().toISOString(),
-      external_api_spend_usd: 0,
-      gold_cuts_passed: true,
-      nc_passed_count: 9,
-      nc_total_count: 9,
-      adapters_turn1_passed_count: 4,
-      adapters_turn1_total_count: 4,
-      budget_gate_negative_fixtures_passed: true,
-      overall_pass: true,
-      details: {},
-    };
+  test('Gate 0 receipt verifier rejects tampered digest, omitted/partial counts, or commit/adapter drift', () => {
+    const body = makeValidGate0Body();
     const validPath = join(tmp, 'valid-gate0.json');
     const valid: Gate0Receipt = { ...body, body_sha256: computeGate0ReceiptBodySha256(body) };
     writeFileSync(validPath, JSON.stringify(valid, null, 2) + '\n', 'utf8');
@@ -70,22 +79,39 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
     const tamperedPath = join(tmp, 'tampered-gate0.json');
     writeFileSync(tamperedPath, JSON.stringify({ ...valid, nc_passed_count: 1 }, null, 2) + '\n', 'utf8');
     expect(() => verifyGate0Receipt(tamperedPath)).toThrow(/HE-XHANDOFF-GATE0-001/);
+
+    // Partial 7/9 NCs must fail even with matching body_sha256
+    const partialBody = { ...body, nc_passed_count: 7, nc_total_count: 9 };
+    const partialPath = join(tmp, 'partial-gate0.json');
+    writeFileSync(partialPath, JSON.stringify({ ...partialBody, body_sha256: computeGate0ReceiptBodySha256(partialBody) }), 'utf8');
+    expect(() => verifyGate0Receipt(partialPath)).toThrow(/HE-XHANDOFF-GATE0-001/);
+
+    // Omitted count fields must fail (undefined < 9 must never pass)
+    const omittedBody = { ...body } as Record<string, unknown>;
+    delete omittedBody.nc_passed_count;
+    const omittedPath = join(tmp, 'omitted-gate0.json');
+    writeFileSync(
+      omittedPath,
+      JSON.stringify({ ...omittedBody, body_sha256: computeGate0ReceiptBodySha256(omittedBody as Omit<Gate0Receipt, 'body_sha256'>) }),
+      'utf8',
+    );
+    expect(() => verifyGate0Receipt(omittedPath)).toThrow(/HE-XHANDOFF-GATE0-001/);
+
+    // Mismatched git commit pin must fail
+    const staleShaBody = { ...body, harness_evals_sha: '0000000000000000000000000000000000000000' };
+    const staleShaPath = join(tmp, 'stale-sha-gate0.json');
+    writeFileSync(staleShaPath, JSON.stringify({ ...staleShaBody, body_sha256: computeGate0ReceiptBodySha256(staleShaBody) }), 'utf8');
+    expect(() => verifyGate0Receipt(staleShaPath)).toThrow(/HE-XHANDOFF-GATE0-001/);
+
+    // Mismatched adapter hash must fail
+    const staleAdBody = { ...body, adapter_sha256s: { ...body.adapter_sha256s, codex: 'deadbeef' } };
+    const staleAdPath = join(tmp, 'stale-ad-gate0.json');
+    writeFileSync(staleAdPath, JSON.stringify({ ...staleAdBody, body_sha256: computeGate0ReceiptBodySha256(staleAdBody) }), 'utf8');
+    expect(() => verifyGate0Receipt(staleAdPath)).toThrow(/HE-XHANDOFF-GATE0-001/);
   });
 
   test('all 6 $0 budget-gate negative fixtures fail closed with $0.00 external API spend (including live MeteringProxy HTTP 402)', async () => {
-    const body: Omit<Gate0Receipt, 'body_sha256'> = {
-      schema_version: 'xhandoff-gate0-receipt/v1',
-      generated_at: new Date().toISOString(),
-      external_api_spend_usd: 0,
-      gold_cuts_passed: true,
-      nc_passed_count: 9,
-      nc_total_count: 9,
-      adapters_turn1_passed_count: 4,
-      adapters_turn1_total_count: 4,
-      budget_gate_negative_fixtures_passed: true,
-      overall_pass: true,
-      details: {},
-    };
+    const body = makeValidGate0Body();
     const receiptPath = join(tmp, 'gate0-for-fixtures.json');
     writeFileSync(
       receiptPath,
@@ -104,19 +130,7 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
   });
 
   test('regression #1, #2, #3: preflight spend reduces proxy cap, --resume reuses existing run_id, and Gate 2 transitions cleanly after Gate 1 within $50.00', () => {
-    const body: Omit<Gate0Receipt, 'body_sha256'> = {
-      schema_version: 'xhandoff-gate0-receipt/v1',
-      generated_at: new Date().toISOString(),
-      external_api_spend_usd: 0,
-      gold_cuts_passed: true,
-      nc_passed_count: 9,
-      nc_total_count: 9,
-      adapters_turn1_passed_count: 4,
-      adapters_turn1_total_count: 4,
-      budget_gate_negative_fixtures_passed: true,
-      overall_pass: true,
-      details: {},
-    };
+    const body = makeValidGate0Body();
     const receiptPath = join(tmp, 'gate0-reg123.json');
     writeFileSync(
       receiptPath,
@@ -195,6 +209,56 @@ describe('XHANDOFF-01 hard $50.00 cumulative budget gate and Gate 1 / Gate 2 mat
     });
     expect(g2AfterG1.stageCapUsd).toBe(40.0);
     expect(g2AfterG1.lease.programCapUsd).toBe(50.0);
+
+    // Resuming the $40 Gate 2 lease under gate1-4cell ($10 cap) must fail closed with HE-XHANDOFF-BUDGET-002!
+    expect(() =>
+      openXhandoffBudgetGate({
+        slice: 'gate1-4cell',
+        ledgerPath: l2,
+        runId: 'xh-gate2-next',
+        stageCapUsd: 10.0,
+        worstCaseReservationUsd: 5.664,
+        resume: true,
+        gate0ReceiptPath: receiptPath,
+      }),
+    ).toThrow(/HE-XHANDOFF-BUDGET-002/);
+
+    // startMeteredXhandoffProxy transitions cleanly from Gate 1 to Gate 2 via --new-run without exceeding $50.00!
+    const l3 = join(tmp, 'dir-reg-proxy', 'reg-proxy-g1-to-g2.sqlite');
+    openXhandoffBudgetGate({
+      slice: 'gate1-4cell',
+      ledgerPath: l3,
+      runId: 'g1-proxy',
+      stageCapUsd: 10.0,
+      worstCaseReservationUsd: 5.664,
+      resume: false,
+      gate0ReceiptPath: receiptPath,
+    });
+    const k = 'stub';
+    const proxy2 = startMeteredXhandoffProxy({
+      ledgerPath: l3,
+      runId: 'g2-proxy',
+      stageCapUsd: 50.0,
+      resume: false,
+      gate0ReceiptPath: receiptPath,
+      allowModels: ['anthropic:claude-opus-5-5'],
+      env: { ANTHROPIC_API_KEY: k },
+    });
+    try {
+      expect(ledgerStatus({ ledgerPath: l3 }).totals.program_cap_usd).toBeLessThanOrEqual(50.0);
+    } finally {
+      proxy2.stop();
+    }
+
+    // Every XHANDOFF cell worst_case_reservation_usd covers at least origin + resume unhalved single-call ceilings
+    const compat = buildCompatibilityMatrix();
+    for (const c of [...buildGate1Slice(), ...buildGate2Matrix()]) {
+      const o = compat.find((x) => x.harness === c.origin_harness && x.modelId === c.origin_model)!.worstCaseReservationUsd;
+      const r = compat.find((x) => x.harness === c.resume_harness && x.modelId === c.resume_model)!.worstCaseReservationUsd;
+      expect(c.worst_case_reservation_usd).toBeGreaterThanOrEqual(Number((o + r).toFixed(4)));
+    }
+    const s2 = buildGate1Slice().find((c) => c.cell_id === 'S2')!;
+    expect(s2.worst_case_reservation_usd).toBeGreaterThanOrEqual(5.12);
 
     closeLedgers();
   });

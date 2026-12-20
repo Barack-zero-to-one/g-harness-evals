@@ -555,7 +555,8 @@ if (/\s/.test(hookScript + emitFlag + envCopy)) fail("hook path contains whitesp
 const command = "sh " + hookScript + " " + emitFlag + " " + envCopy;
 const s = fs.existsSync(settingsPath) ? JSON.parse(fs.readFileSync(settingsPath, "utf8")) : {};
 s.hooks = s.hooks || {};
-s.hooks.UserPromptSubmit = [...(s.hooks.UserPromptSubmit || []), { hooks: [{ type: "command", command, _he: "turn1-envelope-v1" }] }];
+const prevGroups = (s.hooks.UserPromptSubmit || []).filter((g) => !(g && Array.isArray(g.hooks) && g.hooks.some((x) => x && x._he === "turn1-envelope-v1")));
+s.hooks.UserPromptSubmit = [...prevGroups, { hooks: [{ type: "command", command, _he: "turn1-envelope-v1" }] }];
 fs.writeFileSync(settingsPath, JSON.stringify(s, null, 2) + "\n");
 fs.writeFileSync(emitFlag, "emit=1");
 const r1 = cp.spawnSync("sh", ["-c", command], { input: JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "", session_id: "he-turn1-check" }), encoding: "utf8", timeout: 30000 });

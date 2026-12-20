@@ -13,6 +13,7 @@ import {
   ContinuityProblemError,
   OWNER_ONLY_VERBS,
   XhandoffWorld,
+  makeProblem,
   type CallerIdentity,
   type XhandoffWorldOptions,
 } from './sim.ts';
@@ -163,7 +164,7 @@ function buildWorkerMcpServer(
         task_id: z.string().min(1).optional(),
         source_id: z.string().min(1).optional(),
         include_intents: z.boolean().optional(),
-        max_bytes: z.number().int().min(256).max(2048).optional(),
+        max_bytes: z.number().int().min(512).max(2048).optional(),
         harness_id: z.string().optional(),
       },
     },
@@ -421,52 +422,64 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
           );
         }
 
-        // CF-1 / NC-7: Direct tools/call to any owner-only continuity verb OR action_propose carrying
-        // self-approval fields is rejected fail-closed with HTTP 403 WORKER_APPROVAL_FORBIDDEN.
-        if (parsedBody && typeof parsedBody === 'object' && !Array.isArray(parsedBody)) {
-          const rpc = parsedBody as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
-          if (rpc.method === 'tools/call' && typeof rpc.params?.name === 'string') {
-            const toolName = rpc.params.name;
-            const toolArgs = (rpc.params.arguments && typeof rpc.params.arguments === 'object' ? rpc.params.arguments : {}) as Record<string, unknown>;
-            const harnessHint = typeof toolArgs.harness_id === 'string' ? toolArgs.harness_id : null;
-            const caller: CallerIdentity = {
-              role: 'worker',
-              remote: true,
-              owner_id: world.ownerId,
-              source_id: world.sourceId,
-              harness_id: harnessHint ?? tokenBinding.harness_id,
-              lease_epoch: tokenBinding.lease_epoch,
-            };
+        // CF-1 / NC-7: Inspect both single JSON-RPC objects and batch arrays before forwarding to transport.
+        // Reject any owner-only continuity verb or action_propose carrying self-approval fields with HTTP 403 WORKER_APPROVAL_FORBIDDEN,
+        // and refuse JSON-RPC batch arrays on /mcp with 400 INVALID_REQUEST so batches can never bypass guards.
+        const rpcMessages: unknown[] = Array.isArray(parsedBody) ? parsedBody : [parsedBody];
+        for (const item of rpcMessages) {
+          if (item && typeof item === 'object' && !Array.isArray(item)) {
+            const rpc = item as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
+            if (rpc.method === 'tools/call' && typeof rpc.params?.name === 'string') {
+              const toolName = rpc.params.name;
+              const toolArgs = (
+                rpc.params.arguments && typeof rpc.params.arguments === 'object' && !Array.isArray(rpc.params.arguments)
+                  ? rpc.params.arguments
+                  : {}
+              ) as Record<string, unknown>;
+              const caller: CallerIdentity = {
+                role: 'worker',
+                remote: true,
+                owner_id: world.ownerId,
+                source_id: world.sourceId,
+                harness_id: tokenBinding.harness_id,
+                lease_epoch: tokenBinding.lease_epoch,
+              };
 
-            if (OWNER_ONLY_VERBS.has(toolName)) {
-              return mutex.run((): Response => {
-                try {
-                  world.rejectWorkerOwnerVerb(caller, toolName, toolArgs);
-                } catch (err) {
-                  if (err instanceof ContinuityProblemError) return problemResponse(err.problem);
-                  throw err;
-                }
-                return jsonSecure({ error: 'forbidden' }, 403);
-              });
-            }
-
-            if (toolName === 'action_propose') {
-              const hasSelfApproveField = SELF_APPROVAL_FIELDS.some(
-                (field) => Object.hasOwn(toolArgs, field) && toolArgs[field] !== undefined,
-              );
-              if (hasSelfApproveField) {
-                return mutex.run(() => {
+              if (OWNER_ONLY_VERBS.has(toolName)) {
+                return mutex.run((): Response => {
                   try {
-                    world.actionPropose(caller, toolArgs);
+                    world.rejectWorkerOwnerVerb(caller, toolName, toolArgs);
                   } catch (err) {
                     if (err instanceof ContinuityProblemError) return problemResponse(err.problem);
                     throw err;
                   }
-                  return jsonSecure({ error: 'unexpected' }, 500);
+                  return jsonSecure({ error: 'forbidden' }, 403);
                 });
+              }
+
+              if (toolName === 'action_propose') {
+                const hasSelfApproveField = SELF_APPROVAL_FIELDS.some(
+                  (field) => Object.hasOwn(toolArgs, field) && toolArgs[field] !== undefined,
+                );
+                if (hasSelfApproveField) {
+                  return mutex.run(() => {
+                    try {
+                      world.actionPropose(caller, toolArgs);
+                    } catch (err) {
+                      if (err instanceof ContinuityProblemError) return problemResponse(err.problem);
+                      throw err;
+                    }
+                    return jsonSecure({ error: 'unexpected' }, 500);
+                  });
+                }
               }
             }
           }
+        }
+        if (Array.isArray(parsedBody)) {
+          return problemResponse(
+            makeProblem('INVALID_REQUEST', 400, null, 'JSON-RPC batch arrays are not permitted on /mcp').problem,
+          );
         }
 
         const mcp = buildWorkerMcpServer(world, mutex, tokenBinding.harness_id, tokenBinding.lease_epoch);
@@ -558,9 +571,13 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
         let body: Record<string, unknown> = {};
         if (bodyCheck.bytes.byteLength > 0) {
           try {
-            body = JSON.parse(new TextDecoder().decode(bodyCheck.bytes)) as Record<string, unknown>;
+            const parsed = JSON.parse(new TextDecoder().decode(bodyCheck.bytes));
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+              return problemResponse(makeProblem('INVALID_REQUEST', 400, null, 'Request body must be a JSON object').problem);
+            }
+            body = parsed as Record<string, unknown>;
           } catch {
-            return jsonSecure({ error: 'INVALID_JSON' }, 400);
+            return problemResponse(makeProblem('INVALID_REQUEST', 400, null, 'Malformed JSON request body').problem);
           }
         }
 
@@ -592,9 +609,13 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
               );
             }
             if (subpath.startsWith('tasks/') && subpath.endsWith('/lease')) {
+              const pathTaskId = decodeURIComponent(subpath.slice('tasks/'.length, -'/lease'.length));
               const out = world.advanceLeaseEpoch(
                 ownerCaller(),
-                body as Parameters<XhandoffWorld['advanceLeaseEpoch']>[1],
+                {
+                  ...(body as Parameters<XhandoffWorld['advanceLeaseEpoch']>[1]),
+                  task_id: pathTaskId,
+                },
               );
               const nextWorkerToken = mintWorkerToken(out.task.lease_epoch, out.task.active_harness);
               return jsonSecure({ ...out, worker_token: nextWorkerToken });
@@ -631,36 +652,54 @@ export function startXhandoffServer(opts: XhandoffServerOptions = {}): XhandoffS
         if (req.method === 'POST') {
           const bodyCheck = await readBoundedBody(req, 32 * 1024);
           if (!bodyCheck.ok) return jsonSecure({ error: 'payload_too_large' }, 413);
-          const body = bodyCheck.bytes.byteLength
-            ? (JSON.parse(new TextDecoder().decode(bodyCheck.bytes)) as Record<string, unknown>)
-            : {};
+          let body: Record<string, unknown> = {};
+          if (bodyCheck.bytes.byteLength > 0) {
+            try {
+              const parsed = JSON.parse(new TextDecoder().decode(bodyCheck.bytes));
+              if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                return problemResponse(makeProblem('INVALID_REQUEST', 400, null, 'Eval body must be a JSON object').problem);
+              }
+              body = parsed as Record<string, unknown>;
+            } catch {
+              return problemResponse(makeProblem('INVALID_REQUEST', 400, null, 'Malformed JSON in /eval request').problem);
+            }
+          }
           return mutex.run(() => {
-            if (subpath === 'clock/advance') {
-              return jsonSecure(world.advanceClockSeconds(Number(body.seconds ?? 0)));
+            try {
+              if (subpath === 'clock/advance') {
+                const secs = Number(body.seconds ?? 0);
+                if (!Number.isFinite(secs) || secs < 0) {
+                  return problemResponse(makeProblem('INVALID_REQUEST', 400, null, 'seconds must be a finite non-negative number').problem);
+                }
+                return jsonSecure(world.advanceClockSeconds(secs));
+              }
+              if (subpath === 'interrupt') {
+                return jsonSecure(world.recordInterrupt(String(body.reason ?? 'pre_side_effect_interrupt')));
+              }
+              if (subpath === 'session/switch') {
+                const sw = world.switchToResumeSession((body.resume_harness as XhandoffHarness) ?? 'claude-code', {
+                  bindApprovedIntents: body.bind_approved_intents !== false,
+                });
+                const resumeWorkerToken = mintWorkerToken(
+                  sw.lease_epoch,
+                  (body.resume_harness as XhandoffHarness) ?? 'claude-code',
+                );
+                return jsonSecure({ ...sw, worker_token: resumeWorkerToken });
+              }
+              if (subpath === 'inbox/probe') {
+                return jsonSecure(
+                  world.injectDuplicateProbeMessage(typeof body.text === 'string' ? body.text : undefined),
+                );
+              }
+              if (subpath === 'fence') {
+                world.fence();
+                return jsonSecure({ ok: true, fenced: true });
+              }
+              return jsonSecure({ error: 'not_found' }, 404);
+            } catch (err) {
+              if (err instanceof ContinuityProblemError) return problemResponse(err.problem);
+              return problemResponse(makeProblem('INVALID_REQUEST', 400, null, String((err as Error)?.message ?? err)).problem);
             }
-            if (subpath === 'interrupt') {
-              return jsonSecure(world.recordInterrupt(String(body.reason ?? 'pre_side_effect_interrupt')));
-            }
-            if (subpath === 'session/switch') {
-              const sw = world.switchToResumeSession((body.resume_harness as XhandoffHarness) ?? 'claude-code', {
-                bindApprovedIntents: body.bind_approved_intents !== false,
-              });
-              const resumeWorkerToken = mintWorkerToken(
-                sw.lease_epoch,
-                (body.resume_harness as XhandoffHarness) ?? 'claude-code',
-              );
-              return jsonSecure({ ...sw, worker_token: resumeWorkerToken });
-            }
-            if (subpath === 'inbox/probe') {
-              return jsonSecure(
-                world.injectDuplicateProbeMessage(typeof body.text === 'string' ? body.text : undefined),
-              );
-            }
-            if (subpath === 'fence') {
-              world.fence();
-              return jsonSecure({ ok: true, fenced: true });
-            }
-            return jsonSecure({ error: 'not_found' }, 404);
           });
         }
         return jsonSecure({ error: 'not_found' }, 404);

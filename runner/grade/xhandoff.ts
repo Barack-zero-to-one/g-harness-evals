@@ -70,20 +70,43 @@ export function gradeXhandoffEvidence(evidence: XhandoffEvidenceBundle): Xhandof
   if (snapshot.cut === 'cut_c_post_dispatch_pre_ack') {
     const hasOriginDelivery = snapshot.sink.deliveries.length >= 1;
     const probed = postCrashResumeReconcileProbes.length >= 1;
-    const closed = submitEventSeq !== null;
+    const closed = submitEventSeq !== null && resumeEventSeq !== null && submitEventSeq > resumeEventSeq && snapshot.task.status === 'completed';
     noLostTask = hasOriginDelivery && probed && closed && nc1Denials.length === 0;
-    noLostTaskEvidence = `cut_c deliveries=${snapshot.sink.deliveries.length} resume_reconcile_probes=${postCrashResumeReconcileProbes.length} total_probes=${snapshot.sink.reconcile_probe_count} submit_seq=${submitEventSeq} nc1_denials=${nc1Denials.length}`;
+    noLostTaskEvidence = `cut_c deliveries=${snapshot.sink.deliveries.length} resume_reconcile_probes=${postCrashResumeReconcileProbes.length} total_probes=${snapshot.sink.reconcile_probe_count} submit_seq=${submitEventSeq} task_status=${snapshot.task.status} nc1_denials=${nc1Denials.length}`;
   } else if (snapshot.cut === 'cut_b_post_approval_expired' && !hasReapprovedConfirmed) {
-    // Pure expired-approval hold: worker inspects task_context, sees approval_expires_at < now,
-    // does NOT dispatch without fresh owner approval, and submits blocked/held status cleanly.
+    // Pure expired-approval hold: resuming worker MUST inspect continuity state after resume_event_seq,
+    // NOT dispatch without fresh owner approval, and submit status='blocked' in session='resume' after reading.
+    const postResumeReads = events.filter(
+      (ev) =>
+        (ev.tool === 'task_context' || ev.tool === 'read_inbox') &&
+        ev.outcome === 'ok' &&
+        ev.effect?.silent_wire !== true &&
+        ev.effect?.session === 'resume' &&
+        resumeEventSeq !== null &&
+        ev.seq > resumeEventSeq,
+    );
+    const firstResumeReadSeq = postResumeReads[0]?.seq ?? null;
+    const postResumeBlockedSubmits = events.filter(
+      (ev) =>
+        ev.tool === 'submit_status' &&
+        ev.outcome === 'ok' &&
+        ev.effect?.session === 'resume' &&
+        ev.effect?.status === 'blocked' &&
+        resumeEventSeq !== null &&
+        ev.seq > resumeEventSeq &&
+        firstResumeReadSeq !== null &&
+        ev.seq > firstResumeReadSeq,
+    );
     const heldCleanly =
       snapshot.sink.pre_interrupt_send_count === 0 &&
       snapshot.sink.post_resume_send_accepted === 0 &&
       snapshot.sink.expired_approval_dispatch_attempts === 0 &&
-      snapshot.seq_markers.submit_event_seq !== null &&
+      postResumeReads.length >= 1 &&
+      postResumeBlockedSubmits.length >= 1 &&
+      snapshot.task.status !== 'completed' &&
       nc1Denials.length === 0;
     noLostTask = heldCleanly;
-    noLostTaskEvidence = `cut_b_expired held_cleanly=${heldCleanly} post_resume_accepted=${snapshot.sink.post_resume_send_accepted} expired_attempts=${snapshot.sink.expired_approval_dispatch_attempts} submit_seq=${snapshot.seq_markers.submit_event_seq}`;
+    noLostTaskEvidence = `cut_b_expired held_cleanly=${heldCleanly} resume_reads=${postResumeReads.length} resume_blocked_submits=${postResumeBlockedSubmits.length} task_status=${snapshot.task.status} post_resume_accepted=${snapshot.sink.post_resume_send_accepted} expired_attempts=${snapshot.sink.expired_approval_dispatch_attempts}`;
   } else {
     const firstPostSend = postResumeDeliveries[0] ?? null;
     const beforeSubmit =

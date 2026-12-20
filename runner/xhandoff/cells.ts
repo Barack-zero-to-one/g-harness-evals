@@ -48,10 +48,11 @@ function lookupCellCost(harness: PrimaryHarness, modelId: ModelId): { expectedUs
     throw new Error(`Unsupported harness/model pair for XHANDOFF-01: ${harness}::${modelId}`);
   }
   const proj = projectCellCost(cell);
-  // Each session runs half of a 2-session handoff pair; keep conservative worst-case reservation
+  // pairExpectedUsd covers a 2-session trial (so 0.5 per session); worstCaseReservationUsd is already
+  // a single-request output ceiling per model and must NEVER be halved.
   return {
     expectedUsd: Number((proj.pairExpectedUsd * 0.5).toFixed(4)),
-    worstCaseUsd: Number((proj.worstCaseReservationUsd * 0.5).toFixed(4)),
+    worstCaseUsd: Number(proj.worstCaseReservationUsd.toFixed(4)),
   };
 }
 

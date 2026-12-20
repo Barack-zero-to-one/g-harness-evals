@@ -270,7 +270,12 @@ serve() {
 }
 
 case "${1:-run}" in
-  run) ;;
+  run)
+    if [ -n "${HE_TURN1_ENVELOPE_FILE:-}" ]; then
+      log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE is applied for the serve entry only"
+      exit 2
+    fi
+    ;;
   serve) serve ;;
   *) log "unknown entry point: ${1:-}; only 'run' and 'serve' are implemented (see docs/adapters.md)"; exit 2 ;;
 esac

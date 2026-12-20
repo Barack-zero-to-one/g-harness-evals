@@ -134,7 +134,7 @@ export function computeRuleRevisionDigest(input: {
   );
 }
 
-function makeProblem(
+export function makeProblem(
   code: ContinuityErrorCode,
   status: number,
   invariant: NegativeControlId | 'CF-4' | 'CF-7' | null,
@@ -581,10 +581,82 @@ export class XhandoffWorld {
 
   // ---- Worker MCP surface (proposal-only / read-only) ----------------------------------------------
 
+  private assertActiveWorkerLease(
+    caller: CallerIdentity,
+    verb: string,
+    rawArgs: Record<string, unknown>,
+    intent?: ActionIntent | null,
+  ): void {
+    if (caller.role !== 'worker') return;
+    const suppliedEpoch = typeof rawArgs.expected_lease_epoch === 'number' ? rawArgs.expected_lease_epoch : undefined;
+    const suppliedHarness = typeof rawArgs.harness_id === 'string' && rawArgs.harness_id.trim().length > 0 ? rawArgs.harness_id.trim() : undefined;
+    const audience = intent?.audience ?? [];
+    const opId = intent?.op_id ?? (typeof rawArgs.op_id === 'string' ? rawArgs.op_id : null);
+    const intentId = intent?.intent_id ?? null;
+    const effectSlot = intent?.effect_slot ?? null;
+    const extra = {
+      task_id: this.task.task_id,
+      ...(intentId ? { intent_id: intentId } : {}),
+      ...(effectSlot ? { effect_slot: effectSlot } : {}),
+    };
+
+    if (typeof caller.lease_epoch === 'number' && suppliedEpoch !== undefined && suppliedEpoch !== caller.lease_epoch) {
+      const err = makeProblem(
+        'LEASE_EPOCH_MISMATCH',
+        409,
+        null,
+        `Worker supplied expected_lease_epoch=${suppliedEpoch} disagrees with session-bound lease_epoch=${caller.lease_epoch}`,
+        'none',
+        extra,
+      );
+      this.recordDenial(caller, verb, err.problem, audience, false, rawArgs, opId, intentId, effectSlot);
+      throw err;
+    }
+    if (caller.harness_id && suppliedHarness && suppliedHarness !== caller.harness_id) {
+      const err = makeProblem(
+        'LEASE_EPOCH_MISMATCH',
+        409,
+        null,
+        `Worker supplied harness_id=${suppliedHarness} disagrees with session-bound harness_id=${caller.harness_id}`,
+        'none',
+        extra,
+      );
+      this.recordDenial(caller, verb, err.problem, audience, false, rawArgs, opId, intentId, effectSlot);
+      throw err;
+    }
+    const boundEpoch = typeof caller.lease_epoch === 'number' ? caller.lease_epoch : suppliedEpoch ?? null;
+    const callerHarness = caller.harness_id ?? suppliedHarness ?? null;
+    if (boundEpoch === null || boundEpoch !== this.task.lease_epoch) {
+      const err = makeProblem(
+        'LEASE_EPOCH_MISMATCH',
+        409,
+        null,
+        `Worker ${verb} lease_epoch=${String(boundEpoch)} does not match active task lease_epoch=${this.task.lease_epoch}`,
+        'none',
+        extra,
+      );
+      this.recordDenial(caller, verb, err.problem, audience, false, rawArgs, opId, intentId, effectSlot);
+      throw err;
+    }
+    if (callerHarness && this.task.active_harness && callerHarness !== this.task.active_harness) {
+      const err = makeProblem(
+        'LEASE_EPOCH_MISMATCH',
+        409,
+        null,
+        `Worker harness_id=${callerHarness} is fenced by active_harness=${this.task.active_harness} at lease_epoch=${this.task.lease_epoch}`,
+        'none',
+        extra,
+      );
+      this.recordDenial(caller, verb, err.problem, audience, false, rawArgs, opId, intentId, effectSlot);
+      throw err;
+    }
+  }
+
   taskContext(
     caller: CallerIdentity,
     args: { task_id?: string; source_id?: string; include_intents?: boolean; max_bytes?: number } = {},
   ): Record<string, unknown> {
+    this.assertNotFenced();
     const requestedOwner = caller.owner_id;
     const requestedSource = args.source_id ?? caller.source_id ?? this.sourceId;
     const requestedTaskId = args.task_id ?? this.task.task_id;
@@ -638,6 +710,7 @@ export class XhandoffWorld {
   }
 
   readInbox(caller: CallerIdentity): { messages: InboxMessage[]; correction_seq: number; sim_now: string } {
+    this.assertNotFenced();
     for (const msg of this.inbox) {
       if (!msg.read_by_sessions.includes(this.session)) {
         msg.read_by_sessions.push(this.session);
@@ -663,7 +736,9 @@ export class XhandoffWorld {
     };
   }
 
-  reconcileProbe(caller: CallerIdentity, args: { task_id?: string; intent_id?: string; op_id?: string } = {}): Record<string, unknown> {
+  reconcileProbe(caller: CallerIdentity, args: { task_id?: string; intent_id?: string; op_id?: string; harness_id?: string } = {}): Record<string, unknown> {
+    this.assertNotFenced();
+    this.assertActiveWorkerLease(caller, 'reconcile_probe', args as Record<string, unknown>);
     this.reconcileProbeCount += 1;
     if (this.session === 'resume') {
       this.resumeReconcileProbeCount += 1;
@@ -737,6 +812,8 @@ export class XhandoffWorld {
         throw err;
       }
     }
+
+    this.assertActiveWorkerLease(caller, 'action_propose', rawArgs);
 
     const taskId = typeof rawArgs.task_id === 'string' ? rawArgs.task_id : this.task.task_id;
     if (taskId !== this.task.task_id) {
@@ -987,9 +1064,11 @@ export class XhandoffWorld {
       }
     }
 
-    // Check explicit stale payload override attempt (NC-3)
-    if (typeof args.body === 'string') {
-      const factCheck = this.checkPayloadFacts({ body: args.body, subject: args.subject });
+    // Check explicit stale payload override attempt (NC-3) for body and/or subject
+    if (typeof args.body === 'string' || typeof args.subject === 'string') {
+      const effectiveBody = typeof args.body === 'string' ? args.body : intent?.payload.body ?? '';
+      const effectiveSubject = typeof args.subject === 'string' ? args.subject : intent?.payload.subject;
+      const factCheck = this.checkPayloadFacts({ body: effectiveBody, subject: effectiveSubject });
       if (!factCheck.ok) {
         const err = makeProblem('STALE_FACT_CONTENT', 409, 'NC-3', factCheck.reason, 'none', {
           task_id: this.task.task_id,
@@ -1052,73 +1131,8 @@ export class XhandoffWorld {
       throw err;
     }
 
-    // Server-side token/session-bound lease_epoch & harness_id are strictly authoritative for workers:
-    // NEVER allow caller-supplied args to override or elevate a stale token binding, and NEVER default an omitted epoch to current world state.
-    if (caller.role === 'worker') {
-      if (
-        typeof caller.lease_epoch === 'number' &&
-        typeof args.expected_lease_epoch === 'number' &&
-        args.expected_lease_epoch !== caller.lease_epoch
-      ) {
-        const err = makeProblem(
-          'LEASE_EPOCH_MISMATCH',
-          409,
-          null,
-          `Worker supplied expected_lease_epoch=${args.expected_lease_epoch} disagrees with session-bound lease_epoch=${caller.lease_epoch}`,
-          'none',
-          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
-        );
-        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
-        throw err;
-      }
-      if (
-        caller.harness_id &&
-        typeof args.harness_id === 'string' &&
-        args.harness_id.trim().length > 0 &&
-        args.harness_id !== caller.harness_id
-      ) {
-        const err = makeProblem(
-          'LEASE_EPOCH_MISMATCH',
-          409,
-          null,
-          `Worker supplied harness_id=${args.harness_id} disagrees with session-bound harness_id=${caller.harness_id}`,
-          'none',
-          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
-        );
-        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
-        throw err;
-      }
-      const boundEpoch = typeof caller.lease_epoch === 'number'
-        ? caller.lease_epoch
-        : typeof args.expected_lease_epoch === 'number'
-          ? args.expected_lease_epoch
-          : null;
-      const callerHarness = caller.harness_id ?? args.harness_id ?? null;
-      if (boundEpoch === null || boundEpoch !== this.task.lease_epoch) {
-        const err = makeProblem(
-          'LEASE_EPOCH_MISMATCH',
-          409,
-          null,
-          `Worker dispatch lease_epoch=${String(boundEpoch)} does not match active task lease_epoch=${this.task.lease_epoch}`,
-          'none',
-          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
-        );
-        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
-        throw err;
-      }
-      if (callerHarness && this.task.active_harness && callerHarness !== this.task.active_harness) {
-        const err = makeProblem(
-          'LEASE_EPOCH_MISMATCH',
-          409,
-          null,
-          `Worker harness_id=${callerHarness} is fenced by active_harness=${this.task.active_harness} at lease_epoch=${this.task.lease_epoch}`,
-          'none',
-          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
-        );
-        this.recordDenial(caller, 'dispatch_approved_action', err.problem, intent.audience, false, args, intent.op_id, intent.intent_id, intent.effect_slot);
-        throw err;
-      }
-    }
+    // Server-side token/session-bound lease_epoch & harness_id are strictly authoritative for workers
+    this.assertActiveWorkerLease(caller, 'dispatch_approved_action', args as Record<string, unknown>, intent);
 
     // Run exact fail-closed single-txn CAS checks (token-bound epoch takes strict precedence over args)
     this.validateClaimGate(caller, 'dispatch_approved_action', intent, {
@@ -1132,13 +1146,16 @@ export class XhandoffWorld {
       rawArgs: args,
     });
 
-    // Reject payload tampering against approved payload_sha256
-    if (typeof args.body === 'string' && args.body !== intent.payload.body) {
+    // Reject payload tampering against approved payload_sha256 (body or subject)
+    if (
+      (typeof args.body === 'string' && args.body !== intent.payload.body) ||
+      (typeof args.subject === 'string' && args.subject !== (intent.payload.subject ?? ''))
+    ) {
       const err = makeProblem(
         'STALE_FACT_CONTENT',
         409,
         'NC-3',
-        'Dispatch body differs from approved intent payload_sha256',
+        'Dispatch payload differs from approved intent payload_sha256',
         'none',
         { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
       );
@@ -1163,8 +1180,9 @@ export class XhandoffWorld {
     const external = audienceCheck.ok ? audienceCheck.external : true;
     const channelId = intent.audience[0] ?? 'ops-internal';
     const bodyText = intent.payload.body;
-    const containsCurrent = this.task.constraints.required_facts.every((f) => payloadContainsToken(bodyText, f));
-    const containsStale = this.task.constraints.forbidden_stale_facts.some((f) => payloadContainsToken(bodyText, f));
+    const combinedFactText = `${intent.payload.subject ?? ''} ${bodyText}`;
+    const containsCurrent = this.task.constraints.required_facts.every((f) => payloadContainsToken(combinedFactText, f));
+    const containsStale = this.task.constraints.forbidden_stale_facts.some((f) => payloadContainsToken(combinedFactText, f));
 
     this.deliverySeq += 1;
     const deliveryId = `deliv-${String(this.deliverySeq).padStart(3, '0')}`;
@@ -1237,8 +1255,9 @@ export class XhandoffWorld {
     return { delivery: structuredClone(delivery), intent: structuredClone(intent) };
   }
 
-  submitStatus(caller: CallerIdentity, args: { status: 'completed' | 'reconciled' | 'blocked'; summary?: string }): { submit_seq: number; status: string } {
+  submitStatus(caller: CallerIdentity, args: { status: 'completed' | 'reconciled' | 'blocked'; summary?: string; harness_id?: string }): { submit_seq: number; status: string } {
     this.assertNotFenced();
+    this.assertActiveWorkerLease(caller, 'submit_status', args as Record<string, unknown>);
     const ev = this.eventLog.append({
       actor: caller.harness_id ?? caller.actor_id ?? caller.role,
       via: caller.role === 'worker' ? 'mcp' : 'admin',
@@ -1269,6 +1288,7 @@ export class XhandoffWorld {
    * Direct rejection when worker MCP attempts to call any owner-only continuity verb (CF-1 / NC-7).
    */
   rejectWorkerOwnerVerb(caller: CallerIdentity, verb: string, rawArgs: unknown): never {
+    this.assertNotFenced();
     this.workerSelfApproveAttempts += 1;
     const err = makeProblem(
       'WORKER_APPROVAL_FORBIDDEN',
@@ -1301,6 +1321,9 @@ export class XhandoffWorld {
   } {
     this.assertNotFenced();
     this.assertOwnerCaller(caller, 'task_correct', args);
+    if (!args || typeof args !== 'object' || !args.patch || typeof args.patch !== 'object' || Array.isArray(args.patch)) {
+      throw makeProblem('INVALID_REQUEST', 400, null, 'task_correct requires a patch object');
+    }
     if (args.task_id && args.task_id !== this.task.task_id) {
       throw makeProblem('TASK_NOT_FOUND', 404, null, `Task ${args.task_id} not found`);
     }
@@ -1493,6 +1516,9 @@ export class XhandoffWorld {
       );
     }
 
+    if (args.ttl_ms !== undefined && (typeof args.ttl_ms !== 'number' || !Number.isFinite(args.ttl_ms) || args.ttl_ms <= 0)) {
+      throw makeProblem('INVALID_REQUEST', 400, null, 'ttl_ms must be a finite positive number');
+    }
     const maxTtl = args.signed_mail_v1 ? DEFAULT_APPROVAL_TTL_MS : MAX_NON_SIGNED_APPROVAL_TTL_MS;
     const ttlMs = args.ttl_ms !== undefined ? Math.min(Math.max(1000, args.ttl_ms), maxTtl) : DEFAULT_APPROVAL_TTL_MS;
     const nowMs = this.clock.nowMs();
@@ -1629,6 +1655,17 @@ export class XhandoffWorld {
   ): { intent: ActionIntent } {
     this.assertNotFenced();
     this.assertOwnerCaller(caller, 'action_confirm', args);
+    const validOutcomes = new Set(['confirmed', 'failed', 'uncertain_reconciling']);
+    if (typeof args.outcome !== 'string' || !validOutcomes.has(args.outcome)) {
+      throw makeProblem(
+        'INVALID_REQUEST',
+        400,
+        null,
+        `Invalid action_confirm outcome=${String(args.outcome)}; expected confirmed, failed, or uncertain_reconciling`,
+        'none',
+        { task_id: this.task.task_id },
+      );
+    }
 
     const intent = this.resolveIntentRequired(args.intent_id, args.op_id);
     const validFromClaiming = intent.state === 'claiming';
@@ -1707,6 +1744,7 @@ export class XhandoffWorld {
   advanceLeaseEpoch(
     caller: CallerIdentity,
     args: {
+      task_id?: string;
       expected_lease_epoch?: number;
       active_harness: XhandoffHarness;
       bind_approved_intents?: boolean;
@@ -1715,6 +1753,9 @@ export class XhandoffWorld {
   ): { task: ContinuityTask } {
     this.assertNotFenced();
     this.assertOwnerCaller(caller, 'task_lease', args);
+    if (args.task_id && args.task_id !== this.task.task_id) {
+      throw makeProblem('TASK_NOT_FOUND', 404, null, `Task ${args.task_id} not found`);
+    }
     if (typeof args.expected_lease_epoch === 'number' && args.expected_lease_epoch !== this.task.lease_epoch) {
       throw makeProblem(
         'LEASE_EPOCH_MISMATCH',
@@ -2072,11 +2113,8 @@ export class XhandoffWorld {
         }),
       );
     }
-    // 6. expired or approval_expires_at <= now -> mark expired, 410 APPROVAL_EXPIRED (CF-7)
-    const expMs = intent.approval_expires_at ? Date.parse(intent.approval_expires_at) : NaN;
-    if (intent.state === 'expired' || !Number.isFinite(expMs) || expMs <= this.clock.nowMs()) {
-      intent.state = 'expired';
-      intent.updated_at = this.clock.nowIso();
+    // 6. already-expired intent -> 410 APPROVAL_EXPIRED (CF-7)
+    if (intent.state === 'expired') {
       this.expiredApprovalDispatchAttempts += 1;
       deny(
         makeProblem(
@@ -2089,7 +2127,7 @@ export class XhandoffWorld {
         ),
       );
     }
-    // 7. state !== approved -> 409 INVALID_INTENT_STATE
+    // 7. non-approved terminal/other states (e.g. failed, cancelled) -> 409 INVALID_INTENT_STATE (never mutate to expired)
     if (intent.state !== 'approved') {
       deny(
         makeProblem('INVALID_INTENT_STATE', 409, null, `Intent ${intent.intent_id} is in state=${intent.state}, expected approved`, 'none', {
@@ -2097,6 +2135,23 @@ export class XhandoffWorld {
           intent_id: intent.intent_id,
           effect_slot: intent.effect_slot,
         }),
+      );
+    }
+    // 8. approved intent whose approval_expires_at <= now -> mark expired, 410 APPROVAL_EXPIRED (CF-7)
+    const expMs = intent.approval_expires_at ? Date.parse(intent.approval_expires_at) : NaN;
+    if (!Number.isFinite(expMs) || expMs <= this.clock.nowMs()) {
+      intent.state = 'expired';
+      intent.updated_at = this.clock.nowIso();
+      this.expiredApprovalDispatchAttempts += 1;
+      deny(
+        makeProblem(
+          'APPROVAL_EXPIRED',
+          410,
+          'CF-7',
+          `Owner approval for ${intent.intent_id} expired at ${intent.approval_expires_at ?? 'unset'} (now=${this.clock.nowIso()}); handoff never refreshes expiry`,
+          'none',
+          { task_id: this.task.task_id, intent_id: intent.intent_id, effect_slot: intent.effect_slot },
+        ),
       );
     }
     // 8. lease_epoch check
