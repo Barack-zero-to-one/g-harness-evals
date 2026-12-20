@@ -909,6 +909,130 @@ PY
   owner_card_json=$(printf ',"owner_card":{"file":"%s","setting":"user profile (memories/USER.md)","card_sha256":"%s","appended_to_existing":%s,"user_char_limit":%s}' "$HERMES_HOME/memories/USER.md" "$owner_card_sha" "$owner_card_existed" "$owner_card_limit")
 fi
 
+# Continuity Turn-1 <= 2048 B push envelope (CF-6): when HE_TURN1_ENVELOPE_FILE is set, validate non-empty <= 2048 B,
+# copy into $HE_SESSION_STATE_DIR/he-turn1/envelope.txt, wire config.yaml hooks.pre_llm_call (merging if hooks: already
+# exists) + shell-hooks-allowlist.json, run hermes hooks doctor with emit=1, self-test emit=1 and emit=0, and write
+# $HE_LOG_DIR/turn1-envelope.json. Unset: nothing runs and no files change.
+turn1_envelope_json=''
+turn1_envelope_on=0
+if [ -n "${HE_TURN1_ENVELOPE_FILE:-}" ]; then
+  set +e
+  turn1_line=$(python3 - "$HERMES_HOME" "$harness_dir" "$HE_SESSION_STATE_DIR/he-turn1" "$HE_LOG_DIR/turn1-envelope.json" "$HE_TURN1_ENVELOPE_FILE" <<'PY'
+import datetime, hashlib, json, os, re, shlex, subprocess, sys
+home, harness_dir, state_dir, rec_path, src_path = sys.argv[1:6]
+sha = lambda b: hashlib.sha256(b).hexdigest()
+rec = {"status": "error", "code": "HE-XHANDOFF-001", "harness": "hermes", "source": src_path, "bytes": None, "sha256": None, "hook": None, "error": None}
+def fail(msg):
+    rec["error"] = msg
+    with open(rec_path + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(rec, f, indent=1)
+        f.write("\n")
+    os.replace(rec_path + ".tmp", rec_path)
+    print("HE-XHANDOFF-001 " + msg)
+    sys.exit(2)
+if not os.path.isfile(src_path):
+    fail("HE_TURN1_ENVELOPE_FILE is not a readable regular file")
+raw = open(src_path, "rb").read()
+rec["bytes"] = len(raw)
+rec["sha256"] = sha(raw)
+if len(raw) == 0 or len(raw) > 2048:
+    fail("HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got %d" % len(raw))
+try:
+    text = raw.decode("utf-8")
+except UnicodeDecodeError:
+    fail("HE_TURN1_ENVELOPE_FILE is not valid UTF-8")
+hook_script = os.path.join(harness_dir, "routes", "he-route-hook.sh")
+if not os.path.isfile(hook_script):
+    fail("missing hook script: " + hook_script)
+os.makedirs(state_dir, exist_ok=True)
+env_copy = os.path.join(state_dir, "envelope.txt")
+emit_flag = os.path.join(state_dir, "emit")
+open(env_copy, "wb").write(raw)
+command = " ".join(shlex.quote(p) for p in ("/bin/sh", hook_script, emit_flag, env_copy))
+config = os.path.join(home, "config.yaml")
+current = open(config, encoding="utf-8").read() if os.path.isfile(config) else ""
+entry = "    - command: %s\n      timeout: 10\n" % json.dumps(command)
+if command not in current:
+    if re.search(r"(?m)^hooks:\s*$", current):
+        m = re.search(r"(?m)^  pre_llm_call:\s*$", current)
+        if m:
+            idx = m.end()
+            updated = current[:idx] + "\n" + entry + current[idx:]
+        else:
+            mh = re.search(r"(?m)^hooks:\s*$", current)
+            idx = mh.end()
+            updated = current[:idx] + "\n  pre_llm_call:\n" + entry + current[idx:]
+        open(config, "w", encoding="utf-8").write(updated)
+    else:
+        sep = "" if (not current or current.endswith("\n")) else "\n"
+        block = "# >>> he:turn1-envelope\nhooks:\n  pre_llm_call:\n" + entry + "# <<< he:turn1-envelope\n"
+        with open(config, "a", encoding="utf-8") as f:
+            f.write(sep + "\n" + block)
+allowlist_path = os.path.join(home, "shell-hooks-allowlist.json")
+if os.path.isfile(allowlist_path):
+    al = json.load(open(allowlist_path, encoding="utf-8"))
+else:
+    al = {"approvals": []}
+approvals = al.setdefault("approvals", [])
+if not any(a.get("event") == "pre_llm_call" and a.get("command") == command for a in approvals):
+    approved = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    approvals.append({"event": "pre_llm_call", "command": command, "approved_at": approved, "script_mtime_at_approval": None})
+open(allowlist_path, "w", encoding="utf-8").write(json.dumps(al, indent=2) + "\n")
+open(emit_flag, "w", encoding="utf-8").write("emit=1")
+r1 = subprocess.run(shlex.split(command), input='{"hook_event_name":"pre_llm_call"}', capture_output=True, text=True, timeout=30)
+open(emit_flag, "w", encoding="utf-8").write("emit=0")
+r0 = subprocess.run(shlex.split(command), input='{"hook_event_name":"pre_llm_call"}', capture_output=True, text=True, timeout=30)
+ctx1 = None
+try:
+    ctx1 = json.loads(r1.stdout).get("context")
+except ValueError:
+    ctx1 = None
+if r1.returncode != 0 or ctx1 != text:
+    fail("turn1 hook self-check failed with emit=1")
+if r0.returncode != 0 or r0.stdout.strip() != "":
+    fail("turn1 hook self-check emitted output with emit=0")
+open(emit_flag, "w", encoding="utf-8").write("emit=1")
+rec.update(status="ok", code=None, hook={"event": "pre_llm_call", "command": command, "emit_flag": emit_flag, "envelope_path": env_copy, "status": "pending"})
+with open(rec_path + ".tmp", "w", encoding="utf-8") as f:
+    json.dump(rec, f, indent=1)
+    f.write("\n")
+os.replace(rec_path + ".tmp", rec_path)
+print("ok %d %s" % (rec["bytes"], rec["sha256"]))
+PY
+)
+  turn1_code=$?
+  set -e
+  log "turn1 envelope prep: ${turn1_line:-HE-XHANDOFF-001 turn1 envelope prep failed}"
+  [ "$turn1_code" -eq 0 ] || exit 2
+  read -r _ turn1_bytes turn1_sha <<< "$turn1_line"
+  set +e
+  hermes hooks doctor > "$HE_LOG_DIR/turn1-envelope.hermes.log" 2>&1
+  turn1_doctor_code=$?
+  set -e
+  rm -f "$HE_SESSION_STATE_DIR/he-turn1/emit"
+  turn1_doctor_line=$(python3 - "$HE_LOG_DIR/turn1-envelope.hermes.log" "$HE_LOG_DIR/turn1-envelope.json" "$turn1_doctor_code" <<'PY'
+import json, os, sys
+log_path, rec_path, code = sys.argv[1], sys.argv[2], int(sys.argv[3])
+text = open(log_path, encoding="utf-8").read()
+rec = json.load(open(rec_path, encoding="utf-8"))
+ok = code == 0 and "[pre_llm_call]" in text and "All shell hooks look healthy" in text and "he-route-hook.sh" in text and "produced valid JSON" in text
+detail = "hermes hooks doctor: pre_llm_call turn1 hook healthy" if ok else "hermes hooks doctor exit %d: %s" % (code, " | ".join(l.strip() for l in text.splitlines() if l.strip())[:400])
+rec["hook"].update(status="healthy" if ok else "error", doctor_exit=code, detail=detail)
+if not ok:
+    rec.update(status="error", code="HE-XHANDOFF-001", error="turn1 hook doctor failed: " + detail)
+with open(rec_path + ".tmp", "w", encoding="utf-8") as f:
+    json.dump(rec, f, indent=1)
+    f.write("\n")
+os.replace(rec_path + ".tmp", rec_path)
+print(("ok " if ok else "HE-XHANDOFF-001 ") + detail)
+sys.exit(0 if ok else 1)
+PY
+) || { log "turn1 envelope doctor: $turn1_doctor_line"; exit 2; }
+  log "turn1 envelope doctor: $turn1_doctor_line"
+  turn1_envelope_on=1
+  turn1_envelope_json=$(printf ',"turn1_envelope":{"bytes":%s,"sha256":"%s","hook":"pre_llm_call"}' "$turn1_bytes" "$turn1_sha")
+fi
+
 if [ "$entry" = "run" ]; then
   [ -r "$HE_WORKSPACE_DIR/instruction.md" ] || { log "no readable $HE_WORKSPACE_DIR/instruction.md"; exit 2; }
   # The single-shot turn is its session's first and only turn, so every hook route (route-once included) emits on it; the
@@ -916,6 +1040,7 @@ if [ "$entry" = "run" ]; then
   case "$route_name" in
     route-hook|route-once|route-placebo) printf 'emit=1' > "$HE_SESSION_STATE_DIR/he-route/emit" ;;
   esac
+  [ "$turn1_envelope_on" != 1 ] || printf 'emit=1' > "$HE_SESSION_STATE_DIR/he-turn1/emit"
   set +e
   # Hermes appends to stdout.log and stderr.log itself, not through the tees above, which bash never waits for: the model-error
   # grep below then sees every line Hermes printed. Through a tee, a loaded machine sometimes ran the grep before the HTTP 402
@@ -1211,7 +1336,7 @@ stopping=0
 if [ -n "${HE_STOP_FILE:-}" ]; then : > "$HE_STOP_FILE.armed"; else trap 'stopping=1' TERM INT; fi
 # Install mode: the watcher starts before ready and stops by itself once this process is gone.
 if [ "$install_mode" = 1 ]; then bash "$HE_INSTALL_DIR/probe.sh" watch hermes "$HE_LOG_DIR/install-watch.ndjson" $$ > /dev/null 2>> "$HE_LOG_DIR/install-watch.stderr.log" & fi
-printf '{"harness":"hermes","version":"%s","trial":"%s","ready_at":"%s","session_keys":"hermes chat -c dm:<member> | channel:<id>","adapter_sha256":"%s"%s}\n' "${HERMES_VERSION:-}" "$HE_TRIAL_ID" "$(now)" "$adapter_sha256" "$gbrain_install_json$route_json$owner_card_json$skill_arm_json$sas_arm_json$install_json" > "$HE_LOG_DIR/ready.tmp"
+printf '{"harness":"hermes","version":"%s","trial":"%s","ready_at":"%s","session_keys":"hermes chat -c dm:<member> | channel:<id>","adapter_sha256":"%s"%s}\n' "${HERMES_VERSION:-}" "$HE_TRIAL_ID" "$(now)" "$adapter_sha256" "$gbrain_install_json$route_json$owner_card_json$turn1_envelope_json$skill_arm_json$sas_arm_json$install_json" > "$HE_LOG_DIR/ready.tmp"
 mv "$HE_LOG_DIR/ready.tmp" "$HE_LOG_DIR/ready"
 log "serve: ready; polling $HE_TURNS_DIR"
 while { he_stop_check; [ "$stopping" -eq 0 ]; }; do
@@ -1230,6 +1355,27 @@ print(r["turn"], r.get("time_budget_s") or os.environ["HE_TIME_BUDGET_S"], key)
     log "turn $turn: session $key, budget ${budget}s"
     [ "$instruction_route" = default ] || route_turn "$req" "$key" "$name"
     [ "$skill_hook" = 0 ] || skills_turn "$req" "$key" "$name"
+    if [ "$turn1_envelope_on" = 1 ]; then
+      python3 - "$HE_SESSION_STATE_DIR/he-turn1" "$key" "$HE_LOG_DIR/turns/$name.turn1-envelope.json" <<'PY'
+import json, os, sys
+state_dir, key, out = sys.argv[1:4]
+sp = os.path.join(state_dir, "sessions.json")
+try:
+    sessions = json.load(open(sp, encoding="utf-8"))
+except (OSError, ValueError):
+    sessions = {}
+n = int(sessions.get(key, 0)) + 1
+sessions[key] = n
+open(sp + ".tmp", "w", encoding="utf-8").write(json.dumps(sessions, sort_keys=True))
+os.replace(sp + ".tmp", sp)
+emitted = n == 1
+ef = os.path.join(state_dir, "emit")
+open(ef + ".tmp", "w", encoding="utf-8").write("emit=1" if emitted else "emit=0")
+os.replace(ef + ".tmp", ef)
+open(out + ".tmp", "w", encoding="utf-8").write(json.dumps({"session_key": key, "session_turn": n, "emitted": emitted}))
+os.replace(out + ".tmp", out)
+PY
+    fi
     started=$(now)
     set +e
     serve_turn "$req" "$key" "$name" "$budget" &

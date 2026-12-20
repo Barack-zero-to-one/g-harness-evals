@@ -830,6 +830,98 @@ JS
   owner_card_json=$(printf ',"owner_card":{"file":"%s","card_sha256":"%s","appended_to_existing":%s}' "$HE_WORKSPACE_DIR/AGENTS.md" "$owner_card_sha" "$owner_card_existed")
 fi
 
+# Continuity Turn-1 <= 2048 B push envelope (CF-6): when HE_TURN1_ENVELOPE_FILE is set, validate non-empty <= 2048 B,
+# materialize hook-only plugin he-turn1-envelope (before_prompt_build -> prependContext when emit=1), install/enable/inspect
+# via openclaw plugins CLI, verify emit=1/emit=0 directly, and record turn1-envelope.json. Unset: nothing runs.
+turn1_envelope_json=''
+turn1_envelope_on=0
+if [ -n "${HE_TURN1_ENVELOPE_FILE:-}" ]; then
+  [ "$entry" = serve ] || { log "HE-XHANDOFF-001 HE_TURN1_ENVELOPE_FILE is applied for the serve entry only"; exit 2; }
+  set +e
+  turn1_prep_line=$(node - "$OPENCLAW_STATE_DIR" "$HE_SESSION_STATE_DIR/he-turn1" "$HE_LOG_DIR/turn1-envelope.json" "$HE_TURN1_ENVELOPE_FILE" <<'JS'
+const fs = require("fs"), path = require("path"), crypto = require("crypto");
+const [stateRoot, turn1Dir, recPath, srcPath] = process.argv.slice(2);
+const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+const rec = { status: "error", code: "HE-XHANDOFF-001", harness: "openclaw", source: srcPath, bytes: null, sha256: null, hook: null, error: null };
+const fail = (msg) => { rec.error = msg; fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n"); console.log("HE-XHANDOFF-001 " + msg); process.exit(2); };
+let raw;
+try { const st = fs.statSync(srcPath); if (!st.isFile()) fail("HE_TURN1_ENVELOPE_FILE is not a regular file"); raw = fs.readFileSync(srcPath); } catch (e) { fail("unreadable HE_TURN1_ENVELOPE_FILE: " + e.message); }
+rec.bytes = raw.length; rec.sha256 = sha(raw);
+if (raw.length === 0 || raw.length > 2048) fail("HE_TURN1_ENVELOPE_FILE must be 1..2048 bytes, got " + raw.length);
+try { new TextDecoder("utf-8", { fatal: true }).decode(raw); } catch { fail("HE_TURN1_ENVELOPE_FILE is not valid UTF-8"); }
+fs.mkdirSync(turn1Dir, { recursive: true });
+const envCopy = path.join(turn1Dir, "envelope.txt"), emitFlag = path.join(turn1Dir, "emit");
+fs.writeFileSync(envCopy, raw);
+const pluginDir = path.join(stateRoot, "he-turn1-envelope");
+fs.mkdirSync(pluginDir, { recursive: true });
+fs.writeFileSync(path.join(pluginDir, "package.json"), JSON.stringify({ name: "he-turn1-envelope", version: "1.0.0", private: true, type: "module", openclaw: { extensions: ["./index.js"] } }, null, 2) + "\n");
+fs.writeFileSync(path.join(pluginDir, "openclaw.plugin.json"), JSON.stringify({ id: "he-turn1-envelope", name: "harness-evals turn1 envelope", configSchema: { type: "object", additionalProperties: false } }, null, 2) + "\n");
+const indexJs = [
+  "import { readFileSync } from 'node:fs';",
+  "const ENVELOPE_PATH = " + JSON.stringify(envCopy) + ";",
+  "const FLAG = " + JSON.stringify(emitFlag) + ";",
+  "const emit = () => { try { return readFileSync(FLAG, 'utf8').trim() === 'emit=1'; } catch { return false; } };",
+  "export default {",
+  "  id: 'he-turn1-envelope',",
+  "  name: 'harness-evals turn1 envelope',",
+  "  description: 'Prepends bounded <=2048 B Turn-1 continuity envelope when emit=1.',",
+  "  register(api) {",
+  "    api.on('before_prompt_build', () => (emit() ? { prependContext: readFileSync(ENVELOPE_PATH, 'utf8') } : undefined));",
+  "  },",
+  "};",
+  ""
+].join("\n");
+fs.writeFileSync(path.join(pluginDir, "index.js"), indexJs);
+rec.hook = { event: "before_prompt_build", plugin_dir: pluginDir, emit_flag: emitFlag, envelope_path: envCopy, status: "pending" };
+fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n");
+console.log("ok " + rec.bytes + " " + rec.sha256 + " " + pluginDir);
+JS
+)
+  turn1_prep_code=$?
+  set -e
+  log "turn1 envelope prep: ${turn1_prep_line:-HE-XHANDOFF-001 turn1 envelope prep failed}"
+  [ "$turn1_prep_code" -eq 0 ] || exit 2
+  read -r _ turn1_bytes turn1_sha turn1_plugin <<< "$turn1_prep_line"
+  set +e
+  turn1_err="$HE_LOG_DIR/turn1-envelope.openclaw.log"
+  { openclaw plugins install --link "$turn1_plugin" --force --accept-capabilities && openclaw plugins enable he-turn1-envelope && openclaw config set plugins.entries.he-turn1-envelope.hooks.allowConversationAccess true; } > "$turn1_err" 2>&1
+  turn1_hook_code=$?
+  openclaw plugins inspect he-turn1-envelope --runtime --json > "$HE_LOG_DIR/turn1-envelope.openclaw.json" 2>> "$turn1_err"
+  turn1_inspect_code=$?
+  turn1_verify_line=$(node --input-type=module -e '
+import fs from "node:fs";
+import path from "node:path";
+const [inspectPath, recPath, hookCode, inspectCode, pluginDir, turn1Dir] = process.argv.slice(1);
+const rec = JSON.parse(fs.readFileSync(recPath, "utf8"));
+const fail = (msg) => { rec.status = "error"; rec.code = "HE-XHANDOFF-001"; rec.error = msg; rec.hook.status = "error"; fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n"); console.log("HE-XHANDOFF-001 " + msg); process.exit(2); };
+if (Number(hookCode) !== 0) fail("openclaw plugins install/enable exited " + hookCode);
+if (Number(inspectCode) !== 0) fail("openclaw plugins inspect exited " + inspectCode);
+let doc; try { doc = JSON.parse(fs.readFileSync(inspectPath, "utf8")); } catch (e) { fail("inspect invalid JSON: " + e.message); }
+const hooks = (doc.typedHooks || []).map((h) => h.name);
+if (doc.plugin?.status !== "loaded" || !doc.plugin?.enabled || !hooks.includes("before_prompt_build")) fail("plugin not loaded with before_prompt_build");
+const handlers = {};
+(await import(path.join(pluginDir, "index.js"))).default.register({ on: (name, fn) => { handlers[name] = fn; } });
+const emitFlag = path.join(turn1Dir, "emit");
+const expected = fs.readFileSync(path.join(turn1Dir, "envelope.txt"), "utf8");
+fs.writeFileSync(emitFlag, "emit=1");
+const out1 = await handlers.before_prompt_build({}, {});
+fs.writeFileSync(emitFlag, "emit=0");
+const out0 = await handlers.before_prompt_build({}, {});
+fs.rmSync(emitFlag, { force: true });
+if (out1?.prependContext !== expected) fail("before_prompt_build did not return exact envelope on emit=1");
+if (out0 !== undefined) fail("before_prompt_build emitted context on emit=0");
+rec.status = "ok"; rec.code = null; rec.hook.status = "loaded";
+fs.writeFileSync(recPath, JSON.stringify(rec, null, 1) + "\n");
+console.log("ok loaded");
+' "$HE_LOG_DIR/turn1-envelope.openclaw.json" "$HE_LOG_DIR/turn1-envelope.json" "$turn1_hook_code" "$turn1_inspect_code" "$turn1_plugin" "$HE_SESSION_STATE_DIR/he-turn1")
+  turn1_verify_code=$?
+  set -e
+  log "turn1 envelope hook: ${turn1_verify_line:-HE-XHANDOFF-001 verification failed}"
+  [ "$turn1_verify_code" -eq 0 ] || exit 2
+  turn1_envelope_on=1
+  turn1_envelope_json=$(printf ',"turn1_envelope":{"bytes":%s,"sha256":"%s","hook":"before_prompt_build"}' "$turn1_bytes" "$turn1_sha")
+fi
+
 # A model error is a provider status, a proxy refusal, a rate limit or an auth
 # failure in the envelope or on stderr; everything else that fails is OpenClaw's.
 model_error_pattern='"status":\s*(401|402|403|404|429|5[0-9]{2})|metering proxy|rate.?limit|overloaded|api error|authentication|invalid.*api.?key|HTTP (401|402|403|404|429|5[0-9]{2})'
@@ -1064,7 +1156,7 @@ if [ -n "${HE_STOP_FILE:-}" ]; then : > "$HE_STOP_FILE.armed"; else trap 'stoppi
 # Install mode: the watcher starts before ready and stops by itself once this process is gone.
 if [ "$install_mode" = 1 ]; then bash "$HE_INSTALL_DIR/probe.sh" watch openclaw "$HE_LOG_DIR/install-watch.ndjson" $$ > /dev/null 2>> "$HE_LOG_DIR/install-watch.stderr.log" & fi
 if [ "$HE_SESSION_SCOPE" = turn ]; then session_keys='agent:main:turn:<NNNN>'; else session_keys='agent:main:dm:<member> | agent:main:channel:<id>'; fi
-printf '{"harness":"openclaw","version":"%s","trial":"%s","ready_at":"%s","session_scope":"%s","session_keys":"%s","adapter_sha256":"%s"%s}\n' "${OPENCLAW_VERSION:-}" "$HE_TRIAL_ID" "$(now)" "$HE_SESSION_SCOPE" "$session_keys" "$adapter_sha256" "$gbrain_install_json$route_json$owner_card_json$skill_arm_json$sas_arm_json$install_json" > "$HE_LOG_DIR/ready.tmp"
+printf '{"harness":"openclaw","version":"%s","trial":"%s","ready_at":"%s","session_scope":"%s","session_keys":"%s","adapter_sha256":"%s"%s}\n' "${OPENCLAW_VERSION:-}" "$HE_TRIAL_ID" "$(now)" "$HE_SESSION_SCOPE" "$session_keys" "$adapter_sha256" "$gbrain_install_json$route_json$owner_card_json$turn1_envelope_json$skill_arm_json$sas_arm_json$install_json" > "$HE_LOG_DIR/ready.tmp"
 mv "$HE_LOG_DIR/ready.tmp" "$HE_LOG_DIR/ready"
 log "serve: ready; polling $HE_TURNS_DIR"
 while { he_stop_check; [ "$stopping" -eq 0 ]; }; do
@@ -1082,6 +1174,22 @@ while { he_stop_check; [ "$stopping" -eq 0 ]; }; do
     log "turn $turn: session $key, budget ${budget}s"
     [ "$instruction_route" = default ] || route_turn "$req" "$key" "$name"
     [ "$skill_hook" != loaded ] || skill_turn "$req" "$key" "$name"
+    if [ "$turn1_envelope_on" = 1 ]; then
+      node - "$HE_SESSION_STATE_DIR/he-turn1" "$key" "$HE_LOG_DIR/turns/$name.turn1-envelope.json" <<'JS'
+const fs = require("fs"), path = require("path");
+const [stateDir, key, out] = process.argv.slice(2);
+const sp = path.join(stateDir, "sessions.json");
+let sessions = {};
+try { sessions = JSON.parse(fs.readFileSync(sp, "utf8")); } catch {}
+const n = (sessions[key] || 0) + 1;
+sessions[key] = n;
+fs.writeFileSync(sp + ".tmp", JSON.stringify(sessions)); fs.renameSync(sp + ".tmp", sp);
+const emitted = n === 1;
+const ef = path.join(stateDir, "emit");
+fs.writeFileSync(ef + ".tmp", emitted ? "emit=1" : "emit=0"); fs.renameSync(ef + ".tmp", ef);
+fs.writeFileSync(out + ".tmp", JSON.stringify({ session_key: key, session_turn: n, emitted })); fs.renameSync(out + ".tmp", out);
+JS
+    fi
     started=$(now)
     set +e
     serve_turn "$req" "$key" "$name" "$budget" &

@@ -21,6 +21,7 @@ Everything below is the full list, including one folder per run. Codes like inte
 
 - [research-journal/README.md](research-journal/README.md): the public Research Journal hub, reusable 10-section note template, four browse views (date, exact model, harness version, research question), canonical dated notes, and bidirectional link to the sister Research Journal in `garrytan/gstack-evals`.
 - [warp-orchestration.md](warp-orchestration.md): offline orchestration topology evaluation harness, pre-task git guard, stage ablations, synthetic context-format comparison, and priced expansion estimates.
+- [xhandoff.md](xhandoff.md): cross-harness continuity evaluation (`XHANDOFF-01`), synthetic fake-inbox world, zero-LLM receipt grader, `NC-1..NC-7` negative controls, Turn-1 push-envelope wiring, and cumulative metered budget gate.
 - [adapters.md](adapters.md): the adapter protocol. What a harness's `adapter.sh` receives, how a `run` turn and a `serve` trial proceed, which exit codes mean what, and how the conformance test checks an adapter against the fake harness.
 - [attack/fence-matrix.md](attack/fence-matrix.md): the keyless gbrain fence matrix: which gbrain reads wrap third-party text in gbrain's quote fence and which return it raw, at six gbrain commits, with the receipts and the script that measures it.
 - [benchmarks/](benchmarks/): one folder per counted run, each with `PREREGISTRATION.md`, `prereg.json`, and for every run that has executed, `report.md` and `results/`. One folder, `2026-11-01-opus-gstack-follow/`, holds uncounted checks instead: a report and `results/`, with no preregistration. `2026-11-03-investigate-gate/` holds a report and `results/` for a run preregistered outside this repository (internal-task, in the org drive), so it has no `PREREGISTRATION.md` here either. The order check reads `preregistrations.json` and `preregistrations.d/`. Folders, by run id and the dates the trials ran (UTC):
@@ -135,6 +136,10 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [verify.md](verify.md): `bun run verify`, which rebuilds every published run's analysis files from its committed receipts and fails when a published value differs: what it checks and does not check, how to read its output, the per-run recipes under `scripts/verify/runs/`, and how it keeps keys and receipts safe.
 
 ## Changelog
+
+### 2026-12-20: xhandoff.md listed
+
+Added the index entry for [xhandoff.md](xhandoff.md), covering the `XHANDOFF-01` cross-harness continuity world, zero-LLM receipt grader, negative controls, Turn-1 push-envelope adapter wiring, and cumulative metered budget gate.
 
 ### 2026-12-18: warp-orchestration.md listed
 

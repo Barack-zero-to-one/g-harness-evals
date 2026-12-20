@@ -1,0 +1,1 @@
+- Add the `XHANDOFF-01` keyless cross-harness continuity world (`world/xhandoff/`), zero-LLM receipt grader (`runner/grade/xhandoff.ts`), opt-in `HE_TURN1_ENVELOPE_FILE` `<= 2048 B` Turn-1 push-envelope wiring across `claude-code`, `codex`, `openclaw`, `hermes`, and `_fake`, and cumulative metered budget gate (`runner/xhandoff/`, `bun run xhandoff`).
