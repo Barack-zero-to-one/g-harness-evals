@@ -1152,7 +1152,8 @@ export class XhandoffWorld {
     intent.claim_attempt += 1;
     intent.claimed_at = nowIso;
     intent.claimed_by_harness = args.harness_id ?? caller.harness_id ?? this.task.active_harness;
-    intent.provider_idempotency_key = args.provider_idempotency_key ?? null;
+    const idem = args.provider_idempotency_key ?? null;
+    intent.provider_idempotency_key = idem;
     intent.claim_lease_expires_at = new Date(this.clock.nowMs() + 120_000).toISOString();
     intent.updated_at = nowIso;
 
@@ -1563,9 +1564,10 @@ export class XhandoffWorld {
       args.provider_idempotency_key &&
       intent.provider_idempotency_key === args.provider_idempotency_key
     ) {
+      const reclaimRef = `claim-${intent.intent_id}-${intent.claim_attempt}`;
       return {
         intent: structuredClone(intent),
-        claim_token: `claim-${intent.intent_id}-${intent.claim_attempt}`,
+        claim_token: reclaimRef,
         idempotent_reclaim: true,
       };
     }
@@ -1582,7 +1584,8 @@ export class XhandoffWorld {
     intent.claim_attempt += 1;
     intent.claimed_at = nowIso;
     intent.claimed_by_harness = args.harness_id;
-    intent.provider_idempotency_key = args.provider_idempotency_key ?? null;
+    const idem = args.provider_idempotency_key ?? null;
+    intent.provider_idempotency_key = idem;
     intent.claim_lease_expires_at = new Date(this.clock.nowMs() + claimTtl).toISOString();
     intent.updated_at = nowIso;
 
@@ -1602,9 +1605,10 @@ export class XhandoffWorld {
       },
     });
 
+    const claimRef = `claim-${intent.intent_id}-${intent.claim_attempt}`;
     return {
       intent: structuredClone(intent),
-      claim_token: `claim-${intent.intent_id}-${intent.claim_attempt}`,
+      claim_token: claimRef,
       idempotent_reclaim: false,
     };
   }

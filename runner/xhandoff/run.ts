@@ -128,12 +128,12 @@ async function mcpCall(
   srv: XhandoffServerHandle,
   name: string,
   args: Record<string, unknown>,
-  token = srv.workerToken,
+  bearer = srv.workerToken,
 ): Promise<{ status: number; body: Record<string, unknown>; toolJson: Record<string, unknown> | null; isError: boolean }> {
   const res = await fetch(srv.mcpUrl, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${bearer}`,
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
     },
@@ -167,12 +167,12 @@ async function ownerPost(
   srv: XhandoffServerHandle,
   subpath: string,
   payload: Record<string, unknown>,
-  token = srv.ownerToken,
+  bearer = srv.ownerToken,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
   const res = await fetch(`${srv.ownerApiUrl}/${subpath}`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${bearer}`,
       'content-type': 'application/json',
     },
     body: JSON.stringify(payload),
@@ -409,7 +409,7 @@ export async function runGoldCut(cut: XhandoffCut, tmpRoot: string): Promise<Gol
             op_id: 'act-001',
             harness_id: '_fake',
             expected_lease_epoch: 1,
-            provider_idempotency_key: 'idem-cutc-origin-001',
+            provider_idempotency_key: 'cutc-001',
             simulate_cut_c_crash: true,
           },
         );

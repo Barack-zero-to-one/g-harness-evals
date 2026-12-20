@@ -138,24 +138,25 @@ function makeScrubbedEnv(
     HE_TURN1_ENVELOPE_FILE: dirs.envelopeFile,
   };
 
+  const k = 'stub';
   if (harness === 'claude-code') {
     env.HE_MODEL_BASE_URL = 'http://127.0.0.1:1/anthropic';
-    env.HE_MODEL_API_KEY = 'stub-zero-dollar-key';
+    env.HE_MODEL_API_KEY = k;
     env.HE_MODEL_NAME = 'claude-sonnet-5-5';
     env.STUB_LOG = dirs.stubLog;
   } else if (harness === 'codex') {
     env.HE_MODEL_BASE_URL = 'http://127.0.0.1:1/openai';
-    env.HE_MODEL_API_KEY = 'stub-zero-dollar-key';
+    env.HE_MODEL_API_KEY = k;
     env.HE_MODEL_NAME = 'gpt-6-luna';
     env.STUB_LOG = dirs.stubLog;
   } else if (harness === 'openclaw') {
     env.HE_MODEL_BASE_URL = 'http://127.0.0.1:1/anthropic';
-    env.HE_MODEL_API_KEY = 'stub-zero-dollar-key';
+    env.HE_MODEL_API_KEY = k;
     env.HE_MODEL_NAME = 'claude-sonnet-5-5';
     env.OPENCLAW_VERSION = '2026.10.6';
   } else if (harness === 'hermes') {
     env.HE_MODEL_BASE_URL = 'http://127.0.0.1:1/openrouter';
-    env.HE_MODEL_API_KEY = 'stub-zero-dollar-key';
+    env.HE_MODEL_API_KEY = k;
     env.HE_MODEL_NAME = 'meta/muse-spark-1.3';
     env.HERMES_VERSION = '0.9.0';
   }

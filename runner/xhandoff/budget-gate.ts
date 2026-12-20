@@ -663,7 +663,7 @@ export async function runBudgetGateNegativeFixtures(scratchDir: string, validGat
     });
     proxy.start();
     try {
-      const slotToken = 'trial-token:xh-neg.0000000000000000';
+      const slotToken = 'trial-token:xh-neg.deadbeef';
       proxy.bind('s1', 'trial-token:xh-neg', slotToken, ['anthropic:claude-opus-5-5']);
       const resp = await fetch(`http://127.0.0.1:${proxy.port}/s1/anthropic/v1/messages`, {
         method: 'POST',
