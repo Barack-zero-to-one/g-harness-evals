@@ -63,6 +63,8 @@ export interface UdsBridgeEnforcementOptions {
    * refused with HTTP 403 HE-STAGE0-LOCKED while locked).
    */
   allowOfflineLoopbackMock?: boolean;
+  /** Explicit >=16-char authorization token forwarded to enforcer.reserve() in live mode. */
+  authorizationToken?: string;
   /** Maximum request body bytes accepted before refusal (defaults to 16 MiB). */
   maxBodyBytes?: number;
 }
@@ -129,14 +131,49 @@ function isValidNonNegInt(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= 0;
 }
 
+function mergeSseUsageNullSafe(target: Record<string, unknown>, source: unknown): boolean {
+  if (!source || typeof source !== 'object' || Array.isArray(source)) {
+    return false;
+  }
+  for (const [key, val] of Object.entries(source as Record<string, unknown>)) {
+    // Skip null/undefined keys (live Anthropic message_delta.usage emits null for unchanged fields)
+    // while preserving any explicit NaN, Infinity, negative, string, boolean, or array so normalizeUsageObject fails closed.
+    if (val === null || val === undefined) continue;
+    if (
+      key === 'cache_creation' &&
+      typeof val === 'object' &&
+      !Array.isArray(val) &&
+      target.cache_creation &&
+      typeof target.cache_creation === 'object' &&
+      !Array.isArray(target.cache_creation)
+    ) {
+      const mergedCc: Record<string, unknown> = { ...(target.cache_creation as Record<string, unknown>) };
+      for (const [ck, cv] of Object.entries(val as Record<string, unknown>)) {
+        if (cv === null || cv === undefined) continue;
+        mergedCc[ck] = cv;
+      }
+      target.cache_creation = mergedCc;
+      continue;
+    }
+    target[key] = val;
+  }
+  return true;
+}
+
 function normalizeUsageObject(raw: unknown): TokenUsage | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const u = raw as Record<string, unknown>;
   if (!isValidNonNegInt(u.input_tokens) || !isValidNonNegInt(u.output_tokens)) {
     return null;
   }
-  const cacheRead = u.cache_read_input_tokens === undefined ? 0 : u.cache_read_input_tokens;
-  const cacheWriteTotal = u.cache_creation_input_tokens === undefined ? 0 : u.cache_creation_input_tokens;
+  const cacheRead =
+    u.cache_read_input_tokens === undefined || u.cache_read_input_tokens === null
+      ? 0
+      : u.cache_read_input_tokens;
+  const cacheWriteTotal =
+    u.cache_creation_input_tokens === undefined || u.cache_creation_input_tokens === null
+      ? 0
+      : u.cache_creation_input_tokens;
   if (!isValidNonNegInt(cacheRead) || !isValidNonNegInt(cacheWriteTotal)) {
     return null;
   }
@@ -144,9 +181,12 @@ function normalizeUsageObject(raw: unknown): TokenUsage | null {
   if (u.cache_creation !== undefined && u.cache_creation !== null) {
     if (typeof u.cache_creation !== 'object' || Array.isArray(u.cache_creation)) return null;
     const cc = u.cache_creation as Record<string, unknown>;
-    if (cc.ephemeral_1h_input_tokens !== undefined) {
+    if (cc.ephemeral_1h_input_tokens !== undefined && cc.ephemeral_1h_input_tokens !== null) {
       if (!isValidNonNegInt(cc.ephemeral_1h_input_tokens)) return null;
       cacheWrite1h = cc.ephemeral_1h_input_tokens;
+    }
+    if (cc.ephemeral_5m_input_tokens !== undefined && cc.ephemeral_5m_input_tokens !== null) {
+      if (!isValidNonNegInt(cc.ephemeral_5m_input_tokens)) return null;
     }
   }
   const cacheWrite5m = Math.max(0, cacheWriteTotal - cacheWrite1h);
@@ -232,12 +272,16 @@ export function parseAnthropicResponseUsage(input: {
       }
       if (ev.type === 'message_start') {
         const msg = ev.message as Record<string, unknown> | undefined;
-        if (msg && msg.usage && typeof msg.usage === 'object') {
-          Object.assign(merged, msg.usage);
+        if (msg && msg.usage !== undefined && msg.usage !== null) {
+          if (!mergeSseUsageNullSafe(merged, msg.usage)) {
+            return { kind: 'unknown_cost', reason: 'Anthropic SSE message_start.message.usage was not an object' };
+          }
         }
       } else if (ev.type === 'message_delta') {
-        if (ev.usage && typeof ev.usage === 'object') {
-          Object.assign(merged, ev.usage);
+        if (ev.usage !== undefined && ev.usage !== null) {
+          if (!mergeSseUsageNullSafe(merged, ev.usage)) {
+            return { kind: 'unknown_cost', reason: 'Anthropic SSE message_delta.usage was not an object' };
+          }
         }
       } else if (ev.type === 'message_stop') {
         sawMessageStop = true;
@@ -548,6 +592,7 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
           isRetry,
           transportRetryAttempt,
           mode: enforcement.allowOfflineLoopbackMock ? 'offline' : 'live',
+          authorizationToken: enforcement.authorizationToken,
           description: `uds-bridge ${pathname} (bytes=${bound.rawBodyBytes}, max_out=${bound.maxOutputTokens})`,
         });
       } catch (err) {

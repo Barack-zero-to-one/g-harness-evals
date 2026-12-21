@@ -20,6 +20,7 @@ import { join, resolve } from 'node:path';
 import {
   FORBIDDEN_LIVE_MOCK_ENV_VARS,
   STAGE0_DEFAULT_CONFIG,
+  STAGE0_LIVE_AUTH_TOKEN_ENV,
   STAGE0_EXIT_CODES,
   STAGE0_PAID_CALLS_LOCKED,
   Stage0BudgetExceededError,
@@ -697,6 +698,10 @@ async function main(): Promise<void> {
     if (mode !== 'offline' && mode !== 'live') {
       throw new Error(`invalid --mode ${mode}: expected offline or live`);
     }
+    const authorizationToken =
+      flags['authorization-token'] !== undefined
+        ? (typeof flags['authorization-token'] === 'string' ? flags['authorization-token'] : '')
+        : process.env[STAGE0_LIVE_AUTH_TOKEN_ENV];
     const enforcer = Stage0CostEnforcer.open({ runDir, runId, resume: true });
     try {
       const res = enforcer.reserve({
@@ -711,6 +716,7 @@ async function main(): Promise<void> {
         ...(taskAttempt !== undefined ? { taskAttempt } : {}),
         ...(transportRetryAttempt !== undefined ? { transportRetryAttempt } : {}),
         mode,
+        ...(authorizationToken !== undefined ? { authorizationToken } : {}),
         description: optStr(flags, 'description'),
       });
       printJson(res);
@@ -923,17 +929,23 @@ async function main(): Promise<void> {
       }
     }
 
+    const authorizationToken =
+      flags['authorization-token'] !== undefined
+        ? (typeof flags['authorization-token'] === 'string' ? flags['authorization-token'] : '')
+        : process.env[STAGE0_LIVE_AUTH_TOKEN_ENV];
     const enforcer = Stage0CostEnforcer.open({ runDir, runId, resume: true });
     const launchConfig = {
       socketPath,
       upstreamHost,
       upstreamPort,
       slotId,
+      ...(authorizationToken !== undefined ? { authorizationToken } : {}),
       enforcement: {
         enforcer,
         caseId,
         isPreflight,
         allowOfflineLoopbackMock: false as const,
+        ...(authorizationToken !== undefined ? { authorizationToken } : {}),
       },
       ...(adapterEnv ? { adapterEnv } : {}),
     };

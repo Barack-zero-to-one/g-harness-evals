@@ -20,6 +20,7 @@ import { resolve } from 'node:path';
 import type { Stage0CostEnforcer } from './enforcer.ts';
 import {
   FORBIDDEN_LIVE_MOCK_ENV_VARS,
+  STAGE0_LIVE_AUTH_TOKEN_ENV,
   STAGE0_PAID_CALLS_LOCKED,
   Stage0IntegrityError,
   Stage0PaidCallsLockedError,
@@ -39,6 +40,8 @@ export interface LiveStage0EnforcementBinding {
   isPreflight?: boolean;
   /** Strictly forbidden to set true in live launches (must be false or omitted). */
   allowOfflineLoopbackMock?: false;
+  /** Explicit >=16-char authorization token forwarded to enforcer.reserve() in live mode. */
+  authorizationToken?: string;
   maxBodyBytes?: number;
 }
 
@@ -57,10 +60,23 @@ export interface LiveStage0LaunchConfig {
   allowedMethods?: readonly string[];
   /** Optional socket file mode (defaults to 0o660). */
   socketMode?: number;
+  /** Optional top-level >=16-char authorization token (falls back to enforcement.authorizationToken or HE_STAGE0_AUTHORIZATION_TOKEN). */
+  authorizationToken?: string;
   /** Mandatory bound Stage0CostEnforcer + caseId (never optional, never null). */
   enforcement: LiveStage0EnforcementBinding;
   /** Optional container adapter launch environment validated against pinned lock invariants. */
   adapterEnv?: LiveStage0AdapterLaunchEnv;
+}
+
+function resolveLiveAuthorizationToken(config: LiveStage0LaunchConfig, env: NodeJS.ProcessEnv): string | undefined {
+  if (config.enforcement?.authorizationToken !== undefined) {
+    return config.enforcement.authorizationToken;
+  }
+  if (config.authorizationToken !== undefined) {
+    return config.authorizationToken;
+  }
+  const fromEnv = env[STAGE0_LIVE_AUTH_TOKEN_ENV];
+  return typeof fromEnv === 'string' && fromEnv.length > 0 ? fromEnv : undefined;
 }
 
 const VALID_SLOT_RE = /^[A-Za-z0-9._-]{1,128}$/;
@@ -273,14 +289,31 @@ export function validateLiveStage0LaunchConfig(
     adapterConfigVerified = true;
   }
 
+  const resolvedAuthToken = resolveLiveAuthorizationToken(config, env);
+  const authTokenValid = typeof resolvedAuthToken === 'string' && resolvedAuthToken.trim().length >= 16;
+  // Reject any explicitly supplied malformed/short (<16 chars) token immediately, and require a valid token whenever unlocked.
+  if (resolvedAuthToken !== undefined && !authTokenValid) {
+    throw new Stage0PaidCallsLockedError(
+      'Live runner launch refused: authorizationToken must be a trimmed string of at least 16 characters.',
+      'HE-STAGE0-LOCKED-001',
+    );
+  }
+  if (!STAGE0_PAID_CALLS_LOCKED && !authTokenValid) {
+    throw new Stage0PaidCallsLockedError(
+      'Live runner launch refused: missing valid authorizationToken (>= 16 chars) required for live mode.',
+      'HE-STAGE0-LOCKED-001',
+    );
+  }
+
   return {
     ok: true,
     launch_config_valid: true,
     enforcement_verified: true,
     offline_mock_forbidden_verified: true,
     adapter_config_verified: adapterConfigVerified,
+    authorization_token_present: authTokenValid,
     paid_calls_locked: STAGE0_PAID_CALLS_LOCKED,
-    can_bind_live: !STAGE0_PAID_CALLS_LOCKED,
+    can_bind_live: !STAGE0_PAID_CALLS_LOCKED && authTokenValid,
     run_id: bound.status.run_id,
     run_dir: bound.status.run_dir,
     ledger_path: bound.ledgerPath,
@@ -315,6 +348,14 @@ export async function launchLiveStage0Proxy(
     );
   }
 
+  const resolvedAuthToken = resolveLiveAuthorizationToken(config, env);
+  if (typeof resolvedAuthToken !== 'string' || resolvedAuthToken.trim().length < 16) {
+    throw new Stage0PaidCallsLockedError(
+      'Live Stage-0 proxy launch refused: missing valid authorizationToken (>= 16 chars; 0 sockets bound, 0 upstream requests dispatched).',
+      'HE-STAGE0-LOCKED-001',
+    );
+  }
+
   return startUdsProxyBridge({
     socketPath: validated.socket_path,
     upstreamHost: '127.0.0.1',
@@ -327,6 +368,7 @@ export async function launchLiveStage0Proxy(
       caseId: validated.case_id,
       isPreflight: validated.is_preflight,
       maxBodyBytes: config.enforcement.maxBodyBytes,
+      authorizationToken: resolvedAuthToken.trim(),
       // Hardcoded false — live launcher can never enable offline-mock mode.
       allowOfflineLoopbackMock: false,
     },

@@ -824,7 +824,12 @@ export class Stage0CostEnforcer {
     // Enforce unconditional paid-calls lock on live dispatch attempts.
     const mode = input.mode ?? 'live';
     const provider = input.modelId.includes(':') ? input.modelId.split(':', 1)[0] : 'unknown';
-    assertStage0LiveCallsUnlocked({ mode, provider, modelId: input.modelId });
+    assertStage0LiveCallsUnlocked({
+      mode,
+      provider,
+      modelId: input.modelId,
+      authorizationToken: input.authorizationToken,
+    });
 
     if (!input.caseId || !/^[A-Za-z0-9._:/-]{1,128}$/.test(input.caseId)) {
       throw new Stage0IntegrityError('HE-STAGE0-CASE-ID', `invalid caseId ${JSON.stringify(input.caseId)}`);

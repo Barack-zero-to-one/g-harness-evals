@@ -42,8 +42,10 @@ import {
   computeAnthropicRequestUpperBound,
   computeSettledApiCostUsd,
   computeWorstCaseReservationUsd,
+  STAGE0_LIVE_AUTH_TOKEN_ENV,
   installOfflineFetchGuard,
   launchLiveStage0Proxy,
+  parseAnthropicResponseUsage,
   startUdsProxyBridge,
   validateLiveStage0LaunchConfig,
 } from '../scripts/stage0-cost-guard/index.ts';
@@ -2059,4 +2061,411 @@ describe('9. Fail-closed live runner entrypoint against actual launch configurat
       enforcer.close();
     }
   });
+
+  test('9e. Anthropic SSE message_delta null/undefined usage keys merge null-safely while negative/non-numeric garbage still latches STOPPED', async () => {
+    const validNullDeltaSse = [
+      'event: message_start',
+      'data: ' +
+        JSON.stringify({
+          type: 'message_start',
+          message: {
+            id: 'msg_sse_null_ok',
+            usage: {
+              input_tokens: 1500,
+              output_tokens: 1,
+              cache_creation_input_tokens: 2000,
+              cache_read_input_tokens: 50_000,
+              cache_creation: { ephemeral_5m_input_tokens: 2000, ephemeral_1h_input_tokens: 0 },
+            },
+          },
+        }),
+      '',
+      'event: message_delta',
+      'data: ' +
+        JSON.stringify({
+          type: 'message_delta',
+          delta: { stop_reason: 'end_turn' },
+          usage: {
+            output_tokens: 120,
+            input_tokens: null,
+            cache_read_input_tokens: null,
+            cache_creation_input_tokens: null,
+            cache_creation: { ephemeral_5m_input_tokens: null, ephemeral_1h_input_tokens: null },
+          },
+        }),
+      '',
+      'event: message_stop',
+      'data: {"type":"message_stop"}',
+      '',
+    ].join('\n');
+
+    const parsedOk = parseAnthropicResponseUsage({
+      statusCode: 200,
+      contentType: 'text/event-stream; charset=utf-8',
+      rawBody: validNullDeltaSse,
+      complete: true,
+    });
+    expect(parsedOk).toEqual({
+      kind: 'usage',
+      usage: {
+        input_tokens: 1500,
+        output_tokens: 120,
+        cache_read_tokens: 50_000,
+        cache_write_tokens: 2000,
+      },
+    });
+
+    // Non-streaming JSON with null optional cache fields also parses cleanly, while null output_tokens fails closed.
+    const jsonNullCacheOk = parseAnthropicResponseUsage({
+      statusCode: 200,
+      contentType: 'application/json',
+      rawBody: JSON.stringify({
+        id: 'msg_json_null_cache',
+        usage: {
+          input_tokens: 1000,
+          output_tokens: 500,
+          cache_read_input_tokens: null,
+          cache_creation_input_tokens: null,
+        },
+      }),
+      complete: true,
+    });
+    expect(jsonNullCacheOk).toEqual({
+      kind: 'usage',
+      usage: { input_tokens: 1000, output_tokens: 500, cache_read_tokens: 0, cache_write_tokens: 0 },
+    });
+
+    // Explicit negative, string, non-integer float, or non-object usage in message_delta MUST still fail closed!
+    const badDeltas: Array<[string, unknown]> = [
+      ['negative output_tokens', { output_tokens: -1 }],
+      ['string output_tokens', { output_tokens: '120' }],
+      ['float input_tokens', { input_tokens: 12.5, output_tokens: 10 }],
+      ['string cache_read_input_tokens', { output_tokens: 50, cache_read_input_tokens: 'bad' }],
+      ['boolean output_tokens', { output_tokens: true }],
+      ['array usage', [1, 2, 3]],
+    ];
+    for (const [label, badDeltaUsage] of badDeltas) {
+      const badSse = [
+        'event: message_start',
+        'data: ' + JSON.stringify({ type: 'message_start', message: { usage: { input_tokens: 500, output_tokens: 1 } } }),
+        '',
+        'event: message_delta',
+        'data: ' + JSON.stringify({ type: 'message_delta', usage: badDeltaUsage }),
+        '',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n');
+      const parsedBad = parseAnthropicResponseUsage({
+        statusCode: 200,
+        contentType: 'text/event-stream',
+        rawBody: badSse,
+        complete: true,
+      });
+      expect(parsedBad.kind, label).toBe('unknown_cost');
+    }
+
+    // End-to-end UDS wire test: valid null-delta SSE settles exact cost ($0.0284), then bad negative delta latches STOPPED!
+    const dir = makeTempDir('stage0-sse-null-9e-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'sse-null-9e', resume: false });
+    let callCount = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      callCount++;
+      res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
+      if (callCount === 1) {
+        res.end(validNullDeltaSse);
+      } else {
+        res.end(
+          [
+            'event: message_start',
+            'data: {"type":"message_start","message":{"usage":{"input_tokens":500,"output_tokens":1}}}',
+            '',
+            'event: message_delta',
+            'data: {"type":"message_delta","usage":{"output_tokens":-5}}',
+            '',
+            'event: message_stop',
+            'data: {"type":"message_stop"}',
+            '',
+          ].join('\n'),
+        );
+      }
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sock = join(dir, 'sse-9e.sock');
+    const bridge = await startUdsProxyBridge({
+      socketPath: sock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-sse/anthropic/v1/messages'],
+      allowedMethods: ['POST'],
+      enforcement: { enforcer, caseId: 'BLIND-01', allowOfflineLoopbackMock: true },
+    });
+    const reqBody = JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 16384,
+      stream: true,
+      messages: [{ role: 'user', content: 'sse null-safe merge test' }],
+    });
+    try {
+      const r1 = await sendUdsJson(sock, '/slot-sse/anthropic/v1/messages', reqBody);
+      expect(r1.status).toBe(200);
+      // 1500*$4 + 2000*$5 + 50000*$0.20 + 120*$20 = 6000 + 10000 + 10000 + 2400 = 28400 micro-USD = $0.0284
+      expect(enforcer.status().stopped).toBe(false);
+      expect(enforcer.status().cases['BLIND-01']!.settled_usd).toBeCloseTo(0.0284, 6);
+
+      const r2 = await sendUdsJson(sock, '/slot-sse/anthropic/v1/messages', reqBody);
+      expect(r2.status).toBe(200);
+      expect(enforcer.status().stopped).toBe(true);
+      expect(enforcer.status().stop_code).toBe('HE-STAGE0-UNKNOWN-COST');
+
+      // Subsequent request refused BEFORE upstream dispatch
+      const r3 = await sendUdsJson(sock, '/slot-sse/anthropic/v1/messages', reqBody);
+      expect(r3.status).toBe(402);
+      expect(callCount).toBe(2);
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
+    }
+  });
+
+  test('9f. Controlled unlocked live-mode seam proves >=16-char authorizationToken plumbing through launchLiveStage0Proxy -> uds-bridge -> enforcer while committed STAGE0_PAID_CALLS_LOCKED remains true', async () => {
+    // 1. Verify committed repo lock remains unconditionally true, and malformed short token is rejected even during --validate-only.
+    expect(STAGE0_PAID_CALLS_LOCKED).toBe(true);
+    const lockedDir = makeTempDir('stage0-short-tok-');
+    const initLocked = runCli(['init', '--run-dir', lockedDir, '--run-id', 'short-tok']);
+    expect(initLocked.status, initLocked.stderr).toBe(0);
+    const shortTokCli = runCli([
+      'launch-live',
+      '--run-dir',
+      lockedDir,
+      '--case-id',
+      'BLIND-01',
+      '--socket-path',
+      join(lockedDir, 's.sock'),
+      '--upstream-port',
+      '43210',
+      '--slot-id',
+      'slot-live-01',
+      '--authorization-token',
+      'short-token',
+      '--validate-only',
+    ]);
+    expect(shortTokCli.status).toBe(STAGE0_EXIT_CODES.PAID_CALLS_LOCKED);
+    expect(JSON.parse(shortTokCli.stderr).code).toBe('HE-STAGE0-LOCKED-001');
+
+    // Valid >=16-char token via env passes --validate-only cleanly (never echoed in output!)
+    const validTok = 'stage0-auth-token-0123456789abcdef';
+    const validTokCli = runCli(
+      [
+        'launch-live',
+        '--run-dir',
+        lockedDir,
+        '--case-id',
+        'BLIND-01',
+        '--socket-path',
+        join(lockedDir, 's.sock'),
+        '--upstream-port',
+        '43210',
+        '--slot-id',
+        'slot-live-01',
+        '--validate-only',
+      ],
+      { [STAGE0_LIVE_AUTH_TOKEN_ENV]: validTok },
+    );
+    expect(validTokCli.status, validTokCli.stderr).toBe(0);
+    expect(validTokCli.stdout).not.toContain(validTok);
+    expect(JSON.parse(validTokCli.stdout)).toMatchObject({
+      ok: true,
+      authorization_token_present: true,
+      paid_calls_locked: true,
+      can_bind_live: false,
+    });
+
+    // 2. Simulate the exact unlocked live path in an isolated temp copy (ZERO modification to repo files, local 127.0.0.1 mock only).
+    const sandbox = makeTempDir('stage0-unlocked-seam-');
+    const guardCopyDir = join(sandbox, 'scripts/stage0-cost-guard');
+    mkdirSync(guardCopyDir, { recursive: true });
+    const srcDir = join(ROOT, 'scripts/stage0-cost-guard');
+    for (const file of ['types.ts', 'pricing.ts', 'enforcer.ts', 'uds-bridge.ts', 'live-launcher.ts', 'index.ts']) {
+      let content = readFileSync(join(srcDir, file), 'utf8');
+      if (file === 'types.ts') {
+        content = content.replace(
+          'export const STAGE0_PAID_CALLS_LOCKED = true as const;',
+          'export const STAGE0_PAID_CALLS_LOCKED = false as boolean;',
+        );
+      }
+      writeFileSync(join(guardCopyDir, file), content);
+    }
+    // Symlink runner/ into sandbox so relative ../../runner/* imports resolve identically.
+    const lnRes = spawnSync('ln', ['-s', join(ROOT, 'runner'), join(sandbox, 'runner')], { encoding: 'utf8' });
+    expect(lnRes.status).toBe(0);
+
+    const probeScript = join(sandbox, 'probe-unlocked-live.ts');
+    writeFileSync(
+      probeScript,
+      `
+import { existsSync } from 'node:fs';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { join } from 'node:path';
+import {
+  STAGE0_PAID_CALLS_LOCKED,
+  Stage0CostEnforcer,
+  Stage0IntegrityError,
+  Stage0PaidCallsLockedError,
+  launchLiveStage0Proxy,
+  startUdsProxyBridge,
+} from './scripts/stage0-cost-guard/index.ts';
+
+const workDir = process.argv[2]!;
+if (STAGE0_PAID_CALLS_LOCKED !== false) throw new Error('expected temp copy unlocked');
+
+const runDir = join(workDir, 'run');
+const enforcer = Stage0CostEnforcer.open({ runDir, runId: 'unlocked-seam', resume: false });
+
+let upstreamReceived = 0;
+const mockUpstream = createHttpServer((_req, res) => {
+  upstreamReceived++;
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.end([
+    'event: message_start',
+    'data: {"type":"message_start","message":{"usage":{"input_tokens":1500,"output_tokens":1,"cache_creation_input_tokens":2000,"cache_read_input_tokens":50000}}}',
+    '',
+    'event: message_delta',
+    'data: {"type":"message_delta","usage":{"output_tokens":120,"input_tokens":null,"cache_read_input_tokens":null,"cache_creation_input_tokens":null}}',
+    '',
+    'event: message_stop',
+    'data: {"type":"message_stop"}',
+    '',
+  ].join('\\n'));
+});
+await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+const port = (mockUpstream.address() as { port: number }).port;
+
+const sendPost = (socketPath: string, path: string, body: string) =>
+  new Promise<{ status: number; body: string }>((resP, rejP) => {
+    const req = httpRequest(
+      { socketPath, method: 'POST', path, headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) } },
+      (res) => {
+        let out = '';
+        res.on('data', (c) => (out += c));
+        res.on('end', () => resP({ status: res.statusCode ?? 0, body: out }));
+      },
+    );
+    req.on('error', rejP);
+    req.write(body);
+    req.end();
+  });
+
+const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+delete cleanEnv.HE_STAGE0_AUTHORIZATION_TOKEN;
+delete cleanEnv.HE_STAGE0_OFFLINE_MOCK;
+delete cleanEnv.STAGE0_ALLOW_MOCK;
+
+const sockMissing = join(workDir, 'missing-tok.sock');
+let missingTokCode = '';
+try {
+  await launchLiveStage0Proxy(
+    { socketPath: sockMissing, upstreamPort: port, slotId: 'slot-live-01', enforcement: { enforcer, caseId: 'PREFLIGHT-01', isPreflight: true } },
+    cleanEnv,
+  );
+} catch (err) {
+  if (err instanceof Stage0PaidCallsLockedError) missingTokCode = err.code;
+}
+if (missingTokCode !== 'HE-STAGE0-LOCKED-001' || existsSync(sockMissing)) {
+  throw new Error('missing token should fail closed before socket bind');
+}
+
+// Even when unlocked, missing enforcement & allowOfflineLoopbackMock: true STILL fail closed!
+let missingEnfCode = '';
+try {
+  await launchLiveStage0Proxy(
+    { socketPath: sockMissing, upstreamPort: port, slotId: 'slot-live-01', enforcement: null as never },
+    cleanEnv,
+  );
+} catch (err) {
+  if (err instanceof Stage0IntegrityError) missingEnfCode = err.code;
+}
+let mockForbiddenCode = '';
+try {
+  await launchLiveStage0Proxy(
+    {
+      socketPath: sockMissing,
+      upstreamPort: port,
+      slotId: 'slot-live-01',
+      enforcement: { enforcer, caseId: 'PREFLIGHT-01', allowOfflineLoopbackMock: true as never, authorizationToken: 'valid-live-auth-token-0123456789' },
+    },
+    cleanEnv,
+  );
+} catch (err) {
+  if (err instanceof Stage0IntegrityError) mockForbiddenCode = err.code;
+}
+
+// Direct startUdsProxyBridge with mode='live' and short (<16 char) token refuses BEFORE dispatch (403 HE-STAGE0-LOCKED, 0 upstream)
+const sockShort = join(workDir, 'short-tok.sock');
+const shortBridge = await startUdsProxyBridge({
+  socketPath: sockShort,
+  upstreamPort: port,
+  allowedPaths: ['/slot-live-01/anthropic/v1/messages'],
+  allowedMethods: ['POST'],
+  enforcement: { enforcer, caseId: 'BLIND-01', allowOfflineLoopbackMock: false, authorizationToken: 'short-123' },
+});
+const reqBody = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 16384, stream: true, messages: [{ role: 'user', content: 'hi' }] });
+const shortResp = await sendPost(sockShort, '/slot-live-01/anthropic/v1/messages', reqBody);
+await shortBridge.stop();
+
+// Valid >=16-char token on launchLiveStage0Proxy succeeds end-to-end in live mode!
+const sockOk = join(workDir, 'live-ok.sock');
+const liveBridge = await launchLiveStage0Proxy(
+  {
+    socketPath: sockOk,
+    upstreamPort: port,
+    slotId: 'slot-live-01',
+    enforcement: {
+      enforcer,
+      caseId: 'BLIND-01',
+      allowOfflineLoopbackMock: false,
+      authorizationToken: 'valid-live-auth-token-0123456789',
+    },
+  },
+  cleanEnv,
+);
+const okResp = await sendPost(sockOk, '/slot-live-01/anthropic/v1/messages', reqBody);
+await liveBridge.stop();
+const st = enforcer.status();
+enforcer.close();
+await new Promise<void>((res) => mockUpstream.close(() => res()));
+
+console.log(JSON.stringify({
+  missingTokCode,
+  missingEnfCode,
+  mockForbiddenCode,
+  shortStatus: shortResp.status,
+  shortHasLockedCode: shortResp.body.includes('HE-STAGE0-LOCKED'),
+  okStatus: okResp.status,
+  upstreamReceived,
+  stopped: st.stopped,
+  settledUsd: st.cases['BLIND-01']?.settled_usd ?? -1,
+}));
+`,
+    );
+
+    const probeRun = spawnSync(process.execPath, [probeScript, sandbox], {
+      encoding: 'utf8',
+      timeout: 30_000,
+    });
+    expect(probeRun.status, probeRun.stderr).toBe(0);
+    const out = JSON.parse(probeRun.stdout.trim());
+    expect(out).toMatchObject({
+      missingTokCode: 'HE-STAGE0-LOCKED-001',
+      missingEnfCode: 'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      mockForbiddenCode: 'HE-STAGE0-LIVE-MOCK-FORBIDDEN',
+      shortStatus: 403,
+      shortHasLockedCode: true,
+      okStatus: 200,
+      upstreamReceived: 1,
+      stopped: false,
+    });
+    expect(out.settledUsd).toBeCloseTo(0.0284, 6);
+  }, 30_000);
 });

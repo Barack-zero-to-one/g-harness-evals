@@ -128,6 +128,8 @@ export interface ReserveInput {
   transportRetryAttempt?: number;
   /** Execution mode: 'live' is unconditionally refused while STAGE0_PAID_CALLS_LOCKED === true. */
   mode?: 'offline' | 'live';
+  /** Explicit >=16-char authorization token required for live mode once STAGE0_PAID_CALLS_LOCKED is lifted. */
+  authorizationToken?: string;
   description?: string;
 }
 
@@ -312,12 +314,16 @@ export interface LiveStage0AdapterLaunchEnv {
   [key: string]: string | undefined;
 }
 
+/** Environment variable read by CLI/launcher for live authorization token (never logged). */
+export const STAGE0_LIVE_AUTH_TOKEN_ENV = 'HE_STAGE0_AUTHORIZATION_TOKEN' as const;
+
 export interface LiveStage0LaunchValidationResult {
   ok: true;
   launch_config_valid: true;
   enforcement_verified: true;
   offline_mock_forbidden_verified: true;
   adapter_config_verified: boolean;
+  authorization_token_present: boolean;
   paid_calls_locked: boolean;
   can_bind_live: boolean;
   run_id: string;
