@@ -179,41 +179,7 @@ mkdir -p "$PI_CODING_AGENT_DIR" "$session_dir" "$TMPDIR"
 export PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0
 
 uds_bridge_pid=''
-quarantine_manifest=''
-restore_isolated_instructions() {
-  if [ -n "$quarantine_manifest" ] && [ -f "$quarantine_manifest" ]; then
-    node - "$quarantine_manifest" <<'RESTORE_JS' 2>>"$HE_LOG_DIR/adapter.log" || true
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
-const { execFileSync } = require("child_process");
-const manifestPath = process.argv[2];
-const data = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-const ws = data.workspace;
-const isGit = fs.existsSync(path.join(ws, ".git"));
-for (const entry of data.entries || []) {
-  const dest = path.join(ws, entry.relPath);
-  if (!fs.existsSync(entry.quarantinePath)) continue;
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
-  fs.renameSync(entry.quarantinePath, dest);
-  if (entry.type === "file" && entry.sha256) {
-    const got = crypto.createHash("sha256").update(fs.readFileSync(dest)).digest("hex");
-    if (got !== entry.sha256) {
-      throw new Error("restored sha256 mismatch for " + entry.relPath);
-    }
-  }
-  if (isGit && entry.gitTracked) {
-    try { execFileSync("git", ["-C", ws, "update-index", "--no-assume-unchanged", "--", entry.relPath], { stdio: "ignore" }); } catch {}
-  }
-}
-fs.rmSync(path.dirname(manifestPath), { recursive: true, force: true });
-RESTORE_JS
-    quarantine_manifest=''
-  fi
-}
 cleanup_adapter_resources() {
-  restore_isolated_instructions
   if [ -n "$uds_bridge_pid" ]; then
     kill -TERM "$uds_bridge_pid" 2>/dev/null || true
     wait "$uds_bridge_pid" 2>/dev/null || true
@@ -265,10 +231,40 @@ const fs = require("fs");
 const [template, out, base, model, prov, maxOut] = process.argv.slice(2);
 let text = fs.readFileSync(template, "utf8").replaceAll("${HE_MODEL_BASE_URL}", base).replaceAll("${HE_MODEL_NAME}", model);
 const parsed = JSON.parse(text);
+const p = parsed.providers && parsed.providers[prov];
+if (!p) throw new Error("missing provider " + prov);
+let mutated = false;
+if (prov === "openai" && /^gpt-6\.[2-9]-/.test(model)) {
+  // Pi 1.5.0 built-in openai.json ends at gpt-6.1-*; register newer GPT-6.x OpenAI Responses models
+  // explicitly using the exact built-in gpt-6-astra compat/contextWindow schema so pi resolves them natively.
+  const maxTok = maxOut ? Number(maxOut) : 128000;
+  p.api = p.api || "openai-responses";
+  p.models = [
+    ...(Array.isArray(p.models) ? p.models.filter((m) => m && m.id !== model) : []),
+    {
+      id: model,
+      name: model,
+      api: "openai-responses",
+      reasoning: true,
+      input: ["text", "image"],
+      contextWindow: 272000,
+      maxTokens: maxTok,
+      thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" },
+      compat: {
+        supportsStrictMode: true,
+        supportsOpenAIGrammarTools: true,
+        supportsAdditionalTools: true,
+        supportsToolSearch: true,
+        supportsMidConvoSystemMessages: true,
+        supportsExplicitPromptCacheMode: true,
+        supportsMidConvoEffort: false,
+      },
+    },
+  ];
+  mutated = true;
+}
 if (maxOut) {
   const cap = Number(maxOut);
-  const p = parsed.providers && parsed.providers[prov];
-  if (!p) throw new Error("missing provider " + prov);
   if (p.modelOverrides && p.modelOverrides[model]) {
     p.modelOverrides[model].maxTokens = cap;
   } else if (Array.isArray(p.models) && p.models[0]) {
@@ -276,6 +272,9 @@ if (maxOut) {
   } else {
     p.modelOverrides = { ...(p.modelOverrides || {}), [model]: { maxTokens: cap } };
   }
+  mutated = true;
+}
+if (mutated) {
   text = JSON.stringify(parsed, null, 2) + "\n";
 }
 fs.writeFileSync(out + ".tmp", text);
@@ -290,74 +289,28 @@ pi_version=$(pi --version 2>/dev/null || true)
 log "pi $pi_version provider=$provider model=$HE_MODEL_NAME thinking=$thinking_level${max_output_tokens:+ max_output_tokens=$max_output_tokens} budget=${HE_TIME_BUDGET_S}s entry=$entry"
 if [ "$pi_version" != "$pinned_version" ]; then log "pi --version is '$pi_version', pin.json says $pinned_version"; exit 2; fi
 
+pi_isolation_args=()
 if [ "$isolate_instructions" -eq 1 ]; then
   if [ -n "$sas_config" ]; then
     log "HE-ADAPTER-009 HE_ISOLATE_INSTRUCTIONS=1 cannot be combined with HE_HARNESS_CONFIG=$sas_config"; exit 2
   fi
-  quarantine_dir="$HE_SESSION_STATE_DIR/.he-quarantine-$$"
-  mkdir -p "$quarantine_dir"
-  chmod 700 "$quarantine_dir" 2>/dev/null || true
-  quarantine_manifest="$quarantine_dir/manifest.json"
-  if ! isolated_count=$(node - "$HE_WORKSPACE_DIR" "$quarantine_dir" "$quarantine_manifest" <<'ISOLATE_JS'
-const fs = require("fs");
-const path = require("path");
-const crypto = require("crypto");
-const { execFileSync } = require("child_process");
-const [ws, qDir, manifestPath] = process.argv.slice(2);
-const TARGET_NAMES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".clinerules", ".windsurfrules", ".claude"]);
-const isGit = fs.existsSync(path.join(ws, ".git"));
-const found = [];
-function walk(dir) {
-  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (ent.name === ".git" || ent.name === "node_modules") continue;
-    const full = path.join(dir, ent.name);
-    const rel = path.relative(ws, full);
-    if (TARGET_NAMES.has(ent.name) || rel === ".github/copilot-instructions.md") {
-      found.push({ full, rel, isDir: ent.isDirectory() });
-      continue;
-    }
-    if (ent.isDirectory()) walk(full);
-  }
-}
-walk(ws);
-found.sort((a, b) => a.rel.localeCompare(b.rel));
-const entries = [];
-let idx = 0;
-for (const item of found) {
-  const qPath = path.join(qDir, "item-" + idx++);
-  let sha256 = null;
-  if (!item.isDir) {
-    sha256 = crypto.createHash("sha256").update(fs.readFileSync(item.full)).digest("hex");
-  }
-  let gitTracked = false;
-  if (isGit && !item.isDir) {
-    try {
-      execFileSync("git", ["-C", ws, "ls-files", "--error-unmatch", "--", item.rel], { stdio: "ignore" });
-      gitTracked = true;
-    } catch {}
-  }
-  fs.renameSync(item.full, qPath);
-  if (gitTracked) {
-    try { execFileSync("git", ["-C", ws, "update-index", "--assume-unchanged", "--", item.rel], { stdio: "ignore" }); } catch {}
-  }
-  entries.push({ relPath: item.rel, quarantinePath: qPath, type: item.isDir ? "dir" : "file", sha256, gitTracked });
-}
-fs.writeFileSync(manifestPath, JSON.stringify({ workspace: ws, entries }, null, 2));
-process.stdout.write(String(entries.length));
-ISOLATE_JS
-  ); then
-    log "HE-ADAPTER-009 failed to quarantine workspace instruction files"; exit 2
-  fi
-  log "non-destructive instruction isolation active: quarantined $isolated_count path(s) outside workspace"
+  # Native Pi 1.5.0 flag (--no-context-files): suppresses AGENTS.md / CLAUDE.md discovery in
+  # DefaultResourceLoader without removing, renaming, or hiding any tracked file in /workspace.
+  pi_isolation_args+=(--no-context-files)
+  log "non-destructive instruction isolation active: pi --no-context-files (tracked workspace files untouched on disk)"
 fi
 
 if [ "$require_clean_workspace" -eq 1 ]; then
   if [ -n "$sas_config" ]; then
     log "HE-ADAPTER-009 HE_REQUIRE_CLEAN_WORKSPACE=1 cannot be combined with HE_HARNESS_CONFIG=$sas_config"; exit 2
   fi
-  dirty_inst=$(find "$HE_WORKSPACE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name 'GEMINI.md' -o -name '.cursorrules' -o -name '.claude' \) -print -quit 2>/dev/null || true)
-  if [ -n "$dirty_inst" ]; then
-    log "HE-ADAPTER-009 forbidden instruction path present in workspace: $dirty_inst"; exit 2
+  if [ "$isolate_instructions" -eq 1 ]; then
+    pi_isolation_args+=(--no-skills)
+  else
+    dirty_inst=$(find "$HE_WORKSPACE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name 'GEMINI.md' -o -name '.cursorrules' -o -name '.claude' \) -print -quit 2>/dev/null || true)
+    if [ -n "$dirty_inst" ]; then
+      log "HE-ADAPTER-009 forbidden instruction path present in workspace: $dirty_inst"; exit 2
+    fi
   fi
   dirty_state=$(find "$HE_SESSION_STATE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name '.claude' -o -path '*/skills/*' \) -print -quit 2>/dev/null || true)
   if [ -n "$dirty_state" ]; then
@@ -553,7 +506,7 @@ process.stdout.write([x.slice(0, 8), x.slice(8, 12), x.slice(12, 16), x.slice(16
   log "session $key: --session-id $sid"
   set +e
   setsid pi --mode json --provider "$provider" --model "$HE_MODEL_NAME" --thinking "$thinking_level" --session-dir "$session_dir" --session-id "$sid" \
-    "${ext_args[@]}" -- "$prompt" < /dev/null > "$prefix.pi.jsonl" 2> >(tee -a "$prefix.stderr.log" >&2) &
+    "${pi_isolation_args[@]}" "${ext_args[@]}" -- "$prompt" < /dev/null > "$prefix.pi.jsonl" 2> >(tee -a "$prefix.stderr.log" >&2) &
   turn_pid=$!
   local turn_start_s=$SECONDS
   deadline=$((SECONDS + budget))

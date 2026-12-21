@@ -1,52 +1,99 @@
 /**
- * Deterministic fail-closed validator for a read-only stripped review skill bundle
- * (mounted at /opt/gstack-review-v1.113.1.0:ro in treatment containers).
+ * Deterministic fail-closed validator and real-commit materializer for a read-only
+ * stripped review skill bundle (mounted at /opt/gstack-review-v1.113.1.0:ro).
  *
- * Proves:
- *   1. Zero overlap against every excluded target module path (covering all 18 cases
- *      across all distinct module clusters and companion/caller files).
- *   2. Zero forbidden repository trees (CHANGELOG.md, test/, tests/, docs/, .git/,
- *      careful/, setup, AGENTS.md, CLAUDE.md, GEMINI.md, .claude/, .github/) and
- *      explicitly banned transitive-leak helper binaries/scripts.
- *   3. Strict allowlist enforcement (only unmodified review/ skill docs, verified-clean
- *      review helper commands, and their verified-clean sourced .sh/.ts runtime closure).
- *   4. Static import / require / shell-source closure check AND full file content +
- *      printable ASCII strings scan (covering both text scripts and compiled binaries)
- *      for any transitive reference to excluded target modules or test/helpers/.
- *   5. Mandatory presence of every required review doc and sourced runtime closure file
- *      so offline execution in a single-commit --network none container exits 0.
- *   6. Zero path traversal or symlink escapes when scanning a directory on disk.
- *   7. Deterministic SHA-256 manifest digest over sorted (relPath, sha256) entries.
+ * Security & correctness invariants:
+ *   1. Zero path/basename overlap against every excluded target & companion path
+ *      covering all 18 evaluated cases (21 paths total).
+ *   2. Explicitly bans leaky transitive helpers (including bin/gstack-review-log,
+ *      bin/gstack-state-matrix, bin/gstack-contributor-mode, bin/gstack-review-scope,
+ *      bin/gstack-skill-route, bin/gstack-config) and forbidden repo trees
+ *      (CHANGELOG.md, test/, tests/, docs/, .git/, careful/, setup, .claude/, etc.).
+ *   3. Strict allowlist enforcement over the exact verified-clean 59-file transitive
+ *      closure of gstack-skill-start, gstack-review-precision, and gstack-gate-diff.
+ *   4. Static code dependency scanning WITHOUT prose/comment false positives:
+ *      - Compiled binaries (NUL byte / ELF / Mach-O / PE): full printable ASCII strings
+ *        scan (minLen=6) against all excluded target paths/stems, banned helpers, and
+ *        test/helpers/.
+ *      - JS/TS modules: comment-stripped static import / export-from / require /
+ *        dynamic import() target checks (both leak scan & closure completeness).
+ *      - Shell scripts: comment-stripped source / . / relative path & variable lib-path
+ *        checks (both leak scan & closure completeness).
+ *      - Markdown docs (*.md): governed by strict path allowlist & forbidden-path rules
+ *        (never false-positiving on ordinary prose mentioning helper names or "setup").
+ *   5. Zero path traversal or symlink escapes on disk.
+ *   6. Deterministic sorted SHA-256 manifest digest over (sha256, rel_path) pairs.
  */
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, readdirSync, readFileSync } from 'node:fs';
-import { join, posix } from 'node:path';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, posix } from 'node:path';
 
 export const DEFAULT_REVIEW_BUNDLE_REQUIRED_CLOSURE_FILES: readonly string[] = [
+  'bin/gstack-bun-version.sh',
+  'bin/gstack-doctor-components.sh',
+  'bin/gstack-gate-diff',
+  'bin/gstack-gbrain-home.sh',
+  'bin/gstack-git-fast.sh',
+  'bin/gstack-harness-pid.sh',
+  'bin/gstack-install-verdict.sh',
+  'bin/gstack-lab-env.sh',
+  'bin/gstack-lock.sh',
+  'bin/gstack-remote-identity.sh',
+  'bin/gstack-review-precision',
+  'bin/gstack-session-kind',
+  'bin/gstack-skill-start',
+  'bin/gstack-slug',
+  'bin/gstack-state-root.sh',
+  'bin/gstack-wtree',
+  'lib/bun-isolation.ts',
+  'lib/claude-bin.ts',
+  'lib/default-base.ts',
+  'lib/diff-parts.ts',
+  'lib/diff-scope.ts',
+  'lib/egress-receipt.ts',
+  'lib/frontend-scope.ts',
+  'lib/gate-diff/classify.ts',
+  'lib/gate-diff/git.ts',
+  'lib/gate-diff/index.ts',
+  'lib/gate-diff/render.ts',
+  'lib/gate-diff/tags.ts',
+  'lib/gate-diff/types.ts',
+  'lib/gate-outcomes.ts',
+  'lib/outside-consent.ts',
+  'lib/result-codes-autoplan.ts',
+  'lib/result-codes-browse.ts',
+  'lib/result-codes-budget.ts',
+  'lib/result-codes-capy.ts',
+  'lib/result-codes-ci-audit.ts',
+  'lib/result-codes-clean.ts',
+  'lib/result-codes-complexity-killer.ts',
+  'lib/result-codes-e2e.ts',
+  'lib/result-codes-eval.ts',
+  'lib/result-codes-plain.ts',
+  'lib/result-codes-plan.ts',
+  'lib/result-codes-port.ts',
+  'lib/result-codes-pregate.ts',
+  'lib/result-codes-release.ts',
+  'lib/result-codes.ts',
+  'lib/review-dismissal-memory.ts',
+  'lib/review-hunks.ts',
+  'lib/review-precision.ts',
+  'lib/script-invocation.ts',
+  'lib/spawn-sync.ts',
+  'lib/state-root.ts',
   'review/SKILL.md',
   'review/checklist.md',
   'review/references/blocker-gate.md',
-  'bin/gstack-skill-start',
-  'bin/gstack-review-precision',
-  'bin/gstack-gate-diff',
-  'bin/gstack-review-log',
-  'bin/gstack-state-root.sh',
-  'bin/gstack-session-kind',
-  'bin/gstack-lock.sh',
-  'bin/gstack-lab-env.sh',
-  'bin/gstack-wtree',
-  'bin/gstack-slug',
-  'lib/default-base.ts',
-  'lib/diff-scope.ts',
+  'review/references/secondary-flows.md',
+  'review/sections/edge-case-audit.md',
+  'review/sections/preamble.md',
+  'review/sections/shared-code-reuse.md',
 ] as const;
 
 export const DEFAULT_REVIEW_BUNDLE_ALLOWLIST_FILES: readonly string[] = [
   ...DEFAULT_REVIEW_BUNDLE_REQUIRED_CLOSURE_FILES,
-  'review/sections/preamble.md',
-  'review/sections/edge-case-audit.md',
-  'review/sections/shared-code-reuse.md',
-  'review/references/secondary-flows.md',
   'bin/gstack-skill-end',
   'bin/gstack-diff-scope',
   'bin/gstack-paths',
@@ -54,6 +101,7 @@ export const DEFAULT_REVIEW_BUNDLE_ALLOWLIST_FILES: readonly string[] = [
 ] as const;
 
 export const FORBIDDEN_LEAKY_HELPER_PATHS: readonly string[] = [
+  'bin/gstack-review-log',
   'bin/gstack-state-matrix',
   'bin/gstack-contributor-mode',
   'bin/gstack-review-scope',
@@ -88,13 +136,17 @@ export const FORBIDDEN_BUNDLE_DIR_PREFIXES: readonly string[] = [
   'careful/',
 ] as const;
 
-export const FORBIDDEN_CONTENT_MARKERS: readonly string[] = [
+export const FORBIDDEN_CODE_REF_MARKERS: readonly string[] = [
   'test/helpers/',
-  'gstack-state-matrix',
-  'gstack-contributor-mode',
-  'gstack-review-scope',
-  'gstack-skill-route',
-  'gstack-outside-voice',
+  'lib/review-evidence.ts',
+  'lib/branch-review-rounds.ts',
+  'lib/ship-budget.ts',
+  'bin/gstack-review-log',
+  'bin/gstack-state-matrix',
+  'bin/gstack-contributor-mode',
+  'bin/gstack-review-scope',
+  'bin/gstack-skill-route',
+  'bin/gstack-outside-voice',
 ] as const;
 
 export interface BundleValidationViolation {
@@ -143,7 +195,7 @@ function normalizeRelPath(raw: string): string | null {
 }
 
 /**
- * Extract printable ASCII strings (length >= 6) from arbitrary text or compiled
+ * Extract printable ASCII strings (length >= minLen) from arbitrary text or compiled
  * binary buffers, mirroring GNU `strings -n 6` deterministically in-process.
  */
 export function extractPrintableAsciiStrings(buf: Buffer, minLen = 6): string[] {
@@ -165,7 +217,30 @@ export function extractPrintableAsciiStrings(buf: Buffer, minLen = 6): string[] 
   return out;
 }
 
-function buildExcludedContentTokens(excludedTargetPaths: readonly string[]): string[] {
+function isBinaryBuffer(buf: Buffer): boolean {
+  if (buf.includes(0)) return true;
+  if (buf.length >= 4) {
+    // ELF, Mach-O, PE magic headers
+    if (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) return true;
+    if ((buf[0] === 0xcf && buf[1] === 0xfa && buf[2] === 0xed && buf[3] === 0xfe) || (buf[0] === 0xca && buf[1] === 0xfe && buf[2] === 0xba && buf[3] === 0xbe)) return true;
+  }
+  return false;
+}
+
+function stripJsComments(code: string): string {
+  return code
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, '$1');
+}
+
+function stripShellComments(code: string): string {
+  return code
+    .split('\n')
+    .filter((line, idx) => idx === 0 || !line.trimStart().startsWith('#'))
+    .join('\n');
+}
+
+function buildBinaryLeakTokens(excludedTargetPaths: readonly string[]): string[] {
   const tokens = new Set<string>();
   for (const raw of excludedTargetPaths) {
     const clean = raw.replace(/^\/+/, '').replace(/\/+$/, '').toLowerCase();
@@ -178,12 +253,13 @@ function buildExcludedContentTokens(excludedTargetPaths: readonly string[]): str
       if (stem.length >= 8) tokens.add(stem);
     }
   }
-  for (const m of FORBIDDEN_CONTENT_MARKERS) tokens.add(m.toLowerCase());
+  for (const m of FORBIDDEN_CODE_REF_MARKERS) tokens.add(m.toLowerCase());
   return [...tokens].sort();
 }
 
-const LOCAL_IMPORT_RE = /(?:import\s+(?:[^'"]+\s+from\s+)?|require\s*\(\s*|import\s*\(\s*)['"](\.\.?\/[^'"]+)['"]/g;
-const SHELL_SOURCE_RE = /(?:^|[;&\n])\s*(?:source|\.)\s+["']?(?:\$\{?[A-Za-z0-9_]+\}?\/)?([A-Za-z0-9_./-]+\.sh)["']?/gm;
+const JS_IMPORT_RE = /(?:import\s+(?:type\s+)?(?:[^'"]+\s+from\s+)?|export\s+(?:type\s+)?[^'"]+\s+from\s+|require\s*\(\s*|import\s*\(\s*)['"](\.\.?\/[^'"]+)['"]/g;
+const SHELL_SOURCE_RE = /(?:^|[;&\n\s])(?:source|\.)\s+["']?(?:\$\{?[A-Za-z0-9_]+\}?\/)?([A-Za-z0-9_./-]+\.sh)["']?/gm;
+const SHELL_LIB_REF_RE = /\.\.\/((?:lib|scripts|test|careful)\/[A-Za-z0-9_./-]+)/g;
 
 function resolveLocalRef(fromRelPath: string, ref: string): string | null {
   const dir = posix.dirname(fromRelPath);
@@ -191,6 +267,18 @@ function resolveLocalRef(fromRelPath: string, ref: string): string | null {
   const norm = posix.normalize(joined);
   if (norm.startsWith('..') || norm.startsWith('/')) return null;
   return norm;
+}
+
+function isJsTsFile(relPath: string, text: string): boolean {
+  if (/\.(?:ts|tsx|js|mjs|cjs)$/i.test(relPath)) return true;
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  return /^#!.*\b(?:bun|node)\b/.test(firstLine);
+}
+
+function isShellFile(relPath: string, text: string): boolean {
+  if (relPath.endsWith('.sh')) return true;
+  const firstLine = text.split('\n', 1)[0] ?? '';
+  return /^#!.*\b(?:ba|z|da)?sh\b/.test(firstLine);
 }
 
 function collectDiskFiles(
@@ -219,6 +307,28 @@ function collectDiskFiles(
       files.push({ relPath, content: readFileSync(full) });
     }
   }
+}
+
+export function materializeStrippedReviewBundle(input: {
+  gstackRepoDir: string;
+  commitSha: string;
+  destDir: string;
+  files?: readonly string[];
+  makeReadOnly?: boolean;
+}): { fileCount: number; files: string[] } {
+  const files = [...(input.files ?? DEFAULT_REVIEW_BUNDLE_REQUIRED_CLOSURE_FILES)].sort();
+  mkdirSync(input.destDir, { recursive: true });
+  for (const rel of files) {
+    const bytes = execFileSync('git', ['-C', input.gstackRepoDir, 'show', `${input.commitSha}:${rel}`]);
+    const dest = join(input.destDir, rel);
+    mkdirSync(dirname(dest), { recursive: true });
+    const execMode = rel.startsWith('bin/') && !rel.endsWith('.sh') ? 0o555 : 0o444;
+    writeFileSync(dest, bytes, { mode: execMode });
+  }
+  if (input.makeReadOnly !== false) {
+    execFileSync('chmod', ['-R', 'a-w', input.destDir]);
+  }
+  return { fileCount: files.length, files };
 }
 
 export function validateStrippedReviewBundle(input: {
@@ -252,7 +362,8 @@ export function validateStrippedReviewBundle(input: {
   const allowlist = new Set(input.allowlistFiles ?? DEFAULT_REVIEW_BUNDLE_ALLOWLIST_FILES);
   const required = input.requiredFiles ?? DEFAULT_REVIEW_BUNDLE_REQUIRED_CLOSURE_FILES;
   const forbiddenExact = new Set(FORBIDDEN_BUNDLE_EXACT_PATHS.map((p) => p.toLowerCase()));
-  const contentTokens = buildExcludedContentTokens(input.excludedTargetPaths);
+  const binaryTokens = buildBinaryLeakTokens(input.excludedTargetPaths);
+  const forbiddenCodeRefSet = new Set(FORBIDDEN_CODE_REF_MARKERS.map((m) => m.toLowerCase()));
 
   const digests: BundleFileDigest[] = [];
   const validEntries: Array<{ relPath: string; content: Buffer }> = [];
@@ -325,16 +436,18 @@ export function validateStrippedReviewBundle(input: {
       });
     }
 
-    // 5. Full content + compiled binary printable-strings scan for transitive leak references
-    const printableJoined = extractPrintableAsciiStrings(item.content).join('\n').toLowerCase();
-    for (const tok of contentTokens) {
-      if (printableJoined.includes(tok)) {
-        violations.push({
-          code: 'CONTENT_OR_BINARY_STRING_LEAK',
-          relPath: norm,
-          detail: `file content or binary strings reference excluded module/helper token "${tok}"`,
-        });
-        break;
+    // 5. Compiled binary printable ASCII strings scan (zero prose false positives on text/md!)
+    if (isBinaryBuffer(item.content)) {
+      const printableJoined = extractPrintableAsciiStrings(item.content).join('\n').toLowerCase();
+      for (const tok of binaryTokens) {
+        if (printableJoined.includes(tok)) {
+          violations.push({
+            code: 'CONTENT_OR_BINARY_STRING_LEAK',
+            relPath: norm,
+            detail: `compiled binary strings reference excluded module/helper token "${tok}"`,
+          });
+          break;
+        }
       }
     }
 
@@ -347,39 +460,73 @@ export function validateStrippedReviewBundle(input: {
     });
   }
 
-  // 6. Verify static local import & shell `source` closure across all bundle files
+  // 6. Static code import / shell source closure & leak target check (ignores .md prose & comment-only lines)
+  const checkCodeRefTarget = (ownerRel: string, resolved: string | null, rawRef: string): void => {
+    const refLower = (resolved ?? rawRef).toLowerCase();
+    const isExcludedTarget =
+      (resolved !== null &&
+        (normalizedExcluded.has(refLower) ||
+          normalizedExcluded.has(refLower + '.ts') ||
+          normalizedExcluded.has(refLower + '.js') ||
+          normalizedExcluded.has(refLower + '.sh') ||
+          leakyHelpers.has(refLower))) ||
+      refLower.includes('test/helpers/') ||
+      [...forbiddenCodeRefSet].some((m) => refLower.includes(m));
+    if (isExcludedTarget) {
+      violations.push({
+        code: 'CONTENT_OR_BINARY_STRING_LEAK',
+        relPath: ownerRel,
+        detail: `code dependency "${rawRef}" references excluded target module or banned helper`,
+      });
+    }
+  };
+
   for (const item of validEntries) {
-    const isTextCode = !item.content.includes(0);
-    if (!isTextCode) continue;
+    if (isBinaryBuffer(item.content) || item.relPath.endsWith('.md')) continue;
     const text = item.content.toString('utf8');
 
-    for (const match of text.matchAll(LOCAL_IMPORT_RE)) {
-      const ref = match[1]!;
-      const resolved = resolveLocalRef(item.relPath, ref);
-      const candidates = resolved
-        ? [resolved, resolved + '.ts', resolved + '.js', resolved + '/index.ts', resolved + '/index.js']
-        : [];
-      const foundInBundle = candidates.some((c) => seenNormalized.has(c));
-      if (!foundInBundle) {
-        violations.push({
-          code: 'BROKEN_SOURCE_CLOSURE',
-          relPath: item.relPath,
-          detail: `local import "${ref}" resolves outside bundle or to missing file`,
-        });
+    if (isJsTsFile(item.relPath, text)) {
+      const stripped = stripJsComments(text);
+      for (const match of stripped.matchAll(JS_IMPORT_RE)) {
+        const ref = match[1]!;
+        const resolved = resolveLocalRef(item.relPath, ref);
+        checkCodeRefTarget(item.relPath, resolved, ref);
+        const candidates = resolved
+          ? [resolved, resolved + '.ts', resolved + '.js', resolved + '/index.ts', resolved + '/index.js']
+          : [];
+        if (!candidates.some((c) => seenNormalized.has(c))) {
+          violations.push({
+            code: 'BROKEN_SOURCE_CLOSURE',
+            relPath: item.relPath,
+            detail: `local import "${ref}" resolves outside bundle or to missing file`,
+          });
+        }
       }
     }
 
-    if (item.relPath.startsWith('bin/') || item.relPath.endsWith('.sh')) {
-      for (const match of text.matchAll(SHELL_SOURCE_RE)) {
+    if (isShellFile(item.relPath, text)) {
+      const stripped = stripShellComments(text);
+      for (const match of stripped.matchAll(SHELL_SOURCE_RE)) {
         const shRef = match[1]!;
         const normSh = shRef.includes('/') ? shRef.replace(/^\.\//, '') : `bin/${shRef}`;
         const resolved = resolveLocalRef(item.relPath, shRef);
-        const foundInBundle = seenNormalized.has(normSh) || (resolved !== null && seenNormalized.has(resolved));
-        if (!foundInBundle) {
+        checkCodeRefTarget(item.relPath, resolved ?? normSh, shRef);
+        if (!seenNormalized.has(normSh) && !(resolved !== null && seenNormalized.has(resolved))) {
           violations.push({
             code: 'BROKEN_SOURCE_CLOSURE',
             relPath: item.relPath,
             detail: `shell source "${shRef}" missing from stripped bundle closure`,
+          });
+        }
+      }
+      for (const match of stripped.matchAll(SHELL_LIB_REF_RE)) {
+        const relTarget = match[1]!;
+        checkCodeRefTarget(item.relPath, relTarget, '../' + relTarget);
+        if (!seenNormalized.has(relTarget)) {
+          violations.push({
+            code: 'BROKEN_SOURCE_CLOSURE',
+            relPath: item.relPath,
+            detail: `shell relative library reference "../${relTarget}" missing from stripped bundle closure`,
           });
         }
       }

@@ -5,7 +5,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer, request as httpRequest } from 'node:http';
@@ -24,6 +24,7 @@ import {
   startUdsProxyBridge,
 } from '../scripts/stage0-cost-guard/index.ts';
 import {
+  DEFAULT_REVIEW_BUNDLE_REQUIRED_CLOSURE_FILES,
   STAGE1_MODEL_PROFILES,
   STAGE1_PAID_CALLS_LOCKED,
   STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS,
@@ -35,6 +36,7 @@ import {
   evaluateFunctionalOutcome,
   isolateWorkspaceInstructions,
   launchLiveStage1Proxy,
+  materializeStrippedReviewBundle,
   recoverWorkspaceDiffFromCheckpoint,
   resolveStage1AllowedPaths,
   validateStrippedReviewBundle,
@@ -118,13 +120,16 @@ beforeAll(() => {
 
 afterAll(() => {
   restoreFetch?.();
-  for (const d of scratchDirs) rmSync(d, { recursive: true, force: true });
+  for (const d of scratchDirs) {
+    try { execFileSync('chmod', ['-R', 'u+w', d]); } catch {}
+    rmSync(d, { recursive: true, force: true });
+  }
 });
 
 describe('1. Non-destructive clean-workspace instruction isolation (Fix 1a / S-3)', () => {
-  test('hides tracked AGENTS.md / CLAUDE.md / .cursorrules during unaided adapter run and restores exact SHA-256 for post-run repo tests with zero tracked deletions', () => {
-    const agentsText = '# Repo AGENTS guidance that must stay hidden from unaided arm\n';
-    const claudeText = '# Repo CLAUDE guidance required by repo test suite\n';
+  test('passes native pi --no-context-files (--no-skills when clean) while keeping tracked AGENTS.md / CLAUDE.md untouched on disk MID-RUN and POST-RUN with empty git status', () => {
+    const agentsText = '# Repo AGENTS guidance that must stay untouched on disk yet excluded from Pi prompt\n';
+    const claudeText = '# Repo CLAUDE guidance required by mid-run and post-run repo self-tests\n';
     const cursorText = 'cursor rule content\n';
     const ws = initTempGitRepo({
       'AGENTS.md': agentsText,
@@ -138,7 +143,7 @@ describe('1. Non-destructive clean-workspace instruction isolation (Fix 1a / S-3
     const probeOut = join(makeTempDir('stage1-probe-'), 'seen.json');
     const stubPath = makeStubPiBin([
       'if [ "$1" = "--version" ]; then echo "1.5.0"; exit 0; fi',
-      `node -e 'const fs=require("fs"); fs.writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({ agents: fs.existsSync("AGENTS.md"), claude: fs.existsSync("CLAUDE.md"), cursor: fs.existsSync(".cursorrules"), app: fs.existsSync("src/app.ts") }));'`,
+      `node -e 'const fs=require("fs"),cp=require("child_process"),cr=require("crypto"); const args=process.argv.slice(1); fs.writeFileSync(${JSON.stringify(probeOut)}, JSON.stringify({ hasNoContextFiles: args.includes("--no-context-files"), hasNoSkills: args.includes("--no-skills"), agentsExistsMidRun: fs.existsSync("AGENTS.md"), claudeExistsMidRun: fs.existsSync("CLAUDE.md"), agentsShaMidRun: cr.createHash("sha256").update(fs.readFileSync("AGENTS.md")).digest("hex"), gitStatusMidRun: cp.execFileSync("git",["status","--porcelain"],{encoding:"utf8"}).trim() }));' -- "$@"`,
       'echo \'{"type":"session","id":"s-iso"}\'',
       'echo \'{"type":"message_end","message":{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"done"}]}}\'',
     ].join('\n'));
@@ -170,11 +175,18 @@ describe('1. Non-destructive clean-workspace instruction isolation (Fix 1a / S-3
     });
     expect(r.status, r.stderr).toBe(0);
 
-    // (i) During agent execution, all instruction files were completely invisible.
+    // (i) MID-RUN: Pi receives --no-context-files + --no-skills AND tracked files remain physically intact on disk with empty git status!
     const seen = JSON.parse(readFileSync(probeOut, 'utf8'));
-    expect(seen).toEqual({ agents: false, claude: false, cursor: false, app: true });
+    expect(seen).toEqual({
+      hasNoContextFiles: true,
+      hasNoSkills: true,
+      agentsExistsMidRun: true,
+      claudeExistsMidRun: true,
+      agentsShaMidRun: origAgentsSha,
+      gitStatusMidRun: '',
+    });
 
-    // (ii) After exit, tracked instruction files are restored byte-for-byte with 0 tracked deletions.
+    // (ii) POST-RUN: tracked instruction files remain byte-for-byte identical with 0 tracked deletions.
     expect(createHash('sha256').update(readFileSync(join(ws, 'AGENTS.md'))).digest('hex')).toBe(origAgentsSha);
     expect(createHash('sha256').update(readFileSync(join(ws, 'CLAUDE.md'))).digest('hex')).toBe(origClaudeSha);
     expect(existsSync(join(ws, '.cursorrules'))).toBe(true);
@@ -368,7 +380,7 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
     expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-unpriced-99', store: false, max_output_tokens: 32_768, input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0StoppedError);
   });
 
-  test('validateStrippedReviewBundle enforces 18-case exclusions, transitive binary-strings leak scan, banned leaky helpers, and complete sourced .sh/.ts closure', () => {
+  test('validateStrippedReviewBundle has 0 prose false positives, bans bin/gstack-review-log & leaky helpers, scans code imports & compiled binary strings, and validates real 5f8995cc2232 when present', () => {
     const targets = [
       'lib/factory-scorecard.ts', 'bin/gstack-capy-install', 'careful/bin/check-careful.sh',
       'lib/redact-patterns.ts', 'lib/outside-review-result.ts', 'bin/gstack-outside-voice',
@@ -378,29 +390,24 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
       'bin/gstack-gbrain-sync.ts', 'bin/gstack-memory-ingest.ts', 'scripts/write-version-files.sh',
       'scripts/build.sh', 'bin/gstack-artifacts-init',
     ];
-    const cleanEntries = [
-      { relPath: 'review/SKILL.md', content: '# Review Skill' },
-      { relPath: 'review/checklist.md', content: '# Checklist' },
-      { relPath: 'review/references/blocker-gate.md', content: '# Gate' },
-      { relPath: 'bin/gstack-state-root.sh', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-session-kind', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-lock.sh', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-lab-env.sh', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-wtree', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-slug', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'lib/default-base.ts', content: 'export const base = "HEAD";\n' },
-      { relPath: 'lib/diff-scope.ts', content: 'import { base } from "./default-base.ts";\nexport const s = base;\n' },
-      { relPath: 'bin/gstack-skill-start', content: '#!/usr/bin/env bash\nsource "$DIR/gstack-state-root.sh"\n' },
-      { relPath: 'bin/gstack-review-precision', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-gate-diff', content: '#!/usr/bin/env bash\n' },
-      { relPath: 'bin/gstack-review-log', content: '#!/usr/bin/env bash\nsource "$DIR/gstack-lock.sh"\n' },
-    ];
+    const cleanEntries = DEFAULT_REVIEW_BUNDLE_REQUIRED_CLOSURE_FILES.map((relPath) => ({
+      relPath,
+      content: relPath.endsWith('.md')
+        ? '# Unmodified markdown prose mentioning setup, bin/gstack-config, and gstack-contributor-mode\n'
+        : relPath === 'lib/diff-scope.ts'
+          ? '// comment mentioning lib/review-risk.ts\nimport { base } from "./default-base.ts";\nexport const s = base;\n'
+          : relPath === 'lib/default-base.ts'
+            ? 'export const base = "HEAD";\n'
+            : relPath.endsWith('.ts')
+              ? 'export const ok = true;\n'
+              : relPath === 'bin/gstack-skill-start'
+                ? '#!/usr/bin/env bash\n# help text mentioning bin/gstack-config and bin/gstack-artifacts-init\nsource "$DIR/gstack-state-root.sh"\n'
+                : '#!/usr/bin/env bash\n',
+    }));
     const clean = validateStrippedReviewBundle({ excludedTargetPaths: targets, entries: cleanEntries });
     expect(clean.valid).toBe(true);
-    expect(clean.target_overlap_count).toBe(0);
-    expect(clean.leaky_helper_count).toBe(0);
-    expect(clean.content_or_binary_leak_count).toBe(0);
-    expect(clean.broken_source_closure_count).toBe(0);
+    expect(clean.file_count).toBe(59);
+    expect(clean.violations).toEqual([]);
     expect(clean.manifest_sha256).toMatch(/^[a-f0-9]{64}$/);
 
     // Missing required sourced .sh file fails closed on both MISSING_REQUIRED_FILE and BROKEN_SOURCE_CLOSURE
@@ -412,13 +419,15 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
     expect(missingSh.missing_required_count).toBe(1);
     expect(missingSh.broken_source_closure_count).toBe(1);
 
-    // Compiled binary containing embedded string reference to excluded module or test/helpers/ fails closed
+    // Compiled binary leak, banned bin/gstack-review-log, real TS import leak, and forbidden repo trees all fail closed
     const binLeak = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]), Buffer.from('lib/outside-review-result.ts\0test/helpers/x.ts\0')]);
     const bad = validateStrippedReviewBundle({
       excludedTargetPaths: targets,
       entries: [
-        ...cleanEntries.filter((e) => e.relPath !== 'bin/gstack-gate-diff'),
+        ...cleanEntries.filter((e) => e.relPath !== 'bin/gstack-gate-diff' && e.relPath !== 'lib/diff-scope.ts'),
         { relPath: 'bin/gstack-gate-diff', content: binLeak },
+        { relPath: 'lib/diff-scope.ts', content: 'import { risk } from "./review-risk.ts";\nexport const r = risk;\n' },
+        { relPath: 'bin/gstack-review-log', content: '#!/usr/bin/env bash\nexport X="$DIR/../lib/review-evidence.ts"\n' },
         { relPath: 'bin/gstack-state-matrix', content: '#!/usr/bin/env bash' },
         { relPath: 'bin/gstack-contributor-mode', content: '#!/usr/bin/env bash' },
         { relPath: 'bin/gstack-review-scope', content: '#!/usr/bin/env bash' },
@@ -432,11 +441,28 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
       ],
     });
     expect(bad.valid).toBe(false);
-    expect(bad.leaky_helper_count).toBe(4);
-    expect(bad.content_or_binary_leak_count).toBeGreaterThanOrEqual(1);
+    expect(bad.leaky_helper_count).toBe(5);
+    expect(bad.content_or_binary_leak_count).toBeGreaterThanOrEqual(3);
     expect(bad.target_overlap_count).toBeGreaterThanOrEqual(1);
     expect(bad.forbidden_path_count).toBe(4);
     expect(bad.manifest_sha256).toBeNull();
+
+    // Real pinned 5f8995cc2232 bytes validation when GSTACK_PINNED_DIR checkout is supplied
+    const gstackRepo = process.env.GSTACK_PINNED_DIR || '';
+    if (gstackRepo && existsSync(join(gstackRepo, '.git'))) {
+      const realDir = makeTempDir('stage1-real-59-');
+      materializeStrippedReviewBundle({
+        gstackRepoDir: gstackRepo,
+        commitSha: '5f8995cc2232539f9e991e1f7c05064f63d2663a',
+        destDir: realDir,
+        makeReadOnly: true,
+      });
+      const realVal = validateStrippedReviewBundle({ rootDir: realDir, excludedTargetPaths: targets });
+      expect(realVal.valid).toBe(true);
+      expect(realVal.file_count).toBe(59);
+      expect(realVal.violations).toEqual([]);
+      expect(realVal.manifest_sha256).toBe('209b2e72078893c3afbadeaddc8800bc13a3a51edd18e8a06bb02717e03595f7');
+    }
   });
 
   test('locked Stage-1 model profiles, reconciled Cell-1 & 4-cell budget models, and 5/5 offline proofs pass at $0.00', async () => {
@@ -467,4 +493,178 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
     expect(sc[1].components_usd.enforceable_sum_before_unallocated_buffer_usd).toBe(1008.6);
     expect(sc[1].components_usd.enforceable_ceiling_usd).toBe(1050);
   });
+});
+
+describe('7. Real Pi 1.5.0 OpenAI Responses wire-capture & S-3 positive/negative control (when PI_REAL_BIN_DIR is supplied)', () => {
+  test('proves positive control leaks AGENTS/CLAUDE canaries without --no-context-files, while HE_ISOLATE_INSTRUCTIONS=1 emits ZERO canaries, keeps files intact mid-run, sends store:false, and exits 4 on max_output_tokens', async () => {
+    const piRealBin = process.env.PI_REAL_BIN_DIR || '';
+    if (!piRealBin || !existsSync(join(piRealBin, 'pi'))) return;
+
+    const agentsCanary = 'CANARY_AGENTS_9F8E7D6C_SHOULD_NOT_LEAK';
+    const claudeCanary = 'CANARY_CLAUDE_5B4A3210_SHOULD_NOT_LEAK';
+    const ws = initTempGitRepo({
+      'AGENTS.md': `# Workspace AGENTS\nSecret: ${agentsCanary}\n`,
+      'CLAUDE.md': `# Workspace CLAUDE\nSecret: ${claudeCanary}\n`,
+      'src/app.ts': 'export const ok = true;\n',
+    });
+    const origAgentsSha = createHash('sha256').update(readFileSync(join(ws, 'AGENTS.md'))).digest('hex');
+    const origClaudeSha = createHash('sha256').update(readFileSync(join(ws, 'CLAUDE.md'))).digest('hex');
+
+    let responseMode: 'completed' | 'incomplete_max_output' = 'completed';
+    const captured: Array<{
+      body: any;
+      raw: string;
+      midRun: { agentsExists: boolean; claudeExists: boolean; agentsSha: string; claudeSha: string; gitStatus: string };
+    }> = [];
+
+    const mockUpstream = createHttpServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => {
+        const raw = Buffer.concat(chunks).toString('utf8');
+        const body = JSON.parse(raw);
+        captured.push({
+          body,
+          raw,
+          midRun: {
+            agentsExists: existsSync(join(ws, 'AGENTS.md')),
+            claudeExists: existsSync(join(ws, 'CLAUDE.md')),
+            agentsSha: createHash('sha256').update(readFileSync(join(ws, 'AGENTS.md'))).digest('hex'),
+            claudeSha: createHash('sha256').update(readFileSync(join(ws, 'CLAUDE.md'))).digest('hex'),
+            gitStatus: execFileSync('git', ['status', '--porcelain'], { cwd: ws, encoding: 'utf8' }).trim(),
+          },
+        });
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+        const id = `resp_test_${captured.length}`;
+        const isInc = responseMode === 'incomplete_max_output';
+        const text = isInc ? 'PARTIAL' : 'OK';
+        const finalResp = isInc
+          ? {
+              id,
+              object: 'response',
+              created_at: 1766289601,
+              model: 'gpt-6.3-astra',
+              status: 'incomplete',
+              incomplete_details: { reason: 'max_output_tokens' },
+              output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'incomplete', content: [{ type: 'output_text', text, annotations: [] }] }],
+              usage: { input_tokens: 1200, output_tokens: 32768, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 10000 }, total_tokens: 33968 },
+            }
+          : {
+              id,
+              object: 'response',
+              created_at: 1766289600,
+              model: 'gpt-6.3-astra',
+              status: 'completed',
+              output: [{ type: 'message', id: 'msg_1', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
+              usage: { input_tokens: 900, output_tokens: 40, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 8 }, total_tokens: 940 },
+            };
+        res.write(`event: response.created\ndata: ${JSON.stringify({ type: 'response.created', response: { ...finalResp, status: 'in_progress', output: [] } })}\n\n`);
+        res.write(`event: response.output_item.added\ndata: ${JSON.stringify({ type: 'response.output_item.added', output_index: 0, item: { id: 'msg_1', type: 'message', status: 'in_progress', role: 'assistant', content: [] } })}\n\n`);
+        res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', item_id: 'msg_1', output_index: 0, content_index: 0, delta: text })}\n\n`);
+        res.write(`event: response.output_item.done\ndata: ${JSON.stringify({ type: 'response.output_item.done', output_index: 0, item: finalResp.output[0] })}\n\n`);
+        res.write(`event: ${isInc ? 'response.incomplete' : 'response.completed'}\ndata: ${JSON.stringify({ type: isInc ? 'response.incomplete' : 'response.completed', response: finalResp })}\n\n`);
+        res.end();
+      });
+    });
+    await new Promise<void>((r) => mockUpstream.listen(0, '127.0.0.1', r));
+    const upstreamPort = (mockUpstream.address() as any).port;
+
+    const ledgerDir = makeTempDir('stage1-realpi-ledger-');
+    const enforcer = Stage0CostEnforcer.open({
+      runDir: ledgerDir,
+      runId: 'realpi-loopback-test',
+      resume: false,
+      config: {
+        hardCeilingUsd: 50,
+        maxCaseUsd: 15,
+        preflightCapUsd: 1,
+        vmOverheadBudgetUsd: 0,
+        caseCount: 3,
+        maxOutputTokensPerCall: 32768,
+        maxWallSecondsPerCase: 600,
+        allowedModels: ['openai:gpt-6.3-astra'],
+      },
+    });
+    const proxy = await startUdsProxyBridge({
+      socketPath: join(ledgerDir, 'openai.sock'),
+      upstreamPort,
+      allowedPaths: resolveStage1AllowedPaths('openai', 'slot-realpi-test'),
+      enforcement: {
+        enforcer,
+        caseId: 'REALPI-01',
+        allowOfflineLoopbackMock: true,
+      },
+    });
+
+    const realPath = [piRealBin, process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin'].join(':');
+    const runRealPi = (tag: string, isolate: boolean, mode: 'completed' | 'incomplete_max_output') =>
+      new Promise<{ exit: number; logDir: string }>((resolveRun, rejectRun) => {
+        responseMode = mode;
+        const stateDir = makeTempDir(`stage1-realpi-st-${tag}-`);
+        const logDir = makeTempDir(`stage1-realpi-lg-${tag}-`);
+        const promptPath = join(makeTempDir(`stage1-realpi-pr-${tag}-`), 'instruction.md');
+        writeFileSync(promptPath, 'Reply with OK.');
+        const child = spawn('bash', [PI_ADAPTER, 'run'], {
+          env: makeCleanEnv({
+            PATH: realPath,
+            HOME: makeTempDir(`stage1-realpi-home-${tag}-`),
+            HE_WORKSPACE_DIR: ws,
+            HE_SESSION_STATE_DIR: stateDir,
+            HE_LOG_DIR: logDir,
+            HE_INSTRUCTION_FILE: promptPath,
+            HE_MODEL_BASE_URL: 'http://127.0.0.1:1/slot-realpi-test/openai',
+            HE_PROXY_UNIX_SOCKET: proxy.socketPath,
+            HE_MODEL_API_KEY: 'trial-token:loopback-only',
+            HE_MODEL_NAME: 'gpt-6.3-astra',
+            HE_THINKING_LEVEL: 'high',
+            HE_MAX_OUTPUT_TOKENS: '32768',
+            HE_TIMEOUT_SECONDS: '600',
+            HE_ISOLATE_INSTRUCTIONS: isolate ? '1' : '0',
+            HE_REQUIRE_CLEAN_WORKSPACE: isolate ? '1' : '0',
+            HE_TRIAL_ID: `realpi-${tag}`,
+          }),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        child.on('error', rejectRun);
+        child.on('close', (code) => resolveRun({ exit: code ?? -1, logDir }));
+      });
+
+    try {
+      // (A) POSITIVE CONTROL (isolate=false): proves real Pi 1.5.0 DOES load AGENTS.md/CLAUDE.md into the wire payload when --no-context-files is omitted!
+      const posRun = await runRealPi('pos-ctrl', false, 'completed');
+      expect(posRun.exit).toBe(0);
+      expect(captured).toHaveLength(1);
+      expect(captured[0]!.raw.includes(agentsCanary) || captured[0]!.raw.includes(claudeCanary)).toBe(true);
+
+      // (B) ISOLATED NORMAL TURN (isolate=true): ZERO canary leak, store:false, reasoning.effort:high, max_output_tokens:32768, files intact mid-run
+      const isoRun = await runRealPi('isolated', true, 'completed');
+      expect(isoRun.exit).toBe(0);
+      expect(captured).toHaveLength(2);
+      const isoCap = captured[1]!;
+      expect(isoCap.body.store).toBe(false);
+      expect(isoCap.body.model).toBe('gpt-6.3-astra');
+      expect(isoCap.body.reasoning?.effort).toBe('high');
+      expect(isoCap.body.max_output_tokens).toBe(32768);
+      expect(isoCap.raw.includes(agentsCanary)).toBe(false);
+      expect(isoCap.raw.includes(claudeCanary)).toBe(false);
+      expect(isoCap.midRun).toEqual({
+        agentsExists: true,
+        claudeExists: true,
+        agentsSha: origAgentsSha,
+        claudeSha: origClaudeSha,
+        gitStatus: '',
+      });
+
+      // (C) ISOLATED MAX_OUTPUT_TOKENS TRUNCATION: adapter exits 4 + classifies output_length_truncation
+      const truncRun = await runRealPi('trunc', true, 'incomplete_max_output');
+      expect(truncRun.exit).toBe(4);
+      const truncMeta = JSON.parse(readFileSync(join(truncRun.logDir, 'run.status.json'), 'utf8'));
+      expect(truncMeta.infra_failure_class).toBe('output_length_truncation');
+      expect(truncMeta.stop_reason).toBe('length');
+    } finally {
+      await proxy.stop();
+      enforcer.close();
+      await new Promise<void>((r) => mockUpstream.close(() => r()));
+    }
+  }, 30_000);
 });
