@@ -314,7 +314,7 @@ export async function flushCellTerminalArtifacts(
   };
   const usageLogExists = existsSync(opts.usageLogPath);
   if (!usageLogExists) {
-    if (existsSync(proxySnapPath)) {
+    if (hasNonEmptyFile(proxySnapPath)) {
       proxyUsageError = `usage log missing: ${opts.usageLogPath}`;
     } else {
       const preOpenEmpty = opts.phaseKeys !== null && opts.phaseKeys.length === 0;
@@ -413,17 +413,21 @@ export async function flushCellTerminalArtifacts(
         ledgerVf.problems.length ? ledgerVf.problems.join('; ') : 'ledger verification failed',
       );
     } else {
+      let conflictHint: string | null = null;
       if (ledgerSt.state === 'conflict') {
-        ledgerError = joinErrors(
-          ledgerError,
-          ledgerSt.hints[0] ?? `ledger conflict: legacy ledger present alongside ${ledgerSt.ledger}`,
-        );
+        conflictHint = ledgerSt.hints[0] ?? `ledger conflict: legacy ledger present alongside ${ledgerSt.ledger}`;
+        ledgerError = joinErrors(ledgerError, conflictHint);
       }
       if (!ledgerVf.ok) {
-        ledgerError = joinErrors(
-          ledgerError,
-          ledgerVf.problems.length ? ledgerVf.problems.join('; ') : 'ledger verification failed',
-        );
+        const extraProblems = conflictHint
+          ? ledgerVf.problems.filter((p) => p !== conflictHint)
+          : ledgerVf.problems;
+        if (extraProblems.length > 0 || !conflictHint) {
+          ledgerError = joinErrors(
+            ledgerError,
+            extraProblems.length ? extraProblems.join('; ') : 'ledger verification failed',
+          );
+        }
       }
       const serialized =
         JSON.stringify(

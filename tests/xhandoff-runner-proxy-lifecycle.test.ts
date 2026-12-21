@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RunnerError } from '../runner/errors.ts';
@@ -1950,5 +1950,217 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(postRes.proxy_usage_malformed_count).toBe(1);
     expect(readFileSync(postRes.proxy_usage_malformed_path!, 'utf8').trim()).toBe(badRec);
     expect(postRes.proxy_usage_error).toContain('1 malformed usage record(s)');
+  });
+
+  test('readLedgerSnapshot preserves verify.problems and totals when program or caps rows are missing', async () => {
+    const dir = join(tmp, 'missing-program-and-caps');
+    mkdirSync(dir, { recursive: true });
+    // 1. Missing singleton program row (id = 1)
+    const progLedger = join(dir, 'missing-program.sqlite');
+    initLedger({ ledgerPath: progLedger, programCapUsd: 10, reason: 'missing program row test' });
+    const run1 = BudgetRun.open({ runner: 'test', budgetUsd: 5, ledgerPath: progLedger });
+    const runId = run1.runId;
+    const r1 = run1.reserve(0.1, 'call [p1]');
+    run1.settle(r1, { usd: 0.1, input_tokens: 100, output_tokens: 50 });
+    run1.close();
+    closeLedgers();
+    const progDb = new Database(progLedger);
+    progDb.exec('DELETE FROM program WHERE id = 1');
+    progDb.close();
+
+    const progSnap = readLedgerSnapshot({ ledgerPath: progLedger, runId, keys: ['p1'] });
+    expect(progSnap.verify.ok).toBe(false);
+    expect(progSnap.verify.problems.some((p) => p.includes('program total $missing'))).toBe(true);
+    expect(progSnap.verify.problems.some((p) => p.includes('missing program row'))).toBe(true);
+    expect(progSnap.verify.totals).not.toBeNull();
+    expect(progSnap.verify.totals!.committed_usd).toBeCloseTo(0.1, 6);
+    expect(progSnap.status).toBeNull();
+
+    const progCellDir = join(dir, 'cell-prog');
+    mkdirSync(progCellDir, { recursive: true });
+    const progFlush = await flushCellTerminalArtifacts({
+      cellDir: progCellDir,
+      cellId: 'MISSING-PROG',
+      taskId: null,
+      runId,
+      ledgerPath: progLedger,
+      usageLogPath: join(dir, 'usage.ndjson'),
+      phaseKeys: [],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(progFlush.ledger_verify_ok).toBe(false);
+    expect(progFlush.ledger_error).toContain('program total $missing');
+    const progWritten = JSON.parse(readFileSync(progFlush.ledger_snapshot_path, 'utf8'));
+    expect(progWritten.verify.problems.some((p: string) => p.includes('program total $missing'))).toBe(true);
+    expect(progWritten.verify.totals.committed_usd).toBeCloseTo(0.1, 6);
+
+    // 2. Empty caps table
+    const capsLedger = join(dir, 'missing-caps.sqlite');
+    initLedger({ ledgerPath: capsLedger, programCapUsd: 10, reason: 'missing caps row test' });
+    closeLedgers();
+    const capsDb = new Database(capsLedger);
+    capsDb.exec('DELETE FROM caps');
+    capsDb.close();
+
+    const capsSnap = readLedgerSnapshot({ ledgerPath: capsLedger, runId, keys: ['p1'] });
+    expect(capsSnap.verify.ok).toBe(false);
+    expect(capsSnap.verify.problems.some((p) => p.includes('no recorded program cap'))).toBe(true);
+    expect(capsSnap.verify.totals).not.toBeNull();
+    expect(capsSnap.status).toBeNull();
+  });
+
+  test('readLedgerSnapshot and flushCellTerminalArtifacts fail closed on unrecognized or corrupt sibling ledger.json', async () => {
+    const dir = join(tmp, 'unrecognized-legacy-sibling');
+    mkdirSync(dir, { recursive: true });
+    const runId = 'unrec-run';
+
+    for (const [label, payload] of [
+      ['truncated-json', '{truncated'],
+      ['unknown-schema', JSON.stringify({ schema_version: 999, runs: [], entries: [] })],
+    ] as const) {
+      const subDir = join(dir, label);
+      const cellDir = join(subDir, 'cell');
+      mkdirSync(cellDir, { recursive: true });
+      const ledgerPath = join(subDir, 'ledger.sqlite');
+      initLedger({ ledgerPath, programCapUsd: 10, reason: `unrecognized legacy ${label}` });
+      closeLedgers();
+      writeFileSync(join(subDir, 'ledger.json'), payload, 'utf8');
+
+      const snap = readLedgerSnapshot({ ledgerPath, runId, keys: [] });
+      expect(snap.verify.ok).toBe(false);
+      expect(snap.verify.problems.some((p) => p.includes('unreadable budget ledger'))).toBe(true);
+      expect(snap.status?.state).toBe('conflict');
+
+      const flush = await flushCellTerminalArtifacts({
+        cellDir,
+        cellId: `UNREC-${label}`,
+        taskId: null,
+        runId,
+        ledgerPath,
+        usageLogPath: join(subDir, 'usage.ndjson'),
+        phaseKeys: [],
+        getEvents: () => [],
+        fetchCellState: async () => ({}),
+        errorBeforeFlush: null,
+      });
+      expect(flush.ledger_verify_ok).toBe(false);
+      expect(flush.ledger_error).toContain('unreadable budget ledger');
+    }
+  });
+
+  test('readLedgerSnapshot conflict path stays strictly readonly, non-throwing, and preserves verify on corrupt or 0444 DELETE-mode ledgers', async () => {
+    const dir = join(tmp, 'conflict-readonly-and-corrupt');
+    mkdirSync(dir, { recursive: true });
+    const runId = 'conflict-run';
+    const legacyPayload = JSON.stringify({
+      schema_version: 1,
+      program_cap_usd: 10,
+      runs: [],
+      entries: [],
+    });
+
+    // 1. Corrupt / non-SQLite ledger file + valid legacy ledger.json: must never throw and must write verify in ledger-snapshot.json.
+    const corruptDir = join(dir, 'corrupt');
+    const corruptCellDir = join(corruptDir, 'cell');
+    mkdirSync(corruptCellDir, { recursive: true });
+    const corruptLedger = join(corruptDir, 'ledger.sqlite');
+    writeFileSync(corruptLedger, 'not a sqlite file at all\n', 'utf8');
+    writeFileSync(join(corruptDir, 'ledger.json'), legacyPayload, 'utf8');
+
+    const corruptSnap = readLedgerSnapshot({ ledgerPath: corruptLedger, runId, keys: [] });
+    expect(corruptSnap.verify.ok).toBe(false);
+    expect(corruptSnap.verify.problems.length).toBeGreaterThan(0);
+    expect(corruptSnap.status).toBeNull();
+
+    const corruptFlush = await flushCellTerminalArtifacts({
+      cellDir: corruptCellDir,
+      cellId: 'CORRUPT-CONFLICT',
+      taskId: null,
+      runId,
+      ledgerPath: corruptLedger,
+      usageLogPath: join(corruptDir, 'usage.ndjson'),
+      phaseKeys: [],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(corruptFlush.ledger_verify_ok).toBe(false);
+    const corruptWritten = JSON.parse(readFileSync(corruptFlush.ledger_snapshot_path, 'utf8'));
+    expect(corruptWritten.verify).toBeDefined();
+    expect(corruptWritten.verify.ok).toBe(false);
+    expect(corruptWritten.verify.problems.length).toBeGreaterThan(0);
+
+    // 2. Writable DELETE-mode ledger + sibling legacy ledger.json: must NOT mutate journal_mode to wal or create -wal/-shm files.
+    const deleteDir = join(dir, 'delete-mode');
+    mkdirSync(deleteDir, { recursive: true });
+    const deleteLedger = join(deleteDir, 'ledger.sqlite');
+    initLedger({ ledgerPath: deleteLedger, programCapUsd: 10, reason: 'delete-mode conflict test' });
+    closeLedgers();
+    const setDeleteDb = new Database(deleteLedger);
+    setDeleteDb.exec('PRAGMA journal_mode = DELETE');
+    setDeleteDb.close();
+    rmSync(`${deleteLedger}-wal`, { force: true });
+    rmSync(`${deleteLedger}-shm`, { force: true });
+    writeFileSync(join(deleteDir, 'ledger.json'), legacyPayload, 'utf8');
+
+    const deleteSnap = readLedgerSnapshot({ ledgerPath: deleteLedger, runId, keys: [] });
+    expect(deleteSnap.status?.state).toBe('conflict');
+    expect(deleteSnap.status?.hints[0]).toContain('both a legacy ledger');
+    expect(existsSync(`${deleteLedger}-wal`)).toBe(false);
+    expect(existsSync(`${deleteLedger}-shm`)).toBe(false);
+    const modeCheckDb = new Database(deleteLedger, { readonly: true });
+    const modeRow = modeCheckDb.query('PRAGMA journal_mode').get() as { journal_mode: string };
+    modeCheckDb.close();
+    expect(modeRow.journal_mode.toLowerCase()).toBe('delete');
+
+    // 3. Read-only (0444) DELETE-mode ledger + sibling legacy ledger.json: must stay readonly and never throw SQLITE_READONLY.
+    chmodSync(deleteLedger, 0o444);
+    try {
+      const roSnap = readLedgerSnapshot({ ledgerPath: deleteLedger, runId, keys: [] });
+      expect(roSnap.verify.ok).toBe(true);
+      expect(roSnap.status?.state).toBe('conflict');
+      expect(roSnap.status?.hints[0]).toContain('both a legacy ledger');
+    } finally {
+      chmodSync(deleteLedger, 0o644);
+    }
+  });
+
+  test('flushCellTerminalArtifacts repeat pre-open flush remains clean when usage log is absent and phaseKeys is empty', async () => {
+    const dir = join(tmp, 'repeat-preopen-flush');
+    const cellDir = join(dir, 'cell');
+    mkdirSync(cellDir, { recursive: true });
+    const ledgerPath = join(dir, 'ledger.sqlite');
+    const runId = 'repeat-preopen-run';
+    initLedger({ ledgerPath, programCapUsd: 10, reason: 'repeat pre-open flush test' });
+
+    const opts = {
+      cellDir,
+      cellId: 'REPEAT-PREOPEN',
+      taskId: null,
+      runId,
+      ledgerPath,
+      usageLogPath: join(dir, 'absent-usage.ndjson'),
+      phaseKeys: [] as string[],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    };
+
+    const r1 = await flushCellTerminalArtifacts(opts);
+    const r2 = await flushCellTerminalArtifacts(opts);
+    expect(r1.proxy_usage_error).toBeNull();
+    expect(r2.proxy_usage_error).toBeNull();
+    expect(r1.proxy_usage_lines_count).toBe(0);
+    expect(r2.proxy_usage_lines_count).toBe(0);
+    expect(readFileSync(r2.proxy_usage_snapshot_path, 'utf8')).toBe('');
+
+    // Once a non-empty snapshot exists, a subsequent flush with missing usage log must still preserve it and report an error.
+    const populated = JSON.stringify({ key: 'p1', usd: 0.25 }) + '\n';
+    writeFileSync(r2.proxy_usage_snapshot_path, populated, 'utf8');
+    const r3 = await flushCellTerminalArtifacts(opts);
+    expect(r3.proxy_usage_error).toContain('usage log missing');
+    expect(readFileSync(r3.proxy_usage_snapshot_path, 'utf8')).toBe(populated);
   });
 });

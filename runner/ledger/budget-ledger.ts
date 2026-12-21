@@ -451,10 +451,19 @@ function sqliteTotals(ledger: string) {
   return row;
 }
 
-/** The DX-6 message for a real legacy ledger beside the SQLite ledger. */
-function bothPresentMessage(paths: LedgerPaths, file: LegacyLedgerFile): { message: string; totalsMatch: boolean } {
+/** Pure formatter for a real legacy ledger beside the SQLite ledger (no SQLite I/O). */
+function formatBothPresentMessage(
+  paths: LedgerPaths,
+  file: LegacyLedgerFile,
+  current: { committed_usd: number; requests: number } | null,
+): { message: string; totalsMatch: boolean } {
   const legacy = legacyTotals(file);
-  const current = sqliteTotals(paths.ledger);
+  if (current === null) {
+    return {
+      totalsMatch: false,
+      message: `both a legacy ledger ${paths.legacy} ($${legacy.committed_usd.toFixed(4)} in ${legacy.requests} requests) and the SQLite ledger ${paths.ledger} are present, and the SQLite ledger could not be read. Refusing to spend. Stop and ask the user; do not delete or rename either file.`,
+    };
+  }
   const totalsMatch = Math.abs(legacy.committed_usd - current.committed_usd) < 0.005 && legacy.requests === current.requests;
   return {
     totalsMatch,
@@ -462,6 +471,11 @@ function bothPresentMessage(paths: LedgerPaths, file: LegacyLedgerFile): { messa
       ? `both a legacy ledger ${paths.legacy} and the SQLite ledger ${paths.ledger} are present: an interrupted migration (totals match: $${current.committed_usd.toFixed(4)} in ${current.requests} requests). Finish it with: ${CLI} migrate --finish --budget-ledger ${paths.ledger}`
       : `both a legacy ledger ${paths.legacy} ($${legacy.committed_usd.toFixed(4)} in ${legacy.requests} requests) and the SQLite ledger ${paths.ledger} ($${current.committed_usd.toFixed(4)} in ${current.requests} requests) are present and their totals differ: the legacy file has spending the SQLite ledger lacks, or the reverse. Refusing to spend. Stop and ask the user; do not delete or rename either file.`,
   };
+}
+
+/** The DX-6 message for a real legacy ledger beside the SQLite ledger. */
+function bothPresentMessage(paths: LedgerPaths, file: LegacyLedgerFile): { message: string; totalsMatch: boolean } {
+  return formatBothPresentMessage(paths, file, sqliteTotals(paths.ledger));
 }
 
 /** Copy the legacy file to `.migrated`, then atomically replace it with a tombstone (the legacy path is never missing). */
@@ -965,29 +979,67 @@ export function readLedgerSnapshot(options: {
   const t0 = performance.now();
   const paths = ledgerPaths(options.ledgerPath ?? DEFAULT_LEDGER_PATH);
   const keys = options.keys ?? [];
-  const exists = existsSync(paths.ledger);
-  if (!exists) {
-    const status = ledgerStatus({ ledgerPath: paths.ledger, runId: options.runId });
-    const per_key: Record<string, { usd: number; requests: number; open: number }> = {};
-    for (const k of keys) per_key[k] = { usd: 0, requests: 0, open: 0 };
-    return {
-      ledger: paths.ledger,
-      verify: { ledger: paths.ledger, ok: false, problems: [missingLedgerMessage(paths.ledger)], totals: null },
-      status,
-      per_key,
-    };
-  }
-  const legacy = legacyState(paths.legacy);
-  const state: LedgerStatus['state'] = legacy.kind === 'ledger' ? 'conflict' : 'sqlite';
-  const hints: string[] = [];
-  if (legacy.kind === 'ledger') hints.push(bothPresentMessage(paths, legacy.file).message);
-  if (legacy.kind === 'unrecognized') hints.push(unrecognizedLegacy(paths, legacy.detail).message);
   let db: Database | null = null;
+  let legacy: ReturnType<typeof legacyState> | null = null;
   try {
+    legacy = legacyState(paths.legacy);
+    if (!existsSync(paths.ledger)) {
+      const hints: string[] = [];
+      let state: LedgerStatus['state'];
+      if (legacy.kind === 'ledger') {
+        state = 'legacy';
+        hints.push(`only an unmigrated legacy ledger exists at ${paths.legacy}; the next paid run, or \`${CLI} init --budget-ledger ${paths.ledger} --program-cap-usd <dollars>\`, migrates it and records the cap (the legacy file's own cap is not carried over)`);
+      } else {
+        state = 'missing';
+        hints.push(legacy.kind === 'tombstone'
+          ? `${paths.legacy} says the ledger moved to ${legacy.migrated_to}, which does not exist: stop and ask the user`
+          : legacy.kind === 'unrecognized' ? unrecognizedLegacy(paths, legacy.detail).message : missingLedgerMessage(paths.ledger));
+      }
+      const snapshot: LedgerSnapshot = legacy.kind === 'ledger'
+        ? { program_cap_usd: null, runs: legacy.file.runs, entries: legacy.file.entries }
+        : { program_cap_usd: null, runs: [], entries: [] };
+      const totals = ledgerTotals(snapshot);
+      let run: LedgerRunStatus | null = null;
+      const r = options.runId ? snapshot.runs.find(x => x.run_id === options.runId) : undefined;
+      if (r) {
+        const mine = snapshot.entries.filter(e => e.run_id === r.run_id);
+        const c = sum(mine.map(committed));
+        const s = sum(mine.filter(e => e.actual_usd !== null).map(e => e.actual_usd!));
+        const open = mine.filter(e => e.actual_usd === null).map(e => e.reserved_usd);
+        const inflight = sum(open);
+        const maxInflight = open.length ? Math.max(...open) : 0;
+        const m = sum(mine.map(measured));
+        run = { ...r, committed_usd: c, settled_usd: s, inflight_reserved_usd: inflight, max_inflight_reserved_usd: maxInflight, remaining_usd: r.budget_usd - c, overshoot_usd: sum(mine.map(e => Math.max(0, committed(e) - e.reserved_usd))), measured_usd: m, usage_unknown_usd: c - m };
+      }
+      const status: LedgerStatus = {
+        ledger: paths.ledger, state, totals, run, runs: snapshot.runs.length,
+        open_runs: snapshot.runs.filter(x => x.finished_at === null).length,
+        last_cap_change: null, size_bytes: null, read_ms: Number((performance.now() - t0).toFixed(2)),
+        hints: [...hints, ...RUNBOOK_HINTS],
+      };
+      const per_key: Record<string, { usd: number; requests: number; open: number }> = {};
+      for (const k of keys) per_key[k] = { usd: 0, requests: 0, open: 0 };
+      return {
+        ledger: paths.ledger,
+        verify: { ledger: paths.ledger, ok: false, problems: [missingLedgerMessage(paths.ledger)], totals: null },
+        status,
+        per_key,
+      };
+    }
+
+    const legacyNow = legacy;
+    const state: LedgerStatus['state'] = legacyNow.kind === 'ledger' || legacyNow.kind === 'unrecognized' ? 'conflict' : 'sqlite';
     db = new Database(paths.ledger, { readonly: true, strict: true });
     db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     const snap = db.transaction(() => {
       const verify = verifyLedgerInTransaction(db!, paths.ledger);
+      const txHints: string[] = [];
+      if (legacyNow.kind === 'unrecognized') {
+        const msg = unrecognizedLegacy(paths, legacyNow.detail).message;
+        txHints.push(msg);
+        verify.ok = false;
+        verify.problems.push(msg);
+      }
       let statusData: {
         cap: number;
         agg: { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
@@ -1005,6 +1057,7 @@ export function readLedgerSnapshot(options: {
             COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_open_usd,
             COUNT(*) AS requests, ${MEASURED_SQL} AS measured_usd FROM entries`).get() as { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
           const program = programRow(db!);
+          if (!program) throw new Error('missing program row');
           const runs = db!.query(`SELECT ${RUN_COLUMNS} FROM runs`).all() as LedgerRun[];
           const capRow = db!.query('SELECT program_cap_usd, kind, reason, by, at FROM caps ORDER BY seq DESC LIMIT 1').get() as LedgerStatus['last_cap_change'];
           let runRow: LedgerRunStatus | null = null;
@@ -1017,7 +1070,6 @@ export function readLedgerSnapshot(options: {
               FROM runs WHERE run_id = ?`).get(options.runId) as (LedgerRun & { committed_usd: number; settled_usd: number; inflight_reserved_usd: number; max_inflight_reserved_usd: number; overshoot_usd: number; measured_usd: number }) | null;
             if (r) runRow = { ...r, remaining_usd: r.budget_usd - r.committed_usd, usage_unknown_usd: r.committed_usd - r.measured_usd };
           }
-          statusData = { cap, agg, program, runs, capRow, runRow };
           if (options.runId && keys.length > 0) {
             const keyQuery = db!.query<{ usd: number; requests: number; open: number }, [string, string, string]>(
               `SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS usd, COUNT(*) AS requests,
@@ -1030,17 +1082,32 @@ export function readLedgerSnapshot(options: {
               perKey[k] = { usd: Number(row?.usd) || 0, requests: Number(row?.requests) || 0, open: Number(row?.open) || 0 };
             }
           }
+          statusData = { cap, agg, program, runs, capRow, runRow };
         } catch (statusErr) {
+          statusData = null;
           verify.ok = false;
           verify.problems.push(`status: ${(statusErr as Error).message}`);
         }
       }
-      return { verify, statusData, perKey };
+      if (legacyNow.kind === 'ledger') {
+        const currentForConflict = statusData
+          ? { committed_usd: statusData.agg.committed_usd, requests: statusData.agg.requests }
+          : verify.totals
+            ? { committed_usd: verify.totals.committed_usd, requests: verify.totals.requests }
+            : null;
+        const bothMsg = formatBothPresentMessage(paths, legacyNow.file, currentForConflict).message;
+        txHints.push(bothMsg);
+        if (!statusData) verify.problems.push(bothMsg);
+      }
+      return { verify, statusData, perKey, hints: txHints };
     })();
     let status: LedgerStatus | null = null;
     if (snap.statusData) {
       const sd = snap.statusData;
-      const size = statSync(paths.ledger).size + (existsSync(`${paths.ledger}-wal`) ? statSync(`${paths.ledger}-wal`).size : 0);
+      let walSize = 0;
+      try { walSize = existsSync(`${paths.ledger}-wal`) ? statSync(`${paths.ledger}-wal`).size : 0; } catch { walSize = 0; }
+      const size = statSync(paths.ledger).size + walSize;
+      const hints = [...snap.hints];
       if (size > COMPACTION_HINT_BYTES) hints.push(`the ledger is ${(size / 1e6).toFixed(0)} MB; compaction is not implemented yet (TODOS.md), but reads stay constant-time`);
       const totals: LedgerTotals = {
         program_cap_usd: sd.cap, committed_usd: sd.agg.committed_usd, settled_usd: sd.agg.reconciled_usd,
@@ -1059,9 +1126,12 @@ export function readLedgerSnapshot(options: {
     }
     return { ledger: paths.ledger, verify: snap.verify, status, per_key: snap.perKey };
   } catch (error) {
+    const problems = [`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`];
+    if (legacy?.kind === 'ledger') problems.push(formatBothPresentMessage(paths, legacy.file, null).message);
+    else if (legacy?.kind === 'unrecognized') problems.push(unrecognizedLegacy(paths, legacy.detail).message);
     return {
       ledger: paths.ledger,
-      verify: { ledger: paths.ledger, ok: false, problems: [`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`], totals: null },
+      verify: { ledger: paths.ledger, ok: false, problems, totals: null },
       status: null,
       per_key: {},
     };
