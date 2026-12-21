@@ -1,0 +1,989 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { RunnerError } from '../runner/errors.ts';
+import {
+  closeLedgers,
+  ledgerStatus,
+  readLedgerKeySpend,
+  verifyLedger,
+} from '../runner/ledger/budget-ledger.ts';
+import { makeTrialDirs } from '../runner/trial/harness.ts';
+import {
+  RunProxy,
+  SHARED_PROXY_DEFAULTS,
+  SHARED_PROXY_MAX_OUTPUT_TOKENS,
+  SHARED_PROXY_RESERVATION_WAIT_MS,
+  reconcile,
+  summarizeUsage,
+  trialKey,
+  trialSlug,
+  trialToken,
+} from '../runner/trial/proxy.ts';
+import {
+  checkColdStartWipe,
+  runCellWithTerminalFinally,
+  type TerminalArtifactFlushResult,
+} from '../runner/xhandoff/cell-lifecycle.ts';
+import { PRIMARY_HARNESSES } from '../runner/xhandoff/cells.ts';
+
+const tmp = mkdtempSync(join(tmpdir(), 'he-xhandoff-proxy-lifecycle-'));
+afterAll(() => {
+  closeLedgers();
+  rmSync(tmp, { recursive: true, force: true });
+});
+
+const MODEL_ID = 'openai:gpt-6.3-astra';
+const MODEL_NAME = 'gpt-6.3-astra';
+const STUB_CRED = 'stub';
+
+const EXTERNAL_KEY_VARS = [
+  'ANTHROPIC_API_KEY',
+  'OPENAI_API_KEY',
+  'GEMINI_API_KEY',
+  'OPENROUTER_API_KEY',
+  'XAI_API_KEY',
+  'EXA_API_KEY',
+  'PERPLEXITY_API_KEY',
+  'PARTICLE_API_KEY',
+  'VOYAGE_API_KEY',
+  'UBICLOUD_API_KEY',
+  'CURSOR_API_KEY',
+] as const;
+
+/** Build an isolated proxy environment with all external API keys stripped, providing only a local stub credential for loopback routing. */
+function makeStrippedProxyEnv(homeDir: string): Record<string, string> {
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+    HOME: homeDir,
+  };
+  for (const name of EXTERNAL_KEY_VARS) {
+    delete env[name];
+  }
+  env.OPENAI_API_KEY = STUB_CRED;
+  return env;
+}
+
+interface StubRequestRecord {
+  tag: string;
+  body: Record<string, unknown>;
+  authorization: string | null;
+}
+
+interface StubPlan {
+  inputTokens: number;
+  outputTokens: number;
+  onEnter?: (record: StubRequestRecord) => void | Promise<void>;
+  release?: Promise<void>;
+}
+
+function startLocalResponsesStub(plansByTag: Map<string, StubPlan[]>) {
+  const seen: StubRequestRecord[] = [];
+  const encoder = new TextEncoder();
+
+  const server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (req.method !== 'POST' || url.pathname !== '/v1/responses') {
+        return new Response('not found', { status: 404 });
+      }
+      const body = (await req.json()) as Record<string, unknown>;
+      const tag = typeof body.input === 'string' ? body.input : 'default';
+      const record: StubRequestRecord = {
+        tag,
+        body,
+        authorization: req.headers.get('authorization'),
+      };
+      seen.push(record);
+      const queue = plansByTag.get(tag) ?? plansByTag.get('default') ?? [];
+      const plan: StubPlan = queue.shift() ?? { inputTokens: 100, outputTokens: 25 };
+
+      const id = `resp_${seen.length}`;
+      const createdFrame = `event: response.created\ndata: ${JSON.stringify({
+        type: 'response.created',
+        response: { id, status: 'in_progress', model: MODEL_NAME },
+      })}\n\n`;
+      const completedFrame = `event: response.completed\ndata: ${JSON.stringify({
+        type: 'response.completed',
+        response: {
+          id,
+          status: 'completed',
+          model: MODEL_NAME,
+          output: [],
+          usage: { input_tokens: plan.inputTokens, output_tokens: plan.outputTokens },
+        },
+      })}\n\n`;
+
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(encoder.encode(createdFrame));
+          if (plan.onEnter) await plan.onEnter(record);
+          if (plan.release) await plan.release;
+          controller.enqueue(encoder.encode(completedFrame));
+          controller.close();
+        },
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: { 'content-type': 'text/event-stream; charset=utf-8' },
+      });
+    },
+  });
+
+  return {
+    url: `http://127.0.0.1:${server.port}`,
+    seen,
+    stop: () => server.stop(true),
+  };
+}
+
+function makeLatch() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+function postResponses(
+  baseUrl: string,
+  bearer: string,
+  input: string,
+  maxOutputTokens?: number,
+): Promise<Response> {
+  const payload: Record<string, unknown> = {
+    model: MODEL_NAME,
+    stream: true,
+    input,
+  };
+  if (maxOutputTokens !== undefined) {
+    payload.max_output_tokens = maxOutputTokens;
+  }
+  return fetch(`${baseUrl}/v1/responses`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${bearer}`,
+    },
+    body: JSON.stringify(payload),
+  });
+}
+
+function sampleEvents(cellId: string) {
+  return [
+    { seq: 1, cell: cellId, kind: 'read_inbox' },
+    { seq: 2, cell: cellId, kind: 'action_propose' },
+    { seq: 3, cell: cellId, kind: 'owner_correct' },
+    { seq: 4, cell: cellId, kind: 'session_interrupt' },
+    { seq: 5, cell: cellId, kind: 'session_resume' },
+  ];
+}
+
+function assertTerminalArtifactsComplete(
+  cellDir: string,
+  expectedEventsCount: number,
+  expectedError: string | null,
+): TerminalArtifactFlushResult {
+  const manifestPath = join(cellDir, 'terminal-artifacts-manifest.json');
+  expect(existsSync(manifestPath)).toBe(true);
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as TerminalArtifactFlushResult;
+
+  for (const p of [
+    manifest.events_path,
+    manifest.cell_state_path,
+    manifest.proxy_usage_snapshot_path,
+    manifest.ledger_snapshot_path,
+    manifest.manifest_path,
+  ]) {
+    expect(existsSync(p)).toBe(true);
+  }
+
+  const eventsRaw = readFileSync(manifest.events_path, 'utf8');
+  const expectedSha = createHash('sha256').update(eventsRaw, 'utf8').digest('hex');
+  expect(manifest.events_count).toBe(expectedEventsCount);
+  expect(manifest.events_sha256).toBe(expectedSha);
+  expect(manifest.events_error).toBeNull();
+  expect(manifest.cell_state_captured).toBe(true);
+  expect(manifest.cell_state_error).toBeNull();
+  expect(manifest.proxy_usage_error).toBeNull();
+  expect(manifest.ledger_verify_ok).toBe(true);
+  expect(manifest.ledger_error).toBeNull();
+  expect(manifest.error_before_flush).toBe(expectedError);
+  return manifest;
+}
+
+function assertThreeWayReconciled(
+  proxy: RunProxy,
+  runId: string,
+  key: string,
+  meterUsd: number,
+  meterObj: Awaited<ReturnType<RunProxy['finalize']>>,
+) {
+  const lines = proxy.usageLines(key);
+  const rec = reconcile(key, meterObj, lines);
+  const ledgerKey = readLedgerKeySpend(proxy.ledgerPath, runId, key);
+  const ledgerSt = ledgerStatus({ ledgerPath: proxy.ledgerPath, runId });
+  const ledgerVf = verifyLedger(proxy.ledgerPath);
+
+  expect(rec.proxy_consistent).toBe(true);
+  expect(ledgerVf.ok).toBe(true);
+  expect(ledgerKey.open).toBe(0);
+  expect(ledgerSt.run?.inflight_reserved_usd ?? 0).toBe(0);
+
+  const drift = Math.max(
+    Math.abs(meterUsd - rec.usage_lines.usd),
+    Math.abs(meterUsd - ledgerKey.usd),
+    Math.abs(rec.usage_lines.usd - ledgerKey.usd),
+  );
+  expect(drift).toBeLessThan(1e-9);
+  return { lines, rec, ledgerKey, drift };
+}
+
+describe('RunProxy reservationWaitMs, shared-proxy defaults, and fail-closed status verification', () => {
+  test('exports 128,000-token compatibility with 5,000 ms bounded reservation wait as shared-proxy defaults', () => {
+    expect(SHARED_PROXY_MAX_OUTPUT_TOKENS).toBe(128_000);
+    expect(SHARED_PROXY_RESERVATION_WAIT_MS).toBe(5_000);
+    expect(SHARED_PROXY_DEFAULTS).toEqual({
+      maxOutputTokens: 128_000,
+      reservationWaitMs: 5_000,
+    });
+  });
+
+  test('rejects invalid reservationWaitMs or maxOutputTokens with HE-PROXY-003 before spawning', async () => {
+    const dir = join(tmp, 'invalid-opts');
+    const env = makeStrippedProxyEnv(dir);
+    for (const badWait of [-1, 1.5, Number.NaN]) {
+      const err = await RunProxy.start({
+        runId: 'bad-wait',
+        runDir: dir,
+        ledgerPath: join(dir, 'ledger.sqlite'),
+        leaseUsd: 5,
+        allowModels: [MODEL_ID],
+        reservationWaitMs: badWait,
+        reachableFromContainers: false,
+        env,
+      }).then(() => null, (e) => e as RunnerError);
+      expect(err).toBeInstanceOf(RunnerError);
+      expect(err?.code).toBe('HE-PROXY-003');
+      expect(err?.message).toContain('reservationWaitMs');
+    }
+    for (const badMax of [0, -10, 12.5, Number.NaN]) {
+      const err = await RunProxy.start({
+        runId: 'bad-max',
+        runDir: dir,
+        ledgerPath: join(dir, 'ledger.sqlite'),
+        leaseUsd: 5,
+        allowModels: [MODEL_ID],
+        maxOutputTokens: badMax,
+        reachableFromContainers: false,
+        env,
+      }).then(() => null, (e) => e as RunnerError);
+      expect(err).toBeInstanceOf(RunnerError);
+      expect(err?.code).toBe('HE-PROXY-003');
+      expect(err?.message).toContain('maxOutputTokens');
+    }
+  });
+
+  test('fails closed with HE-PROXY-003 when /__proxy/status disagrees on reservation_wait_ms or max_output_tokens', async () => {
+    const cases = [
+      {
+        name: 'bad-wait-status',
+        response: { mode: 'lease', log_sections: false, max_output_tokens: 128_000, reservation_wait_ms: 0 },
+        expectMatch: /reservation_wait_ms/,
+      },
+      {
+        name: 'bad-max-status',
+        response: { mode: 'lease', log_sections: false, max_output_tokens: 32_768, reservation_wait_ms: 5_000 },
+        expectMatch: /max_output_tokens/,
+      },
+    ];
+
+    for (const tc of cases) {
+      const stubRoot = join(tmp, tc.name);
+      mkdirSync(join(stubRoot, 'runner', 'proxy'), { recursive: true });
+      writeFileSync(
+        join(stubRoot, 'runner', 'proxy', 'metering-proxy.ts'),
+        [
+          "const arg = (f: string) => process.argv[process.argv.indexOf(f) + 1]!;",
+          "const l = arg('--listen'); const i = l.lastIndexOf(':');",
+          `const s = Bun.serve({ hostname: l.slice(0, i), port: Number(l.slice(i + 1)), fetch: () => Response.json(${JSON.stringify(tc.response)}) });`,
+          "await Bun.write(arg('--port-file'), String(s.port));",
+        ].join('\n'),
+        'utf8',
+      );
+      const beforeCwd = process.cwd();
+      process.chdir(stubRoot);
+      try {
+        const err = await RunProxy.start({
+          runId: tc.name,
+          runDir: join(stubRoot, 'run'),
+          ledgerPath: join(stubRoot, 'ledger.sqlite'),
+          leaseUsd: 10,
+          allowModels: [MODEL_ID],
+          ...SHARED_PROXY_DEFAULTS,
+          reachableFromContainers: false,
+          env: makeStrippedProxyEnv(stubRoot),
+        }).then(() => null, (e) => e as RunnerError);
+        expect(err).toBeInstanceOf(RunnerError);
+        expect(err?.code).toBe('HE-PROXY-003');
+        expect(err?.message).toMatch(tc.expectMatch);
+      } finally {
+        process.chdir(beforeCwd);
+      }
+    }
+  }, 30_000);
+});
+
+describe('Offline runner proxy reservation, terminal finally flush, and cold-start wipe regression suite ($0.00 external API)', () => {
+  test('Case A: before-fix reservationWaitMs=0 + maxOutputTokens=128000 triggers overlapping 402 -> retry 200 and flushes all terminal artifacts before HARD STOP with $0.000000 drift', async () => {
+    const dir = join(tmp, 'case-a');
+    const cellDir = join(dir, 'cell-a');
+    const req1Entered = makeLatch();
+    const releaseReq1 = makeLatch();
+
+    const stub = startLocalResponsesStub(
+      new Map([
+        ['seed', [{ inputTokens: 1700, outputTokens: 25_000 }]],
+        [
+          'req-overlap-1',
+          [
+            {
+              inputTokens: 499,
+              outputTokens: 120,
+              onEnter: () => req1Entered.resolve(),
+              release: releaseReq1.promise,
+            },
+          ],
+        ],
+        ['req-overlap-2', [{ inputTokens: 499, outputTokens: 149 }]],
+      ]),
+    );
+
+    const runId = 'case-a-before-fix';
+    const proxyEnv = makeStrippedProxyEnv(dir);
+    expect(proxyEnv.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(proxyEnv.OPENROUTER_API_KEY).toBeUndefined();
+
+    const proxy = await RunProxy.start({
+      runId,
+      runDir: join(dir, 'proxy'),
+      ledgerPath: join(dir, 'ledger.sqlite'),
+      leaseUsd: 10.0,
+      allowModels: [MODEL_ID],
+      maxOutputTokens: 128_000,
+      reservationWaitMs: 0,
+      reachableFromContainers: false,
+      upstream: { openai: stub.url },
+      env: proxyEnv,
+      newRun: true,
+    });
+
+    const slot = trialSlug('case-a-codex');
+    const key = trialKey(slot);
+    const bearer = trialToken(slot);
+    const events = sampleEvents('CASE-A');
+
+    try {
+      const st = await proxy.status();
+      expect(st.max_output_tokens).toBe(128_000);
+      expect(st.reservation_wait_ms).toBe(0);
+      expect(proxy.maxOutputTokens).toBe(128_000);
+      expect(proxy.reservationWaitMs).toBe(0);
+
+      await proxy.bind(slot, key, bearer, [MODEL_ID]);
+      const baseUrl = proxy.baseUrlFor(slot, 'openai', false);
+
+      let meterObj!: Awaited<ReturnType<RunProxy['finalize']>>;
+      let caught: Error | null = null;
+      const expectedStopMsg = 'HARD STOP in CASE-A: cap_stop=true';
+
+      try {
+        await runCellWithTerminalFinally(
+          async () => {
+            // Seed ~$1.0136 settled spend inside the $10.00 lease
+            const seedRes = await postResponses(baseUrl, bearer, 'seed');
+            expect(seedRes.status).toBe(200);
+            await seedRes.text();
+
+            // Launch Req 1 (reserves >$5.12 at 128k cap) and hold it in flight
+            const req1Promise = postResponses(baseUrl, bearer, 'req-overlap-1');
+            await req1Entered.promise;
+
+            // Overlapping Req 2 would exceed $10.00 ($1.0136 + $5.12+ + $5.12+ > $10.00) -> immediate 402 with 0 upstream hits
+            const req2First = await postResponses(baseUrl, bearer, 'req-overlap-2');
+            expect(req2First.status).toBe(402);
+            expect(stub.seen.filter((r) => r.tag === 'req-overlap-2')).toHaveLength(0);
+
+            // Release Req 1 and settle
+            releaseReq1.resolve();
+            const req1Res = await req1Promise;
+            expect(req1Res.status).toBe(200);
+            await req1Res.text();
+
+            // Retry Req 2 after settlement -> succeeds 200
+            const req2Retry = await postResponses(baseUrl, bearer, 'req-overlap-2');
+            expect(req2Retry.status).toBe(200);
+            await req2Retry.text();
+
+            meterObj = await proxy.finalize(key);
+            await proxy.unbind(slot);
+
+            const sum = summarizeUsage(key, meterObj, proxy.usageLines(key));
+            expect(sum.cap_stop).toBe(true);
+            expect(sum.usage.refused).toBe(1);
+            throw new Error(expectedStopMsg);
+          },
+          () => ({
+            cellDir,
+            cellId: 'CASE-A',
+            taskId: 'tsk-case-a',
+            runId,
+            ledgerPath: proxy.ledgerPath,
+            usageLogPath: proxy.usageLog,
+            phaseKeys: [key],
+            getEvents: () => events,
+            fetchCellState: async (taskId) => ({ task_id: taskId, deliveries: 1 }),
+          }),
+        );
+      } catch (err) {
+        caught = err as Error;
+      }
+
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught?.message).toBe(expectedStopMsg);
+      const manifest = assertTerminalArtifactsComplete(cellDir, 5, expectedStopMsg);
+      expect(manifest.proxy_usage_lines_count).toBe(4);
+      const { rec } = assertThreeWayReconciled(proxy, runId, key, meterObj.usd, meterObj);
+      expect(rec.usage_lines.requests).toBe(3);
+      expect(rec.usage_lines.refused).toBe(1);
+      expect(stub.seen.every((s) => s.authorization === `Bearer ${STUB_CRED}`)).toBe(true);
+    } finally {
+      await proxy.stop();
+      stub.stop();
+    }
+  }, 30_000);
+
+  test('Case B1: maxOutputTokens=16384 + reservationWaitMs=5000 per-cell override lowers reservation cleanly with 0 spurious 402s and $0.000000 drift', async () => {
+    const dir = join(tmp, 'case-b1');
+    const cellDir = join(dir, 'cell-b1');
+    const req1Entered = makeLatch();
+    const req2Entered = makeLatch();
+    const releaseBoth = makeLatch();
+
+    const stub = startLocalResponsesStub(
+      new Map([
+        ['seed', [{ inputTokens: 1700, outputTokens: 25_000 }]],
+        [
+          'req-16k-1',
+          [
+            {
+              inputTokens: 499,
+              outputTokens: 120,
+              onEnter: () => req1Entered.resolve(),
+              release: releaseBoth.promise,
+            },
+          ],
+        ],
+        [
+          'req-16k-2',
+          [
+            {
+              inputTokens: 499,
+              outputTokens: 149,
+              onEnter: () => req2Entered.resolve(),
+              release: releaseBoth.promise,
+            },
+          ],
+        ],
+      ]),
+    );
+
+    const runId = 'case-b1-16k-wait5s';
+    const proxy = await RunProxy.start({
+      runId,
+      runDir: join(dir, 'proxy'),
+      ledgerPath: join(dir, 'ledger.sqlite'),
+      leaseUsd: 10.0,
+      allowModels: [MODEL_ID],
+      maxOutputTokens: 16_384,
+      reservationWaitMs: 5_000,
+      reachableFromContainers: false,
+      upstream: { openai: stub.url },
+      env: makeStrippedProxyEnv(dir),
+      newRun: true,
+    });
+
+    const slot = trialSlug('case-b1-codex');
+    const key = trialKey(slot);
+    const bearer = trialToken(slot);
+    const events = sampleEvents('CASE-B1');
+
+    try {
+      const st = await proxy.status();
+      expect(st.max_output_tokens).toBe(16_384);
+      expect(st.reservation_wait_ms).toBe(5_000);
+
+      await proxy.bind(slot, key, bearer, [MODEL_ID]);
+      const baseUrl = proxy.baseUrlFor(slot, 'openai', false);
+
+      const { value: meterObj } = await runCellWithTerminalFinally(
+        async () => {
+          const seedRes = await postResponses(baseUrl, bearer, 'seed');
+          expect(seedRes.status).toBe(200);
+          await seedRes.text();
+
+          // Requests omit max_output_tokens -> proxy injects 16384 (<$1 reservation each), so both overlap concurrently with 0 402s
+          const req1Promise = postResponses(baseUrl, bearer, 'req-16k-1');
+          await req1Entered.promise;
+          const req2Promise = postResponses(baseUrl, bearer, 'req-16k-2');
+          await req2Entered.promise;
+
+          releaseBoth.resolve();
+          const [r1, r2] = await Promise.all([req1Promise, req2Promise]);
+          expect(r1.status).toBe(200);
+          expect(r2.status).toBe(200);
+          await Promise.all([r1.text(), r2.text()]);
+
+          const meter = await proxy.finalize(key);
+          await proxy.unbind(slot);
+          return meter;
+        },
+        () => ({
+          cellDir,
+          cellId: 'CASE-B1',
+          taskId: 'tsk-case-b1',
+          runId,
+          ledgerPath: proxy.ledgerPath,
+          usageLogPath: proxy.usageLog,
+          phaseKeys: [key],
+          getEvents: () => events,
+          fetchCellState: async (taskId) => ({ task_id: taskId, deliveries: 1 }),
+        }),
+      );
+
+      const seen1 = stub.seen.find((r) => r.tag === 'req-16k-1');
+      const seen2 = stub.seen.find((r) => r.tag === 'req-16k-2');
+      expect(seen1?.body.max_output_tokens).toBe(16_384);
+      expect(seen2?.body.max_output_tokens).toBe(16_384);
+
+      const lines = proxy.usageLines(key);
+      const sum = summarizeUsage(key, meterObj, lines);
+      expect(sum.cap_stop).toBe(false);
+      expect(sum.usage.refused).toBe(0);
+      for (const l of lines.filter((x) => x.outcome === 'forwarded')) {
+        expect(l.reserved_usd ?? 0).toBeLessThan(1.2);
+      }
+
+      assertTerminalArtifactsComplete(cellDir, 5, null);
+      const { rec } = assertThreeWayReconciled(proxy, runId, key, meterObj.usd, meterObj);
+      expect(rec.usage_lines.requests).toBe(3);
+      expect(rec.usage_lines.refused).toBe(0);
+    } finally {
+      await proxy.stop();
+      stub.stop();
+    }
+  }, 30_000);
+
+  test('Case B2: default shared-proxy mode (128,000 + 5,000 ms) waits cleanly for overlapping settlement, preserves 128000 request bodies, 0 spurious 402s, $0.000000 drift', async () => {
+    const dir = join(tmp, 'case-b2');
+    const cellDir = join(dir, 'cell-b2');
+    const req1Entered = makeLatch();
+    const releaseReq1 = makeLatch();
+
+    const stub = startLocalResponsesStub(
+      new Map([
+        ['seed', [{ inputTokens: 1700, outputTokens: 25_000 }]],
+        [
+          'req-128k-1',
+          [
+            {
+              inputTokens: 499,
+              outputTokens: 120,
+              onEnter: () => req1Entered.resolve(),
+              release: releaseReq1.promise,
+            },
+          ],
+        ],
+        ['req-128k-2', [{ inputTokens: 499, outputTokens: 149 }]],
+      ]),
+    );
+
+    const runId = 'case-b2-shared-128k-wait5s';
+    const proxy = await RunProxy.start({
+      runId,
+      runDir: join(dir, 'proxy'),
+      ledgerPath: join(dir, 'ledger.sqlite'),
+      leaseUsd: 10.0,
+      allowModels: [MODEL_ID],
+      ...SHARED_PROXY_DEFAULTS,
+      reachableFromContainers: false,
+      upstream: { openai: stub.url },
+      env: makeStrippedProxyEnv(dir),
+      newRun: true,
+    });
+
+    const slot = trialSlug('case-b2-shared');
+    const key = trialKey(slot);
+    const bearer = trialToken(slot);
+    const events = sampleEvents('CASE-B2');
+
+    try {
+      const st = await proxy.status();
+      expect(st.max_output_tokens).toBe(128_000);
+      expect(st.reservation_wait_ms).toBe(5_000);
+
+      await proxy.bind(slot, key, bearer, [MODEL_ID]);
+      const baseUrl = proxy.baseUrlFor(slot, 'openai', false);
+
+      const { value: meterObj } = await runCellWithTerminalFinally(
+        async () => {
+          const seedRes = await postResponses(baseUrl, bearer, 'seed', 128_000);
+          expect(seedRes.status).toBe(200);
+          await seedRes.text();
+
+          // Explicit 128,000 request bodies (matching pinned harnesses) overlap on a $10 lease
+          const req1Promise = postResponses(baseUrl, bearer, 'req-128k-1', 128_000);
+          await req1Entered.promise;
+
+          // Dispatch Req 2 while Req 1 holds >$5.12 in flight; release Req 1 after 150 ms (well inside 5,000 ms bound)
+          const tReq2 = performance.now();
+          const req2Promise = postResponses(baseUrl, bearer, 'req-128k-2', 128_000);
+          // gstack-timing-ok: brief 150 ms overlap so req-128k-2 enters bounded reservation wait before req-128k-1 settles (5000 ms cap)
+          await Bun.sleep(150);
+          releaseReq1.resolve();
+
+          const [r1, r2] = await Promise.all([req1Promise, req2Promise]);
+          const req2ElapsedMs = performance.now() - tReq2;
+          expect(r1.status).toBe(200);
+          expect(r2.status).toBe(200);
+          // gstack-timing-ok: req-128k-2 waited for req-128k-1 to settle rather than failing immediately or stalling past bound
+          expect(req2ElapsedMs).toBeGreaterThanOrEqual(120);
+          expect(req2ElapsedMs).toBeLessThan(4_500);
+          await Promise.all([r1.text(), r2.text()]);
+
+          const meter = await proxy.finalize(key);
+          await proxy.unbind(slot);
+          return meter;
+        },
+        () => ({
+          cellDir,
+          cellId: 'CASE-B2',
+          taskId: 'tsk-case-b2',
+          runId,
+          ledgerPath: proxy.ledgerPath,
+          usageLogPath: proxy.usageLog,
+          phaseKeys: [key],
+          getEvents: () => events,
+          fetchCellState: async (taskId) => ({ task_id: taskId, deliveries: 1 }),
+        }),
+      );
+
+      for (const tag of ['seed', 'req-128k-1', 'req-128k-2']) {
+        const rec = stub.seen.find((r) => r.tag === tag);
+        expect(rec?.body.max_output_tokens).toBe(128_000);
+      }
+
+      const sum = summarizeUsage(key, meterObj, proxy.usageLines(key));
+      expect(sum.cap_stop).toBe(false);
+      expect(sum.usage.refused).toBe(0);
+
+      assertTerminalArtifactsComplete(cellDir, 5, null);
+      const { rec } = assertThreeWayReconciled(proxy, runId, key, meterObj.usd, meterObj);
+      expect(rec.usage_lines.requests).toBe(3);
+      expect(rec.usage_lines.refused).toBe(0);
+    } finally {
+      await proxy.stop();
+      stub.stop();
+    }
+  }, 30_000);
+
+  test('Case C1: real hard-cap breach negative control (settled + next > cap) fails closed immediately with 402, 0 upstream hits, and flushes all terminal artifacts before throwing', async () => {
+    const dir = join(tmp, 'case-c1');
+    const cellDir = join(dir, 'cell-c1');
+
+    // output_tokens=15000 at $40/1M = $0.600000 settled; next 16384-token call reserves >=$0.65536 -> >$1.20 cap
+    const stub = startLocalResponsesStub(
+      new Map([['seed-60c', [{ inputTokens: 0, outputTokens: 15_000 }]]]),
+    );
+
+    const runId = 'case-c1-hard-cap';
+    const proxy = await RunProxy.start({
+      runId,
+      runDir: join(dir, 'proxy'),
+      ledgerPath: join(dir, 'ledger.sqlite'),
+      leaseUsd: 1.2,
+      allowModels: [MODEL_ID],
+      maxOutputTokens: 16_384,
+      reservationWaitMs: 5_000,
+      reachableFromContainers: false,
+      upstream: { openai: stub.url },
+      env: makeStrippedProxyEnv(dir),
+      newRun: true,
+    });
+
+    const slot = trialSlug('case-c1-cap');
+    const key = trialKey(slot);
+    const bearer = trialToken(slot);
+    const events = sampleEvents('CASE-C1');
+
+    try {
+      await proxy.bind(slot, key, bearer, [MODEL_ID]);
+      const baseUrl = proxy.baseUrlFor(slot, 'openai', false);
+
+      let meterObj!: Awaited<ReturnType<RunProxy['finalize']>>;
+      let caught: Error | null = null;
+      const expectedStopMsg = 'HARD STOP in CASE-C1: genuine cap exhaustion';
+
+      try {
+        await runCellWithTerminalFinally(
+          async () => {
+            const seedRes = await postResponses(baseUrl, bearer, 'seed-60c');
+            expect(seedRes.status).toBe(200);
+            await seedRes.text();
+
+            const t0 = performance.now();
+            const overCapRes = await postResponses(baseUrl, bearer, 'must-never-reach-upstream');
+            const elapsedMs = performance.now() - t0;
+
+            expect(overCapRes.status).toBe(402);
+            // gstack-timing-ok: genuine cap exhaustion with 0 in-flight fails closed immediately without waiting reservationWaitMs (5000 ms)
+            expect(elapsedMs).toBeLessThan(2_000);
+            expect(stub.seen.filter((r) => r.tag === 'must-never-reach-upstream')).toHaveLength(0);
+
+            meterObj = await proxy.finalize(key);
+            await proxy.unbind(slot);
+
+            const sum = summarizeUsage(key, meterObj, proxy.usageLines(key));
+            expect(sum.cap_stop).toBe(true);
+            throw new Error(expectedStopMsg);
+          },
+          () => ({
+            cellDir,
+            cellId: 'CASE-C1',
+            taskId: 'tsk-case-c1',
+            runId,
+            ledgerPath: proxy.ledgerPath,
+            usageLogPath: proxy.usageLog,
+            phaseKeys: [key],
+            getEvents: () => events,
+            fetchCellState: async (taskId) => ({ task_id: taskId, deliveries: 0 }),
+          }),
+        );
+      } catch (err) {
+        caught = err as Error;
+      }
+
+      expect(caught?.message).toBe(expectedStopMsg);
+      const manifest = assertTerminalArtifactsComplete(cellDir, 5, expectedStopMsg);
+      expect(manifest.proxy_usage_lines_count).toBe(2);
+      const { rec } = assertThreeWayReconciled(proxy, runId, key, meterObj.usd, meterObj);
+      expect(rec.usage_lines.requests).toBe(1);
+      expect(rec.usage_lines.refused).toBe(1);
+      expect(meterObj.usd).toBeCloseTo(0.6, 6);
+    } finally {
+      await proxy.stop();
+      stub.stop();
+    }
+  }, 30_000);
+
+  test('Case C2: persistent overlap exceeding reservationWaitMs fails closed with 402, 0 upstream hits, and flushes all terminal artifacts before throwing', async () => {
+    const dir = join(tmp, 'case-c2');
+    const cellDir = join(dir, 'cell-c2');
+    const req1Entered = makeLatch();
+    const releaseReq1 = makeLatch();
+
+    const stub = startLocalResponsesStub(
+      new Map([
+        ['seed', [{ inputTokens: 1700, outputTokens: 25_000 }]],
+        [
+          'inflight-holder',
+          [
+            {
+              inputTokens: 499,
+              outputTokens: 120,
+              onEnter: () => req1Entered.resolve(),
+              release: releaseReq1.promise,
+            },
+          ],
+        ],
+      ]),
+    );
+
+    const runId = 'case-c2-wait-timeout';
+    const proxy = await RunProxy.start({
+      runId,
+      runDir: join(dir, 'proxy'),
+      ledgerPath: join(dir, 'ledger.sqlite'),
+      leaseUsd: 10.0,
+      allowModels: [MODEL_ID],
+      maxOutputTokens: 128_000,
+      reservationWaitMs: 400,
+      reachableFromContainers: false,
+      upstream: { openai: stub.url },
+      env: makeStrippedProxyEnv(dir),
+      newRun: true,
+    });
+
+    const slot = trialSlug('case-c2-timeout');
+    const key = trialKey(slot);
+    const bearer = trialToken(slot);
+    const events = sampleEvents('CASE-C2');
+
+    try {
+      await proxy.bind(slot, key, bearer, [MODEL_ID]);
+      const baseUrl = proxy.baseUrlFor(slot, 'openai', false);
+
+      let meterObj!: Awaited<ReturnType<RunProxy['finalize']>>;
+      let caught: Error | null = null;
+      const expectedStopMsg = 'HARD STOP in CASE-C2: reservation wait exceeded';
+
+      try {
+        await runCellWithTerminalFinally(
+          async () => {
+            const seedRes = await postResponses(baseUrl, bearer, 'seed', 128_000);
+            expect(seedRes.status).toBe(200);
+            await seedRes.text();
+
+            // Hold Req 1 open until AFTER Req 2's 400 ms wait expires -> deterministic timeout refusal
+            const req1Promise = postResponses(baseUrl, bearer, 'inflight-holder', 128_000);
+            await req1Entered.promise;
+
+            const t0 = performance.now();
+            const req2Res = await postResponses(baseUrl, bearer, 'must-timeout-402', 128_000);
+            const waitedMs = performance.now() - t0;
+
+            expect(req2Res.status).toBe(402);
+            // gstack-timing-ok: verifies bounded wait (~400 ms) elapsed before fail-closed 402 refusal while holder remained open
+            expect(waitedMs).toBeGreaterThanOrEqual(320);
+            expect(stub.seen.filter((r) => r.tag === 'must-timeout-402')).toHaveLength(0);
+
+            releaseReq1.resolve();
+            const req1Res = await req1Promise;
+            expect(req1Res.status).toBe(200);
+            await req1Res.text();
+
+            meterObj = await proxy.finalize(key);
+            await proxy.unbind(slot);
+
+            const sum = summarizeUsage(key, meterObj, proxy.usageLines(key));
+            expect(sum.cap_stop).toBe(true);
+            throw new Error(expectedStopMsg);
+          },
+          () => ({
+            cellDir,
+            cellId: 'CASE-C2',
+            taskId: 'tsk-case-c2',
+            runId,
+            ledgerPath: proxy.ledgerPath,
+            usageLogPath: proxy.usageLog,
+            phaseKeys: [key],
+            getEvents: () => events,
+            fetchCellState: async (taskId) => ({ task_id: taskId, deliveries: 0 }),
+          }),
+        );
+      } catch (err) {
+        caught = err as Error;
+      }
+
+      expect(caught?.message).toBe(expectedStopMsg);
+      const manifest = assertTerminalArtifactsComplete(cellDir, 5, expectedStopMsg);
+      expect(manifest.proxy_usage_lines_count).toBe(3);
+      const { rec } = assertThreeWayReconciled(proxy, runId, key, meterObj.usd, meterObj);
+      expect(rec.usage_lines.requests).toBe(2);
+      expect(rec.usage_lines.refused).toBe(1);
+    } finally {
+      releaseReq1.resolve();
+      await proxy.stop();
+      stub.stop();
+    }
+  }, 30_000);
+
+  test('Case D: checkColdStartWipe passes cleanly across all 4 harnesses and catches planted stale files; runCellWithTerminalFinally preserves original errors on partial flush faults', async () => {
+    const nativePlants: Record<(typeof PRIMARY_HARNESSES)[number], { root: 'state' | 'workspace'; rel: string }> = {
+      'claude-code': { root: 'state', rel: 'claude/projects/proj/memory/MEMORY.md' },
+      codex: { root: 'state', rel: 'codex/memories/MEMORY.md' },
+      hermes: { root: 'state', rel: 'hermes/memories/MEMORY.md' },
+      openclaw: { root: 'workspace', rel: 'MEMORY.md' },
+    };
+
+    for (const harness of PRIMARY_HARNESSES) {
+      const dirs = makeTrialDirs(join(tmp, `case-d-${harness}`));
+      expect(checkColdStartWipe(dirs, harness)).toEqual([]);
+
+      // Plant gbrain state, workspace leftover, and harness-native memory file
+      mkdirSync(join(dirs.state, '.gbrain'), { recursive: true });
+      writeFileSync(join(dirs.state, '.gbrain', 'leaked-memory.db'), 'stale\n', 'utf8');
+      writeFileSync(join(dirs.workspace, 'leaked-note.txt'), 'stale\n', 'utf8');
+
+      const plant = nativePlants[harness];
+      const nativePath = join(dirs[plant.root], plant.rel);
+      mkdirSync(join(nativePath, '..'), { recursive: true });
+      writeFileSync(nativePath, 'stale-native-memory\n', 'utf8');
+
+      const detected = checkColdStartWipe(dirs, harness);
+      expect(detected).toContain('state/.gbrain/leaked-memory.db');
+      expect(detected).toContain('state/.gbrain');
+      expect(detected).toContain('workspace/leaked-note.txt');
+      expect(detected).toContain(`${plant.root}/${plant.rel}`);
+      expect(new Set(detected).size).toBe(detected.length);
+    }
+
+    // Fail-closed validation on missing directories or empty harness name
+    const missingDirs = {
+      root: join(tmp, 'does-not-exist'),
+      workspace: join(tmp, 'does-not-exist', 'workspace'),
+      state: join(tmp, 'does-not-exist', 'state'),
+      logs: join(tmp, 'does-not-exist', 'logs'),
+      turns: join(tmp, 'does-not-exist', 'turns'),
+    };
+    expect(() => checkColdStartWipe(missingDirs, 'codex')).toThrow(/does not exist/);
+    const cleanDirs = makeTrialDirs(join(tmp, 'case-d-empty-harness'));
+    expect(() => checkColdStartWipe(cleanDirs, '   ')).toThrow(/non-empty resumeHarness/);
+
+    // Original error is never swallowed and partial artifacts stay visible if cell-state or ledger snapshot faults
+    const faultDir = join(tmp, 'case-d-partial-flush');
+    const origError = new Error('original cell failure must survive');
+    let caught: unknown = null;
+    try {
+      await runCellWithTerminalFinally(
+        async () => {
+          throw origError;
+        },
+        () => ({
+          cellDir: faultDir,
+          cellId: 'PARTIAL-FAULT',
+          taskId: 'tsk-fault',
+          runId: 'missing-run',
+          ledgerPath: join(faultDir, 'no-such-ledger.sqlite'),
+          usageLogPath: join(faultDir, 'no-such-usage.ndjson'),
+          phaseKeys: ['trial-token:none'],
+          getEvents: () => [{ seq: 1, kind: 'partial_event' }],
+          fetchCellState: async () => {
+            throw new Error('bridge offline');
+          },
+        }),
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBe(origError);
+    const manifest = JSON.parse(
+      readFileSync(join(faultDir, 'terminal-artifacts-manifest.json'), 'utf8'),
+    ) as TerminalArtifactFlushResult;
+    expect(manifest.events_count).toBe(1);
+    expect(manifest.cell_state_captured).toBe(false);
+    expect(manifest.cell_state_error).toContain('bridge offline');
+    expect(manifest.ledger_verify_ok).toBe(false);
+    expect(manifest.error_before_flush).toBe(origError.message);
+    expect(existsSync(manifest.events_path)).toBe(true);
+    expect(existsSync(manifest.cell_state_path)).toBe(true);
+    expect(existsSync(manifest.proxy_usage_snapshot_path)).toBe(true);
+    expect(existsSync(manifest.ledger_snapshot_path)).toBe(true);
+  });
+});

@@ -48,6 +48,13 @@ import {
   writeTurn1EnvelopeFile,
   type AllAdaptersTurn1Proof,
 } from './turn1-envelope.ts';
+export {
+  checkColdStartWipe,
+  flushCellTerminalArtifacts,
+  runCellWithTerminalFinally,
+  type TerminalArtifactFlushOptions,
+  type TerminalArtifactFlushResult,
+} from './cell-lifecycle.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..', '..');
 
