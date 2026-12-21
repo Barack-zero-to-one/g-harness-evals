@@ -1064,30 +1064,45 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
       '42',
     ]);
 
-    // Malformed line with an intact key belonging to another cell is NOT misattributed to a clean cell.
-    const cleanCellDir = join(runDir, 'clean-cell');
-    const cleanUsageLog = join(runDir, 'clean-usage.ndjson');
-    const otherCellTruncated = '{"key":"other-cell","usd":0.0';
+    // Torn/concatenated multi-cell lines, unclaimed-key truncated lines, and keyless JSON objects are ALL preserved fail-closed.
+    const damagedCellDir = join(runDir, 'damaged-cell');
+    const damagedUsageLog = join(runDir, 'damaged-usage.ndjson');
+    const concatenated = '{"key":"other-cell","usd":0.0{"key":"clean-phase","actual_usd":1.5}';
+    const unclaimedTruncated = '{"key":"slot:install","usd":0.0';
+    const keylessObj = JSON.stringify({ actual_usd: 0.5 });
     const ownValid = JSON.stringify({ key: 'clean-phase', usd: 0.03 });
-    writeFileSync(cleanUsageLog, [otherCellTruncated, ownValid].join('\n') + '\n', 'utf8');
-    const cleanRes = await flushCellTerminalArtifacts({
-      cellDir: cleanCellDir,
-      cellId: 'CLEAN-CELL',
-      taskId: 'tsk-clean',
+    const otherValid = JSON.stringify({ key: 'other-cell', usd: 0.99 });
+    writeFileSync(
+      damagedUsageLog,
+      [concatenated, unclaimedTruncated, keylessObj, ownValid, otherValid].join('\n') + '\n',
+      'utf8',
+    );
+    const damagedRes = await flushCellTerminalArtifacts({
+      cellDir: damagedCellDir,
+      cellId: 'DAMAGED-CELL',
+      taskId: 'tsk-damaged',
       runId,
       ledgerPath,
-      usageLogPath: cleanUsageLog,
+      usageLogPath: damagedUsageLog,
       phaseKeys: ['clean-phase'],
       getEvents: () => [{ seq: 1 }],
       fetchCellState: async () => ({ ok: true }),
       errorBeforeFlush: null,
     });
-    expect(cleanRes.proxy_usage_lines_count).toBe(1);
-    expect(cleanRes.proxy_usage_malformed_count).toBe(0);
-    expect(cleanRes.proxy_usage_malformed_path).toBeNull();
-    expect(cleanRes.proxy_usage_error).toBeNull();
+    expect(damagedRes.proxy_usage_lines_count).toBe(1);
+    expect(readFileSync(damagedRes.proxy_usage_snapshot_path, 'utf8').trim()).toBe(ownValid);
+    expect(damagedRes.proxy_usage_malformed_count).toBe(3);
+    expect(damagedRes.proxy_usage_malformed_path).toBe(join(damagedCellDir, 'proxy-usage-malformed.ndjson'));
+    expect(damagedRes.proxy_usage_error).toContain('3 malformed usage record(s)');
+    expect(readFileSync(damagedRes.proxy_usage_malformed_path!, 'utf8').trim().split('\n')).toEqual([
+      concatenated,
+      unclaimedTruncated,
+      keylessObj,
+    ]);
 
-    // Empty phaseKeys ([]) matches 0 usage lines (never copies other cells' usage on a shared proxy).
+    // Empty phaseKeys ([]) on a clean shared log matches 0 usage lines (never copies other cells' usage).
+    const cleanOnlyLog = join(runDir, 'clean-only-usage.ndjson');
+    writeFileSync(cleanOnlyLog, [ownValid, otherValid].join('\n') + '\n', 'utf8');
     const emptyKeysDir = join(runDir, 'empty-keys');
     const emptyKeysRes = await flushCellTerminalArtifacts({
       cellDir: emptyKeysDir,
@@ -1095,7 +1110,7 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
       taskId: null,
       runId,
       ledgerPath,
-      usageLogPath: cleanUsageLog,
+      usageLogPath: cleanOnlyLog,
       phaseKeys: [],
       getEvents: () => [],
       fetchCellState: async () => ({}),
@@ -1184,6 +1199,30 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     };
     expect(ledgerSnap.per_key.k1.usd).toBeCloseTo(0.25, 6);
     expect(ledgerSnap.per_key.k1.requests).toBe(1);
+
+    // Pre-existing cell-state-snapshot.json and ledger-snapshot.json must NOT be clobbered by error stubs on failed re-flush.
+    const priorCellState = readFileSync(preserveRes.cell_state_path, 'utf8');
+    const priorLedgerSnap = readFileSync(preserveRes.ledger_snapshot_path, 'utf8');
+    const reflushRes = await flushCellTerminalArtifacts({
+      cellDir,
+      cellId: 'PRESERVE-TEST',
+      taskId: 'tsk-preserve',
+      runId,
+      ledgerPath: unreadableUsageDir,
+      usageLogPath: unreadableUsageDir,
+      phaseKeys: ['k1'],
+      getEvents: () => [{ bad: 1n }],
+      fetchCellState: async () => {
+        throw new Error('bridge temporarily down');
+      },
+      errorBeforeFlush: null,
+    });
+    expect(reflushRes.cell_state_captured).toBe(false);
+    expect(reflushRes.cell_state_error).toContain('bridge temporarily down');
+    expect(readFileSync(reflushRes.cell_state_path, 'utf8')).toBe(priorCellState);
+    expect(reflushRes.ledger_verify_ok).toBe(false);
+    expect(reflushRes.ledger_error).not.toBeNull();
+    expect(readFileSync(reflushRes.ledger_snapshot_path, 'utf8')).toBe(priorLedgerSnap);
 
     // runCellWithTerminalFinally: flushArgs throwing rethrows when body succeeds, and attaches terminalFlushError when body throws.
     const flushBoom = new Error('flushArgs boom');
@@ -1282,11 +1321,11 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
       const r1 = await postResponses(proxy.baseUrlFor(slot1, 'openai', false), b1, 'call-1', 16_384);
       expect(r1.status).toBe(200);
       await r1.text();
-      await proxy.finalize(slot1);
+      await proxy.finalize(k1);
       const r2 = await postResponses(proxy.baseUrlFor(slot2, 'openai', false), b2, 'call-2', 16_384);
       expect(r2.status).toBe(200);
       await r2.text();
-      await proxy.finalize(slot2);
+      await proxy.finalize(k2);
 
       const allLines = proxy.usageLines();
       expect(allLines.length).toBe(2);

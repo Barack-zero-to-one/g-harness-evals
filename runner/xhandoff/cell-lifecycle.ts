@@ -180,7 +180,7 @@ export async function flushCellTerminalArtifacts(
         }
       }
     }
-    if (!cellStateCaptured) {
+    if (!cellStateCaptured && !existsSync(cellStatePath)) {
       const fallbackErr = tryWriteAtomic(
         cellStatePath,
         JSON.stringify({ captured_at: new Date().toISOString(), task_id: opts.taskId, error: cellStateError }, null, 2) + '\n',
@@ -189,11 +189,13 @@ export async function flushCellTerminalArtifacts(
     }
   } else {
     cellStateError = 'task_id was null before cell opened';
-    const fallbackErr = tryWriteAtomic(
-      cellStatePath,
-      JSON.stringify({ captured_at: new Date().toISOString(), task_id: null, error: cellStateError }, null, 2) + '\n',
-    );
-    cellStateError = joinErrors(cellStateError, fallbackErr ? `write failed: ${fallbackErr}` : null);
+    if (!existsSync(cellStatePath)) {
+      const fallbackErr = tryWriteAtomic(
+        cellStatePath,
+        JSON.stringify({ captured_at: new Date().toISOString(), task_id: null, error: cellStateError }, null, 2) + '\n',
+      );
+      cellStateError = joinErrors(cellStateError, fallbackErr ? `write failed: ${fallbackErr}` : null);
+    }
   }
 
   const proxySnapPath = join(opts.cellDir, 'proxy-usage-snapshot.ndjson');
@@ -207,13 +209,7 @@ export async function flushCellTerminalArtifacts(
   const malformedRawLines: string[] = [];
   let firstMalformedDetail: string | null = null;
   const keyFilter = opts.phaseKeys === null ? null : new Set(opts.phaseKeys);
-  const recordMalformedIfRelevant = (rawLine: string, lineNo: number, detail: string) => {
-    if (keyFilter !== null) {
-      const keyMatch = /"key"\s*:\s*"([^"\\]+)"/.exec(rawLine);
-      if (keyMatch && !keyFilter.has(keyMatch[1])) {
-        return;
-      }
-    }
+  const recordMalformed = (rawLine: string, lineNo: number, detail: string) => {
     malformedRawLines.push(rawLine);
     if (!firstMalformedDetail) {
       firstMalformedDetail = `line ${lineNo}: ${detail}`;
@@ -230,18 +226,20 @@ export async function flushCellTerminalArtifacts(
       try {
         parsed = JSON.parse(rawLine);
       } catch (err) {
-        recordMalformedIfRelevant(rawLine, i + 1, errorMessage(err));
+        recordMalformed(rawLine, i + 1, errorMessage(err));
         continue;
       }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        recordMalformedIfRelevant(rawLine, i + 1, 'expected JSON object');
+        recordMalformed(rawLine, i + 1, 'expected JSON object');
         continue;
       }
       if (keyFilter === null) {
         cellUsageLines.push(rawLine);
       } else {
         const key = (parsed as { key?: unknown }).key;
-        if (typeof key === 'string' && keyFilter.has(key)) {
+        if (typeof key !== 'string' || !key.length) {
+          recordMalformed(rawLine, i + 1, 'missing or non-string key');
+        } else if (keyFilter.has(key)) {
           cellUsageLines.push(rawLine);
         }
       }
@@ -311,7 +309,7 @@ export async function flushCellTerminalArtifacts(
   } catch (err) {
     ledgerError = errorMessage(err);
   }
-  if (!ledgerWritten) {
+  if (!ledgerWritten && !existsSync(ledgerSnapPath)) {
     const fallbackErr = tryWriteAtomic(
       ledgerSnapPath,
       JSON.stringify(
