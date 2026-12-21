@@ -58,6 +58,7 @@ export {
 export {
   HARNESS_EVALS_EXCLUDED_PATH_PREFIXES,
   OPTION_A_FORBIDDEN_REPOS,
+  OPTION_A_OUTSIDE_WORKSPACE_PURE_JS_DEPS,
   OPTION_A_PACK_SCHEMA_VERSION,
   OPTION_A_REQUIRED_BLIND_COUNT,
   OPTION_A_REQUIRED_CONTROL_COUNT,
@@ -65,6 +66,7 @@ export {
   OPTION_A_REQUIRED_TOTAL_COUNT,
   OptionAPackValidationError,
   checkoutOptionACaseWorkspace,
+  getOutsideWorkspaceHiddenCheckDeps,
   isForbiddenGstackRepo,
   isHarnessEvalsExcludedPath,
   loadOptionABlindPack,

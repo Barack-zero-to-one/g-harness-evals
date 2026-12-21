@@ -38,6 +38,23 @@ export const HARNESS_EVALS_EXCLUDED_PATH_PREFIXES = [
   'tests/stage1-option-a-mount.test.ts',
 ] as const;
 
+/**
+ * Pure-JS packages mounted strictly OUTSIDE the agent workspace (workDir) for
+ * isolated subprocess hidden-check execution per repository.
+ * garrytan/gbrain uses 3 pure-JS packages (~1.63 MB total); alphaclaw and
+ * openclaw-render-template require zero external packages.
+ */
+export const OPTION_A_OUTSIDE_WORKSPACE_PURE_JS_DEPS: Readonly<Record<string, readonly string[]>> = {
+  'garrytan/gbrain': ['js-yaml', 'detect-libc', 'marked'],
+  'garrytan/alphaclaw': [],
+  'garrytan/openclaw-render-template': [],
+};
+
+export function getOutsideWorkspaceHiddenCheckDeps(repo: string): readonly string[] {
+  const key = repo.trim().toLowerCase();
+  return OPTION_A_OUTSIDE_WORKSPACE_PURE_JS_DEPS[key] ?? [];
+}
+
 export interface OptionAHiddenCheckSpec {
   rel_path: string;
   sha256: string;
@@ -67,12 +84,14 @@ export interface OptionACaseSpec {
 export interface ValidatedOptionAPack {
   schema_version: typeof OPTION_A_PACK_SCHEMA_VERSION;
   pack_sha256: string | null;
+  blind_defects: OptionACaseSpec[];
   blind_cases: OptionACaseSpec[];
   clean_controls: OptionACaseSpec[];
   all_cases: OptionACaseSpec[];
   total_cases: number;
   distinct_repos: string[];
   repo_case_counts: Record<string, number>;
+  outside_workspace_pure_js_deps_by_repo: Record<string, readonly string[]>;
   family_counts: Record<OptionAFamily, { blind_defects: number; clean_controls: number }>;
   baseline_pass_rate: null;
 }
@@ -340,10 +359,11 @@ export function validateOptionABlindPack(
       'Top-level baseline_pass_rate must be null (unmeasured offline)',
     );
   }
-  if (!Array.isArray(doc.blind_cases) || doc.blind_cases.length !== OPTION_A_REQUIRED_BLIND_COUNT) {
+  const rawDefects = doc.blind_defects ?? doc.blind_cases;
+  if (!Array.isArray(rawDefects) || rawDefects.length !== OPTION_A_REQUIRED_BLIND_COUNT) {
     throw new OptionAPackValidationError(
       'HE-OPT-A-SCHEMA-INVALID',
-      `blind_cases must contain exactly ${OPTION_A_REQUIRED_BLIND_COUNT} entries (got ${Array.isArray(doc.blind_cases) ? doc.blind_cases.length : 'non-array'})`,
+      `blind_defects / blind_cases must contain exactly ${OPTION_A_REQUIRED_BLIND_COUNT} entries (got ${Array.isArray(rawDefects) ? rawDefects.length : 'non-array'})`,
     );
   }
   if (!Array.isArray(doc.clean_controls) || doc.clean_controls.length !== OPTION_A_REQUIRED_CONTROL_COUNT) {
@@ -354,7 +374,7 @@ export function validateOptionABlindPack(
   }
 
   const seenIds = new Set<string>();
-  const blindCases = doc.blind_cases.map((c, i) => validateCaseEntry(c, false, i, seenIds, opts));
+  const blindCases = rawDefects.map((c, i) => validateCaseEntry(c, false, i, seenIds, opts));
   const cleanControls = doc.clean_controls.map((c, i) => validateCaseEntry(c, true, i, seenIds, opts));
   const allCases = [...blindCases, ...cleanControls];
 
@@ -396,15 +416,22 @@ export function validateOptionABlindPack(
     );
   }
 
+  const depsByRepo: Record<string, readonly string[]> = {};
+  for (const r of distinctRepos) {
+    depsByRepo[r] = getOutsideWorkspaceHiddenCheckDeps(r);
+  }
+
   return {
     schema_version: OPTION_A_PACK_SCHEMA_VERSION,
     pack_sha256: null,
+    blind_defects: blindCases,
     blind_cases: blindCases,
     clean_controls: cleanControls,
     all_cases: allCases,
     total_cases: allCases.length,
     distinct_repos: distinctRepos,
     repo_case_counts: repoCaseCounts,
+    outside_workspace_pure_js_deps_by_repo: depsByRepo,
     family_counts: familyCounts,
     baseline_pass_rate: null,
   };

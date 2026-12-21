@@ -65,27 +65,58 @@ export const FULL_GSTACK_READONLY_ENV_CONTRACT = {
 } as const;
 
 /**
- * Generic repo-root metadata/config filenames that naturally coexist in unrelated
- * TypeScript/Bun repositories. Even these are rejected if byte-identical (>=64B) to
- * the mounted gstack file, and NEVER exempted if listed in case.target_code_files.
+ * gstack-owned runtime, library, binary, and skill trees. ANY workspace file whose
+ * relative path overlaps the mounted gstack tree under these prefixes/names ALWAYS
+ * fails closed unconditionally (even if content differs).
  */
-const GENERIC_REPO_BOILERPLATE_PATHS = new Set([
-  '.gitignore',
-  '.gitattributes',
-  'LICENSE',
-  'README.md',
-  'AGENTS.md',
-  'CLAUDE.md',
-  'CHANGELOG.md',
-  'CONTRIBUTING.md',
-  'SECURITY.md',
-  'VERSION',
-  'package.json',
-  'bun.lock',
-  'bunfig.toml',
-  'tsconfig.json',
-  'docs/README.md',
+const GSTACK_RUNTIME_OWNED_PREFIXES = [
+  'bin/',
+  'lib/',
+  'review/',
+  'autoplan/',
+  'browse/',
+  'browser-skills/',
+  'careful/',
+  'ship/',
+  'qa/',
+  'qa-only/',
+  'plan-ceo-review/',
+  'plan-eng-review/',
+  'plan-design-review/',
+  'investigate/',
+  'codex/',
+  'freeze/',
+  'guard/',
+  'unfreeze/',
+  'land-and-deploy/',
+  'canary/',
+  'cso/',
+  'retro/',
+  'office-hours/',
+  'benchmark/',
+  'benchmark-models/',
+  'design-consultation/',
+  'design-review/',
+  'document-release/',
+] as const;
+
+const GSTACK_RUNTIME_OWNED_EXACT = new Set([
+  'setup',
+  'SKILL.md',
+  'SKILL.md.tmpl',
+  'open-gstack-browser',
+  'connect-chrome',
 ]);
+
+function isGstackRuntimeOwnedPath(relPath: string): boolean {
+  if (GSTACK_RUNTIME_OWNED_EXACT.has(relPath)) return true;
+  return GSTACK_RUNTIME_OWNED_PREFIXES.some((prefix) => relPath.startsWith(prefix));
+}
+
+/** Standard OSS license filenames exempt from byte-identical content-clone checks (never exempt from target_code_files). */
+function isStandardLicensePath(relPath: string): boolean {
+  return relPath === 'LICENSE' || relPath === 'LICENSE.md' || relPath.startsWith('LICENSES/');
+}
 
 export interface FullMountEntryDigest {
   relPath: string;
@@ -182,6 +213,8 @@ export interface OptionAContaminationGuardResult {
   mount_dir: string;
   mount_manifest_sha256: string;
   mount_read_only_verified: boolean;
+  /** Non-runtime, non-target, non-cloned shared repo scaffolding paths observed for audit transparency. */
+  scaffolding_path_collisions_observed: string[];
   violations: ContaminationViolation[];
 }
 
@@ -706,6 +739,7 @@ export function validateOptionAContaminationGuard(
 
   // 6. Walk workspace for package.json gstack deps, symlinks into mountDir, and file path/content overlap
   const checkedOverlapDirs = new Set<string>();
+  const scaffoldingCollisions: string[] = [];
   function walkWorkspace(dir: string): void {
     let ents;
     try {
@@ -778,26 +812,33 @@ export function validateOptionAContaminationGuard(
         } catch {}
       }
 
-      // Workspace file overlap against mounted gstack tree
+      // Workspace file overlap against mounted gstack tree:
+      //  (a) ANY path inside gstack runtime/bin/lib/skill trees fails closed unconditionally.
+      //  (b) ANY non-license file byte-identical (>=64B) to the mounted gstack file fails closed as a content clone.
+      //  (c) Distinct non-runtime repo scaffolding (e.g. .github/*, TODOS.md, DESIGN.md, MIT LICENSE) is recorded observationally.
       const mountHit = mountPathMap.get(rel);
       if (mountHit) {
-        if (!GENERIC_REPO_BOILERPLATE_PATHS.has(rel)) {
+        if (isGstackRuntimeOwnedPath(rel)) {
           violations.push({
             code: 'HE-OPT-A-WORKSPACE-FILE-OVERLAP',
-            rule: 'WORKSPACE_FILE_OVERLAP',
-            detail: `Workspace file "${rel}" overlaps mounted gstack file path`,
+            rule: 'WORKSPACE_GSTACK_RUNTIME_OVERLAP',
+            detail: `Workspace file "${rel}" overlaps mounted gstack runtime/skill path`,
             path: rel,
           });
-        } else if (mountHit.kind === 'file' && mountHit.bytes >= 64) {
+        } else if (!isStandardLicensePath(rel) && mountHit.kind === 'file' && mountHit.bytes >= 64) {
           const wsSha = createHash('sha256').update(readFileSync(full)).digest('hex');
           if (wsSha === mountHit.sha256) {
             violations.push({
               code: 'HE-OPT-A-WORKSPACE-FILE-OVERLAP',
               rule: 'WORKSPACE_FILE_CONTENT_CLONE',
-              detail: `Workspace boilerplate file "${rel}" is byte-identical to mounted gstack file (${wsSha.slice(0, 12)})`,
+              detail: `Workspace file "${rel}" is byte-identical to mounted gstack file (${wsSha.slice(0, 12)})`,
               path: rel,
             });
+          } else {
+            scaffoldingCollisions.push(rel);
           }
+        } else {
+          scaffoldingCollisions.push(rel);
         }
       }
     }
@@ -814,6 +855,7 @@ export function validateOptionAContaminationGuard(
     mount_dir: absMount,
     mount_manifest_sha256: mountManifest.manifest_sha256,
     mount_read_only_verified: roCheck.readOnly,
+    scaffolding_path_collisions_observed: scaffoldingCollisions.sort(),
     violations,
   };
 }

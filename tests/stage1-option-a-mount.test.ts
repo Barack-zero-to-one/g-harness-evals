@@ -34,8 +34,10 @@ import {
   PINNED_FULL_GSTACK_MANIFEST_SHA256,
   PINNED_FULL_GSTACK_ROOT_COMMIT_SHA,
   PINNED_FULL_GSTACK_TREE_SHA,
+  OPTION_A_OUTSIDE_WORKSPACE_PURE_JS_DEPS,
   checkoutOptionACaseWorkspace,
   computeFullMountManifest,
+  getOutsideWorkspaceHiddenCheckDeps,
   isForbiddenGstackRepo,
   loadOptionABlindPack,
   materializeFullGstackMount,
@@ -205,7 +207,7 @@ afterAll(() => {
 });
 
 describe('1. Option A-Full multi-repo blind pack v1.3 loader & checkout guard', () => {
-  test('loads and validates 14 blind defects + 4 clean controls across multiple non-gstack repos with hidden-check digests', () => {
+  test('loads and validates 14 blind defects + 4 clean controls (both blind_defects and blind_cases keys) and reports outside-workspace pure-JS deps', () => {
     const packDir = makeTempDir('opt-a-pack-');
     const packObj = buildValidV13Pack(packDir);
     const packPath = join(packDir, 'admitted-blind-pack-v1_3.json');
@@ -214,11 +216,22 @@ describe('1. Option A-Full multi-repo blind pack v1.3 loader & checkout guard', 
     const loaded = loadOptionABlindPack(packPath, { verifyHiddenChecks: true });
     expect(loaded.schema_version).toBe('geva-gym-blind-pack-v1.3');
     expect(loaded.total_cases).toBe(18);
+    expect(loaded.blind_defects).toHaveLength(14);
     expect(loaded.blind_cases).toHaveLength(14);
     expect(loaded.clean_controls).toHaveLength(4);
     expect(loaded.distinct_repos).toEqual(['garrytan/g-harness-evals', 'garrytan/gbrain', 'garrytan/gskills']);
     expect(loaded.baseline_pass_rate).toBeNull();
     expect(loaded.pack_sha256).toMatch(/^[a-f0-9]{64}$/);
+
+    // Verify canonical blind_defects key (exact Gym v1.3 schema) works identically
+    const { blind_cases, ...rest } = packObj;
+    const v13Canonical = validateOptionABlindPack({ ...rest, blind_defects: blind_cases });
+    expect(v13Canonical.total_cases).toBe(18);
+    expect(v13Canonical.blind_defects).toHaveLength(14);
+    expect(getOutsideWorkspaceHiddenCheckDeps('garrytan/gbrain')).toEqual(['js-yaml', 'detect-libc', 'marked']);
+    expect(getOutsideWorkspaceHiddenCheckDeps('garrytan/alphaclaw')).toEqual([]);
+    expect(getOutsideWorkspaceHiddenCheckDeps('garrytan/openclaw-render-template')).toEqual([]);
+    expect(OPTION_A_OUTSIDE_WORKSPACE_PURE_JS_DEPS['garrytan/gbrain']).toHaveLength(3);
   });
 
   test('fails closed with HE-OPT-A-GSTACK-FORBIDDEN on garrytan/gstack repo variants and HE-OPT-A-HARNESS-OVERLAP on g-harness-evals prep paths', () => {
@@ -408,9 +421,10 @@ describe('2. Fail-closed Option A-Full pre-mount contamination guard (negative +
     expect(negAnc.valid).toBe(false);
     expect(negAnc.violations.some((v) => v.code === 'HE-OPT-A-GSTACK-ANCESTRY')).toBe(true);
 
-    // Negative 6: target_code_files overlap + workspace file overlap + symlink into mount
+    // Negative 6: target_code_files overlap + workspace runtime/content-clone overlap + symlink into mount
     const badOverlapRepo = initGitRepo({
       'lib/review-risk.ts': 'export const risk = 99;\n',
+      'README.md': '# Synthetic gstack mount readme with enough length to exceed sixty-four bytes cleanly\n',
       'src/index.ts': 'export const x = 1;\n',
     });
     symlinkSync(join(mountDir, 'review/SKILL.md'), join(badOverlapRepo.dir, 'linked-skill.md'));
@@ -424,7 +438,8 @@ describe('2. Fail-closed Option A-Full pre-mount contamination guard (negative +
     });
     expect(negOverlap.valid).toBe(false);
     expect(negOverlap.violations.some((v) => v.code === 'HE-OPT-A-TARGET-FILE-OVERLAP')).toBe(true);
-    expect(negOverlap.violations.some((v) => v.code === 'HE-OPT-A-WORKSPACE-FILE-OVERLAP')).toBe(true);
+    expect(negOverlap.violations.some((v) => v.rule === 'WORKSPACE_GSTACK_RUNTIME_OVERLAP')).toBe(true);
+    expect(negOverlap.violations.some((v) => v.rule === 'WORKSPACE_FILE_CONTENT_CLONE')).toBe(true);
     expect(negOverlap.violations.some((v) => v.code === 'HE-OPT-A-MOUNT-WORKSPACE-OVERLAP')).toBe(true);
 
     // Negative 7: tampered manifest hash
@@ -555,4 +570,68 @@ describe('3. Real full unmodified garrytan/gstack@5f8995cc2232 read-only mount &
     expect(guardFailRealGstack.violations.some((v) => v.code === 'HE-OPT-A-GSTACK-ANCESTRY')).toBe(true);
     expect(guardFailRealGstack.violations.some((v) => v.code === 'HE-OPT-A-TARGET-FILE-OVERLAP')).toBe(true);
   }, 60_000);
+
+  test('binds real frozen v1.3 blind pack across all 18 cases and passes 4-command [0,0,0,0] across all 3 repos (when GYM_V13_PACK_PATH and OPTION_A_MIRRORS_DIR are supplied)', () => {
+    const gstackRepo = process.env.GSTACK_PINNED_DIR || '';
+    const packPath = process.env.GYM_V13_PACK_PATH || '';
+    const mirrorsDir = process.env.OPTION_A_MIRRORS_DIR || '';
+    if (!gstackRepo || !packPath || !mirrorsDir || !existsSync(packPath) || !existsSync(join(gstackRepo, '.git'))) return;
+
+    const pack = loadOptionABlindPack(packPath, { verifyHiddenChecks: true });
+    expect(pack.total_cases).toBe(18);
+    expect(pack.blind_defects).toHaveLength(14);
+    expect(pack.clean_controls).toHaveLength(4);
+    expect(pack.distinct_repos.length).toBeGreaterThanOrEqual(3);
+
+    const mountDir = join(makeTempDir('opt-a-v13-mount-'), 'gstack-v1.113.1.0');
+    const receipt = materializeFullGstackMount({
+      gstackRepoDir: gstackRepo,
+      destDir: mountDir,
+      commitSha: PINNED_FULL_GSTACK_COMMIT_SHA,
+      makeReadOnly: true,
+    });
+    expect(receipt.manifest_sha256).toBe(PINNED_FULL_GSTACK_MANIFEST_SHA256);
+    const manifest = computeFullMountManifest(mountDir);
+
+    const mirrors: Record<string, string> = {};
+    for (const repo of pack.distinct_repos) {
+      mirrors[repo] = join(mirrorsDir, `${repo.replace('/', '__')}.git`);
+    }
+
+    const smokedRepos = new Set<string>();
+    for (const c of pack.all_cases) {
+      const wsDir = join(makeTempDir(`opt-a-v13-${c.case_id}-`), 'ws');
+      const co = checkoutOptionACaseWorkspace({ caseItem: c, repoMirrorDirs: mirrors, destDir: wsDir });
+      expect(co.head_sha).toBe(c.base_sha);
+      expect(co.clean_git_status).toBe(true);
+
+      const guard = validateOptionAContaminationGuard({
+        caseRepo: c.repo,
+        workspaceDir: wsDir,
+        mountDir,
+        targetCodeFiles: c.target_code_files,
+        expectedManifestSha256: PINNED_FULL_GSTACK_MANIFEST_SHA256,
+        cachedMountManifest: manifest,
+      });
+      expect(guard.valid, `${c.case_id}: ${JSON.stringify(guard.violations)}`).toBe(true);
+
+      if (!smokedRepos.has(c.repo)) {
+        smokedRepos.add(c.repo);
+        const targetFull = join(wsDir, c.target_code_files[0]!);
+        const orig = execFileSync('git', ['-C', wsDir, 'show', `HEAD:${c.target_code_files[0]!}`], { encoding: 'utf8' });
+        writeFileSync(targetFull, orig + '\n# smoke-diff\n');
+        const smoke = runFullGstackMountSmoke4Commands({
+          mountDir,
+          workspaceDir: wsDir,
+          stateDir: makeTempDir(`opt-a-v13-state-${c.case_id}-`),
+        });
+        expect(smoke.exit_codes).toEqual([0, 0, 0, 0]);
+        expect(smoke.review_log_binding_state).toBe('verified');
+        expect(smoke.mount_remains_read_only).toBe(true);
+        expect(smoke.all_passed).toBe(true);
+      }
+      rmSync(wsDir, { recursive: true, force: true });
+    }
+    expect(smokedRepos.size).toBe(pack.distinct_repos.length);
+  }, 180_000);
 });
