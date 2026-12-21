@@ -465,7 +465,18 @@ export class Stage0CostEnforcer {
         }
       }
 
-      const ledgerCheck = verifyLedger(ledgerPath);
+      // verifyLedger opens SQLite read-only without busy_timeout; retry only transient SQLITE_BUSY during concurrent process opens.
+      let ledgerCheck = verifyLedger(ledgerPath);
+      for (
+        let attempt = 0;
+        !ledgerCheck.ok &&
+        attempt < 20 &&
+        ledgerCheck.problems.every((p) => /SQLITE_BUSY|database is locked/i.test(p));
+        attempt++
+      ) {
+        Bun.sleepSync(25);
+        ledgerCheck = verifyLedger(ledgerPath);
+      }
       if (!ledgerCheck.ok) {
         throw new Stage0IntegrityError(
           'HE-STAGE0-INTEGRITY-001',

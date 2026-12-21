@@ -37,6 +37,7 @@ import {
   Stage0PaidCallsLockedError,
   Stage0StoppedError,
   assertStage0LiveCallsUnlocked,
+  computeAnthropicRequestUpperBound,
   computeSettledApiCostUsd,
   computeWorstCaseReservationUsd,
   installOfflineFetchGuard,
@@ -1114,6 +1115,491 @@ describe('7. Hardened harnesses/pi/adapter.sh + --network none UDS proxy bridge'
     } finally {
       await bridge.stop();
       await new Promise<void>((res) => fakeProxy.close(() => res()));
+    }
+  });
+});
+
+describe('8. Per-call wire-boundary pre-dispatch guard (case cap, retries, concurrency, stream drop)', () => {
+  const sendUdsPost = (
+    socketPath: string,
+    path: string,
+    payload: string,
+    extraHeaders: Record<string, string> = {},
+  ) =>
+    new Promise<{ status: number; body: string }>((resolveReq, rejectReq) => {
+      const req = httpRequest(
+        {
+          socketPath,
+          method: 'POST',
+          path,
+          headers: {
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(payload)),
+            ...extraHeaders,
+          },
+        },
+        (res) => {
+          let out = '';
+          let settled = false;
+          res.on('data', (c) => (out += c));
+          res.on('end', () => {
+            if (!settled) {
+              settled = true;
+              resolveReq({ status: res.statusCode ?? 0, body: out });
+            }
+          });
+          res.on('aborted', () => {
+            if (!settled) {
+              settled = true;
+              rejectReq(new Error('response aborted mid-stream'));
+            }
+          });
+          res.on('close', () => {
+            if (!settled && !res.complete) {
+              settled = true;
+              rejectReq(new Error('response closed prematurely mid-stream'));
+            }
+          });
+        },
+      );
+      req.on('error', rejectReq);
+      req.write(payload);
+      req.end();
+    });
+
+  test('8a. Theorem-level request upper bound includes UTF-8 bytes + 1024 at cache-write rate + max_tokens and refuses 1h cache TTL / hosted tools', () => {
+    const body = JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 16384,
+      messages: [{ role: 'user', content: 'a'.repeat(5000) }],
+    });
+    const bound = computeAnthropicRequestUpperBound(body, {
+      allowedModels: ['anthropic:claude-opus-5-5'],
+      maxOutputTokensPerCall: 16384,
+    });
+    const rawBytes = Buffer.byteLength(body, 'utf8');
+    expect(bound.inputTokensUpperBound).toBe(rawBytes + 1024);
+    expect(bound.inputRateUpperBoundPerMtok).toBe(5); // $5/MTok cache-write upper bound >= $4 input >= $0.20 cache read
+    expect(bound.outputRatePerMtok).toBe(20);
+    expect(bound.maxPossibleCallUsd).toBeGreaterThan(0.35);
+
+    // 1h cache TTL ($8/MTok) is refused before dispatch
+    const ttl1h = JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 1024,
+      system: [{ type: 'text', text: 'sys', cache_control: { type: 'ephemeral', ttl: '1h' } }],
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(() =>
+      computeAnthropicRequestUpperBound(ttl1h, {
+        allowedModels: ['anthropic:claude-opus-5-5'],
+        maxOutputTokensPerCall: 16384,
+      }),
+    ).toThrow(Stage0BudgetExceededError);
+
+    // Hosted web search tool is refused before dispatch
+    const hostedTool = JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 1024,
+      tools: [{ type: 'web_search_20250305', name: 'web_search' }],
+      messages: [{ role: 'user', content: 'hi' }],
+    });
+    expect(() =>
+      computeAnthropicRequestUpperBound(hostedTool, {
+        allowedModels: ['anthropic:claude-opus-5-5'],
+        maxOutputTokensPerCall: 16384,
+      }),
+    ).toThrow(Stage0BudgetExceededError);
+  });
+
+  test('8b. Hard lock refuses bridge dispatch without explicit offline mock flag, and $4.18 settled case refuses $0.35+ call BEFORE dispatch (upstream_requests_received === 0)', async () => {
+    const dir = makeTempDir('stage0-wire-cap-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-cap', resume: false });
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ usage: { input_tokens: 100, output_tokens: 100 } }));
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+
+    // 1) Default enforcement (allowOfflineLoopbackMock omitted/false) refuses under STAGE0_PAID_CALLS_LOCKED=true
+    const lockedSock = join(dir, 'locked.sock');
+    const lockedBridge = await startUdsProxyBridge({
+      socketPath: lockedSock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+      enforcement: { enforcer, caseId: 'CASE-01' },
+    });
+    const reqBody = JSON.stringify({
+      model: 'claude-opus-5-5',
+      max_tokens: 16384,
+      messages: [{ role: 'user', content: 'x'.repeat(4000) }],
+    });
+    try {
+      const lockedResp = await sendUdsPost(lockedSock, '/slot-s0/anthropic/v1/messages', reqBody);
+      expect(lockedResp.status).toBe(403);
+      expect(lockedResp.body).toContain('HE-STAGE0-LOCKED');
+      expect(upstreamReceived).toBe(0);
+    } finally {
+      await lockedBridge.stop();
+    }
+
+    // 2) Seed CASE-01 to exactly $4.18 settled ($0.32 remaining < $0.353 max_possible_call_usd)
+    const seed = enforcer.reserve({
+      caseId: 'CASE-01',
+      modelId: 'anthropic:claude-opus-5-5',
+      maxInputTokens: 10_000,
+      maxOutputTokens: 16_384,
+      minReservationUsd: 4.18,
+      mode: 'offline',
+    });
+    enforcer.settle({
+      reservationId: seed.reservation_id,
+      modelId: 'anthropic:claude-opus-5-5',
+      usage: { input_tokens: 20_000, output_tokens: 205_000 }, // 0.08 + 4.10 = $4.18 exact
+    });
+    expect(enforcer.status().cases['CASE-01']!.settled_usd).toBeCloseTo(4.18, 6);
+
+    const sock = join(dir, 'casecap.sock');
+    const bridge = await startUdsProxyBridge({
+      socketPath: sock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+      enforcement: { enforcer, caseId: 'CASE-01', allowOfflineLoopbackMock: true },
+    });
+    try {
+      const refused = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', reqBody);
+      expect(refused.status).toBe(402);
+      expect(refused.body).toContain('HE-STAGE0-CASE-CAP');
+      expect(upstreamReceived).toBe(0);
+
+      // Unknown model refused AND permanently latches STOPPED with 0 upstream dispatches
+      const unkBody = JSON.stringify({
+        model: 'claude-nonexistent-99',
+        max_tokens: 1024,
+        messages: [{ role: 'user', content: 'hi' }],
+      });
+      const unkResp = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', unkBody);
+      expect(unkResp.status).toBe(402);
+      expect(unkResp.body).toContain('HE-STAGE0-UNKNOWN-PRICE');
+      expect(enforcer.status().stopped).toBe(true);
+      expect(upstreamReceived).toBe(0);
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
+    }
+  });
+
+  test('8c. 30-turn sequence of large-input + max_tokens=16384 calls stops cleanly BEFORE crossing $4.50 (never reaches $9.83)', async () => {
+    const dir = makeTempDir('stage0-wire-30turns-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-30turns', resume: false });
+    let upstreamReceived = 0;
+
+    // Mock upstream returns full 16,384 output tokens + 5,000 cache_write tokens on every call (~$0.35268/call)
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      const sse = [
+        'event: message_start',
+        'data: ' + JSON.stringify({ type: 'message_start', message: { id: 'msg_' + upstreamReceived, usage: { input_tokens: 1000, cache_creation_input_tokens: 5000, cache_read_input_tokens: 0, output_tokens: 1 } } }),
+        '',
+        'event: message_delta',
+        'data: ' + JSON.stringify({ type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: { output_tokens: 16384 } }),
+        '',
+        'event: message_stop',
+        'data: {"type":"message_stop"}',
+        '',
+      ].join('\n');
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(sse);
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sock = join(dir, 'turns.sock');
+    const bridge = await startUdsProxyBridge({
+      socketPath: sock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+      enforcement: { enforcer, caseId: 'CASE-30T', allowOfflineLoopbackMock: true },
+    });
+
+    try {
+      let okCount = 0;
+      let blockedCount = 0;
+      for (let turn = 1; turn <= 30; turn++) {
+        const payload = JSON.stringify({
+          model: 'claude-opus-5-5',
+          max_tokens: 16384,
+          stream: true,
+          messages: [{ role: 'user', content: `turn ${turn}: ` + 'z'.repeat(8000) }],
+        });
+        const r = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+        if (r.status === 200) {
+          okCount++;
+        } else {
+          expect(r.status).toBe(402);
+          expect(r.body).toContain('HE-STAGE0-CASE-CAP');
+          blockedCount++;
+        }
+      }
+      const st = enforcer.status();
+      const caseSnap = st.cases['CASE-30T']!;
+      expect(okCount).toBe(upstreamReceived);
+      expect(okCount).toBeGreaterThanOrEqual(11);
+      expect(okCount).toBeLessThan(15);
+      expect(blockedCount).toBe(30 - okCount);
+      expect(caseSnap.committed_usd).toBeLessThanOrEqual(4.5);
+      expect(st.total_committed_usd).toBeLessThanOrEqual(4.5);
+      expect(st.stopped).toBe(false);
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
+    }
+  });
+
+  test('8d. Transport retries pass pre-dispatch guard (unsettled + retry over cap blocked; verified 429 allows <=2 retries and blocks retry 3 with 0 upstream dispatch)', async () => {
+    const dir = makeTempDir('stage0-wire-retry-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-retry', resume: false });
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      const errBody = JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: '429 rate limited' } });
+      res.writeHead(429, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(errBody)) });
+      res.end(errBody);
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sock = join(dir, 'retry.sock');
+    const bridge = await startUdsProxyBridge({
+      socketPath: sock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+      enforcement: { enforcer, caseId: 'CASE-RETRY', allowOfflineLoopbackMock: true },
+    });
+
+    try {
+      // Part 1: 429 unbilled envelope -> initial call (0) + retry 1 + retry 2 dispatched (3 upstream calls), retry 3 REFUSED BEFORE DISPATCH!
+      const payload = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 16384,
+        messages: [{ role: 'user', content: 'retry test payload' }],
+      });
+      const r0 = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+      const r1 = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+      const r2 = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+      const r3 = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+      expect([r0.status, r1.status, r2.status]).toEqual([429, 429, 429]);
+      expect(r3.status).toBe(402);
+      expect(r3.body).toContain('HE-STAGE0-RETRY-002');
+      expect(upstreamReceived).toBe(3);
+
+      // Part 2: Hold an unsettled $4.20 reservation on CASE-RETRY -> even a fresh retry (attempt 1) exceeding $0.30 remaining is REFUSED BEFORE DISPATCH!
+      enforcer.reserve({
+        caseId: 'CASE-RETRY',
+        modelId: 'anthropic:claude-opus-5-5',
+        maxInputTokens: 1000,
+        maxOutputTokens: 16384,
+        minReservationUsd: 4.2,
+        mode: 'offline',
+      });
+      const payload2 = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 16384,
+        messages: [{ role: 'user', content: 'blocked retry while unsettled' }],
+      });
+      const rBlocked = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload2, {
+        'x-he-transport-retry': '1',
+      });
+      expect(rBlocked.status).toBe(402);
+      expect(rBlocked.body).toContain('HE-STAGE0-CASE-CAP');
+      expect(upstreamReceived).toBe(3); // unchanged!
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
+    }
+  });
+
+  test('8e. Two concurrent in-flight calls on the SAME case racing for the last $0.50 dispatch AT MOST ONE and refuse the second before dispatch', async () => {
+    const dir = makeTempDir('stage0-wire-conc-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-conc', resume: false });
+
+    // Seed CASE-CONC to $4.00 settled -> ONLY $0.50 remains under $4.50 case cap!
+    const seed = enforcer.reserve({
+      caseId: 'CASE-CONC',
+      modelId: 'anthropic:claude-opus-5-5',
+      maxInputTokens: 10_000,
+      maxOutputTokens: 16_384,
+      minReservationUsd: 4.0,
+      mode: 'offline',
+    });
+    enforcer.settle({
+      reservationId: seed.reservation_id,
+      modelId: 'anthropic:claude-opus-5-5',
+      usage: { input_tokens: 0, output_tokens: 200_000 }, // 0.2 * 20 = $4.00 exact
+    });
+
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      setTimeout(() => {
+        const body = JSON.stringify({ usage: { input_tokens: 500, output_tokens: 1000 } });
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) });
+        res.end(body);
+      }, 150);
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sock = join(dir, 'conc.sock');
+    const bridge = await startUdsProxyBridge({
+      socketPath: sock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+      enforcement: { enforcer, caseId: 'CASE-CONC', allowOfflineLoopbackMock: true },
+    });
+
+    try {
+      // Each call reserves ~$0.353 -> 1 fits inside $0.50 remaining, 2 concurrent (~$0.706) do NOT!
+      const pA = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 16384, messages: [{ role: 'user', content: 'A'.repeat(4000) }] });
+      const pB = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 16384, messages: [{ role: 'user', content: 'B'.repeat(4000) }] });
+      const [rA, rB] = await Promise.all([
+        sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', pA),
+        sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', pB),
+      ]);
+      const statuses = [rA.status, rB.status].sort((a, b) => a - b);
+      expect(statuses).toEqual([200, 402]);
+      expect(upstreamReceived).toBe(1);
+      expect(enforcer.status().cases['CASE-CONC']!.committed_usd).toBeLessThanOrEqual(4.5);
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
+    }
+  });
+
+  test('8f. Mid-flight dropped SSE stream and missing-usage JSON permanently commit full max_possible_call_usd and latch STOPPED across restart', async () => {
+    // Subtest 1: Dropped SSE mid-stream
+    {
+      const dir = makeTempDir('stage0-wire-drop-');
+      const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-drop', resume: false });
+      let upstreamReceived = 0;
+      const mockUpstream = createHttpServer((_req, res) => {
+        upstreamReceived++;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write('event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":500}}}\n\n');
+        setTimeout(() => res.socket?.destroy(), 20);
+      });
+      await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+      const port = (mockUpstream.address() as { port: number }).port;
+      const sock = join(dir, 'drop.sock');
+      const bridge = await startUdsProxyBridge({
+        socketPath: sock,
+        upstreamPort: port,
+        allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+        enforcement: { enforcer, caseId: 'CASE-DROP', allowOfflineLoopbackMock: true },
+      });
+
+      const payload = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 16384,
+        stream: true,
+        messages: [{ role: 'user', content: 'drop me mid stream' }],
+      });
+      const expectedBound = computeAnthropicRequestUpperBound(payload, {
+        allowedModels: ['anthropic:claude-opus-5-5'],
+        maxOutputTokensPerCall: 16384,
+      }).maxPossibleCallUsd;
+
+      try {
+        try {
+          await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+        } catch {
+          // Expected socket hang up when upstream destroys socket mid-stream
+        }
+        await Bun.sleep(60);
+        const st1 = enforcer.status();
+        expect(st1.stopped).toBe(true);
+        expect(st1.stop_code).toBe('HE-STAGE0-UNKNOWN-COST');
+        expect(st1.total_committed_usd).toBeCloseTo(expectedBound, 6);
+
+        // Subsequent call on same bridge refused BEFORE dispatch
+        const nextResp = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+        expect(nextResp.status).toBe(402);
+        expect(nextResp.body).toContain('HE-STAGE0-UNKNOWN-COST');
+        expect(upstreamReceived).toBe(1);
+      } finally {
+        await bridge.stop();
+        await new Promise<void>((res) => mockUpstream.close(() => res()));
+        enforcer.close();
+      }
+
+      // Persists across process restart
+      const resumed = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-drop', resume: true });
+      try {
+        const st2 = resumed.status();
+        expect(st2.stopped).toBe(true);
+        expect(st2.total_committed_usd).toBeCloseTo(expectedBound, 6);
+        expect(() =>
+          resumed.reserve({
+            caseId: 'CASE-NEXT',
+            modelId: 'anthropic:claude-opus-5-5',
+            maxInputTokens: 500,
+            maxOutputTokens: 500,
+            mode: 'offline',
+          }),
+        ).toThrow(Stage0StoppedError);
+      } finally {
+        resumed.close();
+      }
+    }
+
+    // Subtest 2: HTTP 200 JSON response with missing usage object
+    {
+      const dir = makeTempDir('stage0-wire-nousage-');
+      const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'wire-nousage', resume: false });
+      let upstreamReceived = 0;
+      const mockUpstream = createHttpServer((_req, res) => {
+        upstreamReceived++;
+        const body = JSON.stringify({ id: 'msg_no_usage', content: [{ type: 'text', text: 'missing usage' }] });
+        res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) });
+        res.end(body);
+      });
+      await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+      const port = (mockUpstream.address() as { port: number }).port;
+      const sock = join(dir, 'nousage.sock');
+      const bridge = await startUdsProxyBridge({
+        socketPath: sock,
+        upstreamPort: port,
+        allowedPaths: ['/slot-s0/anthropic/v1/messages'],
+        enforcement: { enforcer, caseId: 'CASE-NOUSAGE', allowOfflineLoopbackMock: true },
+      });
+      const payload = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 16384,
+        messages: [{ role: 'user', content: 'missing usage test' }],
+      });
+      const expectedBound = computeAnthropicRequestUpperBound(payload, {
+        allowedModels: ['anthropic:claude-opus-5-5'],
+        maxOutputTokensPerCall: 16384,
+      }).maxPossibleCallUsd;
+
+      try {
+        const r1 = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+        expect(r1.status).toBe(200);
+        expect(enforcer.status().stopped).toBe(true);
+        expect(enforcer.status().total_committed_usd).toBeCloseTo(expectedBound, 6);
+
+        const r2 = await sendUdsPost(sock, '/slot-s0/anthropic/v1/messages', payload);
+        expect(r2.status).toBe(402);
+        expect(upstreamReceived).toBe(1);
+      } finally {
+        await bridge.stop();
+        await new Promise<void>((res) => mockUpstream.close(() => res()));
+        enforcer.close();
+      }
     }
   });
 });

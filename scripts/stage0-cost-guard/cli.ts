@@ -12,7 +12,8 @@
  *   selftest             Run $0 offline proofs (lock, fetch guard, pre-call cap, crash/restart, multi-process race, unknown cost, overage)
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -25,6 +26,7 @@ import {
   Stage0PaidCallsLockedError,
   Stage0StoppedError,
   installOfflineFetchGuard,
+  startUdsProxyBridge,
   type OverheadCategory,
   type Stage0LockRecord,
 } from './index.ts';
@@ -409,6 +411,87 @@ async function runSelftest(): Promise<void> {
       sOv.stopped && sOv.status === 'overage-reconciled' && blockedAfterRestart,
       `overshoot=$${sOv.overshoot_usd.toFixed(6)}, stop_code=${sOv.stop_code}`,
     );
+
+    // 6. Wire-boundary per-call pre-dispatch refusal on UDS bridge (0 upstream calls on over-cap)
+    const dirWire = join(root, 'run-wire');
+    const ew = Stage0CostEnforcer.open({ runDir: dirWire, runId: 'selftest-wire', resume: false });
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      const payload = JSON.stringify({
+        id: 'msg_selftest',
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'ok' }],
+        usage: { input_tokens: 1000, output_tokens: 16384 },
+      });
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) });
+      res.end(payload);
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const mockPort = (mockUpstream.address() as { port: number }).port;
+    const sockPath = join(root, 'selftest-wire.sock');
+
+    // Seed CASE-WIRE at $4.18 settled -> only $0.32 remains under $4.50 case cap
+    const seedRes = ew.reserve({
+      caseId: 'CASE-WIRE',
+      modelId: 'anthropic:claude-opus-5-5',
+      maxInputTokens: 10_000,
+      maxOutputTokens: 16_384,
+      minReservationUsd: 4.18,
+      mode: 'offline',
+    });
+    ew.settle({
+      reservationId: seedRes.reservation_id,
+      modelId: 'anthropic:claude-opus-5-5',
+      usage: { input_tokens: 20_000, output_tokens: 205_000 }, // 0.08 + 4.10 = $4.18 exact
+    });
+
+    const bridge = await startUdsProxyBridge({
+      socketPath: sockPath,
+      upstreamPort: mockPort,
+      allowedPaths: ['/slot-wire/anthropic/v1/messages'],
+      allowedMethods: ['POST'],
+      enforcement: {
+        enforcer: ew,
+        caseId: 'CASE-WIRE',
+        allowOfflineLoopbackMock: true,
+      },
+    });
+    try {
+      const reqBody = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 16384,
+        messages: [{ role: 'user', content: 'x'.repeat(4000) }],
+      });
+      const wireResp = await new Promise<{ status: number; body: string }>((resP, rejP) => {
+        const r = httpRequest(
+          {
+            socketPath: sockPath,
+            method: 'POST',
+            path: '/slot-wire/anthropic/v1/messages',
+            headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(reqBody)) },
+          },
+          (resp) => {
+            let out = '';
+            resp.on('data', (c) => (out += c));
+            resp.on('end', () => resP({ status: resp.statusCode ?? 0, body: out }));
+          },
+        );
+        r.on('error', rejP);
+        r.write(reqBody);
+        r.end();
+      });
+      assertCheck(
+        'wire_per_call_pre_dispatch_refusal',
+        wireResp.status === 402 && upstreamReceived === 0 && wireResp.body.includes('HE-STAGE0-CASE-CAP'),
+        `status=${wireResp.status}, upstream_requests_received=${upstreamReceived}`,
+      );
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      ew.close();
+    }
 
     printJson({
       ok: true,

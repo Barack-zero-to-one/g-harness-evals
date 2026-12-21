@@ -18,6 +18,7 @@ export {
   type RecordVmOverheadInput,
   type RecordVmOverheadResult,
   type ReserveInput,
+  type AnthropicRequestUpperBound,
   type ReserveResult,
   type SettleInput,
   type SettleResult,
@@ -30,7 +31,9 @@ export {
   MICRODOLLAR,
   assertFiniteNonNegInt,
   assertFiniteNonNegUsd,
+  INPUT_TOKEN_FRAMING_MARGIN,
   ceilMicroUsd,
+  computeAnthropicRequestUpperBound,
   computeSettledApiCostUsd,
   computeWorstCaseReservationUsd,
   getPricingTableIdentity,
@@ -45,8 +48,11 @@ export {
 } from './enforcer.ts';
 
 export {
+  parseAnthropicResponseUsage,
   startUdsProxyBridge,
+  type ParsedAnthropicUsageResult,
   type UdsBridgeAuditEntry,
+  type UdsBridgeEnforcementOptions,
   type UdsProxyBridge,
   type UdsProxyBridgeOptions,
 } from './uds-bridge.ts';

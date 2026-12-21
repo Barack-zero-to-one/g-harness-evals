@@ -155,6 +155,17 @@ export interface TokenUsage {
   output_tokens: number;
   cache_read_tokens?: number;
   cache_write_tokens?: number;
+  cache_write_1h_tokens?: number;
+}
+
+export interface AnthropicRequestUpperBound {
+  modelId: string;
+  rawBodyBytes: number;
+  inputTokensUpperBound: number;
+  maxOutputTokens: number;
+  inputRateUpperBoundPerMtok: number;
+  outputRatePerMtok: number;
+  maxPossibleCallUsd: number;
 }
 
 export interface SettleInput {

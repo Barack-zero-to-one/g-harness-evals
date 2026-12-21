@@ -7,14 +7,23 @@
  */
 
 import {
+  ANTHROPIC_CACHE_WRITE_1H_MULT,
   canonicalLookup,
   priceAtPromptSize,
   priceTableIdentity,
   type ModelPricing,
 } from '../../runner/pricing/model-pricing.ts';
-import { Stage0StoppedError, type TokenUsage } from './types.ts';
+import {
+  Stage0BudgetExceededError,
+  Stage0StoppedError,
+  type AnthropicRequestUpperBound,
+  type TokenUsage,
+} from './types.ts';
 
 export const MICRODOLLAR = 1_000_000;
+
+/** Protocol/framing token margin added above raw UTF-8 request byte count. */
+export const INPUT_TOKEN_FRAMING_MARGIN = 1024;
 
 /** Round UP to the nearest microdollar so reservations and charges never undercount. */
 export function ceilMicroUsd(usd: number): number {
@@ -96,9 +105,148 @@ export function computeWorstCaseReservationUsd(input: {
     );
   }
   const tier = priceAtPromptSize(pricing, maxIn);
-  const dearestInputRate = Math.max(tier.input, tier.cache_write ?? tier.input);
+  const dearestInputRate = Math.max(tier.input, tier.cache_write ?? 0, tier.cache_read ?? 0);
   const rawUsd = (maxIn * dearestInputRate + maxOut * tier.output) / 1_000_000;
   return ceilMicroUsd(rawUsd);
+}
+
+function findDisallowedCacheTtl(value: unknown, depth = 0): string | null {
+  if (depth > 32 || value === null || value === undefined || typeof value !== 'object') {
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = findDisallowedCacheTtl(item, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  const obj = value as Record<string, unknown>;
+  if (obj.cache_control && typeof obj.cache_control === 'object' && !Array.isArray(obj.cache_control)) {
+    const cc = obj.cache_control as Record<string, unknown>;
+    if (cc.ttl !== undefined && cc.ttl !== null && cc.ttl !== '5m') {
+      return String(cc.ttl);
+    }
+  }
+  for (const child of Object.values(obj)) {
+    const hit = findDisallowedCacheTtl(child, depth + 1);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function findHostedServerTool(body: Record<string, unknown>): string | null {
+  if (!Array.isArray(body.tools)) return null;
+  for (const tool of body.tools) {
+    if (!tool || typeof tool !== 'object') continue;
+    const t = String((tool as Record<string, unknown>).type ?? '');
+    if (t && t !== 'custom') {
+      return t;
+    }
+  }
+  return null;
+}
+
+/**
+ * Theorem-level pre-dispatch upper bound for a raw Anthropic Messages POST body:
+ *   - Rejects invalid JSON, missing/non-positive/over-cap max_tokens, non-5m
+ *     cache_control.ttl (e.g. 1h 2x input tier), and provider-hosted server tools.
+ *   - Rejects unknown/unpriced models with Stage0StoppedError (HE-STAGE0-UNKNOWN-PRICE).
+ *   - Bounds input_tokens <= Buffer.byteLength(rawBody, 'utf8') + 1024 (no BPE
+ *     tokenizer can emit > 1 token per UTF-8 byte, plus 1024 framing margin).
+ *   - Prices every input token at max(input, cache_write, cache_read) and every
+ *     output token (including Anthropic thinking tokens inside max_tokens) at output rate.
+ */
+export function computeAnthropicRequestUpperBound(
+  rawBody: Buffer | string,
+  limits: {
+    allowedModels: readonly string[];
+    maxOutputTokensPerCall: number;
+  },
+): AnthropicRequestUpperBound {
+  const buf = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
+  const rawBodyBytes = buf.byteLength;
+  if (rawBodyBytes === 0) {
+    throw new Stage0BudgetExceededError('HE-STAGE0-REQ-INVALID', 'empty request body refused before dispatch');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch (err) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-REQ-INVALID',
+      `malformed JSON request body refused before dispatch: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Stage0BudgetExceededError('HE-STAGE0-REQ-INVALID', 'request body must be a JSON object');
+  }
+  const body = parsed as Record<string, unknown>;
+
+  if (typeof body.model !== 'string' || !body.model.trim()) {
+    throw new Stage0StoppedError('HE-STAGE0-UNKNOWN-PRICE', 'missing model field in request body');
+  }
+  const rawModel = body.model.trim();
+  const modelId = rawModel.includes(':') ? rawModel : `anthropic:${rawModel}`;
+
+  // Strictly lookup model price FIRST so unknown/unpriced models trigger permanent STOP latch.
+  const pricing = lookupStrictModelPrice(modelId);
+
+  if (!limits.allowedModels.includes(modelId)) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-MODEL-REFUSED',
+      `model ${modelId} is not in allowlisted models [${limits.allowedModels.join(', ')}]`,
+    );
+  }
+
+  const maxTokens = body.max_tokens;
+  if (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-OUTPUT-CAP',
+      `request max_tokens must be a positive integer (got ${String(maxTokens)})`,
+    );
+  }
+  if (maxTokens > limits.maxOutputTokensPerCall) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-OUTPUT-CAP',
+      `request max_tokens=${maxTokens} exceeds locked cap ${limits.maxOutputTokensPerCall}`,
+    );
+  }
+
+  const badTtl = findDisallowedCacheTtl(body);
+  if (badTtl !== null) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-CACHE-TTL-REFUSED',
+      `disallowed cache_control.ttl=${JSON.stringify(badTtl)}: only 5m ephemeral caching is permitted under the locked rate bound`,
+    );
+  }
+
+  const hostedTool = findHostedServerTool(body);
+  if (hostedTool !== null) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-HOSTED-TOOL-REFUSED',
+      `provider-hosted server tool ${JSON.stringify(hostedTool)} is refused before dispatch`,
+    );
+  }
+
+  const inputTokensUpperBound = rawBodyBytes + INPUT_TOKEN_FRAMING_MARGIN;
+  const tier = priceAtPromptSize(pricing, inputTokensUpperBound);
+  const inputRateUpperBoundPerMtok = Math.max(tier.input, tier.cache_write ?? 0, tier.cache_read ?? 0);
+  const outputRatePerMtok = tier.output;
+  const maxPossibleCallUsd = ceilMicroUsd(
+    (inputTokensUpperBound * inputRateUpperBoundPerMtok + maxTokens * outputRatePerMtok) / 1_000_000,
+  );
+
+  return {
+    modelId,
+    rawBodyBytes,
+    inputTokensUpperBound,
+    maxOutputTokens: maxTokens,
+    inputRateUpperBoundPerMtok,
+    outputRatePerMtok,
+    maxPossibleCallUsd,
+  };
 }
 
 /**
@@ -114,6 +262,7 @@ export function computeSettledApiCostUsd(input: {
   output_tokens: number;
   cache_read_tokens: number;
   cache_write_tokens: number;
+  cache_write_1h_tokens: number;
 } {
   const pricing = lookupStrictModelPrice(input.modelId);
   if (!input.usage || typeof input.usage !== 'object') {
@@ -129,19 +278,25 @@ export function computeSettledApiCostUsd(input: {
     input.usage.cache_write_tokens === undefined
       ? 0
       : assertFiniteNonNegInt('usage.cache_write_tokens', input.usage.cache_write_tokens);
+  const cacheWrite1hTokens =
+    input.usage.cache_write_1h_tokens === undefined
+      ? 0
+      : assertFiniteNonNegInt('usage.cache_write_1h_tokens', input.usage.cache_write_1h_tokens);
 
-  const totalPromptTokens = inputTokens + cacheReadTokens + cacheWriteTokens;
+  const totalPromptTokens = inputTokens + cacheReadTokens + cacheWriteTokens + cacheWrite1hTokens;
   const tier = priceAtPromptSize(pricing, totalPromptTokens);
   const inputRate = tier.input;
   const outputRate = tier.output;
   const cacheReadRate = tier.cache_read ?? tier.input;
   const cacheWriteRate = tier.cache_write ?? tier.input;
+  const cacheWrite1hRate = tier.input * ANTHROPIC_CACHE_WRITE_1H_MULT;
 
   const rawUsd =
     (inputTokens * inputRate +
       outputTokens * outputRate +
       cacheReadTokens * cacheReadRate +
-      cacheWriteTokens * cacheWriteRate) /
+      cacheWriteTokens * cacheWriteRate +
+      cacheWrite1hTokens * cacheWrite1hRate) /
     1_000_000;
 
   return {
@@ -150,5 +305,6 @@ export function computeSettledApiCostUsd(input: {
     output_tokens: outputTokens,
     cache_read_tokens: cacheReadTokens,
     cache_write_tokens: cacheWriteTokens,
+    cache_write_1h_tokens: cacheWrite1hTokens,
   };
 }

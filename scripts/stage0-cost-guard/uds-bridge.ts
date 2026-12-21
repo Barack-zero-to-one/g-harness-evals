@@ -1,27 +1,75 @@
 /**
- * Host-side Unix Domain Socket (UDS) allowlisting HTTP bridge for containers
- * running under literal `docker run --network none`.
+ * Host-side Unix Domain Socket (UDS) allowlisting & per-call pre-dispatch
+ * cost-enforcing HTTP bridge for containers running under literal
+ * `docker run --network none`.
  *
  * Inside a `--network none` container there is no eth0, DNS, or host bridge
  * route. The container bind-mounts a per-trial host UDS (`/run/he-proxy/proxy.sock`),
  * runs a loopback shim on `127.0.0.1:<ephemeral>` (in `harnesses/pi/adapter.sh`),
  * and forwards raw HTTP requests to this host-side UDS bridge.
  *
- * This bridge strictly parses every incoming HTTP request and forwards ONLY
- * exact allowlisted method + path pairs (e.g., `POST /<slot>/anthropic/v1/messages`)
- * to the host loopback metering proxy (`127.0.0.1:<proxyPort>`). Every other
- * method (`CONNECT`, `GET`, etc.), path (`/__proxy/*`, other providers), or
- * absolute-URI egress attempt is refused with HTTP 403 and logged.
+ * Security & fail-closed pre-dispatch guarantees:
+ * 1. Strictly parses every incoming HTTP request and forwards ONLY exact
+ *    allowlisted method + path pairs (e.g., `POST /<slot>/anthropic/v1/messages`)
+ *    to the host loopback upstream (`127.0.0.1:<upstreamPort>`). Refuses
+ *    `CONNECT`, non-allowlisted methods/paths (`/__proxy/*`, other providers),
+ *    and absolute-URI egress attempts with HTTP 403.
+ * 2. When `enforcement` is configured, EVERY individual provider request
+ *    (including every transport retry!) passes through:
+ *      (a) `STAGE0_PAID_CALLS_LOCKED` check (refuses HTTP 403 unless explicit
+ *          test-only `allowOfflineLoopbackMock: true` on loopback `127.0.0.1`);
+ *      (b) theorem-level pre-dispatch upper bound `computeAnthropicRequestUpperBound`
+ *          (`input_tokens <= utf8_bytes + 1024` priced at `max(input, cache_write, cache_read)`,
+ *          `max_tokens <= 16384` at output rate, disallowing non-5m cache TTL & hosted tools);
+ *      (c) atomic SQLite WAL `BEGIN IMMEDIATE` reservation via `Stage0CostEnforcer.reserve()`
+ *          enforcing BOTH per-case cap (`$4.50` / `$0.05`) AND global ceiling (`$100.00`)
+ *          including all settled + unsettled in-flight calls + VM overhead BEFORE
+ *          sending a single byte upstream;
+ *      (d) post-response JSON & SSE usage parsing with automatic settlement,
+ *          or permanent `STOPPED` latch + full worst-case charge on missing/invalid
+ *          usage, HTTP 5xx, timeout, mid-stream drop, or settled overage.
  */
 
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs';
-import { createServer as createHttpServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import {
+  createServer as createHttpServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http';
 import { dirname, resolve } from 'node:path';
+import type { Stage0CostEnforcer } from './enforcer.ts';
+import { computeAnthropicRequestUpperBound } from './pricing.ts';
+import {
+  STAGE0_PAID_CALLS_LOCKED,
+  Stage0BudgetExceededError,
+  Stage0PaidCallsLockedError,
+  Stage0StoppedError,
+  type TokenUsage,
+} from './types.ts';
+
+export interface UdsBridgeEnforcementOptions {
+  /** Shared SQLite WAL Stage0CostEnforcer instance backing per-call reservations. */
+  enforcer: Stage0CostEnforcer;
+  /** Case identifier bound to this per-trial socket (e.g., BLIND-01 or PREFLIGHT-01). */
+  caseId: string;
+  /** True when this socket serves the single preflight probe (capped at preflightCapUsd). */
+  isPreflight?: boolean;
+  /**
+   * Explicit test-only flag permitting offline tests to target a local 127.0.0.1 mock
+   * server while STAGE0_PAID_CALLS_LOCKED === true. Defaults to false (all requests
+   * refused with HTTP 403 HE-STAGE0-LOCKED while locked).
+   */
+  allowOfflineLoopbackMock?: boolean;
+  /** Maximum request body bytes accepted before refusal (defaults to 16 MiB). */
+  maxBodyBytes?: number;
+}
 
 export interface UdsProxyBridgeOptions {
   /** Host path for the per-trial Unix domain socket (mounted into container as /run/he-proxy/proxy.sock). */
   socketPath: string;
-  /** Host loopback port where the host-side metering proxy is listening (strictly 127.0.0.1). */
+  /** Host loopback port where the host-side metering proxy or local mock is listening (strictly 127.0.0.1). */
   upstreamPort: number;
   /** Host loopback address (defaults to 127.0.0.1; non-loopback addresses are rejected). */
   upstreamHost?: string;
@@ -31,6 +79,8 @@ export interface UdsProxyBridgeOptions {
   allowedMethods?: readonly string[];
   /** Optional socket file mode (defaults to 0o660). */
   socketMode?: number;
+  /** Optional per-call pre-dispatch cost enforcement backed by Stage0CostEnforcer. */
+  enforcement?: UdsBridgeEnforcementOptions;
 }
 
 export interface UdsBridgeAuditEntry {
@@ -40,6 +90,12 @@ export interface UdsBridgeAuditEntry {
   decision: 'forwarded' | 'blocked';
   status: number;
   reason?: string;
+  error_code?: string;
+  reservation_id?: string;
+  max_possible_call_usd?: number;
+  actual_usd?: number;
+  settlement_status?: string;
+  stopped?: boolean;
 }
 
 export interface UdsProxyBridge {
@@ -48,10 +104,200 @@ export interface UdsProxyBridge {
   stop(): Promise<void>;
 }
 
+export type ParsedAnthropicUsageResult =
+  | { kind: 'usage'; usage: TokenUsage }
+  | { kind: 'unbilled_error'; retryable: boolean; reason: string }
+  | { kind: 'unknown_cost'; reason: string };
+
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
+const DEFAULT_MAX_BODY_BYTES = 16 * 1024 * 1024;
+const UNBILLED_4XX_STATUSES = new Set([400, 401, 403, 404, 405, 413, 415, 422, 429]);
+
+function isValidNonNegInt(v: unknown): v is number {
+  return typeof v === 'number' && Number.isFinite(v) && Number.isInteger(v) && v >= 0;
+}
+
+function normalizeUsageObject(raw: unknown): TokenUsage | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const u = raw as Record<string, unknown>;
+  if (!isValidNonNegInt(u.input_tokens) || !isValidNonNegInt(u.output_tokens)) {
+    return null;
+  }
+  const cacheRead = u.cache_read_input_tokens === undefined ? 0 : u.cache_read_input_tokens;
+  const cacheWriteTotal = u.cache_creation_input_tokens === undefined ? 0 : u.cache_creation_input_tokens;
+  if (!isValidNonNegInt(cacheRead) || !isValidNonNegInt(cacheWriteTotal)) {
+    return null;
+  }
+  let cacheWrite1h = 0;
+  if (u.cache_creation !== undefined && u.cache_creation !== null) {
+    if (typeof u.cache_creation !== 'object' || Array.isArray(u.cache_creation)) return null;
+    const cc = u.cache_creation as Record<string, unknown>;
+    if (cc.ephemeral_1h_input_tokens !== undefined) {
+      if (!isValidNonNegInt(cc.ephemeral_1h_input_tokens)) return null;
+      cacheWrite1h = cc.ephemeral_1h_input_tokens;
+    }
+  }
+  const cacheWrite5m = Math.max(0, cacheWriteTotal - cacheWrite1h);
+  return {
+    input_tokens: u.input_tokens,
+    output_tokens: u.output_tokens,
+    cache_read_tokens: cacheRead,
+    cache_write_tokens: cacheWrite5m,
+    ...(cacheWrite1h > 0 ? { cache_write_1h_tokens: cacheWrite1h } : {}),
+  };
+}
 
 /**
- * Starts the allowlisting UDS-to-loopback HTTP bridge.
+ * Strictly parse Anthropic Messages non-streaming JSON or streaming SSE usage.
+ * - Valid 2xx with finite non-negative token counts -> { kind: 'usage', usage }.
+ * - Verified unbilled Anthropic 4xx or 529 overloaded_error JSON envelope with
+ *   zero usage -> { kind: 'unbilled_error', retryable, reason }.
+ * - Anything else (500/502/503/504, malformed JSON, incomplete SSE without
+ *   message_stop, SSE error event, or missing/NaN/negative usage) -> { kind: 'unknown_cost' }.
+ */
+export function parseAnthropicResponseUsage(input: {
+  statusCode: number;
+  contentType: string;
+  rawBody: string;
+  complete: boolean;
+}): ParsedAnthropicUsageResult {
+  if (!input.complete) {
+    return { kind: 'unknown_cost', reason: 'upstream HTTP response ended prematurely before completion' };
+  }
+
+  const ct = input.contentType.toLowerCase();
+
+  // Handle verified unbilled provider refusal envelopes (4xx and 529 overloaded_error only).
+  if (UNBILLED_4XX_STATUSES.has(input.statusCode) || input.statusCode === 529) {
+    try {
+      const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
+      const hasUsage = parsed && typeof parsed === 'object' && 'usage' in parsed && parsed.usage !== null && parsed.usage !== undefined;
+      const isAnthropicError = parsed && typeof parsed === 'object' && (parsed.type === 'error' || typeof parsed.error === 'object');
+      if (isAnthropicError && !hasUsage) {
+        const retryable = input.statusCode === 429 || input.statusCode === 529;
+        return {
+          kind: 'unbilled_error',
+          retryable,
+          reason: `verified unbilled HTTP ${input.statusCode} provider error envelope`,
+        };
+      }
+    } catch {
+      // Non-JSON error body is unconfirmed billing -> fail closed as unknown cost!
+    }
+    return {
+      kind: 'unknown_cost',
+      reason: `HTTP ${input.statusCode} response lacked a verified unbilled JSON error envelope`,
+    };
+  }
+
+  if (input.statusCode < 200 || input.statusCode >= 300) {
+    return {
+      kind: 'unknown_cost',
+      reason: `HTTP ${input.statusCode} upstream error has unconfirmed provider billing`,
+    };
+  }
+
+  // Streaming SSE (Anthropic Messages API stream=true)
+  if (ct.includes('text/event-stream')) {
+    let sawMessageStop = false;
+    let sawSseError: string | null = null;
+    const merged: Record<string, unknown> = {};
+
+    for (const rawLine of input.rawBody.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      let ev: Record<string, unknown>;
+      try {
+        ev = JSON.parse(dataStr) as Record<string, unknown>;
+      } catch {
+        return { kind: 'unknown_cost', reason: 'unparseable JSON frame in Anthropic SSE stream' };
+      }
+      if (ev.type === 'error') {
+        sawSseError = JSON.stringify(ev.error ?? ev).slice(0, 200);
+        break;
+      }
+      if (ev.type === 'message_start') {
+        const msg = ev.message as Record<string, unknown> | undefined;
+        if (msg && msg.usage && typeof msg.usage === 'object') {
+          Object.assign(merged, msg.usage);
+        }
+      } else if (ev.type === 'message_delta') {
+        if (ev.usage && typeof ev.usage === 'object') {
+          Object.assign(merged, ev.usage);
+        }
+      } else if (ev.type === 'message_stop') {
+        sawMessageStop = true;
+      }
+    }
+
+    if (sawSseError) {
+      return { kind: 'unknown_cost', reason: `Anthropic SSE stream emitted error event: ${sawSseError}` };
+    }
+    if (!sawMessageStop) {
+      return { kind: 'unknown_cost', reason: 'Anthropic SSE stream closed without message_stop' };
+    }
+    const usage = normalizeUsageObject(merged);
+    if (!usage) {
+      return { kind: 'unknown_cost', reason: 'Anthropic SSE stream missing valid finite token usage' };
+    }
+    return { kind: 'usage', usage };
+  }
+
+  // Non-streaming JSON response
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(input.rawBody);
+  } catch {
+    return { kind: 'unknown_cost', reason: 'HTTP 2xx response was not valid JSON' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { kind: 'unknown_cost', reason: 'HTTP 2xx JSON response was not an object' };
+  }
+  const usage = normalizeUsageObject((parsed as Record<string, unknown>).usage);
+  if (!usage) {
+    return { kind: 'unknown_cost', reason: 'HTTP 2xx JSON response missing valid finite usage object' };
+  }
+  return { kind: 'usage', usage };
+}
+
+function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let done = false;
+    req.on('data', (chunk: Buffer) => {
+      if (done) return;
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        done = true;
+        rejectBody(new Stage0BudgetExceededError('HE-STAGE0-REQ-TOO-LARGE', `request body exceeded ${maxBytes} bytes`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      resolveBody(Buffer.concat(chunks));
+    });
+    req.on('aborted', () => {
+      if (done) return;
+      done = true;
+      rejectBody(new Error('client aborted before request body completed'));
+    });
+    req.on('error', (err) => {
+      if (done) return;
+      done = true;
+      rejectBody(err);
+    });
+  });
+}
+
+/**
+ * Starts the allowlisting UDS-to-loopback HTTP bridge (optionally with strict
+ * per-call pre-dispatch Stage0CostEnforcer reservation & settlement).
  * Fails closed if upstreamHost is not loopback or allowedPaths is empty.
  */
 export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<UdsProxyBridge> {
@@ -74,8 +320,17 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
   }
 
   const audit: UdsBridgeAuditEntry[] = [];
+  const enforcement = opts.enforcement ?? null;
+  const maxBodyBytes = enforcement?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  let lastRetryableError: { bodySha: string; attempts: number } | null = null;
 
-  const reject = (req: IncomingMessage, res: ServerResponse, status: number, reason: string) => {
+  const reject = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    status: number,
+    reason: string,
+    errorCode = 'HE-STAGE0-BRIDGE-403',
+  ) => {
     audit.push({
       at: new Date().toISOString(),
       method: req.method ?? 'UNKNOWN',
@@ -83,13 +338,19 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
       decision: 'blocked',
       status,
       reason,
+      error_code: errorCode,
     });
-    const payload = JSON.stringify({ error: { kind: 'uds_bridge_refused', message: reason } });
-    res.writeHead(status, {
-      'content-type': 'application/json',
-      'content-length': String(Buffer.byteLength(payload)),
-      connection: 'close',
+    const payload = JSON.stringify({
+      type: 'error',
+      error: { type: 'budget_refused', code: errorCode, message: reason },
     });
+    if (!res.headersSent) {
+      res.writeHead(status, {
+        'content-type': 'application/json',
+        'content-length': String(Buffer.byteLength(payload)),
+        connection: 'close',
+      });
+    }
     res.end(payload);
   };
 
@@ -99,57 +360,326 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
 
     // Refuse proxy-style absolute URLs (e.g. GET http://github.com/...) and traversal segments.
     if (!rawUrl.startsWith('/') || rawUrl.startsWith('//') || rawUrl.includes('..') || rawUrl.includes('\\')) {
-      reject(req, res, 403, `disallowed request target: ${rawUrl.slice(0, 120)}`);
+      reject(req, res, 403, `disallowed request target: ${rawUrl.slice(0, 120)}`, 'HE-STAGE0-BRIDGE-TARGET');
       return;
     }
     if (!allowedMethods.has(method)) {
-      reject(req, res, 403, `method ${method} is not allowlisted on UDS proxy bridge`);
+      reject(req, res, 403, `method ${method} is not allowlisted on UDS proxy bridge`, 'HE-STAGE0-BRIDGE-METHOD');
       return;
     }
     const qIdx = rawUrl.indexOf('?');
     const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
     if (!allowedPaths.has(pathname)) {
-      reject(req, res, 403, `path ${pathname} is not allowlisted on UDS proxy bridge`);
+      reject(req, res, 403, `path ${pathname} is not allowlisted on UDS proxy bridge`, 'HE-STAGE0-BRIDGE-PATH');
       return;
     }
 
-    const headers: Record<string, string | string[] | undefined> = { ...req.headers };
-    headers.host = `${upstreamHost}:${opts.upstreamPort}`;
-    delete headers['proxy-connection'];
-    delete headers['proxy-authorization'];
+    // Legacy pass-through mode (when no per-call enforcer is attached, e.g., pure route-isolation tests).
+    if (!enforcement) {
+      const headers: Record<string, string | string[] | undefined> = { ...req.headers };
+      headers.host = `${upstreamHost}:${opts.upstreamPort}`;
+      delete headers['proxy-connection'];
+      delete headers['proxy-authorization'];
 
-    const upReq = httpRequest(
-      {
-        host: upstreamHost,
-        port: opts.upstreamPort,
-        method,
-        path: rawUrl,
-        headers,
-      },
-      (upRes) => {
-        const status = upRes.statusCode ?? 502;
+      const upReq = httpRequest(
+        { host: upstreamHost, port: opts.upstreamPort, method, path: rawUrl, headers },
+        (upRes) => {
+          const status = upRes.statusCode ?? 502;
+          audit.push({
+            at: new Date().toISOString(),
+            method,
+            url: pathname,
+            decision: 'forwarded',
+            status,
+          });
+          res.writeHead(status, upRes.headers);
+          upRes.pipe(res);
+        },
+      );
+      upReq.on('error', (err) => {
+        if (!res.headersSent) {
+          reject(req, res, 502, `upstream loopback proxy unreachable: ${err.message}`, 'HE-STAGE0-BRIDGE-502');
+        } else {
+          res.destroy();
+        }
+      });
+      req.on('aborted', () => upReq.destroy());
+      req.pipe(upReq);
+      return;
+    }
+
+    // Per-call fail-closed pre-dispatch enforcement path.
+    (async () => {
+      // 1. Hard code-level paid-call lock checked BEFORE reading/forwarding.
+      if (STAGE0_PAID_CALLS_LOCKED && !enforcement.allowOfflineLoopbackMock) {
+        reject(
+          req,
+          res,
+          403,
+          'Live provider dispatch refused: STAGE0_PAID_CALLS_LOCKED=true is active on UDS bridge.',
+          'HE-STAGE0-LOCKED',
+        );
+        return;
+      }
+
+      // 2. Buffer full raw request body so byte-length upper bound is exact before dispatch.
+      let rawBody: Buffer;
+      try {
+        rawBody = await readRequestBody(req, maxBodyBytes);
+      } catch (err) {
+        if (err instanceof Stage0BudgetExceededError) {
+          reject(req, res, 413, err.message, err.code);
+        } else {
+          reject(req, res, 400, err instanceof Error ? err.message : String(err), 'HE-STAGE0-REQ-ABORTED');
+        }
+        return;
+      }
+
+      // 3. Parse request strictly and compute theorem-level worst-case cost upper bound.
+      const enforcer = enforcement.enforcer;
+      const st = enforcer.status();
+      let bound: ReturnType<typeof computeAnthropicRequestUpperBound>;
+      try {
+        bound = computeAnthropicRequestUpperBound(rawBody, {
+          allowedModels: st.allowed_models,
+          maxOutputTokensPerCall: st.max_output_tokens_per_call,
+        });
+      } catch (err) {
+        if (err instanceof Stage0StoppedError) {
+          enforcer.haltUnknownCost({
+            code: err.code,
+            reason: `Pre-dispatch refused & latched STOP: ${err.message}`,
+            caseId: enforcement.caseId,
+          });
+          reject(req, res, 402, err.message, err.code);
+          return;
+        }
+        if (err instanceof Stage0BudgetExceededError) {
+          reject(req, res, 400, err.message, err.code);
+          return;
+        }
+        reject(req, res, 400, err instanceof Error ? err.message : String(err), 'HE-STAGE0-REQ-INVALID');
+        return;
+      }
+
+      // 4. Determine transport retry attempt (identical body immediately after unbilled 429/529, or explicit header).
+      const bodySha = createHash('sha256').update(rawBody).digest('hex');
+      const observedRetry =
+        lastRetryableError && lastRetryableError.bodySha === bodySha ? lastRetryableError.attempts + 1 : 0;
+      const hdrRaw = req.headers['x-he-transport-retry'];
+      const hdrParsed =
+        typeof hdrRaw === 'string' && /^[0-9]+$/.test(hdrRaw.trim()) ? Number(hdrRaw.trim()) : 0;
+      const transportRetryAttempt = Math.max(observedRetry, hdrParsed);
+      const isRetry = transportRetryAttempt > 0;
+
+      // 5. Atomic SQLite WAL BEGIN IMMEDIATE pre-dispatch reservation checking BOTH case cap ($4.50) AND global ($100.00).
+      let reservation: ReturnType<Stage0CostEnforcer['reserve']>;
+      try {
+        reservation = enforcer.reserve({
+          caseId: enforcement.caseId,
+          modelId: bound.modelId,
+          maxInputTokens: bound.inputTokensUpperBound,
+          maxOutputTokens: bound.maxOutputTokens,
+          minReservationUsd: bound.maxPossibleCallUsd,
+          isPreflight: enforcement.isPreflight,
+          isRetry,
+          transportRetryAttempt,
+          mode: enforcement.allowOfflineLoopbackMock ? 'offline' : 'live',
+          description: `uds-bridge ${pathname} (bytes=${bound.rawBodyBytes}, max_out=${bound.maxOutputTokens})`,
+        });
+      } catch (err) {
+        if (err instanceof Stage0PaidCallsLockedError) {
+          reject(req, res, 403, err.message, err.code);
+          return;
+        }
+        if (err instanceof Stage0StoppedError) {
+          reject(req, res, 402, err.message, err.code);
+          return;
+        }
+        if (err instanceof Stage0BudgetExceededError) {
+          reject(req, res, 402, err.message, err.code);
+          return;
+        }
+        reject(req, res, 500, err instanceof Error ? err.message : String(err), 'HE-STAGE0-RESERVE-ERR');
+        return;
+      }
+
+      // 6. Dispatch upstream ONLY AFTER reservation is durably committed in SQLite.
+      const headers: Record<string, string | string[] | undefined> = { ...req.headers };
+      headers.host = `${upstreamHost}:${opts.upstreamPort}`;
+      headers['content-length'] = String(rawBody.byteLength);
+      delete headers['transfer-encoding'];
+      delete headers['proxy-connection'];
+      delete headers['proxy-authorization'];
+
+      let settled = false;
+      const settleOnce = (
+        statusCode: number,
+        outcome: ParsedAnthropicUsageResult,
+      ) => {
+        if (settled) return;
+        settled = true;
+
+        if (outcome.kind === 'usage') {
+          lastRetryableError = null;
+          const settledRes = enforcer.settle({
+            reservationId: reservation.reservation_id,
+            modelId: bound.modelId,
+            usage: outcome.usage,
+          });
+          audit.push({
+            at: new Date().toISOString(),
+            method,
+            url: pathname,
+            decision: 'forwarded',
+            status: statusCode,
+            reservation_id: reservation.reservation_id,
+            max_possible_call_usd: bound.maxPossibleCallUsd,
+            actual_usd: settledRes.actual_total_usd,
+            settlement_status: settledRes.status,
+            stopped: settledRes.stopped,
+          });
+          return;
+        }
+
+        if (outcome.kind === 'unbilled_error') {
+          const settledRes = enforcer.settle({
+            reservationId: reservation.reservation_id,
+            modelId: bound.modelId,
+            unbilledError: true,
+            reason: outcome.reason,
+          });
+          if (outcome.retryable) {
+            lastRetryableError = { bodySha, attempts: transportRetryAttempt };
+          } else {
+            lastRetryableError = null;
+          }
+          audit.push({
+            at: new Date().toISOString(),
+            method,
+            url: pathname,
+            decision: 'forwarded',
+            status: statusCode,
+            reason: outcome.reason,
+            reservation_id: reservation.reservation_id,
+            max_possible_call_usd: bound.maxPossibleCallUsd,
+            actual_usd: settledRes.actual_total_usd,
+            settlement_status: settledRes.status,
+            stopped: settledRes.stopped,
+          });
+          return;
+        }
+
+        // Unknown cost / dropped stream / missing usage / 5xx -> charge FULL reservation & permanently latch STOPPED.
+        lastRetryableError = null;
+        const settledRes = enforcer.settle({
+          reservationId: reservation.reservation_id,
+          modelId: bound.modelId,
+          usageUnknown: true,
+          reason: outcome.reason,
+        });
         audit.push({
           at: new Date().toISOString(),
           method,
           url: pathname,
           decision: 'forwarded',
-          status,
+          status: statusCode,
+          reason: outcome.reason,
+          reservation_id: reservation.reservation_id,
+          max_possible_call_usd: bound.maxPossibleCallUsd,
+          actual_usd: settledRes.actual_total_usd,
+          settlement_status: settledRes.status,
+          stopped: settledRes.stopped,
         });
-        res.writeHead(status, upRes.headers);
-        upRes.pipe(res);
-      },
-    );
+      };
 
-    upReq.on('error', (err) => {
+      const upReq = httpRequest(
+        { host: upstreamHost, port: opts.upstreamPort, method, path: rawUrl, headers },
+        (upRes) => {
+          const statusCode = upRes.statusCode ?? 502;
+          const contentType = String(upRes.headers['content-type'] ?? '');
+          const respChunks: Buffer[] = [];
+
+          res.writeHead(statusCode, upRes.headers);
+          upRes.on('data', (chunk: Buffer) => {
+            respChunks.push(chunk);
+            if (!res.destroyed) {
+              res.write(chunk);
+            }
+          });
+          upRes.on('end', () => {
+            const rawResp = Buffer.concat(respChunks).toString('utf8');
+            const parsed = parseAnthropicResponseUsage({
+              statusCode,
+              contentType,
+              rawBody: rawResp,
+              complete: upRes.complete,
+            });
+            settleOnce(statusCode, parsed);
+            if (!res.writableEnded) {
+              res.end();
+            }
+          });
+          upRes.on('close', () => {
+            if (!settled) {
+              settleOnce(statusCode, {
+                kind: 'unknown_cost',
+                reason: 'upstream response socket closed prematurely before confirmed usage',
+              });
+            }
+            if (!res.writableEnded) {
+              res.destroy();
+            }
+          });
+          upRes.on('error', (err) => {
+            settleOnce(statusCode, {
+              kind: 'unknown_cost',
+              reason: `upstream response error: ${err.message}`,
+            });
+            if (!res.writableEnded) {
+              res.destroy();
+            }
+          });
+        },
+      );
+
+      upReq.on('error', (err) => {
+        settleOnce(502, {
+          kind: 'unknown_cost',
+          reason: `upstream transport error after dispatch: ${err.message}`,
+        });
+        if (!res.headersSent) {
+          const payload = JSON.stringify({
+            type: 'error',
+            error: { type: 'upstream_error', code: 'HE-STAGE0-UNKNOWN-COST', message: err.message },
+          });
+          res.writeHead(502, {
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(payload)),
+            connection: 'close',
+          });
+          res.end(payload);
+        } else {
+          res.destroy();
+        }
+      });
+
+      req.on('aborted', () => {
+        upReq.destroy();
+        settleOnce(499, {
+          kind: 'unknown_cost',
+          reason: 'client disconnected mid-flight after upstream dispatch',
+        });
+      });
+
+      upReq.end(rawBody);
+    })().catch((err) => {
       if (!res.headersSent) {
-        reject(req, res, 502, `upstream loopback proxy unreachable: ${err.message}`);
+        reject(req, res, 500, err instanceof Error ? err.message : String(err), 'HE-STAGE0-BRIDGE-500');
       } else {
         res.destroy();
       }
     });
-
-    req.on('aborted', () => upReq.destroy());
-    req.pipe(upReq);
   });
 
   // Explicitly refuse HTTP CONNECT tunneling attempts with 403.
@@ -161,6 +691,7 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
       decision: 'blocked',
       status: 403,
       reason: 'CONNECT tunneling is forbidden on UDS proxy bridge',
+      error_code: 'HE-STAGE0-BRIDGE-CONNECT',
     });
     socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     socket.destroy();
@@ -182,7 +713,11 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
     socketPath,
     auditLog: () => audit,
     stop: async () => {
-      await new Promise<void>((res) => server.close(() => res()));
+      const done = new Promise<void>((res) => server.close(() => res()));
+      if (typeof server.closeAllConnections === 'function') {
+        server.closeAllConnections();
+      }
+      await done;
       if (existsSync(socketPath)) {
         rmSync(socketPath, { force: true });
       }
