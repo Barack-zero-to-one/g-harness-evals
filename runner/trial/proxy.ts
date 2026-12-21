@@ -31,13 +31,24 @@
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import type { Meter, RouteTexts, SlotLimits, UsageLine } from '../proxy/metering-proxy.ts';
+import { DEFAULT_MAX_OUTPUT_TOKENS, type Meter, type RouteTexts, type SlotLimits, type UsageLine } from '../proxy/metering-proxy.ts';
 import { HOUSEKEEPING_FAMILY, type AblationReceipt, type AblationSpec, type Wire } from '../proxy/ablate.ts';
 import { sectionRoute } from '../proxy/sections.ts';
 import type { TrialAblation, TrialEmbeddingUsage, TrialGbrainLlmUsage, TrialUsage } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
 import { CONTAINER_HOST, listenHost } from './world.ts';
 import { type CaptureConfig, captureProxyEnv } from './capture.ts';
+
+/** Shared-proxy multi-harness defaults: 128,000-token output cap preserves pinned harness request contracts
+ *  (harnesses that explicitly send 128000 in request bodies), paired with a 5,000 ms bounded reservation wait
+ *  so back-to-back overlapping streams wait for prior in-flight settlement while real cap breaches and waits
+ *  exceeding the bound still fail closed with HTTP 402 and zero upstream hits. */
+export const SHARED_PROXY_MAX_OUTPUT_TOKENS = 128_000;
+export const SHARED_PROXY_RESERVATION_WAIT_MS = 5_000;
+export const SHARED_PROXY_DEFAULTS = {
+  maxOutputTokens: SHARED_PROXY_MAX_OUTPUT_TOKENS,
+  reservationWaitMs: SHARED_PROXY_RESERVATION_WAIT_MS,
+} as const;
 
 export interface RunProxyOptions {
   runId: string;
@@ -46,6 +57,8 @@ export interface RunProxyOptions {
   leaseUsd: number;
   allowModels: string[];
   maxOutputTokens?: number | null;
+  /** Max milliseconds to wait for in-flight reservations on the same lease or program cap to settle (--reservation-wait-ms). */
+  reservationWaitMs?: number | null;
   /** Bind the docker bridge gateway so containers reach it through host.docker.internal; otherwise the loopback. */
   reachableFromContainers: boolean;
   /** With reachableFromContainers, bind this gateway (the run's internal network) instead of the bridge gateway. */
@@ -104,12 +117,24 @@ export class RunProxy {
     readonly ledgerPath: string,
     private readonly reachableFromContainers: boolean,
     readonly ablationLog: string | null = null,
+    readonly maxOutputTokens: number = DEFAULT_MAX_OUTPUT_TOKENS,
+    readonly reservationWaitMs: number = 0,
   ) {}
 
   /** The ablation log's size when each key was last bound, so a key's receipts are this attempt's only. */
   private readonly ablationFrom = new Map<string, number>();
 
   static async start(opts: RunProxyOptions): Promise<RunProxy> {
+    if (opts.maxOutputTokens !== undefined && opts.maxOutputTokens !== null) {
+      if (!Number.isSafeInteger(opts.maxOutputTokens) || opts.maxOutputTokens < 1) {
+        throw new RunnerError('HE-PROXY-003', `invalid maxOutputTokens ${JSON.stringify(opts.maxOutputTokens)}: must be a positive safe integer`);
+      }
+    }
+    if (opts.reservationWaitMs !== undefined && opts.reservationWaitMs !== null) {
+      if (!Number.isSafeInteger(opts.reservationWaitMs) || opts.reservationWaitMs < 0) {
+        throw new RunnerError('HE-PROXY-003', `invalid reservationWaitMs ${JSON.stringify(opts.reservationWaitMs)}: must be a non-negative safe integer`);
+      }
+    }
     mkdirSync(opts.runDir, { recursive: true });
     const host = listenHost(opts.reachableFromContainers, opts.gatewayAddress);
     // The proxy binds port 0 itself and writes the port it got to proxy.port, so no other process can take the port between a
@@ -119,12 +144,12 @@ export class RunProxy {
     let port = 0;
     const controlToken = randomBytes(16).toString('base64url');
     const usageLog = join(opts.runDir, 'proxy-usage.ndjson');
-    const logFd = openSync(join(opts.runDir, 'proxy.log'), 'a');
     const args = [process.execPath, join('runner', 'proxy', 'metering-proxy.ts'), '--listen', `${host}:0`, '--port-file', portFile,
       '--budget-ledger', opts.ledgerPath, '--lease-usd', String(opts.leaseUsd), '--run-id', opts.runId,
       '--usage-log', usageLog, '--control-token', controlToken];
     if (opts.allowModels.length) args.push('--allow-models', opts.allowModels.join(','));
-    if (opts.maxOutputTokens) args.push('--max-output-tokens', String(opts.maxOutputTokens));
+    if (opts.maxOutputTokens !== undefined && opts.maxOutputTokens !== null) args.push('--max-output-tokens', String(opts.maxOutputTokens));
+    if (opts.reservationWaitMs !== undefined && opts.reservationWaitMs !== null) args.push('--reservation-wait-ms', String(opts.reservationWaitMs));
     if (opts.newRun) args.push('--new-run');
     if (opts.allowLeaseGrow) args.push('--allow-lease-grow');
     if (opts.requireExistingLedger) args.push('--require-existing-ledger');
@@ -137,7 +162,15 @@ export class RunProxy {
       writeFileSync(file, JSON.stringify(opts.routeTexts, null, 1) + '\n');
       args.push('--route-texts', file);
     }
-    const proc = Bun.spawn(args, { stdin: 'ignore', stdout: logFd, stderr: logFd, env: proxyProcessEnv(opts) as Record<string, string> });
+    const logFd = openSync(join(opts.runDir, 'proxy.log'), 'a');
+    let proc: ReturnType<typeof Bun.spawn>;
+    try {
+      proc = Bun.spawn(args, { stdin: 'ignore', stdout: logFd, stderr: logFd, env: proxyProcessEnv(opts) as Record<string, string> });
+    } finally {
+      closeSync(logFd);
+    }
+    const expectedMaxOutputTokens = opts.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
+    const expectedReservationWaitMs = opts.reservationWaitMs ?? 0;
     const deadline = Date.now() + (opts.startTimeoutMs ?? 20_000);
     while (Date.now() < deadline) {
       if (proc.exitCode !== null) break;
@@ -146,11 +179,28 @@ export class RunProxy {
         if (!port) throw new Error('no port yet');
         const res = await fetch(`http://${host}:${port}/__proxy/status`);
         if (res.ok) {
-          const logSections = ((await res.json()) as { log_sections?: unknown }).log_sections === true;
-          if (logSections === !!opts.logSections) return new RunProxy(proc, port, host, controlToken, usageLog, opts.ledgerPath, opts.reachableFromContainers, ablationLog);
-          proc.kill('SIGKILL');
-          await proc.exited;
-          throw new RunnerError('HE-PROXY-003', `the metering proxy on ${host}:${port} reports log_sections ${logSections}, but the cells ask for ${!!opts.logSections}; fix: run a checkout whose runner/proxy/metering-proxy.ts knows --log-sections`);
+          const status = (await res.json()) as {
+            log_sections?: unknown;
+            max_output_tokens?: unknown;
+            reservation_wait_ms?: unknown;
+          };
+          const logSections = status.log_sections === true;
+          if (logSections !== !!opts.logSections) {
+            proc.kill('SIGKILL');
+            await proc.exited;
+            throw new RunnerError('HE-PROXY-003', `the metering proxy on ${host}:${port} reports log_sections ${logSections}, but the cells ask for ${!!opts.logSections}; fix: run a checkout whose runner/proxy/metering-proxy.ts knows --log-sections`);
+          }
+          if (status.max_output_tokens !== expectedMaxOutputTokens) {
+            proc.kill('SIGKILL');
+            await proc.exited;
+            throw new RunnerError('HE-PROXY-003', `the metering proxy on ${host}:${port} reports max_output_tokens ${JSON.stringify(status.max_output_tokens)}, expected ${expectedMaxOutputTokens}; fix: run a checkout whose runner/proxy/metering-proxy.ts honors --max-output-tokens`);
+          }
+          if (status.reservation_wait_ms !== expectedReservationWaitMs) {
+            proc.kill('SIGKILL');
+            await proc.exited;
+            throw new RunnerError('HE-PROXY-003', `the metering proxy on ${host}:${port} reports reservation_wait_ms ${JSON.stringify(status.reservation_wait_ms)}, expected ${expectedReservationWaitMs}; fix: run a checkout whose runner/proxy/metering-proxy.ts honors --reservation-wait-ms`);
+          }
+          return new RunProxy(proc, port, host, controlToken, usageLog, opts.ledgerPath, opts.reachableFromContainers, ablationLog, expectedMaxOutputTokens, expectedReservationWaitMs);
         }
       } catch (e) { if (e instanceof RunnerError) throw e; /* not listening yet */ }
       await Bun.sleep(50);
@@ -212,10 +262,24 @@ export class RunProxy {
     } finally { closeSync(fd); }
   }
 
-  /** Every usage line the proxy wrote for a key, in order. */
-  usageLines(key: string): UsageLine[] {
+  async status(): Promise<Record<string, unknown>> {
+    let res: Response;
+    try {
+      res = await fetch(`http://${this.host}:${this.port}/__proxy/status`);
+    } catch (e) {
+      throw new RunnerError('HE-PROXY-003', `metering proxy /__proxy/status unreachable: ${(e as Error).message}`);
+    }
+    if (!res.ok) {
+      throw new RunnerError('HE-PROXY-003', `metering proxy /__proxy/status answered HTTP ${res.status}: ${(await res.text().catch(() => '')).slice(0, 400)}`);
+    }
+    return (await res.json()) as Record<string, unknown>;
+  }
+
+  /** Every usage line the proxy wrote (or only lines for a given key), in order. */
+  usageLines(key?: string): UsageLine[] {
     if (!existsSync(this.usageLog)) return [];
-    return readFileSync(this.usageLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as UsageLine).filter((l) => l.key === key);
+    const all = readFileSync(this.usageLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as UsageLine);
+    return key === undefined ? all : all.filter((l) => l.key === key);
   }
 
   async stop(): Promise<void> {
