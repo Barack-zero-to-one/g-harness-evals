@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { RunnerError } from '../runner/errors.ts';
 import {
   closeLedgers,
+  initLedger,
   ledgerStatus,
   readLedgerKeySpend,
   verifyLedger,
@@ -24,6 +25,7 @@ import {
 } from '../runner/trial/proxy.ts';
 import {
   checkColdStartWipe,
+  flushCellTerminalArtifacts,
   runCellWithTerminalFinally,
   type TerminalArtifactFlushResult,
 } from '../runner/xhandoff/cell-lifecycle.ts';
@@ -980,10 +982,106 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(manifest.cell_state_captured).toBe(false);
     expect(manifest.cell_state_error).toContain('bridge offline');
     expect(manifest.ledger_verify_ok).toBe(false);
+    expect(manifest.manifest_error).toBeNull();
+    expect(manifest.proxy_usage_malformed_count).toBe(0);
+    expect(manifest.proxy_usage_malformed_path).toBeNull();
     expect(manifest.error_before_flush).toBe(origError.message);
     expect(existsSync(manifest.events_path)).toBe(true);
     expect(existsSync(manifest.cell_state_path)).toBe(true);
     expect(existsSync(manifest.proxy_usage_snapshot_path)).toBe(true);
     expect(existsSync(manifest.ledger_snapshot_path)).toBe(true);
+  });
+
+  test('Terminal artifact flush isolates write failures and preserves malformed usage lines', async () => {
+    const runDir = join(tmp, 'write-isolation');
+    const cellDir = join(runDir, 'cell');
+    mkdirSync(cellDir, { recursive: true });
+
+    const ledgerPath = join(runDir, 'ledger.sqlite');
+    const runId = 'flush-isolation-run';
+    initLedger({ ledgerPath, programCapUsd: 5.0 });
+
+    // Block events.jsonl atomic rename by pre-creating a directory at its destination path.
+    mkdirSync(join(cellDir, 'events.jsonl'), { recursive: true });
+
+    const usageLogPath = join(runDir, 'usage.ndjson');
+    const validMatch = JSON.stringify({ key: 'phase-a', usd: 0.01 });
+    const validOther = JSON.stringify({ key: 'phase-other', usd: 0.02 });
+    const truncated = '{"key":"phase-a","usd":0.0';
+    writeFileSync(usageLogPath, [validMatch, truncated, validOther, '42'].join('\n') + '\n', 'utf8');
+
+    const origErr = new Error('cell stopped on failure');
+    let caught: unknown = null;
+    try {
+      await runCellWithTerminalFinally(
+        async () => {
+          throw origErr;
+        },
+        () => ({
+          cellDir,
+          cellId: 'ISOLATION-TEST',
+          taskId: 'tsk-iso',
+          runId,
+          ledgerPath,
+          usageLogPath,
+          phaseKeys: ['phase-a'],
+          getEvents: () => [{ seq: 1, kind: 'ev' }],
+          fetchCellState: async (tid) => ({ task_id: tid, ok: true }),
+        }),
+      );
+    } catch (err) {
+      caught = err;
+    }
+
+    expect(caught).toBe(origErr);
+    const manifest = JSON.parse(
+      readFileSync(join(cellDir, 'terminal-artifacts-manifest.json'), 'utf8'),
+    ) as TerminalArtifactFlushResult;
+
+    // events.jsonl write failed, yet cell-state, proxy usage, ledger, and manifest all persisted.
+    expect(manifest.events_error).toContain('write failed:');
+    expect(manifest.events_sha256).toBeNull();
+    expect(manifest.cell_state_captured).toBe(true);
+    expect(manifest.cell_state_error).toBeNull();
+    expect(existsSync(manifest.cell_state_path)).toBe(true);
+    expect(manifest.ledger_verify_ok).toBe(true);
+    expect(manifest.ledger_error).toBeNull();
+    expect(existsSync(manifest.ledger_snapshot_path)).toBe(true);
+    expect(manifest.manifest_error).toBeNull();
+
+    // Valid matching record kept in proxy-usage-snapshot.ndjson; damaged lines flagged and preserved separately.
+    expect(manifest.proxy_usage_lines_count).toBe(1);
+    expect(readFileSync(manifest.proxy_usage_snapshot_path, 'utf8').trim()).toBe(validMatch);
+    expect(manifest.proxy_usage_malformed_count).toBe(2);
+    expect(manifest.proxy_usage_malformed_path).toBe(join(cellDir, 'proxy-usage-malformed.ndjson'));
+    expect(manifest.proxy_usage_error).toContain('2 malformed usage record(s)');
+    expect(manifest.proxy_usage_error).toContain('line 2:');
+    expect(readFileSync(manifest.proxy_usage_malformed_path!, 'utf8').trim().split('\n')).toEqual([
+      truncated,
+      '42',
+    ]);
+
+    // Also verify write isolation when proxy-usage-snapshot.ndjson itself cannot be written.
+    const cellDir2 = join(runDir, 'cell2');
+    mkdirSync(join(cellDir2, 'proxy-usage-snapshot.ndjson'), { recursive: true });
+    const res2 = await flushCellTerminalArtifacts({
+      cellDir: cellDir2,
+      cellId: 'ISOLATION-TEST-2',
+      taskId: null,
+      runId,
+      ledgerPath,
+      usageLogPath,
+      phaseKeys: [],
+      getEvents: () => [{ seq: 1 }],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(res2.proxy_usage_error).toContain('write failed:');
+    expect(res2.proxy_usage_error).toContain('2 malformed usage record(s)');
+    expect(res2.proxy_usage_lines_count).toBe(0);
+    expect(res2.events_error).toBeNull();
+    expect(res2.ledger_verify_ok).toBe(true);
+    expect(res2.manifest_error).toBeNull();
+    expect(existsSync(res2.manifest_path)).toBe(true);
   });
 });

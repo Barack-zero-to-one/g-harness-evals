@@ -13,13 +13,31 @@ function writeFileAtomic(filePath: string, content: string): void {
     writeFileSync(tmpPath, content, 'utf8');
     renameSync(tmpPath, filePath);
   } catch (err) {
-    rmSync(tmpPath, { force: true });
+    try {
+      rmSync(tmpPath, { force: true });
+    } catch {
+      // Ignore cleanup errors so the original write failure surfaces intact.
+    }
     throw err;
   }
 }
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function tryWriteAtomic(filePath: string, content: string): string | null {
+  try {
+    writeFileAtomic(filePath, content);
+    return null;
+  } catch (err) {
+    return errorMessage(err);
+  }
+}
+
+function joinErrors(...errors: Array<string | null | undefined>): string | null {
+  const parts = errors.filter((e): e is string => typeof e === 'string' && e.length > 0);
+  return parts.length ? parts.join('; ') : null;
 }
 
 /**
@@ -72,18 +90,21 @@ export interface TerminalArtifactFlushResult {
   cell_id: string;
   events_path: string;
   events_count: number;
-  events_sha256: string;
+  events_sha256: string | null;
   events_error: string | null;
   cell_state_path: string;
   cell_state_captured: boolean;
   cell_state_error: string | null;
   proxy_usage_snapshot_path: string;
   proxy_usage_lines_count: number;
+  proxy_usage_malformed_path: string | null;
+  proxy_usage_malformed_count: number;
   proxy_usage_error: string | null;
   ledger_snapshot_path: string;
   ledger_verify_ok: boolean;
   ledger_error: string | null;
   manifest_path: string;
+  manifest_error: string | null;
   error_before_flush: string | null;
 }
 
@@ -91,12 +112,12 @@ export interface TerminalArtifactFlushResult {
  * Unconditionally flushes a cell's terminal artifacts to disk:
  *   - events.jsonl
  *   - cell-state-snapshot.json
- *   - proxy-usage-snapshot.ndjson
+ *   - proxy-usage-snapshot.ndjson (+ proxy-usage-malformed.ndjson when damaged lines exist)
  *   - ledger-snapshot.json
  *   - terminal-artifacts-manifest.json
  *
- * Isolates per-artifact collection errors so partial evidence is always persisted
- * and reported rather than lost when a cell stops on a budget cap or runtime error.
+ * Isolates per-artifact collection and write failures so partial evidence is still persisted
+ * and reported rather than lost when a cell stops on a budget cap, disk error, or runtime failure.
  */
 export async function flushCellTerminalArtifacts(
   opts: TerminalArtifactFlushOptions,
@@ -114,64 +135,132 @@ export async function flushCellTerminalArtifacts(
   } catch (err) {
     eventsError = errorMessage(err);
   }
-  writeFileAtomic(eventsPath, eventsBody);
-  const eventsSha = createHash('sha256').update(eventsBody, 'utf8').digest('hex');
+  const eventsWriteErr = tryWriteAtomic(eventsPath, eventsBody);
+  eventsError = joinErrors(eventsError, eventsWriteErr ? `write failed: ${eventsWriteErr}` : null);
+  const eventsSha = eventsWriteErr ? null : createHash('sha256').update(eventsBody, 'utf8').digest('hex');
 
   const cellStatePath = join(opts.cellDir, 'cell-state-snapshot.json');
   let cellStateCaptured = false;
   let cellStateError: string | null = null;
   if (opts.taskId) {
+    let snap: unknown;
+    let fetched = false;
     try {
-      const snap = await opts.fetchCellState(opts.taskId);
-      writeFileAtomic(
-        cellStatePath,
-        JSON.stringify({ captured_at: new Date().toISOString(), task_id: opts.taskId, state: snap }, null, 2) + '\n',
-      );
-      cellStateCaptured = true;
+      snap = await opts.fetchCellState(opts.taskId);
+      fetched = true;
     } catch (err) {
       cellStateError = errorMessage(err);
-      writeFileAtomic(
+    }
+    if (fetched) {
+      let serialized: string | null = null;
+      try {
+        serialized =
+          JSON.stringify({ captured_at: new Date().toISOString(), task_id: opts.taskId, state: snap }, null, 2) + '\n';
+      } catch (err) {
+        cellStateError = `serialize failed: ${errorMessage(err)}`;
+      }
+      if (serialized !== null) {
+        const writeErr = tryWriteAtomic(cellStatePath, serialized);
+        if (writeErr) {
+          cellStateError = `write failed: ${writeErr}`;
+        } else {
+          cellStateCaptured = true;
+        }
+      }
+    }
+    if (!cellStateCaptured) {
+      const fallbackErr = tryWriteAtomic(
         cellStatePath,
         JSON.stringify({ captured_at: new Date().toISOString(), task_id: opts.taskId, error: cellStateError }, null, 2) + '\n',
       );
+      cellStateError = joinErrors(cellStateError, fallbackErr ? `fallback write failed: ${fallbackErr}` : null);
     }
   } else {
     cellStateError = 'task_id was null before cell opened';
-    writeFileAtomic(
+    const fallbackErr = tryWriteAtomic(
       cellStatePath,
       JSON.stringify({ captured_at: new Date().toISOString(), task_id: null, error: cellStateError }, null, 2) + '\n',
     );
+    cellStateError = joinErrors(cellStateError, fallbackErr ? `write failed: ${fallbackErr}` : null);
   }
 
   const proxySnapPath = join(opts.cellDir, 'proxy-usage-snapshot.ndjson');
+  const proxyMalformedPath = join(opts.cellDir, 'proxy-usage-malformed.ndjson');
   let proxyUsageLinesCount = 0;
+  let proxyUsageMalformedCount = 0;
+  let proxyUsageMalformedSavedPath: string | null = null;
   let proxyUsageError: string | null = null;
   let proxyUsageBody = '';
+  const malformedRawLines: string[] = [];
+  let firstMalformedDetail: string | null = null;
   try {
     const allUsageRaw = existsSync(opts.usageLogPath) ? readFileSync(opts.usageLogPath, 'utf8') : '';
     const keyFilter = opts.phaseKeys.length ? new Set(opts.phaseKeys) : null;
-    const cellUsageLines = allUsageRaw
-      .split('\n')
-      .filter(Boolean)
-      .filter((line) => {
-        if (!keyFilter) return true;
-        try {
-          const parsed = JSON.parse(line) as { key?: string };
-          return typeof parsed.key === 'string' && keyFilter.has(parsed.key);
-        } catch {
-          return false;
+    const rawLines = allUsageRaw.split('\n');
+    const cellUsageLines: string[] = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      const rawLine = rawLines[i].replace(/\r$/, '');
+      if (!rawLine.trim()) continue;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(rawLine);
+      } catch (err) {
+        malformedRawLines.push(rawLine);
+        if (!firstMalformedDetail) {
+          firstMalformedDetail = `line ${i + 1}: ${errorMessage(err)}`;
         }
-      });
+        continue;
+      }
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        malformedRawLines.push(rawLine);
+        if (!firstMalformedDetail) {
+          firstMalformedDetail = `line ${i + 1}: expected JSON object`;
+        }
+        continue;
+      }
+      if (!keyFilter) {
+        cellUsageLines.push(rawLine);
+      } else {
+        const key = (parsed as { key?: unknown }).key;
+        if (typeof key === 'string' && keyFilter.has(key)) {
+          cellUsageLines.push(rawLine);
+        }
+      }
+    }
     proxyUsageLinesCount = cellUsageLines.length;
     proxyUsageBody = cellUsageLines.join('\n') + (cellUsageLines.length ? '\n' : '');
   } catch (err) {
     proxyUsageError = errorMessage(err);
   }
-  writeFileAtomic(proxySnapPath, proxyUsageBody);
+  if (malformedRawLines.length > 0) {
+    proxyUsageMalformedCount = malformedRawLines.length;
+    const malformedBody = malformedRawLines.join('\n') + '\n';
+    const malformedWriteErr = tryWriteAtomic(proxyMalformedPath, malformedBody);
+    const parseSummary = `${malformedRawLines.length} malformed usage record(s) (${firstMalformedDetail ?? 'invalid JSON'})`;
+    if (malformedWriteErr) {
+      proxyUsageError = joinErrors(
+        proxyUsageError,
+        parseSummary,
+        `malformed preservation write failed: ${malformedWriteErr}`,
+      );
+    } else {
+      proxyUsageMalformedSavedPath = proxyMalformedPath;
+      proxyUsageError = joinErrors(
+        proxyUsageError,
+        `${parseSummary}; raw lines preserved in proxy-usage-malformed.ndjson`,
+      );
+    }
+  }
+  const proxyWriteErr = tryWriteAtomic(proxySnapPath, proxyUsageBody);
+  if (proxyWriteErr) {
+    proxyUsageLinesCount = 0;
+    proxyUsageError = joinErrors(proxyUsageError, `write failed: ${proxyWriteErr}`);
+  }
 
   const ledgerSnapPath = join(opts.cellDir, 'ledger-snapshot.json');
   let ledgerVerifyOk = false;
   let ledgerError: string | null = null;
+  let ledgerWritten = false;
   try {
     const ledgerSt = ledgerStatus({ ledgerPath: opts.ledgerPath, runId: opts.runId });
     const ledgerVf = verifyLedger(opts.ledgerPath);
@@ -179,8 +268,7 @@ export async function flushCellTerminalArtifacts(
       opts.phaseKeys.map((k) => [k, readLedgerKeySpend(opts.ledgerPath, opts.runId, k)]),
     );
     ledgerVerifyOk = ledgerVf.ok;
-    writeFileAtomic(
-      ledgerSnapPath,
+    const serialized =
       JSON.stringify(
         {
           captured_at: new Date().toISOString(),
@@ -191,11 +279,18 @@ export async function flushCellTerminalArtifacts(
         },
         null,
         2,
-      ) + '\n',
-    );
+      ) + '\n';
+    const writeErr = tryWriteAtomic(ledgerSnapPath, serialized);
+    if (writeErr) {
+      ledgerError = `write failed: ${writeErr}`;
+    } else {
+      ledgerWritten = true;
+    }
   } catch (err) {
     ledgerError = errorMessage(err);
-    writeFileAtomic(
+  }
+  if (!ledgerWritten) {
+    const fallbackErr = tryWriteAtomic(
       ledgerSnapPath,
       JSON.stringify(
         {
@@ -207,6 +302,7 @@ export async function flushCellTerminalArtifacts(
         2,
       ) + '\n',
     );
+    ledgerError = joinErrors(ledgerError, fallbackErr ? `fallback write failed: ${fallbackErr}` : null);
   }
 
   const manifestPath = join(opts.cellDir, 'terminal-artifacts-manifest.json');
@@ -221,14 +317,20 @@ export async function flushCellTerminalArtifacts(
     cell_state_error: cellStateError,
     proxy_usage_snapshot_path: proxySnapPath,
     proxy_usage_lines_count: proxyUsageLinesCount,
+    proxy_usage_malformed_path: proxyUsageMalformedSavedPath,
+    proxy_usage_malformed_count: proxyUsageMalformedCount,
     proxy_usage_error: proxyUsageError,
     ledger_snapshot_path: ledgerSnapPath,
     ledger_verify_ok: ledgerVerifyOk,
     ledger_error: ledgerError,
     manifest_path: manifestPath,
+    manifest_error: null,
     error_before_flush: opts.errorBeforeFlush,
   };
-  writeFileAtomic(manifestPath, JSON.stringify(result, null, 2) + '\n');
+  const manifestWriteErr = tryWriteAtomic(manifestPath, JSON.stringify(result, null, 2) + '\n');
+  if (manifestWriteErr) {
+    result.manifest_error = `write failed: ${manifestWriteErr}`;
+  }
   return result;
 }
 
