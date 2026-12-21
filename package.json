@@ -19,7 +19,8 @@
     "quick-eval": "bun scripts/quick-eval/cli.ts",
     "knowing-doing": "bun runner/knowing-doing/run.ts",
     "warp-orchestration": "bun runner/orchestration/cli.ts",
-    "xhandoff": "bun runner/xhandoff/run.ts"
+    "xhandoff": "bun runner/xhandoff/run.ts",
+    "interactive-capture": "bun runner/interactive-capture/run.ts"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.1.0",
