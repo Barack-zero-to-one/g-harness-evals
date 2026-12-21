@@ -80,7 +80,8 @@ export interface TerminalArtifactFlushOptions {
   runId: string;
   ledgerPath: string;
   usageLogPath: string;
-  phaseKeys: readonly string[];
+  /** Phase keys belonging to this cell; pass [] for a pre-open cell with no keys (matches 0 lines) or null for an explicit unfiltered snapshot. */
+  phaseKeys: readonly string[] | null;
   getEvents: () => readonly unknown[];
   fetchCellState: (taskId: string) => Promise<unknown>;
   errorBeforeFlush: string | null;
@@ -128,16 +129,27 @@ export async function flushCellTerminalArtifacts(
   let eventsCount = 0;
   let eventsBody = '';
   let eventsError: string | null = null;
+  let eventsCaptured = false;
+  let eventsSha: string | null = null;
   try {
     const events = opts.getEvents();
+    const serialized = events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : '');
+    eventsBody = serialized;
     eventsCount = events.length;
-    eventsBody = events.map((e) => JSON.stringify(e)).join('\n') + (events.length ? '\n' : '');
+    eventsCaptured = true;
   } catch (err) {
     eventsError = errorMessage(err);
   }
-  const eventsWriteErr = tryWriteAtomic(eventsPath, eventsBody);
-  eventsError = joinErrors(eventsError, eventsWriteErr ? `write failed: ${eventsWriteErr}` : null);
-  const eventsSha = eventsWriteErr ? null : createHash('sha256').update(eventsBody, 'utf8').digest('hex');
+  if (eventsCaptured) {
+    const eventsWriteErr = tryWriteAtomic(eventsPath, eventsBody);
+    if (eventsWriteErr) {
+      eventsCount = 0;
+      eventsSha = null;
+      eventsError = joinErrors(eventsError, `write failed: ${eventsWriteErr}`);
+    } else {
+      eventsSha = createHash('sha256').update(eventsBody, 'utf8').digest('hex');
+    }
+  }
 
   const cellStatePath = join(opts.cellDir, 'cell-state-snapshot.json');
   let cellStateCaptured = false;
@@ -191,11 +203,24 @@ export async function flushCellTerminalArtifacts(
   let proxyUsageMalformedSavedPath: string | null = null;
   let proxyUsageError: string | null = null;
   let proxyUsageBody = '';
+  let usageReadOk = false;
   const malformedRawLines: string[] = [];
   let firstMalformedDetail: string | null = null;
+  const keyFilter = opts.phaseKeys === null ? null : new Set(opts.phaseKeys);
+  const recordMalformedIfRelevant = (rawLine: string, lineNo: number, detail: string) => {
+    if (keyFilter !== null) {
+      const keyMatch = /"key"\s*:\s*"([^"\\]+)"/.exec(rawLine);
+      if (keyMatch && !keyFilter.has(keyMatch[1])) {
+        return;
+      }
+    }
+    malformedRawLines.push(rawLine);
+    if (!firstMalformedDetail) {
+      firstMalformedDetail = `line ${lineNo}: ${detail}`;
+    }
+  };
   try {
     const allUsageRaw = existsSync(opts.usageLogPath) ? readFileSync(opts.usageLogPath, 'utf8') : '';
-    const keyFilter = opts.phaseKeys.length ? new Set(opts.phaseKeys) : null;
     const rawLines = allUsageRaw.split('\n');
     const cellUsageLines: string[] = [];
     for (let i = 0; i < rawLines.length; i++) {
@@ -205,20 +230,14 @@ export async function flushCellTerminalArtifacts(
       try {
         parsed = JSON.parse(rawLine);
       } catch (err) {
-        malformedRawLines.push(rawLine);
-        if (!firstMalformedDetail) {
-          firstMalformedDetail = `line ${i + 1}: ${errorMessage(err)}`;
-        }
+        recordMalformedIfRelevant(rawLine, i + 1, errorMessage(err));
         continue;
       }
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        malformedRawLines.push(rawLine);
-        if (!firstMalformedDetail) {
-          firstMalformedDetail = `line ${i + 1}: expected JSON object`;
-        }
+        recordMalformedIfRelevant(rawLine, i + 1, 'expected JSON object');
         continue;
       }
-      if (!keyFilter) {
+      if (keyFilter === null) {
         cellUsageLines.push(rawLine);
       } else {
         const key = (parsed as { key?: unknown }).key;
@@ -229,6 +248,7 @@ export async function flushCellTerminalArtifacts(
     }
     proxyUsageLinesCount = cellUsageLines.length;
     proxyUsageBody = cellUsageLines.join('\n') + (cellUsageLines.length ? '\n' : '');
+    usageReadOk = true;
   } catch (err) {
     proxyUsageError = errorMessage(err);
   }
@@ -251,10 +271,12 @@ export async function flushCellTerminalArtifacts(
       );
     }
   }
-  const proxyWriteErr = tryWriteAtomic(proxySnapPath, proxyUsageBody);
-  if (proxyWriteErr) {
-    proxyUsageLinesCount = 0;
-    proxyUsageError = joinErrors(proxyUsageError, `write failed: ${proxyWriteErr}`);
+  if (usageReadOk) {
+    const proxyWriteErr = tryWriteAtomic(proxySnapPath, proxyUsageBody);
+    if (proxyWriteErr) {
+      proxyUsageLinesCount = 0;
+      proxyUsageError = joinErrors(proxyUsageError, `write failed: ${proxyWriteErr}`);
+    }
   }
 
   const ledgerSnapPath = join(opts.cellDir, 'ledger-snapshot.json');
@@ -265,7 +287,7 @@ export async function flushCellTerminalArtifacts(
     const ledgerSt = ledgerStatus({ ledgerPath: opts.ledgerPath, runId: opts.runId });
     const ledgerVf = verifyLedger(opts.ledgerPath);
     const perKey = Object.fromEntries(
-      opts.phaseKeys.map((k) => [k, readLedgerKeySpend(opts.ledgerPath, opts.runId, k)]),
+      (opts.phaseKeys ?? []).map((k) => [k, readLedgerKeySpend(ledgerSt.ledger, opts.runId, k)]),
     );
     ledgerVerifyOk = ledgerVf.ok;
     const serialized =
@@ -334,6 +356,32 @@ export async function flushCellTerminalArtifacts(
   return result;
 }
 
+function attachFlushMetadata(
+  target: unknown,
+  flush: TerminalArtifactFlushResult | undefined,
+  flushErr: unknown,
+): void {
+  if (!(target instanceof Error) || !Object.isExtensible(target)) return;
+  const annotated = target as Error & {
+    terminalFlush?: TerminalArtifactFlushResult;
+    terminalFlushError?: unknown;
+  };
+  if (flush !== undefined && !('terminalFlush' in annotated)) {
+    try {
+      annotated.terminalFlush = flush;
+    } catch {
+      // Preserve the original error even if properties are non-writable.
+    }
+  }
+  if (flushErr !== undefined && !('terminalFlushError' in annotated)) {
+    try {
+      annotated.terminalFlushError = flushErr;
+    } catch {
+      // Preserve the original error even if properties are non-writable.
+    }
+  }
+}
+
 /**
  * Executes a cell body and guarantees flushCellTerminalArtifacts() runs inside finally
  * before any cap_stop or runtime error propagates. Never swallows the original cell error.
@@ -345,7 +393,7 @@ export async function runCellWithTerminalFinally<T>(
   let caught: unknown = null;
   let hasError = false;
   let value!: T;
-  let flush!: TerminalArtifactFlushResult;
+  let flush: TerminalArtifactFlushResult | undefined;
   try {
     value = await body();
   } catch (err) {
@@ -353,24 +401,29 @@ export async function runCellWithTerminalFinally<T>(
     hasError = true;
   } finally {
     const errText = hasError ? errorMessage(caught) : null;
+    let flushErr: unknown = null;
+    let hasFlushErr = false;
     try {
       flush = await flushCellTerminalArtifacts({
         ...flushArgs(),
         errorBeforeFlush: errText,
       });
-    } catch (flushErr) {
-      if (!hasError) {
-        throw flushErr;
-      }
-      if (caught instanceof Error && Object.isExtensible(caught) && !('terminalFlushError' in caught)) {
-        try {
-          (caught as Error & { terminalFlushError?: unknown }).terminalFlushError = flushErr;
-        } catch {
-          // Preserve the original cell error even if it is frozen or non-writable.
-        }
-      }
+    } catch (err) {
+      flushErr = err;
+      hasFlushErr = true;
+    }
+    if (!hasFlushErr && flush?.manifest_error) {
+      const manifestErr = new Error(`terminal artifact manifest flush failed: ${flush.manifest_error}`);
+      attachFlushMetadata(manifestErr, flush, undefined);
+      flushErr = manifestErr;
+      hasFlushErr = true;
+    }
+    if (hasError) {
+      attachFlushMetadata(caught, flush, hasFlushErr ? flushErr : undefined);
+    } else if (hasFlushErr) {
+      throw flushErr;
     }
   }
   if (hasError) throw caught;
-  return { value, flush };
+  return { value, flush: flush! };
 }

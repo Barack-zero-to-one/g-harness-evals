@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RunnerError } from '../runner/errors.ts';
 import {
+  BudgetRun,
   closeLedgers,
   initLedger,
   ledgerStatus,
@@ -1040,6 +1041,7 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
 
     // events.jsonl write failed, yet cell-state, proxy usage, ledger, and manifest all persisted.
     expect(manifest.events_error).toContain('write failed:');
+    expect(manifest.events_count).toBe(0);
     expect(manifest.events_sha256).toBeNull();
     expect(manifest.cell_state_captured).toBe(true);
     expect(manifest.cell_state_error).toBeNull();
@@ -1048,6 +1050,7 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(manifest.ledger_error).toBeNull();
     expect(existsSync(manifest.ledger_snapshot_path)).toBe(true);
     expect(manifest.manifest_error).toBeNull();
+    expect((caught as Error & { terminalFlush?: TerminalArtifactFlushResult }).terminalFlush).toEqual(manifest);
 
     // Valid matching record kept in proxy-usage-snapshot.ndjson; damaged lines flagged and preserved separately.
     expect(manifest.proxy_usage_lines_count).toBe(1);
@@ -1061,7 +1064,49 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
       '42',
     ]);
 
-    // Also verify write isolation when proxy-usage-snapshot.ndjson itself cannot be written.
+    // Malformed line with an intact key belonging to another cell is NOT misattributed to a clean cell.
+    const cleanCellDir = join(runDir, 'clean-cell');
+    const cleanUsageLog = join(runDir, 'clean-usage.ndjson');
+    const otherCellTruncated = '{"key":"other-cell","usd":0.0';
+    const ownValid = JSON.stringify({ key: 'clean-phase', usd: 0.03 });
+    writeFileSync(cleanUsageLog, [otherCellTruncated, ownValid].join('\n') + '\n', 'utf8');
+    const cleanRes = await flushCellTerminalArtifacts({
+      cellDir: cleanCellDir,
+      cellId: 'CLEAN-CELL',
+      taskId: 'tsk-clean',
+      runId,
+      ledgerPath,
+      usageLogPath: cleanUsageLog,
+      phaseKeys: ['clean-phase'],
+      getEvents: () => [{ seq: 1 }],
+      fetchCellState: async () => ({ ok: true }),
+      errorBeforeFlush: null,
+    });
+    expect(cleanRes.proxy_usage_lines_count).toBe(1);
+    expect(cleanRes.proxy_usage_malformed_count).toBe(0);
+    expect(cleanRes.proxy_usage_malformed_path).toBeNull();
+    expect(cleanRes.proxy_usage_error).toBeNull();
+
+    // Empty phaseKeys ([]) matches 0 usage lines (never copies other cells' usage on a shared proxy).
+    const emptyKeysDir = join(runDir, 'empty-keys');
+    const emptyKeysRes = await flushCellTerminalArtifacts({
+      cellDir: emptyKeysDir,
+      cellId: 'EMPTY-KEYS',
+      taskId: null,
+      runId,
+      ledgerPath,
+      usageLogPath: cleanUsageLog,
+      phaseKeys: [],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(emptyKeysRes.proxy_usage_lines_count).toBe(0);
+    expect(readFileSync(emptyKeysRes.proxy_usage_snapshot_path, 'utf8')).toBe('');
+    expect(emptyKeysRes.proxy_usage_malformed_count).toBe(0);
+    expect(emptyKeysRes.proxy_usage_error).toBeNull();
+
+    // Also verify write isolation when proxy-usage-snapshot.ndjson itself cannot be written (phaseKeys: null = explicit unfiltered).
     const cellDir2 = join(runDir, 'cell2');
     mkdirSync(join(cellDir2, 'proxy-usage-snapshot.ndjson'), { recursive: true });
     const res2 = await flushCellTerminalArtifacts({
@@ -1071,7 +1116,7 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
       runId,
       ledgerPath,
       usageLogPath,
-      phaseKeys: [],
+      phaseKeys: null,
       getEvents: () => [{ seq: 1 }],
       fetchCellState: async () => ({}),
       errorBeforeFlush: null,
@@ -1083,5 +1128,181 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(res2.ledger_verify_ok).toBe(true);
     expect(res2.manifest_error).toBeNull();
     expect(existsSync(res2.manifest_path)).toBe(true);
+  });
+
+  test('Terminal flush preserves pre-existing events.jsonl on serialization error, canonicalizes .json ledger paths, and surfaces manifest/flush throws', async () => {
+    const runDir = join(tmp, 'review-regressions');
+    const cellDir = join(runDir, 'cell-preserve');
+    mkdirSync(cellDir, { recursive: true });
+
+    // Pre-existing events.jsonl and proxy-usage-snapshot.ndjson must survive collection/read errors intact.
+    const priorEvents = '{"seq":1,"kind":"prior_live_event"}\n';
+    const priorUsage = '{"key":"k1","usd":0.10}\n';
+    writeFileSync(join(cellDir, 'events.jsonl'), priorEvents, 'utf8');
+    writeFileSync(join(cellDir, 'proxy-usage-snapshot.ndjson'), priorUsage, 'utf8');
+    const unreadableUsageDir = join(runDir, 'usage-is-a-dir');
+    mkdirSync(unreadableUsageDir, { recursive: true });
+
+    // Open a SQLite ledger via a .json path to verify ledgerPaths() canonicalization in per_key snapshot.
+    const jsonLedgerPath = join(runDir, 'ledger.json');
+    const runId = 'canon-ledger-run';
+    const budgetRun = BudgetRun.openLease({
+      runId,
+      leaseUsd: 5.0,
+      ledgerPath: jsonLedgerPath,
+      maxOutputTokens: SHARED_PROXY_MAX_OUTPUT_TOKENS,
+    });
+    const resId = budgetRun.reserve(1.0, 'openai:gpt-6.3-astra chat [k1]');
+    budgetRun.settle(resId, { usd: 0.25, input_tokens: 100, output_tokens: 50 });
+
+    const preserveRes = await flushCellTerminalArtifacts({
+      cellDir,
+      cellId: 'PRESERVE-TEST',
+      taskId: 'tsk-preserve',
+      runId,
+      ledgerPath: jsonLedgerPath,
+      usageLogPath: unreadableUsageDir,
+      phaseKeys: ['k1'],
+      getEvents: () => [{ bad: 1n }],
+      fetchCellState: async () => ({ ok: true }),
+      errorBeforeFlush: null,
+    });
+
+    expect(preserveRes.events_error).not.toBeNull();
+    expect(preserveRes.events_count).toBe(0);
+    expect(preserveRes.events_sha256).toBeNull();
+    expect(readFileSync(join(cellDir, 'events.jsonl'), 'utf8')).toBe(priorEvents);
+
+    expect(preserveRes.proxy_usage_error).not.toBeNull();
+    expect(preserveRes.proxy_usage_lines_count).toBe(0);
+    expect(readFileSync(join(cellDir, 'proxy-usage-snapshot.ndjson'), 'utf8')).toBe(priorUsage);
+
+    expect(preserveRes.ledger_verify_ok).toBe(true);
+    expect(preserveRes.ledger_error).toBeNull();
+    const ledgerSnap = JSON.parse(readFileSync(preserveRes.ledger_snapshot_path, 'utf8')) as {
+      per_key: Record<string, { usd: number; requests: number; open: number }>;
+    };
+    expect(ledgerSnap.per_key.k1.usd).toBeCloseTo(0.25, 6);
+    expect(ledgerSnap.per_key.k1.requests).toBe(1);
+
+    // runCellWithTerminalFinally: flushArgs throwing rethrows when body succeeds, and attaches terminalFlushError when body throws.
+    const flushBoom = new Error('flushArgs boom');
+    await expect(
+      runCellWithTerminalFinally(
+        async () => 'ok',
+        () => {
+          throw flushBoom;
+        },
+      ),
+    ).rejects.toBe(flushBoom);
+
+    const bodyBoom = new Error('body boom') as Error & { terminalFlushError?: unknown };
+    await expect(
+      runCellWithTerminalFinally(
+        async () => {
+          throw bodyBoom;
+        },
+        () => {
+          throw flushBoom;
+        },
+      ),
+    ).rejects.toBe(bodyBoom);
+    expect(bodyBoom.terminalFlushError).toBe(flushBoom);
+
+    // runCellWithTerminalFinally: manifest write failure throws when body succeeds, and attaches terminalFlush + terminalFlushError when body throws.
+    const blockedManifestDir = join(runDir, 'blocked-manifest');
+    mkdirSync(join(blockedManifestDir, 'terminal-artifacts-manifest.json'), { recursive: true });
+    const manifestOpts = () => ({
+      cellDir: blockedManifestDir,
+      cellId: 'BLOCKED-MANIFEST',
+      taskId: null,
+      runId,
+      ledgerPath: jsonLedgerPath,
+      usageLogPath: join(runDir, 'absent-usage.ndjson'),
+      phaseKeys: [] as readonly string[],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+    });
+
+    let okManifestErr: (Error & { terminalFlush?: TerminalArtifactFlushResult }) | null = null;
+    try {
+      await runCellWithTerminalFinally(async () => 'ok', manifestOpts);
+    } catch (err) {
+      okManifestErr = err as Error & { terminalFlush?: TerminalArtifactFlushResult };
+    }
+    expect(okManifestErr).toBeInstanceOf(Error);
+    expect(okManifestErr?.message).toContain('manifest flush failed');
+    expect(okManifestErr?.terminalFlush?.manifest_error).toContain('write failed:');
+
+    const bodyErr2 = new Error('cell body failed') as Error & {
+      terminalFlush?: TerminalArtifactFlushResult;
+      terminalFlushError?: unknown;
+    };
+    await expect(
+      runCellWithTerminalFinally(async () => {
+        throw bodyErr2;
+      }, manifestOpts),
+    ).rejects.toBe(bodyErr2);
+    expect(bodyErr2.terminalFlush?.manifest_error).toContain('write failed:');
+    expect(bodyErr2.terminalFlushError).toBeInstanceOf(Error);
+  });
+
+  test('RunProxy.status() throws HE-PROXY-003 when unreachable and usageLines() without key returns all keys', async () => {
+    const dir = join(tmp, 'proxy-status-unfiltered');
+    mkdirSync(dir, { recursive: true });
+    const stub = startLocalResponsesStub(
+      new Map([
+        ['call-1', [{ inputTokens: 100, outputTokens: 20 }]],
+        ['call-2', [{ inputTokens: 120, outputTokens: 30 }]],
+      ]),
+    );
+    const proxy = await RunProxy.start({
+      runId: 'proxy-status-unfiltered-run',
+      runDir: join(dir, 'proxy'),
+      ledgerPath: join(dir, 'ledger.sqlite'),
+      leaseUsd: 5.0,
+      allowModels: [MODEL_ID],
+      maxOutputTokens: 16_384,
+      reservationWaitMs: SHARED_PROXY_RESERVATION_WAIT_MS,
+      reachableFromContainers: false,
+      upstream: { openai: stub.url },
+      env: makeStrippedProxyEnv(dir),
+      newRun: true,
+    });
+    try {
+      const slot1 = trialSlug('unfiltered-slot-1');
+      const slot2 = trialSlug('unfiltered-slot-2');
+      const k1 = trialKey(slot1);
+      const k2 = trialKey(slot2);
+      const b1 = trialToken(slot1);
+      const b2 = trialToken(slot2);
+      await proxy.bind(slot1, k1, b1, [MODEL_ID]);
+      await proxy.bind(slot2, k2, b2, [MODEL_ID]);
+
+      const r1 = await postResponses(proxy.baseUrlFor(slot1, 'openai', false), b1, 'call-1', 16_384);
+      expect(r1.status).toBe(200);
+      await r1.text();
+      await proxy.finalize(slot1);
+      const r2 = await postResponses(proxy.baseUrlFor(slot2, 'openai', false), b2, 'call-2', 16_384);
+      expect(r2.status).toBe(200);
+      await r2.text();
+      await proxy.finalize(slot2);
+
+      const allLines = proxy.usageLines();
+      expect(allLines.length).toBe(2);
+      expect(allLines.map((l) => l.key)).toEqual([k1, k2]);
+      expect(proxy.usageLines(k1).length).toBe(1);
+      expect(proxy.usageLines(k2).length).toBe(1);
+    } finally {
+      await proxy.stop();
+      stub.stop();
+    }
+
+    const unreachableErr = await proxy.status().then(
+      () => null,
+      (err) => err,
+    );
+    expect(unreachableErr).toBeInstanceOf(RunnerError);
+    expect((unreachableErr as RunnerError).code).toBe('HE-PROXY-003');
   });
 });
