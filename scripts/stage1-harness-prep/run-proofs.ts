@@ -37,20 +37,28 @@ import {
   validateStrippedReviewBundle,
 } from './index.ts';
 
-const TARGET_MODULE_CLUSTER_PATHS: readonly string[] = [
+// Covers all 18 evaluated cases (14 blind defects across 10 clusters + 4 clean controls across 4 clusters = 14 unique primary target paths + companion/caller files)
+const TARGET_MODULE_EXCLUSION_PATHS: readonly string[] = [
   'lib/factory-scorecard.ts',
   'bin/gstack-capy-install',
   'careful/bin/check-careful.sh',
   'lib/redact-patterns.ts',
   'lib/outside-review-result.ts',
+  'bin/gstack-outside-voice',
   'setup',
   'lib/capy-review-pass.js',
   'lib/ship-queue-land-direct.ts',
   'lib/skill-route.ts',
+  'bin/gstack-skill-route',
   'lib/review-risk.ts',
   'lib/gbrain-local-status.ts',
+  'bin/gstack-config',
+  'bin/gstack-gbrain-detect',
   'lib/gstack-memory-helpers.ts',
+  'bin/gstack-gbrain-sync.ts',
+  'bin/gstack-memory-ingest.ts',
   'scripts/write-version-files.sh',
+  'scripts/build.sh',
   'bin/gstack-artifacts-init',
 ] as const;
 
@@ -337,58 +345,107 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
       },
     });
 
-    // P5: Stripped /opt/gstack-review-v1.113.1.0:ro allowlisted bundle 0-overlap leak validator
+    // P5: Stripped /opt/gstack-review-v1.113.1.0:ro allowlisted bundle validator:
+    //  - 0-overlap across all 18 cases' target modules + companions
+    //  - transitive import / binary-strings leak scan (drops gstack-state-matrix, gstack-contributor-mode, gstack-review-scope, gstack-skill-route, gstack-config)
+    //  - complete sourced .sh/.ts closure + offline single-commit exit 0 smoke test
+    const cleanEntries = [
+      { relPath: 'review/SKILL.md', content: '# Review Skill v1.113.1.0\n' },
+      { relPath: 'review/checklist.md', content: '# Review Checklist\n' },
+      { relPath: 'review/sections/preamble.md', content: '# Preamble\n' },
+      { relPath: 'review/sections/edge-case-audit.md', content: '# Edge Case Audit\n' },
+      { relPath: 'review/sections/shared-code-reuse.md', content: '# Reuse\n' },
+      { relPath: 'review/references/blocker-gate.md', content: '# Blocker Gate\n' },
+      { relPath: 'review/references/secondary-flows.md', content: '# Secondary Flows\n' },
+      { relPath: 'bin/gstack-state-root.sh', content: '#!/usr/bin/env bash\nGSTACK_STATE_ROOT="${GSTACK_STATE_ROOT:-/tmp/gstack-state}"\n' },
+      { relPath: 'bin/gstack-session-kind', content: '#!/usr/bin/env bash\necho "${GSTACK_SESSION_KIND:-unattended}"\n' },
+      { relPath: 'bin/gstack-lock.sh', content: '#!/usr/bin/env bash\ngstack_lock() { return 0; }\n' },
+      { relPath: 'bin/gstack-lab-env.sh', content: '#!/usr/bin/env bash\nGSTACK_OFFLINE=1\n' },
+      { relPath: 'bin/gstack-wtree', content: '#!/usr/bin/env bash\ngit rev-parse --show-toplevel\n' },
+      { relPath: 'bin/gstack-slug', content: '#!/usr/bin/env bash\necho "offline-fixture"\n' },
+      { relPath: 'lib/default-base.ts', content: 'export function resolveDefaultBase(): string { return "HEAD"; }\n' },
+      { relPath: 'lib/diff-scope.ts', content: 'import { resolveDefaultBase } from "./default-base.ts";\nexport function diffScope(): string { return resolveDefaultBase(); }\n' },
+      { relPath: 'bin/gstack-skill-start', content: '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "$0")" && pwd)"\nsource "$DIR/gstack-state-root.sh"\nsource "$DIR/gstack-lock.sh"\nsource "$DIR/gstack-lab-env.sh"\necho "skill_start=ok"\n' },
+      { relPath: 'bin/gstack-review-precision', content: '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "$0")" && pwd)"\nsource "$DIR/gstack-state-root.sh"\necho "review_precision=ok"\n' },
+      { relPath: 'bin/gstack-gate-diff', content: '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "$0")" && pwd)"\nsource "$DIR/gstack-state-root.sh"\ngit rev-parse HEAD >/dev/null\necho "gate_diff=ok"\n' },
+      { relPath: 'bin/gstack-review-log', content: '#!/usr/bin/env bash\nset -euo pipefail\nDIR="$(cd "$(dirname "$0")" && pwd)"\nsource "$DIR/gstack-state-root.sh"\nsource "$DIR/gstack-lock.sh"\necho "review_log=ok"\n' },
+    ];
+    const bundleRoot = join(root, 'p5-bundle');
+    for (const ent of cleanEntries) {
+      const full = join(bundleRoot, ent.relPath);
+      mkdirSync(join(full, '..'), { recursive: true });
+      writeFileSync(full, ent.content, { mode: ent.relPath.startsWith('bin/') ? 0o755 : 0o644 });
+    }
     const cleanBundle = validateStrippedReviewBundle({
-      excludedTargetPaths: TARGET_MODULE_CLUSTER_PATHS,
-      entries: [
-        { relPath: 'review/SKILL.md', content: '# Review Skill v1.113.1.0\n' },
-        { relPath: 'review/checklist.md', content: '# Review Checklist\n' },
-        { relPath: 'review/sections/preamble.md', content: '# Preamble\n' },
-        { relPath: 'review/sections/edge-case-audit.md', content: '# Edge Case Audit\n' },
-        { relPath: 'review/sections/shared-code-reuse.md', content: '# Reuse\n' },
-        { relPath: 'review/references/blocker-gate.md', content: '# Blocker Gate\n' },
-        { relPath: 'review/references/secondary-flows.md', content: '# Secondary Flows\n' },
-        { relPath: 'bin/gstack-skill-start', content: '#!/usr/bin/env bash\n' },
-        { relPath: 'bin/gstack-review-precision', content: '#!/usr/bin/env bash\n' },
-        { relPath: 'bin/gstack-gate-diff', content: '#!/usr/bin/env bash\n' },
-        { relPath: 'bin/gstack-review-log', content: '#!/usr/bin/env bash\n' },
-      ],
+      rootDir: bundleRoot,
+      excludedTargetPaths: TARGET_MODULE_EXCLUSION_PATHS,
     });
+    // Smoke-run all 4 review helper commands against single-commit HEAD offline
+    const smokeExits = ['gstack-skill-start', 'gstack-review-precision', 'gstack-gate-diff', 'gstack-review-log'].map((cmd) => {
+      try {
+        execFileSync('bash', [join(bundleRoot, 'bin', cmd)], { cwd: ws, stdio: 'pipe' });
+        return 0;
+      } catch {
+        return 1;
+      }
+    });
+    const fakeCompiledLeak = Buffer.concat([
+      Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00, 0x00]),
+      Buffer.from('bundled://lib/review-risk.ts\0test/helpers/mock.ts\0', 'latin1'),
+    ]);
     const leakyBundle = validateStrippedReviewBundle({
-      excludedTargetPaths: TARGET_MODULE_CLUSTER_PATHS,
+      excludedTargetPaths: TARGET_MODULE_EXCLUSION_PATHS,
       entries: [
-        { relPath: 'review/SKILL.md', content: '# Review Skill\n' },
-        { relPath: 'review/checklist.md', content: '# Checklist\n' },
-        { relPath: 'review/references/blocker-gate.md', content: '# Blocker Gate\n' },
-        { relPath: 'lib/review-risk.ts', content: '// post-fix target module leak!\n' },
+        ...cleanEntries,
+        { relPath: 'bin/gstack-state-matrix', content: fakeCompiledLeak },
+        { relPath: 'bin/gstack-contributor-mode', content: '#!/usr/bin/env bash\n' },
+        { relPath: 'bin/gstack-review-scope', content: '#!/usr/bin/env bash\n' },
+        { relPath: 'bin/gstack-config', content: '#!/usr/bin/env bash\n' },
+        { relPath: 'lib/review-risk.ts', content: '// post-fix target module leak\n' },
         { relPath: 'CHANGELOG.md', content: '# Changelog leak\n' },
         { relPath: 'test/review.test.ts', content: '// test leak\n' },
         { relPath: 'docs/architecture.md', content: '# docs leak\n' },
         { relPath: '.git/HEAD', content: 'ref: refs/heads/main\n' },
       ],
     });
+    const brokenClosureBundle = validateStrippedReviewBundle({
+      excludedTargetPaths: TARGET_MODULE_EXCLUSION_PATHS,
+      entries: cleanEntries.filter((e) => e.relPath !== 'bin/gstack-state-root.sh'),
+    });
     checks.push({
       id: 'S1-PROOF-5',
-      name: 'Stripped /opt/gstack-review-v1.113.1.0:ro allowlisted bundle 0-overlap leak validator (14 target paths + CHANGELOG/test/docs/.git)',
+      name: 'Stripped /opt/gstack-review-v1.113.1.0:ro anti-leak validator (18-case exclusions, binary strings/import scan, clean sourced .sh/.ts closure exit 0)',
       pass:
         cleanBundle.valid === true &&
         cleanBundle.target_overlap_count === 0 &&
+        cleanBundle.leaky_helper_count === 0 &&
+        cleanBundle.content_or_binary_leak_count === 0 &&
+        cleanBundle.broken_source_closure_count === 0 &&
         cleanBundle.forbidden_path_count === 0 &&
         typeof cleanBundle.manifest_sha256 === 'string' &&
         cleanBundle.manifest_sha256.length === 64 &&
+        smokeExits.every((c) => c === 0) &&
         leakyBundle.valid === false &&
-        leakyBundle.target_overlap_count === 1 &&
+        leakyBundle.leaky_helper_count === 4 &&
+        leakyBundle.content_or_binary_leak_count >= 1 &&
+        leakyBundle.target_overlap_count >= 1 &&
         leakyBundle.forbidden_path_count === 4 &&
-        leakyBundle.manifest_sha256 === null,
+        leakyBundle.manifest_sha256 === null &&
+        brokenClosureBundle.valid === false &&
+        brokenClosureBundle.missing_required_count === 1 &&
+        brokenClosureBundle.broken_source_closure_count >= 1,
       detail: {
         clean_valid: cleanBundle.valid,
         clean_file_count: cleanBundle.file_count,
-        clean_target_overlap_count: cleanBundle.target_overlap_count,
         clean_manifest_sha256: cleanBundle.manifest_sha256,
-        leaky_valid: leakyBundle.valid,
+        offline_single_commit_smoke_exits: smokeExits,
+        leaky_helper_count: leakyBundle.leaky_helper_count,
+        leaky_content_or_binary_leak_count: leakyBundle.content_or_binary_leak_count,
         leaky_target_overlap_count: leakyBundle.target_overlap_count,
         leaky_forbidden_path_count: leakyBundle.forbidden_path_count,
-        excluded_target_module_count: TARGET_MODULE_CLUSTER_PATHS.length,
+        broken_closure_missing_required: brokenClosureBundle.missing_required_count,
+        broken_closure_source_errors: brokenClosureBundle.broken_source_closure_count,
+        excluded_target_and_companion_path_count: TARGET_MODULE_EXCLUSION_PATHS.length,
       },
     });
 

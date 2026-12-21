@@ -368,34 +368,61 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
     expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-unpriced-99', store: false, max_output_tokens: 32_768, input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0StoppedError);
   });
 
-  test('validateStrippedReviewBundle proves 0-overlap against all 14 target modules and refuses CHANGELOG/test/docs/.git/traversal/symlinks', () => {
+  test('validateStrippedReviewBundle enforces 18-case exclusions, transitive binary-strings leak scan, banned leaky helpers, and complete sourced .sh/.ts closure', () => {
     const targets = [
       'lib/factory-scorecard.ts', 'bin/gstack-capy-install', 'careful/bin/check-careful.sh',
-      'lib/redact-patterns.ts', 'lib/outside-review-result.ts', 'setup', 'lib/capy-review-pass.js',
-      'lib/ship-queue-land-direct.ts', 'lib/skill-route.ts', 'lib/review-risk.ts',
-      'lib/gbrain-local-status.ts', 'lib/gstack-memory-helpers.ts', 'scripts/write-version-files.sh',
-      'bin/gstack-artifacts-init',
+      'lib/redact-patterns.ts', 'lib/outside-review-result.ts', 'bin/gstack-outside-voice',
+      'setup', 'lib/capy-review-pass.js', 'lib/ship-queue-land-direct.ts', 'lib/skill-route.ts',
+      'bin/gstack-skill-route', 'lib/review-risk.ts', 'lib/gbrain-local-status.ts',
+      'bin/gstack-config', 'bin/gstack-gbrain-detect', 'lib/gstack-memory-helpers.ts',
+      'bin/gstack-gbrain-sync.ts', 'bin/gstack-memory-ingest.ts', 'scripts/write-version-files.sh',
+      'scripts/build.sh', 'bin/gstack-artifacts-init',
     ];
-    const clean = validateStrippedReviewBundle({
-      excludedTargetPaths: targets,
-      entries: [
-        { relPath: 'review/SKILL.md', content: '# Review Skill' },
-        { relPath: 'review/checklist.md', content: '# Checklist' },
-        { relPath: 'review/references/blocker-gate.md', content: '# Gate' },
-        { relPath: 'bin/gstack-gate-diff', content: '#!/bin/sh' },
-      ],
-    });
+    const cleanEntries = [
+      { relPath: 'review/SKILL.md', content: '# Review Skill' },
+      { relPath: 'review/checklist.md', content: '# Checklist' },
+      { relPath: 'review/references/blocker-gate.md', content: '# Gate' },
+      { relPath: 'bin/gstack-state-root.sh', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-session-kind', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-lock.sh', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-lab-env.sh', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-wtree', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-slug', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'lib/default-base.ts', content: 'export const base = "HEAD";\n' },
+      { relPath: 'lib/diff-scope.ts', content: 'import { base } from "./default-base.ts";\nexport const s = base;\n' },
+      { relPath: 'bin/gstack-skill-start', content: '#!/usr/bin/env bash\nsource "$DIR/gstack-state-root.sh"\n' },
+      { relPath: 'bin/gstack-review-precision', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-gate-diff', content: '#!/usr/bin/env bash\n' },
+      { relPath: 'bin/gstack-review-log', content: '#!/usr/bin/env bash\nsource "$DIR/gstack-lock.sh"\n' },
+    ];
+    const clean = validateStrippedReviewBundle({ excludedTargetPaths: targets, entries: cleanEntries });
     expect(clean.valid).toBe(true);
     expect(clean.target_overlap_count).toBe(0);
+    expect(clean.leaky_helper_count).toBe(0);
+    expect(clean.content_or_binary_leak_count).toBe(0);
+    expect(clean.broken_source_closure_count).toBe(0);
     expect(clean.manifest_sha256).toMatch(/^[a-f0-9]{64}$/);
 
-    // Injecting ANY excluded target module, CHANGELOG, test, docs, .git, or traversal fails closed
+    // Missing required sourced .sh file fails closed on both MISSING_REQUIRED_FILE and BROKEN_SOURCE_CLOSURE
+    const missingSh = validateStrippedReviewBundle({
+      excludedTargetPaths: targets,
+      entries: cleanEntries.filter((e) => e.relPath !== 'bin/gstack-state-root.sh'),
+    });
+    expect(missingSh.valid).toBe(false);
+    expect(missingSh.missing_required_count).toBe(1);
+    expect(missingSh.broken_source_closure_count).toBe(1);
+
+    // Compiled binary containing embedded string reference to excluded module or test/helpers/ fails closed
+    const binLeak = Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x00]), Buffer.from('lib/outside-review-result.ts\0test/helpers/x.ts\0')]);
     const bad = validateStrippedReviewBundle({
       excludedTargetPaths: targets,
       entries: [
-        { relPath: 'review/SKILL.md', content: '# Review Skill' },
-        { relPath: 'review/checklist.md', content: '# Checklist' },
-        { relPath: 'review/references/blocker-gate.md', content: '# Gate' },
+        ...cleanEntries.filter((e) => e.relPath !== 'bin/gstack-gate-diff'),
+        { relPath: 'bin/gstack-gate-diff', content: binLeak },
+        { relPath: 'bin/gstack-state-matrix', content: '#!/usr/bin/env bash' },
+        { relPath: 'bin/gstack-contributor-mode', content: '#!/usr/bin/env bash' },
+        { relPath: 'bin/gstack-review-scope', content: '#!/usr/bin/env bash' },
+        { relPath: 'bin/gstack-skill-route', content: '#!/usr/bin/env bash' },
         { relPath: 'lib/factory-scorecard.ts', content: 'leak' },
         { relPath: 'CHANGELOG.md', content: 'leak' },
         { relPath: 'test/x.test.ts', content: 'leak' },
@@ -405,7 +432,9 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
       ],
     });
     expect(bad.valid).toBe(false);
-    expect(bad.target_overlap_count).toBe(1);
+    expect(bad.leaky_helper_count).toBe(4);
+    expect(bad.content_or_binary_leak_count).toBeGreaterThanOrEqual(1);
+    expect(bad.target_overlap_count).toBeGreaterThanOrEqual(1);
     expect(bad.forbidden_path_count).toBe(4);
     expect(bad.manifest_sha256).toBeNull();
   });
