@@ -985,6 +985,8 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(manifest.cell_state_captured).toBe(false);
     expect(manifest.cell_state_error).toContain('bridge offline');
     expect(manifest.ledger_verify_ok).toBe(false);
+    expect(manifest.ledger_error).not.toBeNull();
+    expect(manifest.proxy_usage_error).toContain('usage log missing:');
     expect(manifest.manifest_error).toBeNull();
     expect(manifest.proxy_usage_malformed_count).toBe(0);
     expect(manifest.proxy_usage_malformed_path).toBeNull();
@@ -1226,6 +1228,26 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(reflushRes.ledger_verify_ok).toBe(false);
     expect(reflushRes.ledger_error).not.toBeNull();
     expect(readFileSync(reflushRes.ledger_snapshot_path, 'utf8')).toBe(priorLedgerSnap);
+
+    // Missing (disappeared) usage log and ledger files on re-flush must also preserve prior snapshots and report errors.
+    const missingReflushRes = await flushCellTerminalArtifacts({
+      cellDir,
+      cellId: 'PRESERVE-TEST',
+      taskId: 'tsk-preserve',
+      runId,
+      ledgerPath: join(runDir, 'disappeared-ledger.sqlite'),
+      usageLogPath: join(runDir, 'disappeared-usage.ndjson'),
+      phaseKeys: ['k1'],
+      getEvents: () => [{ seq: 2 }],
+      fetchCellState: async () => ({ ok: true }),
+      errorBeforeFlush: null,
+    });
+    expect(missingReflushRes.proxy_usage_error).toContain('usage log missing:');
+    expect(missingReflushRes.proxy_usage_lines_count).toBe(0);
+    expect(readFileSync(missingReflushRes.proxy_usage_snapshot_path, 'utf8')).toBe(priorUsage);
+    expect(missingReflushRes.ledger_verify_ok).toBe(false);
+    expect(missingReflushRes.ledger_error).not.toBeNull();
+    expect(readFileSync(missingReflushRes.ledger_snapshot_path, 'utf8')).toBe(priorLedgerSnap);
 
     // runCellWithTerminalFinally: flushArgs throwing rethrows when body succeeds, and attaches terminalFlushError when body throws.
     const flushBoom = new Error('flushArgs boom');

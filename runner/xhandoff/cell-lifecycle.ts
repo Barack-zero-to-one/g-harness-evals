@@ -215,40 +215,53 @@ export async function flushCellTerminalArtifacts(
       firstMalformedDetail = `line ${lineNo}: ${detail}`;
     }
   };
-  try {
-    const allUsageRaw = existsSync(opts.usageLogPath) ? readFileSync(opts.usageLogPath, 'utf8') : '';
-    const rawLines = allUsageRaw.split('\n');
-    const cellUsageLines: string[] = [];
-    for (let i = 0; i < rawLines.length; i++) {
-      const rawLine = rawLines[i].replace(/\r$/, '');
-      if (!rawLine.trim()) continue;
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(rawLine);
-      } catch (err) {
-        recordMalformed(rawLine, i + 1, errorMessage(err));
-        continue;
+  const usageLogExists = existsSync(opts.usageLogPath);
+  if (!usageLogExists) {
+    if (existsSync(proxySnapPath)) {
+      proxyUsageError = `usage log missing: ${opts.usageLogPath}`;
+    } else {
+      const preOpenEmpty = opts.phaseKeys !== null && opts.phaseKeys.length === 0;
+      if (!preOpenEmpty) {
+        proxyUsageError = `usage log missing: ${opts.usageLogPath}`;
       }
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        recordMalformed(rawLine, i + 1, 'expected JSON object');
-        continue;
-      }
-      if (keyFilter === null) {
-        cellUsageLines.push(rawLine);
-      } else {
-        const key = (parsed as { key?: unknown }).key;
-        if (typeof key !== 'string' || !key.length) {
-          recordMalformed(rawLine, i + 1, 'missing or non-string key');
-        } else if (keyFilter.has(key)) {
+      usageReadOk = true;
+    }
+  } else {
+    try {
+      const allUsageRaw = readFileSync(opts.usageLogPath, 'utf8');
+      const rawLines = allUsageRaw.split('\n');
+      const cellUsageLines: string[] = [];
+      for (let i = 0; i < rawLines.length; i++) {
+        const rawLine = rawLines[i].replace(/\r$/, '');
+        if (!rawLine.trim()) continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(rawLine);
+        } catch (err) {
+          recordMalformed(rawLine, i + 1, errorMessage(err));
+          continue;
+        }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          recordMalformed(rawLine, i + 1, 'expected JSON object');
+          continue;
+        }
+        if (keyFilter === null) {
           cellUsageLines.push(rawLine);
+        } else {
+          const key = (parsed as { key?: unknown }).key;
+          if (typeof key !== 'string' || !key.length) {
+            recordMalformed(rawLine, i + 1, 'missing or non-string key');
+          } else if (keyFilter.has(key)) {
+            cellUsageLines.push(rawLine);
+          }
         }
       }
+      proxyUsageLinesCount = cellUsageLines.length;
+      proxyUsageBody = cellUsageLines.join('\n') + (cellUsageLines.length ? '\n' : '');
+      usageReadOk = true;
+    } catch (err) {
+      proxyUsageError = errorMessage(err);
     }
-    proxyUsageLinesCount = cellUsageLines.length;
-    proxyUsageBody = cellUsageLines.join('\n') + (cellUsageLines.length ? '\n' : '');
-    usageReadOk = true;
-  } catch (err) {
-    proxyUsageError = errorMessage(err);
   }
   if (malformedRawLines.length > 0) {
     proxyUsageMalformedCount = malformedRawLines.length;
@@ -284,27 +297,31 @@ export async function flushCellTerminalArtifacts(
   try {
     const ledgerSt = ledgerStatus({ ledgerPath: opts.ledgerPath, runId: opts.runId });
     const ledgerVf = verifyLedger(opts.ledgerPath);
-    const perKey = Object.fromEntries(
-      (opts.phaseKeys ?? []).map((k) => [k, readLedgerKeySpend(ledgerSt.ledger, opts.runId, k)]),
-    );
     ledgerVerifyOk = ledgerVf.ok;
-    const serialized =
-      JSON.stringify(
-        {
-          captured_at: new Date().toISOString(),
-          run_id: opts.runId,
-          verify: ledgerVf,
-          status: ledgerSt,
-          per_key: perKey,
-        },
-        null,
-        2,
-      ) + '\n';
-    const writeErr = tryWriteAtomic(ledgerSnapPath, serialized);
-    if (writeErr) {
-      ledgerError = `write failed: ${writeErr}`;
+    if (ledgerSt.state === 'missing' || !existsSync(ledgerSt.ledger)) {
+      ledgerError = ledgerVf.problems[0] ?? `ledger missing: ${ledgerSt.ledger}`;
     } else {
-      ledgerWritten = true;
+      const perKey = Object.fromEntries(
+        (opts.phaseKeys ?? []).map((k) => [k, readLedgerKeySpend(ledgerSt.ledger, opts.runId, k)]),
+      );
+      const serialized =
+        JSON.stringify(
+          {
+            captured_at: new Date().toISOString(),
+            run_id: opts.runId,
+            verify: ledgerVf,
+            status: ledgerSt,
+            per_key: perKey,
+          },
+          null,
+          2,
+        ) + '\n';
+      const writeErr = tryWriteAtomic(ledgerSnapPath, serialized);
+      if (writeErr) {
+        ledgerError = `write failed: ${writeErr}`;
+      } else {
+        ledgerWritten = true;
+      }
     }
   } catch (err) {
     ledgerError = errorMessage(err);
