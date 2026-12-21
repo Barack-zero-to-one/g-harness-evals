@@ -1,4 +1,5 @@
 export {
+  FORBIDDEN_LIVE_MOCK_ENV_VARS,
   STAGE0_DEFAULT_CONFIG,
   STAGE0_EXIT_CODES,
   STAGE0_LOCK_SCHEMA,
@@ -13,6 +14,8 @@ export {
   type HaltUnknownCostInput,
   type HaltUnknownCostResult,
   type LiveDispatchCheck,
+  type LiveStage0AdapterLaunchEnv,
+  type LiveStage0LaunchValidationResult,
   type OpenEnforcerOptions,
   type OverheadCategory,
   type RecordVmOverheadInput,
@@ -48,6 +51,7 @@ export {
 } from './enforcer.ts';
 
 export {
+  assertValidEnforcementBinding,
   parseAnthropicResponseUsage,
   startUdsProxyBridge,
   type ParsedAnthropicUsageResult,
@@ -56,3 +60,10 @@ export {
   type UdsProxyBridge,
   type UdsProxyBridgeOptions,
 } from './uds-bridge.ts';
+
+export {
+  launchLiveStage0Proxy,
+  validateLiveStage0LaunchConfig,
+  type LiveStage0EnforcementBinding,
+  type LiveStage0LaunchConfig,
+} from './live-launcher.ts';

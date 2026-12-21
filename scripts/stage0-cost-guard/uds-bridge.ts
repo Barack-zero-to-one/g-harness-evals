@@ -39,11 +39,12 @@ import {
   type ServerResponse,
 } from 'node:http';
 import { dirname, resolve } from 'node:path';
-import type { Stage0CostEnforcer } from './enforcer.ts';
+import { Stage0CostEnforcer } from './enforcer.ts';
 import { computeAnthropicRequestUpperBound } from './pricing.ts';
 import {
   STAGE0_PAID_CALLS_LOCKED,
   Stage0BudgetExceededError,
+  Stage0IntegrityError,
   Stage0PaidCallsLockedError,
   Stage0StoppedError,
   type TokenUsage,
@@ -79,8 +80,19 @@ export interface UdsProxyBridgeOptions {
   allowedMethods?: readonly string[];
   /** Optional socket file mode (defaults to 0o660). */
   socketMode?: number;
-  /** Optional per-call pre-dispatch cost enforcement backed by Stage0CostEnforcer. */
-  enforcement?: UdsBridgeEnforcementOptions;
+  /** Mandatory per-call pre-dispatch cost enforcement backed by a verified Stage0CostEnforcer. */
+  enforcement: UdsBridgeEnforcementOptions;
+}
+
+export interface UnenforcedRouteTestRelayOptions {
+  socketPath: string;
+  upstreamPort: number;
+  upstreamHost?: string;
+  allowedPaths: readonly string[];
+  allowedMethods?: readonly string[];
+  socketMode?: number;
+  /** Explicit test-only sentinel preventing accidental live use. */
+  testOnlyIsolationAck: 'UNENFORCED_ROUTE_ISOLATION_TEST_ONLY';
 }
 
 export interface UdsBridgeAuditEntry {
@@ -296,14 +308,100 @@ function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<Buffer
 }
 
 /**
- * Starts the allowlisting UDS-to-loopback HTTP bridge (optionally with strict
- * per-call pre-dispatch Stage0CostEnforcer reservation & settlement).
- * Fails closed if upstreamHost is not loopback or allowedPaths is empty.
+ * Strictly validates that `enforcement` binds a real, verified Stage0CostEnforcer
+ * instance (with intact ledger file and integrity_ok === true) plus a non-empty caseId.
+ * Fails closed with HE-STAGE0-ENFORCEMENT-REQUIRED before any socket is bound.
+ */
+export function assertValidEnforcementBinding(
+  enforcement: unknown,
+): {
+  enforcement: UdsBridgeEnforcementOptions;
+  caseId: string;
+  enforcer: Stage0CostEnforcer;
+  status: ReturnType<Stage0CostEnforcer['status']>;
+  ledgerPath: string;
+} {
+  if (!enforcement || typeof enforcement !== 'object') {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      'UDS proxy bridge refused to start: enforcement binding { enforcer, caseId } is required and cannot be null or omitted.',
+    );
+  }
+  const raw = enforcement as Record<string, unknown>;
+  const caseId = typeof raw.caseId === 'string' ? raw.caseId.trim() : '';
+  if (!caseId) {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      'UDS proxy bridge refused to start: enforcement.caseId must be a non-empty string.',
+    );
+  }
+  const enforcer = raw.enforcer;
+  if (
+    !(enforcer instanceof Stage0CostEnforcer) ||
+    typeof enforcer.reserve !== 'function' ||
+    typeof enforcer.settle !== 'function' ||
+    typeof enforcer.haltUnknownCost !== 'function' ||
+    typeof enforcer.status !== 'function'
+  ) {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      'UDS proxy bridge refused to start: enforcement.enforcer must be a real bound Stage0CostEnforcer instance.',
+    );
+  }
+  let status: ReturnType<Stage0CostEnforcer['status']>;
+  try {
+    status = enforcer.status();
+  } catch (err) {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      `UDS proxy bridge refused to start: enforcer.status() failed (${err instanceof Error ? err.message : String(err)}).`,
+    );
+  }
+  const { ledgerPath, lockPath, guardDbPath } = Stage0CostEnforcer.paths(status.run_dir);
+  if (
+    !status.integrity_ok ||
+    !status.ledger_verified ||
+    !existsSync(ledgerPath) ||
+    !existsSync(lockPath) ||
+    !existsSync(guardDbPath)
+  ) {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      `UDS proxy bridge refused to start: enforcer ledger integrity check failed (integrity_ok=${String(status.integrity_ok)}, ledger_verified=${String(status.ledger_verified)}).`,
+    );
+  }
+  return {
+    enforcement: enforcement as UdsBridgeEnforcementOptions,
+    caseId,
+    enforcer,
+    status,
+    ledgerPath,
+  };
+}
+
+/**
+ * Starts the allowlisting UDS-to-loopback HTTP bridge with MANDATORY
+ * per-call pre-dispatch Stage0CostEnforcer reservation & settlement.
+ * Fails closed BEFORE binding any socket if `enforcement` is missing/invalid,
+ * upstreamHost is not loopback, or allowedPaths is empty.
  */
 export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<UdsProxyBridge> {
+  // 1. Validate mandatory enforcement binding FIRST before touching the filesystem or socket.
+  const boundEnforcement = assertValidEnforcementBinding(opts?.enforcement);
+  const enforcement: UdsBridgeEnforcementOptions = {
+    ...boundEnforcement.enforcement,
+    caseId: boundEnforcement.caseId,
+  };
+
   const upstreamHost = opts.upstreamHost ?? '127.0.0.1';
   if (!LOOPBACK_HOSTS.has(upstreamHost)) {
     throw new Error(`UDS proxy bridge upstreamHost must be loopback (got ${upstreamHost})`);
+  }
+  if (enforcement.allowOfflineLoopbackMock === true && upstreamHost !== '127.0.0.1') {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-LIVE-MOCK-FORBIDDEN',
+      `allowOfflineLoopbackMock requires strict 127.0.0.1 loopback upstreamHost (got ${upstreamHost})`,
+    );
   }
   if (!Number.isInteger(opts.upstreamPort) || opts.upstreamPort < 1 || opts.upstreamPort > 65535) {
     throw new Error(`UDS proxy bridge upstreamPort must be 1..65535 (got ${String(opts.upstreamPort)})`);
@@ -320,8 +418,7 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
   }
 
   const audit: UdsBridgeAuditEntry[] = [];
-  const enforcement = opts.enforcement ?? null;
-  const maxBodyBytes = enforcement?.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
+  const maxBodyBytes = enforcement.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   let lastRetryableError: { bodySha: string; attempts: number } | null = null;
 
   const reject = (
@@ -374,41 +471,7 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
       return;
     }
 
-    // Legacy pass-through mode (when no per-call enforcer is attached, e.g., pure route-isolation tests).
-    if (!enforcement) {
-      const headers: Record<string, string | string[] | undefined> = { ...req.headers };
-      headers.host = `${upstreamHost}:${opts.upstreamPort}`;
-      delete headers['proxy-connection'];
-      delete headers['proxy-authorization'];
-
-      const upReq = httpRequest(
-        { host: upstreamHost, port: opts.upstreamPort, method, path: rawUrl, headers },
-        (upRes) => {
-          const status = upRes.statusCode ?? 502;
-          audit.push({
-            at: new Date().toISOString(),
-            method,
-            url: pathname,
-            decision: 'forwarded',
-            status,
-          });
-          res.writeHead(status, upRes.headers);
-          upRes.pipe(res);
-        },
-      );
-      upReq.on('error', (err) => {
-        if (!res.headersSent) {
-          reject(req, res, 502, `upstream loopback proxy unreachable: ${err.message}`, 'HE-STAGE0-BRIDGE-502');
-        } else {
-          res.destroy();
-        }
-      });
-      req.on('aborted', () => upReq.destroy());
-      req.pipe(upReq);
-      return;
-    }
-
-    // Per-call fail-closed pre-dispatch enforcement path.
+    // Mandatory per-call fail-closed pre-dispatch enforcement path (never bypassable on startUdsProxyBridge).
     (async () => {
       // 1. Hard code-level paid-call lock checked BEFORE reading/forwarding.
       if (STAGE0_PAID_CALLS_LOCKED && !enforcement.allowOfflineLoopbackMock) {
@@ -683,6 +746,164 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
   });
 
   // Explicitly refuse HTTP CONNECT tunneling attempts with 403.
+  server.on('connect', (req, socket) => {
+    audit.push({
+      at: new Date().toISOString(),
+      method: 'CONNECT',
+      url: req.url ?? '',
+      decision: 'blocked',
+      status: 403,
+      reason: 'CONNECT tunneling is forbidden on UDS proxy bridge',
+      error_code: 'HE-STAGE0-BRIDGE-CONNECT',
+    });
+    socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+    socket.destroy();
+  });
+
+  await new Promise<void>((res, rej) => {
+    server.once('error', rej);
+    server.listen(socketPath, () => {
+      try {
+        chmodSync(socketPath, opts.socketMode ?? 0o660);
+      } catch {
+        // Best effort when filesystem ignores chmod.
+      }
+      res();
+    });
+  });
+
+  return {
+    socketPath,
+    auditLog: () => audit,
+    stop: async () => {
+      const done = new Promise<void>((res) => server.close(() => res()));
+      if (typeof server.closeAllConnections === 'function') {
+        server.closeAllConnections();
+      }
+      await done;
+      if (existsSync(socketPath)) {
+        rmSync(socketPath, { force: true });
+      }
+    },
+  };
+}
+
+/**
+ * TEST-ONLY INTERNAL HELPER for isolated HTTP route-allowlist unit tests.
+ * NEVER exported from `scripts/stage0-cost-guard/index.ts` and NEVER imported,
+ * accepted, or exposed by `live-launcher.ts` or `cli.ts`.
+ */
+export async function startUnenforcedRouteAllowlistTestRelay(
+  opts: UnenforcedRouteTestRelayOptions,
+): Promise<UdsProxyBridge> {
+  if (opts.testOnlyIsolationAck !== 'UNENFORCED_ROUTE_ISOLATION_TEST_ONLY') {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-ENFORCEMENT-REQUIRED',
+      'Refused: startUnenforcedRouteAllowlistTestRelay requires explicit testOnlyIsolationAck sentinel.',
+    );
+  }
+  const upstreamHost = opts.upstreamHost ?? '127.0.0.1';
+  if (upstreamHost !== '127.0.0.1') {
+    throw new Stage0IntegrityError(
+      'HE-STAGE0-LIVE-MOCK-FORBIDDEN',
+      `Test-only route relay requires strict 127.0.0.1 upstreamHost (got ${upstreamHost})`,
+    );
+  }
+  if (!Number.isInteger(opts.upstreamPort) || opts.upstreamPort < 1 || opts.upstreamPort > 65535) {
+    throw new Error(`Test-only route relay upstreamPort must be 1..65535 (got ${String(opts.upstreamPort)})`);
+  }
+  if (!opts.allowedPaths.length) {
+    throw new Error('Test-only route relay requires at least one allowedPath');
+  }
+
+  const allowedPaths = new Set(opts.allowedPaths);
+  const allowedMethods = new Set((opts.allowedMethods ?? ['POST']).map((m) => m.toUpperCase()));
+  const socketPath = resolve(opts.socketPath);
+  mkdirSync(dirname(socketPath), { recursive: true });
+  if (existsSync(socketPath)) {
+    rmSync(socketPath, { force: true });
+  }
+  const audit: UdsBridgeAuditEntry[] = [];
+
+  const reject = (
+    req: IncomingMessage,
+    res: ServerResponse,
+    status: number,
+    reason: string,
+    errorCode = 'HE-STAGE0-BRIDGE-403',
+  ) => {
+    audit.push({
+      at: new Date().toISOString(),
+      method: req.method ?? 'UNKNOWN',
+      url: req.url ?? '',
+      decision: 'blocked',
+      status,
+      reason,
+      error_code: errorCode,
+    });
+    const payload = JSON.stringify({
+      type: 'error',
+      error: { type: 'route_refused', code: errorCode, message: reason },
+    });
+    if (!res.headersSent) {
+      res.writeHead(status, {
+        'content-type': 'application/json',
+        'content-length': String(Buffer.byteLength(payload)),
+        connection: 'close',
+      });
+    }
+    res.end(payload);
+  };
+
+  const server = createHttpServer((req, res) => {
+    const method = (req.method ?? '').toUpperCase();
+    const rawUrl = req.url ?? '';
+    if (!rawUrl.startsWith('/') || rawUrl.startsWith('//') || rawUrl.includes('..') || rawUrl.includes('\\')) {
+      reject(req, res, 403, `disallowed request target: ${rawUrl.slice(0, 120)}`, 'HE-STAGE0-BRIDGE-TARGET');
+      return;
+    }
+    if (!allowedMethods.has(method)) {
+      reject(req, res, 403, `method ${method} is not allowlisted on UDS proxy bridge`, 'HE-STAGE0-BRIDGE-METHOD');
+      return;
+    }
+    const qIdx = rawUrl.indexOf('?');
+    const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl;
+    if (!allowedPaths.has(pathname)) {
+      reject(req, res, 403, `path ${pathname} is not allowlisted on UDS proxy bridge`, 'HE-STAGE0-BRIDGE-PATH');
+      return;
+    }
+
+    const headers: Record<string, string | string[] | undefined> = { ...req.headers };
+    headers.host = `${upstreamHost}:${opts.upstreamPort}`;
+    delete headers['proxy-connection'];
+    delete headers['proxy-authorization'];
+
+    const upReq = httpRequest(
+      { host: upstreamHost, port: opts.upstreamPort, method, path: rawUrl, headers },
+      (upRes) => {
+        const status = upRes.statusCode ?? 502;
+        audit.push({
+          at: new Date().toISOString(),
+          method,
+          url: pathname,
+          decision: 'forwarded',
+          status,
+        });
+        res.writeHead(status, upRes.headers);
+        upRes.pipe(res);
+      },
+    );
+    upReq.on('error', (err) => {
+      if (!res.headersSent) {
+        reject(req, res, 502, `upstream loopback proxy unreachable: ${err.message}`, 'HE-STAGE0-BRIDGE-502');
+      } else {
+        res.destroy();
+      }
+    });
+    req.on('aborted', () => upReq.destroy());
+    req.pipe(upReq);
+  });
+
   server.on('connect', (req, socket) => {
     audit.push({
       at: new Date().toISOString(),

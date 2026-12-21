@@ -27,7 +27,9 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import * as stage0Index from '../scripts/stage0-cost-guard/index.ts';
 import {
+  FORBIDDEN_LIVE_MOCK_ENV_VARS,
   STAGE0_DEFAULT_CONFIG,
   STAGE0_EXIT_CODES,
   STAGE0_PAID_CALLS_LOCKED,
@@ -41,8 +43,11 @@ import {
   computeSettledApiCostUsd,
   computeWorstCaseReservationUsd,
   installOfflineFetchGuard,
+  launchLiveStage0Proxy,
   startUdsProxyBridge,
+  validateLiveStage0LaunchConfig,
 } from '../scripts/stage0-cost-guard/index.ts';
+import { startUnenforcedRouteAllowlistTestRelay } from '../scripts/stage0-cost-guard/uds-bridge.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const CLI = join(ROOT, 'scripts/stage0-cost-guard/cli.ts');
@@ -60,8 +65,15 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
-function runCli(args: string[]): { status: number; stdout: string; stderr: string } {
+function runCli(
+  args: string[],
+  extraEnv?: Record<string, string>,
+): { status: number; stdout: string; stderr: string } {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const k of FORBIDDEN_LIVE_MOCK_ENV_VARS) delete env[k];
+  if (extraEnv) Object.assign(env, extraEnv);
   const r = spawnSync(process.execPath, [CLI, ...args], {
+    env,
     encoding: 'utf8',
     timeout: 30_000,
   });
@@ -948,11 +960,12 @@ describe('7. Hardened harnesses/pi/adapter.sh + --network none UDS proxy bridge'
 
     const sockDir = makeTempDir('stage0-uds-');
     const socketPath = join(sockDir, 'proxy.sock');
-    const bridge = await startUdsProxyBridge({
+    const bridge = await startUnenforcedRouteAllowlistTestRelay({
       socketPath,
       upstreamPort,
       allowedPaths: ['/slot-s0/anthropic/v1/messages'],
       allowedMethods: ['POST'],
+      testOnlyIsolationAck: 'UNENFORCED_ROUTE_ISOLATION_TEST_ONLY',
     });
 
     const callUds = (method: string, path: string, payload?: string) =>
@@ -1600,6 +1613,450 @@ describe('8. Per-call wire-boundary pre-dispatch guard (case cap, retries, concu
         await new Promise<void>((res) => mockUpstream.close(() => res()));
         enforcer.close();
       }
+    }
+  });
+});
+
+describe('9. Fail-closed live runner entrypoint against actual launch configuration ($0 proof)', () => {
+  function sendUdsJson(socketPath: string, path: string, body: string) {
+    return new Promise<{ status: number; body: string }>((resolveReq, rejectReq) => {
+      const req = httpRequest(
+        {
+          socketPath,
+          method: 'POST',
+          path,
+          headers: {
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(body)),
+          },
+        },
+        (res) => {
+          let out = '';
+          res.on('data', (c) => (out += c));
+          res.on('end', () => resolveReq({ status: res.statusCode ?? 0, body: out }));
+        },
+      );
+      req.on('error', rejectReq);
+      req.write(body);
+      req.end();
+    });
+  }
+
+  test('9a. startUdsProxyBridge fails closed before binding socket on missing/null/fake enforcement and index.ts never exposes unenforced relay', async () => {
+    // Public entrypoint index.ts must NEVER export the test-only unenforced relay helper.
+    expect('startUnenforcedRouteAllowlistTestRelay' in stage0Index).toBe(false);
+
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sockDir = makeTempDir('stage0-live-9a-');
+    const sock = join(sockDir, 'should-never-bind.sock');
+
+    const badEnforcements: Array<[string, unknown]> = [
+      ['undefined enforcement', undefined],
+      ['null enforcement', null],
+      ['empty object enforcement', {}],
+      ['empty caseId', { enforcer: {}, caseId: '   ' }],
+      [
+        'duck-typed fake enforcer (not instanceof Stage0CostEnforcer)',
+        {
+          caseId: 'BLIND-01',
+          enforcer: {
+            reserve: () => ({}),
+            settle: () => ({}),
+            haltUnknownCost: () => ({}),
+            status: () => ({ integrity_ok: true, ledger_verified: true, run_dir: sockDir }),
+          },
+        },
+      ],
+    ];
+
+    try {
+      for (const [label, badEnf] of badEnforcements) {
+        let caught: unknown = null;
+        try {
+          await startUdsProxyBridge({
+            socketPath: sock,
+            upstreamPort: port,
+            allowedPaths: ['/slot-live/anthropic/v1/messages'],
+            allowedMethods: ['POST'],
+            enforcement: badEnf as never,
+          });
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught, label).toBeInstanceOf(Stage0IntegrityError);
+        expect((caught as Stage0IntegrityError).code, label).toBe('HE-STAGE0-ENFORCEMENT-REQUIRED');
+        expect(existsSync(sock), label).toBe(false);
+      }
+      expect(upstreamReceived).toBe(0);
+    } finally {
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+    }
+  });
+
+  test('9b. Programmatic launchLiveStage0Proxy & validateLiveStage0LaunchConfig fail closed on missing enforcement, offline-mock mode/env, adapter drift, and STAGE0_PAID_CALLS_LOCKED', async () => {
+    const dir = makeTempDir('stage0-live-9b-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'live-9b', resume: false });
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sock = join(dir, 'live-9b.sock');
+
+    const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const k of FORBIDDEN_LIVE_MOCK_ENV_VARS) delete cleanEnv[k];
+
+    const validAdapterEnv = {
+      HE_THINKING_LEVEL: 'high',
+      HE_MAX_OUTPUT_TOKENS: '16384',
+      HE_MODEL_NAME: 'claude-opus-5-5',
+      HE_TIME_BUDGET_S: '300',
+      HE_REQUIRE_CLEAN_WORKSPACE: '1',
+      HE_PROXY_UNIX_SOCKET: '/run/he-proxy/proxy.sock',
+      HE_MODEL_BASE_URL: 'http://uds-proxy/slot-live-01/anthropic',
+    };
+
+    try {
+      // (a) Missing / null / fake enforcement -> HE-STAGE0-ENFORCEMENT-REQUIRED
+      for (const badEnf of [undefined, null, { enforcer: null, caseId: 'BLIND-01' }, { enforcer, caseId: '' }]) {
+        let caught: unknown = null;
+        try {
+          await launchLiveStage0Proxy(
+            {
+              socketPath: sock,
+              upstreamPort: port,
+              slotId: 'slot-live-01',
+              enforcement: badEnf as never,
+              adapterEnv: validAdapterEnv,
+            },
+            cleanEnv,
+          );
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(Stage0IntegrityError);
+        expect((caught as Stage0IntegrityError).code).toBe('HE-STAGE0-ENFORCEMENT-REQUIRED');
+        expect(existsSync(sock)).toBe(false);
+      }
+
+      // (b) Offline-mock flag or env vars -> HE-STAGE0-LIVE-MOCK-FORBIDDEN
+      const mockFlagConfigs = [
+        {
+          socketPath: sock,
+          upstreamPort: port,
+          slotId: 'slot-live-01',
+          enforcement: { enforcer, caseId: 'BLIND-01', allowOfflineLoopbackMock: true as never },
+          adapterEnv: validAdapterEnv,
+        },
+        {
+          socketPath: sock,
+          upstreamPort: port,
+          slotId: 'slot-live-01',
+          mode: 'offline',
+          enforcement: { enforcer, caseId: 'BLIND-01' },
+          adapterEnv: validAdapterEnv,
+        },
+        {
+          socketPath: sock,
+          upstreamPort: port,
+          slotId: 'slot-live-01',
+          mockUpstream: true,
+          enforcement: { enforcer, caseId: 'BLIND-01' },
+          adapterEnv: validAdapterEnv,
+        },
+      ];
+      for (const cfg of mockFlagConfigs) {
+        let caught: unknown = null;
+        try {
+          await launchLiveStage0Proxy(cfg as never, cleanEnv);
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught).toBeInstanceOf(Stage0IntegrityError);
+        expect((caught as Stage0IntegrityError).code).toBe('HE-STAGE0-LIVE-MOCK-FORBIDDEN');
+        expect(existsSync(sock)).toBe(false);
+      }
+
+      for (const envKey of ['HE_STAGE0_OFFLINE_MOCK', 'STAGE0_ALLOW_MOCK']) {
+        let caught: unknown = null;
+        try {
+          await launchLiveStage0Proxy(
+            {
+              socketPath: sock,
+              upstreamPort: port,
+              slotId: 'slot-live-01',
+              enforcement: { enforcer, caseId: 'BLIND-01' },
+              adapterEnv: validAdapterEnv,
+            },
+            { ...cleanEnv, [envKey]: '1' },
+          );
+        } catch (err) {
+          caught = err;
+        }
+        expect(caught, envKey).toBeInstanceOf(Stage0IntegrityError);
+        expect((caught as Stage0IntegrityError).code, envKey).toBe('HE-STAGE0-LIVE-MOCK-FORBIDDEN');
+        expect(existsSync(sock), envKey).toBe(false);
+      }
+
+      // (c) Drifted adapter launch env -> HE-STAGE0-LAUNCH-CONFIG-INVALID
+      for (const drifted of [
+        { ...validAdapterEnv, HE_THINKING_LEVEL: 'medium' },
+        { ...validAdapterEnv, HE_MAX_OUTPUT_TOKENS: '128000' },
+        { ...validAdapterEnv, HE_REQUIRE_CLEAN_WORKSPACE: '0' },
+        { ...validAdapterEnv, HE_GBRAIN_ENABLED: '1' },
+      ]) {
+        expect(() =>
+          validateLiveStage0LaunchConfig(
+            {
+              socketPath: sock,
+              upstreamPort: port,
+              slotId: 'slot-live-01',
+              enforcement: { enforcer, caseId: 'BLIND-01', allowOfflineLoopbackMock: false },
+              adapterEnv: drifted,
+            },
+            cleanEnv,
+          ),
+        ).toThrow(Stage0IntegrityError);
+      }
+
+      // (d) Valid complete live launch configuration validates cleanly, then stops at STAGE0_PAID_CALLS_LOCKED
+      const validCfg = {
+        socketPath: sock,
+        upstreamHost: '127.0.0.1' as const,
+        upstreamPort: port,
+        slotId: 'slot-live-01',
+        allowedPaths: ['/slot-live-01/anthropic/v1/messages'],
+        allowedMethods: ['POST'],
+        enforcement: { enforcer, caseId: 'BLIND-01', allowOfflineLoopbackMock: false as const },
+        adapterEnv: validAdapterEnv,
+      };
+      const valRes = validateLiveStage0LaunchConfig(validCfg, cleanEnv);
+      expect(valRes).toMatchObject({
+        ok: true,
+        launch_config_valid: true,
+        enforcement_verified: true,
+        offline_mock_forbidden_verified: true,
+        adapter_config_verified: true,
+        paid_calls_locked: true,
+        can_bind_live: false,
+        case_id: 'BLIND-01',
+        slot_id: 'slot-live-01',
+        allowed_path: '/slot-live-01/anthropic/v1/messages',
+      });
+
+      let lockedErr: unknown = null;
+      try {
+        await launchLiveStage0Proxy(validCfg, cleanEnv);
+      } catch (err) {
+        lockedErr = err;
+      }
+      expect(lockedErr).toBeInstanceOf(Stage0PaidCallsLockedError);
+      expect((lockedErr as Stage0PaidCallsLockedError).code).toBe('HE-STAGE0-LOCKED-001');
+      expect(existsSync(sock)).toBe(false);
+      expect(upstreamReceived).toBe(0);
+    } finally {
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
+    }
+  });
+
+  test('9c. Actual CLI live entrypoint (launch-live & bridge --live) fails closed with 0 sockets and 0 upstream requests on missing enforcement, offline-mock, and paid lock', async () => {
+    const dir = makeTempDir('stage0-live-9c-');
+    const init = runCli(['init', '--run-dir', dir, '--run-id', 'live-9c']);
+    expect(init.status, init.stderr).toBe(0);
+
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = String((mockUpstream.address() as { port: number }).port);
+    const sock = join(dir, 'cli-live.sock');
+
+    const baseValidFlags = [
+      '--run-dir',
+      dir,
+      '--case-id',
+      'BLIND-01',
+      '--socket-path',
+      sock,
+      '--upstream-port',
+      port,
+      '--slot-id',
+      'slot-live-01',
+      '--thinking-level',
+      'high',
+      '--max-output-tokens',
+      '16384',
+      '--model-name',
+      'claude-opus-5-5',
+      '--time-budget-s',
+      '300',
+      '--require-clean-workspace',
+      '1',
+    ];
+
+    try {
+      // (a) Missing --run-dir, missing --case-id, or --no-enforcer -> exit 22 HE-STAGE0-ENFORCEMENT-REQUIRED
+      const noRunDir = runCli(['launch-live', '--case-id', 'BLIND-01', '--socket-path', sock, '--upstream-port', port, '--slot-id', 'slot-live-01']);
+      expect(noRunDir.status).toBe(STAGE0_EXIT_CODES.INTEGRITY_ERROR);
+      expect(JSON.parse(noRunDir.stderr).code).toBe('HE-STAGE0-ENFORCEMENT-REQUIRED');
+
+      const noCase = runCli(['bridge', '--live', '--run-dir', dir, '--socket-path', sock, '--upstream-port', port, '--slot-id', 'slot-live-01']);
+      expect(noCase.status).toBe(STAGE0_EXIT_CODES.INTEGRITY_ERROR);
+      expect(JSON.parse(noCase.stderr).code).toBe('HE-STAGE0-ENFORCEMENT-REQUIRED');
+
+      const disabledEnf = runCli(['launch-live', ...baseValidFlags, '--no-enforcer']);
+      expect(disabledEnf.status).toBe(STAGE0_EXIT_CODES.INTEGRITY_ERROR);
+      expect(JSON.parse(disabledEnf.stderr).code).toBe('HE-STAGE0-ENFORCEMENT-REQUIRED');
+
+      // (b) Offline-mock CLI flags & forbidden env vars -> exit 22 HE-STAGE0-LIVE-MOCK-FORBIDDEN
+      for (const badArgs of [
+        ['launch-live', ...baseValidFlags, '--allow-offline-loopback-mock'],
+        ['bridge', '--live', ...baseValidFlags, '--offline-mock'],
+        ['bridge', ...baseValidFlags, '--mode', 'offline'],
+      ]) {
+        const r = runCli(badArgs);
+        expect(r.status, badArgs.join(' ')).toBe(STAGE0_EXIT_CODES.INTEGRITY_ERROR);
+        expect(JSON.parse(r.stderr).code, badArgs.join(' ')).toBe('HE-STAGE0-LIVE-MOCK-FORBIDDEN');
+      }
+
+      for (const envKey of ['HE_STAGE0_OFFLINE_MOCK', 'STAGE0_ALLOW_MOCK']) {
+        const r = runCli(['launch-live', ...baseValidFlags], { [envKey]: '1' });
+        expect(r.status, envKey).toBe(STAGE0_EXIT_CODES.INTEGRITY_ERROR);
+        expect(JSON.parse(r.stderr).code, envKey).toBe('HE-STAGE0-LIVE-MOCK-FORBIDDEN');
+      }
+
+      // (c) Valid live launch config with --validate-only passes cleanly at $0 (can_bind_live: false)
+      const val = runCli(['launch-live', ...baseValidFlags, '--validate-only']);
+      expect(val.status, val.stderr).toBe(0);
+      const valObj = JSON.parse(val.stdout);
+      expect(valObj).toMatchObject({
+        ok: true,
+        launch_config_valid: true,
+        enforcement_verified: true,
+        offline_mock_forbidden_verified: true,
+        adapter_config_verified: true,
+        paid_calls_locked: true,
+        can_bind_live: false,
+      });
+
+      // (d) Exact same valid live launch config on BOTH launch-live and bridge --live stops deterministically at STAGE0_PAID_CALLS_LOCKED
+      for (const cmdArgs of [
+        ['launch-live', ...baseValidFlags],
+        ['bridge', '--live', ...baseValidFlags],
+      ]) {
+        const r = runCli(cmdArgs);
+        expect(r.status, cmdArgs.join(' ')).toBe(STAGE0_EXIT_CODES.PAID_CALLS_LOCKED);
+        expect(JSON.parse(r.stderr).code, cmdArgs.join(' ')).toBe('HE-STAGE0-LOCKED-001');
+      }
+
+      expect(existsSync(sock)).toBe(false);
+      expect(upstreamReceived).toBe(0);
+    } finally {
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+    }
+  });
+
+  test('9d. Local-control affordable-vs-overcap wire check on the exact validated enforcer via controlled offline test path', async () => {
+    const dir = makeTempDir('stage0-live-9d-');
+    const enforcer = Stage0CostEnforcer.open({ runDir: dir, runId: 'live-9d', resume: false });
+    let upstreamReceived = 0;
+    const mockUpstream = createHttpServer((_req, res) => {
+      upstreamReceived++;
+      const payload = JSON.stringify({
+        id: `msg_ctrl_${upstreamReceived}`,
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'ok' }],
+        usage: { input_tokens: 2_000, output_tokens: 5_000 }, // $0.008 + $0.10 = $0.108
+      });
+      res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)) });
+      res.end(payload);
+    });
+    await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
+    const port = (mockUpstream.address() as { port: number }).port;
+    const sock = join(dir, 'ctrl-9d.sock');
+
+    // First confirm the exact same enforcer & launch settings pass validateLiveStage0LaunchConfig
+    const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+    for (const k of FORBIDDEN_LIVE_MOCK_ENV_VARS) delete cleanEnv[k];
+    const validated = validateLiveStage0LaunchConfig(
+      {
+        socketPath: sock,
+        upstreamHost: '127.0.0.1',
+        upstreamPort: port,
+        slotId: 'slot-ctrl-01',
+        enforcement: { enforcer, caseId: 'CTRL-01', allowOfflineLoopbackMock: false },
+        adapterEnv: {
+          HE_THINKING_LEVEL: 'high',
+          HE_MAX_OUTPUT_TOKENS: '16384',
+          HE_MODEL_NAME: 'claude-opus-5-5',
+          HE_TIME_BUDGET_S: '300',
+          HE_REQUIRE_CLEAN_WORKSPACE: '1',
+          HE_PROXY_UNIX_SOCKET: '/run/he-proxy/proxy.sock',
+          HE_MODEL_BASE_URL: 'http://uds-proxy/slot-ctrl-01/anthropic',
+        },
+      },
+      cleanEnv,
+    );
+    expect(validated.ok).toBe(true);
+
+    // Now exercise one affordable call + one over-cap refusal on the controlled offline loopback path
+    const bridge = await startUdsProxyBridge({
+      socketPath: sock,
+      upstreamPort: port,
+      allowedPaths: ['/slot-ctrl-01/anthropic/v1/messages'],
+      allowedMethods: ['POST'],
+      enforcement: { enforcer, caseId: 'CTRL-01', allowOfflineLoopbackMock: true },
+    });
+
+    try {
+      const affordableBody = JSON.stringify({
+        model: 'claude-opus-5-5',
+        max_tokens: 16384,
+        messages: [{ role: 'user', content: 'small affordable prompt' }],
+      });
+      const r1 = await sendUdsJson(sock, '/slot-ctrl-01/anthropic/v1/messages', affordableBody);
+      expect(r1.status).toBe(200);
+      expect(upstreamReceived).toBe(1);
+      expect(enforcer.status().cases['CTRL-01']!.settled_usd).toBeCloseTo(0.108, 6);
+
+      // Push CTRL-01 to $4.30 settled so next max_tokens=16384 ($0.33+) call MUST be refused BEFORE dispatch
+      const fill = enforcer.reserve({
+        caseId: 'CTRL-01',
+        modelId: 'anthropic:claude-opus-5-5',
+        maxInputTokens: 1000,
+        maxOutputTokens: 16384,
+        minReservationUsd: 4.2,
+        mode: 'offline',
+      });
+      enforcer.settle({
+        reservationId: fill.reservation_id,
+        modelId: 'anthropic:claude-opus-5-5',
+        usage: { input_tokens: 0, output_tokens: 209_600 }, // $4.192 -> total $4.300
+      });
+
+      const r2 = await sendUdsJson(sock, '/slot-ctrl-01/anthropic/v1/messages', affordableBody);
+      expect(r2.status).toBe(402);
+      expect(r2.body).toContain('HE-STAGE0-CASE-CAP');
+      expect(upstreamReceived).toBe(1); // ZERO second dispatch!
+    } finally {
+      await bridge.stop();
+      await new Promise<void>((res) => mockUpstream.close(() => res()));
+      enforcer.close();
     }
   });
 });

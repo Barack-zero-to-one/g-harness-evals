@@ -9,7 +9,8 @@
  *   record-vm-overhead   Account VM/host/provider overhead (alias: recordVmOverhead)
  *   halt-unknown-cost    Permanently latch STOPPED and account worst-case liability (alias: haltUnknownCost)
  *   status               Emit full JSON status snapshot + integrity check
- *   selftest             Run $0 offline proofs (lock, fetch guard, pre-call cap, crash/restart, multi-process race, unknown cost, overage)
+ *   launch-live          Fail-closed live UDS proxy entrypoint (alias: bridge [--live]; refuses missing enforcement, offline-mock, or locked state)
+ *   selftest             Run $0 offline proofs (lock, fetch guard, pre-call cap, crash/restart, multi-process race, unknown cost, overage, wire guard, live entrypoint)
  */
 
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -17,6 +18,7 @@ import { createServer as createHttpServer, request as httpRequest } from 'node:h
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
+  FORBIDDEN_LIVE_MOCK_ENV_VARS,
   STAGE0_DEFAULT_CONFIG,
   STAGE0_EXIT_CODES,
   STAGE0_PAID_CALLS_LOCKED,
@@ -26,7 +28,10 @@ import {
   Stage0PaidCallsLockedError,
   Stage0StoppedError,
   installOfflineFetchGuard,
+  launchLiveStage0Proxy,
   startUdsProxyBridge,
+  validateLiveStage0LaunchConfig,
+  type LiveStage0AdapterLaunchEnv,
   type OverheadCategory,
   type Stage0LockRecord,
 } from './index.ts';
@@ -493,6 +498,116 @@ async function runSelftest(): Promise<void> {
       ew.close();
     }
 
+    // 7. Fail-closed live runner entrypoint proof against actual launch configuration ($0, 0 upstream calls)
+    const dirLive = join(root, 'run-live-entry');
+    const el = Stage0CostEnforcer.open({ runDir: dirLive, runId: 'selftest-live-entry', resume: false });
+    let liveUpstreamReceived = 0;
+    const liveProbeServer = createHttpServer((_req, res) => {
+      liveUpstreamReceived++;
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{}');
+    });
+    await new Promise<void>((res) => liveProbeServer.listen(0, '127.0.0.1', () => res()));
+    const liveProbePort = (liveProbeServer.address() as { port: number }).port;
+    const liveSock = join(root, 'selftest-live-entry.sock');
+    try {
+      // (a) Missing/null enforcement fails closed BEFORE binding socket
+      let missingEnfCode = '';
+      try {
+        await launchLiveStage0Proxy({
+          socketPath: liveSock,
+          upstreamPort: liveProbePort,
+          slotId: 'slot-live-01',
+          enforcement: null as never,
+        });
+      } catch (err) {
+        if (err instanceof Stage0IntegrityError) missingEnfCode = err.code;
+      }
+      assertCheck(
+        'live_entrypoint_refuses_missing_enforcement',
+        missingEnfCode === 'HE-STAGE0-ENFORCEMENT-REQUIRED' && !existsSync(liveSock) && liveUpstreamReceived === 0,
+        `code=${missingEnfCode}, socket_exists=${existsSync(liveSock)}, upstream=${liveUpstreamReceived}`,
+      );
+
+      // (b) Offline-mock mode flag & env var fail closed BEFORE binding socket
+      let mockFlagCode = '';
+      try {
+        await launchLiveStage0Proxy({
+          socketPath: liveSock,
+          upstreamPort: liveProbePort,
+          slotId: 'slot-live-01',
+          enforcement: { enforcer: el, caseId: 'BLIND-01', allowOfflineLoopbackMock: true as never },
+        });
+      } catch (err) {
+        if (err instanceof Stage0IntegrityError) mockFlagCode = err.code;
+      }
+      let mockEnvCode = '';
+      try {
+        await launchLiveStage0Proxy(
+          {
+            socketPath: liveSock,
+            upstreamPort: liveProbePort,
+            slotId: 'slot-live-01',
+            enforcement: { enforcer: el, caseId: 'BLIND-01' },
+          },
+          { ...process.env, HE_STAGE0_OFFLINE_MOCK: '1' },
+        );
+      } catch (err) {
+        if (err instanceof Stage0IntegrityError) mockEnvCode = err.code;
+      }
+      assertCheck(
+        'live_entrypoint_refuses_offline_mock',
+        mockFlagCode === 'HE-STAGE0-LIVE-MOCK-FORBIDDEN' &&
+          mockEnvCode === 'HE-STAGE0-LIVE-MOCK-FORBIDDEN' &&
+          !existsSync(liveSock) &&
+          liveUpstreamReceived === 0,
+        `flag_code=${mockFlagCode}, env_code=${mockEnvCode}, upstream=${liveUpstreamReceived}`,
+      );
+
+      // (c) Valid live launch config passes validateLiveStage0LaunchConfig cleanly and stops at STAGE0_PAID_CALLS_LOCKED
+      const validLiveCfg = {
+        socketPath: liveSock,
+        upstreamHost: '127.0.0.1' as const,
+        upstreamPort: liveProbePort,
+        slotId: 'slot-live-01',
+        enforcement: { enforcer: el, caseId: 'BLIND-01', allowOfflineLoopbackMock: false as const },
+        adapterEnv: {
+          HE_THINKING_LEVEL: 'high',
+          HE_MAX_OUTPUT_TOKENS: '16384',
+          HE_MODEL_NAME: 'claude-opus-5-5',
+          HE_TIME_BUDGET_S: '300',
+          HE_REQUIRE_CLEAN_WORKSPACE: '1',
+          HE_PROXY_UNIX_SOCKET: '/run/he-proxy/proxy.sock',
+          HE_MODEL_BASE_URL: 'http://uds-proxy/slot-live-01/anthropic',
+        },
+      };
+      const cleanEnv: NodeJS.ProcessEnv = { ...process.env };
+      for (const k of FORBIDDEN_LIVE_MOCK_ENV_VARS) delete cleanEnv[k];
+      const validated = validateLiveStage0LaunchConfig(validLiveCfg, cleanEnv);
+      let lockedCode = '';
+      try {
+        await launchLiveStage0Proxy(validLiveCfg, cleanEnv);
+      } catch (err) {
+        if (err instanceof Stage0PaidCallsLockedError) lockedCode = err.code;
+      }
+      assertCheck(
+        'live_entrypoint_valid_config_stops_at_paid_lock',
+        validated.ok === true &&
+          validated.enforcement_verified === true &&
+          validated.offline_mock_forbidden_verified === true &&
+          validated.adapter_config_verified === true &&
+          validated.paid_calls_locked === true &&
+          validated.can_bind_live === false &&
+          lockedCode === 'HE-STAGE0-LOCKED-001' &&
+          !existsSync(liveSock) &&
+          liveUpstreamReceived === 0,
+        `locked_code=${lockedCode}, can_bind_live=${validated.can_bind_live}, upstream=${liveUpstreamReceived}`,
+      );
+    } finally {
+      await new Promise<void>((res) => liveProbeServer.close(() => res()));
+      el.close();
+    }
+
     printJson({
       ok: true,
       external_api_usd: 0,
@@ -511,7 +626,17 @@ async function main(): Promise<void> {
 
   if (cmd === 'help' || cmd === '--help' || cmd === '-h') {
     printJson({
-      commands: ['init', 'reserve', 'settle', 'record-vm-overhead', 'halt-unknown-cost', 'status', 'selftest'],
+      commands: [
+        'init',
+        'reserve',
+        'settle',
+        'record-vm-overhead',
+        'halt-unknown-cost',
+        'status',
+        'launch-live',
+        'bridge',
+        'selftest',
+      ],
       paid_calls_locked: STAGE0_PAID_CALLS_LOCKED,
       defaults: STAGE0_DEFAULT_CONFIG,
       exit_codes: STAGE0_EXIT_CODES,
@@ -707,6 +832,141 @@ async function main(): Promise<void> {
         process.exitCode = STAGE0_EXIT_CODES.INTEGRITY_ERROR;
       }
     } finally {
+      enforcer.close();
+    }
+    return;
+  }
+
+  if (cmd === 'launch-live' || cmd === 'bridge') {
+    // 1. Refuse explicit disable-enforcement attempts immediately.
+    const enforcementFlag = optStr(flags, 'enforcement');
+    if (
+      flags['no-enforcer'] === true ||
+      flags['disable-enforcement'] === true ||
+      (enforcementFlag !== undefined && ['none', 'null', 'false', 'off'].includes(enforcementFlag.toLowerCase()))
+    ) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-ENFORCEMENT-REQUIRED',
+        'Live bridge entrypoint refused: enforcement cannot be disabled or omitted.',
+      );
+    }
+
+    // 2. Refuse missing --run-dir or --case-id BEFORE opening sockets or touching upstream.
+    const runDir = optStr(flags, 'run-dir');
+    const caseId = optStr(flags, 'case-id');
+    if (!runDir || !caseId) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-ENFORCEMENT-REQUIRED',
+        'Live bridge entrypoint refused: both --run-dir (verified SQLite enforcer) and --case-id are strictly required.',
+      );
+    }
+
+    // 3. Refuse any offline-mock CLI flags or forbidden env vars unconditionally.
+    const rawMode = optStr(flags, 'mode');
+    if (
+      flags['allow-offline-loopback-mock'] !== undefined ||
+      flags['offline-mock'] !== undefined ||
+      flags['mock'] !== undefined ||
+      flags['mock-upstream'] !== undefined ||
+      flags['bypass-enforcer'] !== undefined ||
+      (rawMode !== undefined && rawMode !== 'live')
+    ) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-LIVE-MOCK-FORBIDDEN',
+        'Live bridge entrypoint refused: offline/mock flags or non-live --mode are unconditionally forbidden.',
+      );
+    }
+    for (const envKey of FORBIDDEN_LIVE_MOCK_ENV_VARS) {
+      const val = process.env[envKey];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        throw new Stage0IntegrityError(
+          'HE-STAGE0-LIVE-MOCK-FORBIDDEN',
+          `Live bridge entrypoint refused: forbidden mock/bypass environment variable ${envKey} is set.`,
+        );
+      }
+    }
+
+    // 4. Open verified enforcer and validate exact live launch configuration.
+    const runId = resolveRunId(runDir, optStr(flags, 'run-id'));
+    const socketPath = optStr(flags, 'socket-path') ?? '';
+    const upstreamPort = optNum(flags, 'upstream-port') ?? Number.NaN;
+    const upstreamHost = (optStr(flags, 'upstream-host') ?? '127.0.0.1') as '127.0.0.1';
+    const slotId = optStr(flags, 'slot-id') ?? '';
+    const isPreflight = flags['preflight'] === true;
+    const validateOnly = flags['validate-only'] === true;
+
+    let adapterEnv: LiveStage0AdapterLaunchEnv | undefined;
+    const hasAdapterFlags = [
+      'thinking-level',
+      'max-output-tokens',
+      'model-name',
+      'time-budget-s',
+      'require-clean-workspace',
+      'proxy-unix-socket',
+      'model-base-url',
+    ].some((k) => flags[k] !== undefined);
+    if (hasAdapterFlags) {
+      adapterEnv = {
+        HE_THINKING_LEVEL: optStr(flags, 'thinking-level'),
+        HE_MAX_OUTPUT_TOKENS: optStr(flags, 'max-output-tokens'),
+        HE_MODEL_NAME: optStr(flags, 'model-name'),
+        HE_TIME_BUDGET_S: optStr(flags, 'time-budget-s'),
+        HE_REQUIRE_CLEAN_WORKSPACE: optStr(flags, 'require-clean-workspace'),
+        HE_PROXY_UNIX_SOCKET: optStr(flags, 'proxy-unix-socket') ?? '/run/he-proxy/proxy.sock',
+        HE_MODEL_BASE_URL: optStr(flags, 'model-base-url') ?? (slotId ? `http://uds-proxy/${slotId}/anthropic` : undefined),
+      };
+      // Propagate any HE_GBRAIN_* present in environment so validator catches unauthorized skill injection.
+      for (const [k, v] of Object.entries(process.env)) {
+        if (k.startsWith('HE_GBRAIN_') && v !== undefined) {
+          adapterEnv[k] = v;
+        }
+      }
+    }
+
+    const enforcer = Stage0CostEnforcer.open({ runDir, runId, resume: true });
+    const launchConfig = {
+      socketPath,
+      upstreamHost,
+      upstreamPort,
+      slotId,
+      enforcement: {
+        enforcer,
+        caseId,
+        isPreflight,
+        allowOfflineLoopbackMock: false as const,
+      },
+      ...(adapterEnv ? { adapterEnv } : {}),
+    };
+
+    if (validateOnly) {
+      try {
+        const result = validateLiveStage0LaunchConfig(launchConfig, process.env);
+        printJson(result);
+      } finally {
+        enforcer.close();
+      }
+      return;
+    }
+
+    let liveBridge: Awaited<ReturnType<typeof launchLiveStage0Proxy>> | null = null;
+    try {
+      liveBridge = await launchLiveStage0Proxy(launchConfig, process.env);
+      printJson({
+        ok: true,
+        listening: true,
+        socket_path: liveBridge.socketPath,
+        case_id: caseId,
+        slot_id: slotId,
+      });
+      await new Promise<void>((res) => {
+        const onSig = () => res();
+        process.once('SIGINT', onSig);
+        process.once('SIGTERM', onSig);
+      });
+    } finally {
+      if (liveBridge) {
+        await liveBridge.stop();
+      }
       enforcer.close();
     }
     return;

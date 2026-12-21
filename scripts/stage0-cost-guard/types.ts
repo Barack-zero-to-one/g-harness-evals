@@ -292,10 +292,50 @@ export interface EnforcerStatus {
   integrity_ok: boolean;
 }
 
+/** Environment variable names that enable offline/mock shortcuts and are unconditionally forbidden in live launches. */
+export const FORBIDDEN_LIVE_MOCK_ENV_VARS = [
+  'HE_STAGE0_OFFLINE_MOCK',
+  'STAGE0_ALLOW_MOCK',
+  'STAGE0_OFFLINE_MOCK',
+  'HE_ALLOW_OFFLINE_MOCK',
+  'STAGE0_BYPASS_ENFORCER',
+] as const;
+
+export interface LiveStage0AdapterLaunchEnv {
+  HE_THINKING_LEVEL?: string;
+  HE_MAX_OUTPUT_TOKENS?: string;
+  HE_MODEL_NAME?: string;
+  HE_TIME_BUDGET_S?: string;
+  HE_REQUIRE_CLEAN_WORKSPACE?: string;
+  HE_PROXY_UNIX_SOCKET?: string;
+  HE_MODEL_BASE_URL?: string;
+  [key: string]: string | undefined;
+}
+
+export interface LiveStage0LaunchValidationResult {
+  ok: true;
+  launch_config_valid: true;
+  enforcement_verified: true;
+  offline_mock_forbidden_verified: true;
+  adapter_config_verified: boolean;
+  paid_calls_locked: boolean;
+  can_bind_live: boolean;
+  run_id: string;
+  run_dir: string;
+  ledger_path: string;
+  case_id: string;
+  is_preflight: boolean;
+  slot_id: string;
+  allowed_path: string;
+  socket_path: string;
+  upstream_host: string;
+  upstream_port: number;
+}
+
 export class Stage0PaidCallsLockedError extends RunnerError {
   readonly exitCode = STAGE0_EXIT_CODES.PAID_CALLS_LOCKED;
-  constructor(message: string) {
-    super('HE-STAGE0-LOCKED', message);
+  constructor(message: string, code = 'HE-STAGE0-LOCKED') {
+    super(code, message);
     this.name = 'Stage0PaidCallsLockedError';
   }
 }
