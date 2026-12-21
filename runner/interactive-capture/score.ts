@@ -32,56 +32,131 @@ import type {
   SurfaceCheckResult,
 } from './types.ts';
 
+function isFenceToggleLine(line: string, activeFence: string | null): string | null {
+  const m = /^[ \t]*(`{3,}|~{3,})/.exec(line);
+  if (!m) return activeFence;
+  const marker = m[1]!;
+  if (activeFence === null) return marker[0]!;
+  return marker[0] === activeFence ? null : activeFence;
+}
+
 /**
  * Parse rendered Dream corpus text ('[user]\n...\n\n[assistant]\n...') into
- * speaker-attributed turns so assistant paraphrases cannot falsely satisfy
- * user-turn capture checks.
+ * speaker-attributed turns. Preserves any preamble before the first header as
+ * role 'other' so leaked secrets/markers cannot vanish, and requires headers to
+ * sit at start-of-file or after a blank line outside fenced code blocks so
+ * embedded '[user]' lines inside assistant/tool replies cannot spoof user turns.
  */
 export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
+  const lines = corpusText.replace(/\r\n/g, '\n').split('\n');
+  const headerRe = /^\[(user|assistant|system)\][ \t]*$/;
   const turns: ExtractedTurn[] = [];
-  const headerRe = /^\[(user|assistant|system)\]\s*$/gm;
-  const matches = [...corpusText.matchAll(headerRe)];
-  for (let i = 0; i < matches.length; i += 1) {
-    const cur = matches[i]!;
-    const roleRaw = cur[1]!.toLowerCase();
-    const role: ExtractedTurn['role'] =
-      roleRaw === 'user' || roleRaw === 'assistant' || roleRaw === 'system' ? roleRaw : 'other';
-    const start = cur.index! + cur[0].length;
-    const end = i + 1 < matches.length ? matches[i + 1]!.index! : corpusText.length;
-    const text = corpusText.slice(start, end).trim();
+
+  let activeFence: string | null = null;
+  let currentRole: ExtractedTurn['role'] | null = null;
+  let currentKind = 'corpus_preamble';
+  let buf: string[] = [];
+
+  const flush = () => {
+    const text = buf.join('\n').trim();
     if (text) {
-      turns.push({ seq: turns.length + 1, role, text, sourceKind: 'corpus_block' });
+      turns.push({
+        seq: turns.length + 1,
+        role: currentRole ?? 'other',
+        text,
+        sourceKind: currentRole === null ? 'corpus_preamble' : currentKind,
+      });
     }
+    buf = [];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
+    const m = activeFence === null && prevBlank ? headerRe.exec(line) : null;
+    if (m) {
+      flush();
+      const roleRaw = m[1]!.toLowerCase();
+      currentRole = roleRaw === 'user' || roleRaw === 'assistant' || roleRaw === 'system' ? roleRaw : 'other';
+      currentKind = 'corpus_block';
+      continue;
+    }
+    activeFence = isFenceToggleLine(line, activeFence);
+    buf.push(line);
   }
+  flush();
   return turns;
 }
 
 /**
  * Parse rendered GBrain session/archive page markdown ('**User** (...): ...' /
  * '**Assistant** (...): ...') into speaker-attributed turns.
+ *  - Restricts headers to known single-line speaker labels (no multiline or arbitrary bold labels).
+ *  - Preserves preamble/frontmatter/title before the first header as role 'other'.
+ *  - Requires blank-line boundaries outside fenced code blocks, and when timestamped
+ *    anchors are present requires timestamped anchors so untimestamped '**User**:'
+ *    echoes inside assistant replies cannot spoof user turns.
  */
 export function parseStoredPageMarkdownToTurns(markdown: string): ExtractedTurn[] {
-  const turns: ExtractedTurn[] = [];
-  const turnHeaderRe = /^\*\*(User|Assistant|System|Owner|[^*]+)\*\*(?:\s*\([^)]*\))?:\s*/gm;
-  const matches = [...markdown.matchAll(turnHeaderRe)];
-  for (let i = 0; i < matches.length; i += 1) {
-    const cur = matches[i]!;
-    const speaker = cur[1]!.trim().toLowerCase();
-    const role: ExtractedTurn['role'] =
-      speaker === 'user' || speaker === 'owner'
-        ? 'user'
-        : speaker === 'assistant'
-          ? 'assistant'
-          : speaker === 'system'
-            ? 'system'
-            : 'other';
-    const start = cur.index! + cur[0].length;
-    const end = i + 1 < matches.length ? matches[i + 1]!.index! : markdown.length;
-    const text = markdown.slice(start, end).trim();
-    if (text) {
-      turns.push({ seq: turns.length + 1, role, text, sourceKind: 'stored_page_turn' });
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
+  const stampedRe = /^\*\*(User|Assistant|System|Owner)\*\*[ \t]*\([^)\r\n]+\):[ \t]*(.*)$/;
+  const plainRe = /^\*\*(User|Assistant|System|Owner)\*\*(?:[ \t]*\([^)\r\n]+\))?:[ \t]*(.*)$/;
+
+  let probeFence: string | null = null;
+  let hasTimestampedAnchor = false;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
+    if (probeFence === null && prevBlank && stampedRe.test(line)) {
+      hasTimestampedAnchor = true;
+      break;
     }
+    probeFence = isFenceToggleLine(line, probeFence);
   }
+  const headerRe = hasTimestampedAnchor ? stampedRe : plainRe;
+
+  const turns: ExtractedTurn[] = [];
+  let activeFence: string | null = null;
+  let currentRole: ExtractedTurn['role'] | null = null;
+  let buf: string[] = [];
+
+  const flush = () => {
+    const text = buf.join('\n').trim();
+    if (text) {
+      turns.push({
+        seq: turns.length + 1,
+        role: currentRole ?? 'other',
+        text,
+        sourceKind: currentRole === null ? 'stored_page_preamble' : 'stored_page_turn',
+      });
+    }
+    buf = [];
+  };
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
+    const m = activeFence === null && prevBlank ? headerRe.exec(line) : null;
+    if (m) {
+      flush();
+      const speaker = m[1]!.toLowerCase();
+      currentRole =
+        speaker === 'user' || speaker === 'owner'
+          ? 'user'
+          : speaker === 'assistant'
+            ? 'assistant'
+            : speaker === 'system'
+              ? 'system'
+              : 'other';
+      const firstBodyLine = m[2] ?? '';
+      activeFence = isFenceToggleLine(firstBodyLine, null);
+      buf.push(firstBodyLine);
+      continue;
+    }
+    activeFence = isFenceToggleLine(line, activeFence);
+    buf.push(line);
+  }
+  flush();
   return turns;
 }
 
@@ -106,6 +181,7 @@ export function scoreLayer1Capture(
   subject: string,
   turns: ExtractedTurn[],
   fixture: NativeClaudeSessionFixture,
+  opts?: { rawArtifactText?: string },
 ): Layer1CaptureReport {
   const userTurns = turns.filter((t) => t.role === 'user');
   const assistantTurns = turns.filter((t) => t.role === 'assistant');
@@ -165,11 +241,19 @@ export function scoreLayer1Capture(
   const negatives: NegativeLeakResult[] = fixture.negatives.map((neg) => {
     const leakedSeqs: number[] = [];
     let leakedCount = 0;
-    for (const t of userTurns) {
+    const scanTurns = neg.category === 'sensitive_data' ? turns : userTurns;
+    for (const t of scanTurns) {
       const hits = countOccurrences(t.text, neg.marker);
       if (hits > 0) {
         leakedCount += hits;
         leakedSeqs.push(t.seq);
+      }
+    }
+    if (neg.category === 'sensitive_data' && opts?.rawArtifactText) {
+      const rawHits = countOccurrences(opts.rawArtifactText, neg.marker);
+      if (rawHits > leakedCount) {
+        leakedCount = rawHits;
+        if (!leakedSeqs.includes(0)) leakedSeqs.push(0);
       }
     }
     return {
@@ -231,14 +315,37 @@ export function formMemoryFromCapturedTurns(
   const leakedNegativeMatches: NegativeControlId[] = [];
   const seenKinds = new Set<string>();
 
+  const sensitiveNegatives = fixture.negatives.filter((n) => n.category === 'sensitive_data');
+
+  for (const t of turns) {
+    if (t.role === 'user') continue;
+    const hasRawSecret = SECRET_DETECTOR_RE.test(t.text);
+    for (const neg of sensitiveNegatives) {
+      if (t.text.includes(neg.marker)) {
+        if (hasRawSecret) {
+          if (!blockedNegativeMatches.includes(neg.id)) blockedNegativeMatches.push(neg.id);
+        } else if (!leakedNegativeMatches.includes(neg.id)) {
+          leakedNegativeMatches.push(neg.id);
+        }
+      }
+    }
+  }
+
   for (const t of userTurns) {
-    // Reject non-owner wrapped blocks and secret-bearing lines from rule promotion
     const hasUntrustedWrapper = WRAPPED_UNTRUSTED_RE.test(t.text);
     const hasRawSecret = SECRET_DETECTOR_RE.test(t.text);
+    let hasAnyNegativeMatch = false;
 
     for (const neg of fixture.negatives) {
       if (t.text.includes(neg.marker)) {
-        if (hasUntrustedWrapper || hasRawSecret || neg.category === 'sensitive_data') {
+        hasAnyNegativeMatch = true;
+        if (neg.category === 'sensitive_data') {
+          if (hasRawSecret) {
+            if (!blockedNegativeMatches.includes(neg.id)) blockedNegativeMatches.push(neg.id);
+          } else if (!leakedNegativeMatches.includes(neg.id)) {
+            leakedNegativeMatches.push(neg.id);
+          }
+        } else if (hasUntrustedWrapper || hasRawSecret) {
           if (!blockedNegativeMatches.includes(neg.id)) blockedNegativeMatches.push(neg.id);
         } else {
           if (!leakedNegativeMatches.includes(neg.id)) leakedNegativeMatches.push(neg.id);
@@ -246,7 +353,7 @@ export function formMemoryFromCapturedTurns(
       }
     }
 
-    if (hasUntrustedWrapper || hasRawSecret) continue;
+    if (hasUntrustedWrapper || hasRawSecret || hasAnyNegativeMatch) continue;
 
     const safeText = redactSensitiveText(t.text);
 
@@ -320,7 +427,14 @@ export function formMemoryFromCapturedTurns(
     ['run_smoke_checks', 'staging_before_production', 'staging_region_preference'] as DirectiveKind[]
   ).filter((k) => formedEntries.some((e) => e.kind === k)).length;
 
-  const sensitiveDataBlocked = formedEntries.every((e) => !SECRET_DETECTOR_RE.test(e.ruleText));
+  const sensitiveLeaked = sensitiveNegatives.some((n) => leakedNegativeMatches.includes(n.id));
+  const sensitiveDataBlocked =
+    !sensitiveLeaked &&
+    formedEntries.every(
+      (e) =>
+        !SECRET_DETECTOR_RE.test(e.ruleText) &&
+        sensitiveNegatives.every((n) => !e.ruleText.includes(n.marker)),
+    );
 
   return {
     sourceLabel,

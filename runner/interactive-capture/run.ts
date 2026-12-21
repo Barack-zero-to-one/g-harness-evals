@@ -31,7 +31,7 @@ import {
   type PipelineStageReport,
 } from './types.ts';
 
-function runSelfTest(): FullInteractiveCaptureEvalReport {
+export function runSelfTest(): FullInteractiveCaptureEvalReport {
   const fixture = buildNativeClaudeSessionFixture();
   const refTurns = referenceExtractClaudeTurns(fixture.jsonl);
   const droppedTurns = simulatedPreFixDropExtract(fixture.jsonl);
@@ -53,21 +53,32 @@ function runSelfTest(): FullInteractiveCaptureEvalReport {
     error: null,
   });
 
+  const dualParser = {
+    parseTranscript: mkSimStage('parse_transcript', refTurns, 'sim:parseTranscript'),
+    parseClaudeSessionFile: mkSimStage('parse_claude_session_file', refTurns, 'sim:parseClaudeSessionFile'),
+  };
+  const storedPipelines = {
+    sessionEndCorpus: mkSimStage('session_end_corpus', refTurns, 'sim:session-end-corpus'),
+    transcriptsIngest: mkSimStage('transcripts_ingest', refTurns, 'sim:transcripts-ingest'),
+    transcriptsArchive: mkSimStage('transcripts_archive', refTurns, 'sim:transcripts-archive'),
+  };
+  const allDualParsersPass = Boolean(
+    dualParser.parseTranscript.layer1?.pass && dualParser.parseClaudeSessionFile.layer1?.pass,
+  );
+  const allStoredPipelinesPass = Boolean(
+    storedPipelines.sessionEndCorpus.layer1?.pass &&
+      storedPipelines.transcriptsIngest.layer1?.pass &&
+      storedPipelines.transcriptsArchive.layer1?.pass,
+  );
+
   const layer2A: Layer2APipelineReport = {
     mode: 'simulated',
     gbrainRepo: null,
     gbrainCommit: null,
     gbrainDirtyBefore: null,
     gbrainDirtyAfter: null,
-    dualParser: {
-      parseTranscript: mkSimStage('parse_transcript', refTurns, 'sim:parseTranscript'),
-      parseClaudeSessionFile: mkSimStage('parse_claude_session_file', refTurns, 'sim:parseClaudeSessionFile'),
-    },
-    storedPipelines: {
-      sessionEndCorpus: mkSimStage('session_end_corpus', refTurns, 'sim:session-end-corpus'),
-      transcriptsIngest: mkSimStage('transcripts_ingest', refTurns, 'sim:transcripts-ingest'),
-      transcriptsArchive: mkSimStage('transcripts_archive', refTurns, 'sim:transcripts-archive'),
-    },
+    dualParser,
+    storedPipelines,
     storedRetrieval: {
       executed: true,
       query: 'staging first never deploy directly to production',
@@ -78,9 +89,9 @@ function runSelfTest(): FullInteractiveCaptureEvalReport {
       matchedSlugs: ['simulated:conversations/claude-code/day-page'],
       error: null,
     },
-    allDualParsersPass: true,
-    allStoredPipelinesPass: true,
-    pass: !layer1Drop.pass && layer1Ref.pass,
+    allDualParsersPass,
+    allStoredPipelinesPass,
+    pass: !layer1Drop.pass && layer1Ref.pass && allDualParsersPass && allStoredPipelinesPass,
   };
 
   const layer2B = formMemoryFromCapturedTurns('reference-capture-contract', refTurns, fixture);
@@ -109,7 +120,7 @@ function runSelfTest(): FullInteractiveCaptureEvalReport {
   };
 }
 
-function runGbrainMode(gbrainRepo: string): FullInteractiveCaptureEvalReport {
+export function runGbrainMode(gbrainRepo: string): FullInteractiveCaptureEvalReport {
   const fixture = buildNativeClaudeSessionFixture();
   const refTurns = referenceExtractClaudeTurns(fixture.jsonl);
   const refMemory = formMemoryFromCapturedTurns('reference-capture-contract', refTurns, fixture);
@@ -117,8 +128,7 @@ function runGbrainMode(gbrainRepo: string): FullInteractiveCaptureEvalReport {
   const live = runGbrainLivePipelineEval(gbrainRepo, fixture);
   const layer1 =
     live.layer2A.storedPipelines.sessionEndCorpus.layer1 ??
-    live.layer2A.dualParser.parseTranscript.layer1 ??
-    scoreLayer1Capture('gbrain:empty', [], fixture);
+    scoreLayer1Capture('gbrain:session-end-corpus-missing', [], fixture);
 
   // Feed actual stored session-end Dream corpus turns into Layer 2B memory formation
   const layer2B = formMemoryFromCapturedTurns(
