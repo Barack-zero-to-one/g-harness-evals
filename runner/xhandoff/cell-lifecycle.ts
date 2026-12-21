@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { MemoryMode } from '../contracts.ts';
-import { ledgerStatus, readLedgerKeySpend, verifyLedger } from '../ledger/budget-ledger.ts';
+import { readLedgerSnapshot } from '../ledger/budget-ledger.ts';
 import type { TrialDirs } from '../trial/harness.ts';
 import { HARNESS_MEMORY_PATHS } from '../trial/harness-memory.ts';
 import { CROSSING_LIMITS, crossingSet, staleStoreFiles, type CrossingPath } from '../trial/return-memory.ts';
@@ -66,6 +66,26 @@ function hasExistingFile(filePath: string): boolean {
   }
 }
 
+function hasNonEmptyFile(filePath: string): boolean {
+  try {
+    const st = lstatSync(filePath);
+    return st.isFile() && st.size > 0;
+  } catch {
+    return false;
+  }
+}
+
+function computeSeedAncestorDirs(seedFiles: ReadonlySet<string>): Set<string> {
+  const dirs = new Set<string>();
+  for (const rel of seedFiles) {
+    const parts = rel.split('/');
+    for (let i = 1; i < parts.length; i++) {
+      dirs.add(parts.slice(0, i).join('/'));
+    }
+  }
+  return dirs;
+}
+
 async function awaitWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
@@ -92,6 +112,7 @@ function walkWorkspaceUnseeded(
   workspaceDir: string,
   rel: string,
   seedFiles: ReadonlySet<string>,
+  seedAncestorDirs: ReadonlySet<string>,
   stale: Set<string>,
   counter: { entries: number },
   depth: number,
@@ -107,12 +128,23 @@ function walkWorkspaceUnseeded(
     const childRel = rel ? `${rel}/${name}` : name;
     const st = lstatSync(join(workspaceDir, childRel));
     if (st.isDirectory()) {
+      if (seedFiles.has(childRel)) {
+        stale.add(`workspace/${childRel}/`);
+        continue;
+      }
       if (depth >= CROSSING_LIMITS.depth) {
         stale.add(`workspace/${childRel}/`);
         continue;
       }
-      walkWorkspaceUnseeded(workspaceDir, childRel, seedFiles, stale, counter, depth + 1);
-    } else if (!seedFiles.has(childRel)) {
+      const childNames = readdirSync(join(workspaceDir, childRel));
+      if (childNames.length === 0) {
+        if (!seedAncestorDirs.has(childRel)) {
+          stale.add(`workspace/${childRel}/`);
+        }
+        continue;
+      }
+      walkWorkspaceUnseeded(workspaceDir, childRel, seedFiles, seedAncestorDirs, stale, counter, depth + 1);
+    } else if (!st.isFile() || !seedFiles.has(childRel)) {
       stale.add(`workspace/${childRel}`);
     }
   }
@@ -121,15 +153,22 @@ function walkWorkspaceUnseeded(
 /**
  * Type-safe cold-start wipe check wrapping staleStoreFiles(dirs, crossingSet, seedFiles)
  * together with harness-native memory paths, raw state/ checks, and unseeded workspace/ checks.
- * Seeded workspace files named in opts.seedFiles pass cleanly; returns [] when clean.
+ * Seeded regular workspace files named in opts.seedFiles pass cleanly; symlinks/non-files at
+ * seeded paths, unseeded empty directories, and directories shadowing seeded files are flagged.
  */
 export function checkColdStartWipe(
   dirs: TrialDirs,
   resumeHarness: PrimaryHarness | string,
   opts: ColdStartWipeOptions = {},
 ): string[] {
-  if (!dirs || typeof dirs.state !== 'string' || typeof dirs.workspace !== 'string') {
-    throw new Error('checkColdStartWipe requires a valid TrialDirs object with state and workspace paths');
+  if (
+    !dirs ||
+    typeof dirs.state !== 'string' ||
+    !dirs.state.trim() ||
+    typeof dirs.workspace !== 'string' ||
+    !dirs.workspace.trim()
+  ) {
+    throw new Error('checkColdStartWipe requires a valid TrialDirs object with non-empty state and workspace paths');
   }
   if (typeof resumeHarness !== 'string' || !resumeHarness.trim()) {
     throw new Error('checkColdStartWipe requires a non-empty resumeHarness name');
@@ -170,7 +209,8 @@ export function checkColdStartWipe(
   for (const name of readdirSync(stateDir).sort()) {
     stale.add(`state/${name}`);
   }
-  walkWorkspaceUnseeded(workspaceDir, '', seedFiles, stale, { entries: 0 }, 0);
+  const seedAncestorDirs = computeSeedAncestorDirs(seedFiles);
+  walkWorkspaceUnseeded(workspaceDir, '', seedFiles, seedAncestorDirs, stale, { entries: 0 }, 0);
   return [...stale];
 }
 
@@ -313,7 +353,7 @@ export async function flushCellTerminalArtifacts(
           }
         }
       }
-      const preservePriorSnapshot = malformedRawLines.length > 0 && hasExistingFile(proxySnapPath);
+      const preservePriorSnapshot = malformedRawLines.length > 0 && hasNonEmptyFile(proxySnapPath);
       proxyUsageLinesCount = preservePriorSnapshot ? 0 : cellUsageLines.length;
       proxyUsageBody = cellUsageLines.join('\n') + (cellUsageLines.length ? '\n' : '');
       usageReadOk = !preservePriorSnapshot;
@@ -355,12 +395,23 @@ export async function flushCellTerminalArtifacts(
   let ledgerVerifyOk = false;
   let ledgerError: string | null = null;
   let ledgerWritten = false;
+  let lastLedgerVerify: ReturnType<typeof readLedgerSnapshot>['verify'] | null = null;
   try {
-    const ledgerSt = ledgerStatus({ ledgerPath: opts.ledgerPath, runId: opts.runId });
-    const ledgerVf = verifyLedger(opts.ledgerPath);
-    ledgerVerifyOk = ledgerVf.ok && ledgerSt.state !== 'conflict';
-    if (ledgerSt.state === 'missing' || !existsSync(ledgerSt.ledger)) {
-      ledgerError = ledgerVf.problems[0] ?? `ledger missing: ${ledgerSt.ledger}`;
+    const snap = readLedgerSnapshot({
+      ledgerPath: opts.ledgerPath,
+      runId: opts.runId,
+      keys: opts.phaseKeys ?? [],
+    });
+    const ledgerVf = snap.verify;
+    const ledgerSt = snap.status;
+    lastLedgerVerify = ledgerVf;
+    if (ledgerSt?.state === 'missing' || !existsSync(snap.ledger)) {
+      ledgerError = ledgerVf.problems[0] ?? `ledger missing: ${snap.ledger}`;
+    } else if (ledgerSt === null) {
+      ledgerError = joinErrors(
+        ledgerError,
+        ledgerVf.problems.length ? ledgerVf.problems.join('; ') : 'ledger verification failed',
+      );
     } else {
       if (ledgerSt.state === 'conflict') {
         ledgerError = joinErrors(
@@ -374,9 +425,6 @@ export async function flushCellTerminalArtifacts(
           ledgerVf.problems.length ? ledgerVf.problems.join('; ') : 'ledger verification failed',
         );
       }
-      const perKey = Object.fromEntries(
-        (opts.phaseKeys ?? []).map((k) => [k, readLedgerKeySpend(ledgerSt.ledger, opts.runId, k)]),
-      );
       const serialized =
         JSON.stringify(
           {
@@ -384,20 +432,23 @@ export async function flushCellTerminalArtifacts(
             run_id: opts.runId,
             verify: ledgerVf,
             status: ledgerSt,
-            per_key: perKey,
+            per_key: snap.per_key,
           },
           null,
           2,
         ) + '\n';
       const writeErr = tryWriteAtomic(ledgerSnapPath, serialized);
       if (writeErr !== null) {
+        ledgerVerifyOk = false;
         ledgerError = joinErrors(ledgerError, `write failed: ${writeErr}`);
       } else {
         ledgerWritten = true;
+        ledgerVerifyOk = ledgerVf.ok && ledgerSt.state !== 'conflict';
       }
     }
   } catch (err) {
-    ledgerError = errorMessage(err);
+    ledgerVerifyOk = false;
+    ledgerError = joinErrors(ledgerError, errorMessage(err));
   }
   if (!ledgerWritten && !existsSync(ledgerSnapPath)) {
     const fallbackErr = tryWriteAtomic(
@@ -406,6 +457,7 @@ export async function flushCellTerminalArtifacts(
         {
           captured_at: new Date().toISOString(),
           run_id: opts.runId,
+          ...(lastLedgerVerify ? { verify: lastLedgerVerify } : {}),
           error: ledgerError,
         },
         null,

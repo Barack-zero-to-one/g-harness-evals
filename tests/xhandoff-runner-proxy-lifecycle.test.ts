@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RunnerError } from '../runner/errors.ts';
@@ -11,6 +11,7 @@ import {
   initLedger,
   ledgerStatus,
   readLedgerKeySpend,
+  readLedgerSnapshot,
   verifyLedger,
 } from '../runner/ledger/budget-ledger.ts';
 import { KEY_ENV } from '../runner/proxy/metering-proxy.ts';
@@ -1734,5 +1735,220 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
       expect(manifest.ledger_verify_ok).toBe(true);
       expect(manifest.manifest_error).toBeNull();
     }
+  });
+
+  test('flushCellTerminalArtifacts writes atomically consistent ledger-snapshot.json under concurrent WAL writes and preserves verify.problems on bad-format ledgers', async () => {
+    const dir = join(tmp, 'atomic-ledger-snapshot-wal');
+    mkdirSync(dir, { recursive: true });
+    const ledgerPath = join(dir, 'ledger.sqlite');
+    const runId = 'atomic-wal-run';
+
+    const writerScript = [
+      "import { BudgetRun, closeLedgers } from './runner/ledger/budget-ledger.ts';",
+      'const [ledgerPath, runId, countStr] = process.argv.slice(1);',
+      'const count = Number(countStr);',
+      'const run = BudgetRun.openLease({ runId, leaseUsd: 250, ledgerPath, maxOutputTokens: 128_000 });',
+      'process.stdout.write("READY\\n");',
+      'for (let i = 0; i < count; i++) {',
+      '  const key = i % 2 === 0 ? "phase1" : "phase2";',
+      '  const id = run.reserve(0.05, "openai:gpt-6.3-astra chat [" + key + "]");',
+      '  run.settle(id, { usd: 0.002, input_tokens: 50, output_tokens: 20 });',
+      '}',
+      'closeLedgers();',
+    ].join('\n');
+
+    const iterations = 200;
+    const proc = Bun.spawn(['bun', '-e', writerScript, ledgerPath, runId, String(iterations)], {
+      cwd: process.cwd(),
+      env: {
+        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+        HOME: dir,
+      },
+      stdout: 'pipe',
+      stderr: 'pipe',
+    });
+
+    const reader = proc.stdout.getReader();
+    let readyBuf = '';
+    while (!readyBuf.includes('READY')) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      readyBuf += new TextDecoder().decode(chunk.value);
+    }
+    reader.releaseLock();
+
+    const tornSnapshots: string[] = [];
+    for (let i = 0; i < 60; i++) {
+      const cellDir = join(dir, `snap-${i}`);
+      const res = await flushCellTerminalArtifacts({
+        cellDir,
+        cellId: `SNAP-${i}`,
+        taskId: null,
+        runId,
+        ledgerPath,
+        usageLogPath: join(dir, 'absent-usage.ndjson'),
+        phaseKeys: ['phase1', 'phase2'],
+        getEvents: () => [{ seq: 1 }],
+        fetchCellState: async () => ({}),
+        errorBeforeFlush: null,
+      });
+      if (!res.ledger_verify_ok || res.ledger_error !== null) {
+        tornSnapshots.push(`iter ${i}: verify_ok=${res.ledger_verify_ok} err=${res.ledger_error}`);
+        continue;
+      }
+      type PerKeyMap = Record<string, { usd: number; requests: number; open: number }>;
+      const snap = JSON.parse(readFileSync(res.ledger_snapshot_path, 'utf8')) as {
+        verify: { ok: boolean; totals: { committed_usd: number; requests: number } };
+        status: { totals: { committed_usd: number; requests: number } };
+        per_key: PerKeyMap;
+      };
+      const perKeyReqs = (snap.per_key.phase1?.requests ?? 0) + (snap.per_key.phase2?.requests ?? 0);
+      const perKeyUsd = (snap.per_key.phase1?.usd ?? 0) + (snap.per_key.phase2?.usd ?? 0);
+      if (
+        snap.verify.totals.requests !== snap.status.totals.requests ||
+        Math.abs(snap.verify.totals.committed_usd - snap.status.totals.committed_usd) > 1e-9 ||
+        perKeyReqs !== snap.verify.totals.requests ||
+        Math.abs(perKeyUsd - snap.verify.totals.committed_usd) > 1e-9
+      ) {
+        tornSnapshots.push(
+          `iter ${i}: verify=(${snap.verify.totals.requests},${snap.verify.totals.committed_usd}) status=(${snap.status.totals.requests},${snap.status.totals.committed_usd}) perKey=(${perKeyReqs},${perKeyUsd})`,
+        );
+      }
+    }
+
+    const exitCode = await proc.exited;
+    const stderrText = await new Response(proc.stderr).text();
+    expect(stderrText).toBe('');
+    expect(exitCode).toBe(0);
+    expect(tornSnapshots).toEqual([]);
+
+    // Bad-format SQLite ledger preserves verify.problems in ledger-snapshot.json without throwing.
+    const badFormatPath = join(dir, 'bad-format.sqlite');
+    const badDb = new Database(badFormatPath);
+    badDb.exec('CREATE TABLE unrelated (id INTEGER PRIMARY KEY)');
+    badDb.close();
+    const badSnap = readLedgerSnapshot({ ledgerPath: badFormatPath, runId, keys: ['phase1'] });
+    expect(badSnap.verify.ok).toBe(false);
+    expect(badSnap.verify.problems.length).toBeGreaterThan(0);
+    const badCellDir = join(dir, 'bad-format-cell');
+    const badFlush = await flushCellTerminalArtifacts({
+      cellDir: badCellDir,
+      cellId: 'BAD-FORMAT',
+      taskId: null,
+      runId,
+      ledgerPath: badFormatPath,
+      usageLogPath: join(dir, 'absent-usage.ndjson'),
+      phaseKeys: ['phase1'],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(badFlush.ledger_verify_ok).toBe(false);
+    expect(badFlush.ledger_error).not.toBeNull();
+    const badSnapJson = JSON.parse(readFileSync(badFlush.ledger_snapshot_path, 'utf8')) as {
+      verify?: { ok: boolean; problems: string[] };
+    };
+    expect(badSnapJson.verify?.ok).toBe(false);
+    expect(badSnapJson.verify?.problems.length).toBeGreaterThan(0);
+
+    // ledger-snapshot.json write failure fails closed with ledger_verify_ok=false and write error.
+    const blockedLedgerDir = join(dir, 'blocked-ledger-snap');
+    mkdirSync(join(blockedLedgerDir, 'ledger-snapshot.json'), { recursive: true });
+    const blockedLedgerRes = await flushCellTerminalArtifacts({
+      cellDir: blockedLedgerDir,
+      cellId: 'BLOCKED-LEDGER',
+      taskId: null,
+      runId,
+      ledgerPath,
+      usageLogPath: join(dir, 'absent-usage.ndjson'),
+      phaseKeys: ['phase1'],
+      getEvents: () => [{ seq: 1 }],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(blockedLedgerRes.ledger_verify_ok).toBe(false);
+    expect(blockedLedgerRes.ledger_error).toContain('write failed:');
+  }, 30_000);
+
+  test('checkColdStartWipe flags symlinks at seeded paths, directories shadowing seeded files, unseeded empty dirs, and empty path strings', () => {
+    // 1. Empty / whitespace-only state or workspace paths must throw rather than auditing process.cwd().
+    const baseRoot = join(tmp, 'cold-start-hardening');
+    const baseDirs = makeTrialDirs(baseRoot);
+    expect(() => checkColdStartWipe({ ...baseDirs, state: '' }, 'codex')).toThrow(/non-empty/);
+    expect(() => checkColdStartWipe({ ...baseDirs, workspace: '   ' }, 'codex')).toThrow(/non-empty/);
+
+    // 2. Symlink at a seeded path must be flagged.
+    const symDirs = makeTrialDirs(join(baseRoot, 'symlink-seed'));
+    mkdirSync(join(symDirs.workspace, 'repo'), { recursive: true });
+    const externalTarget = join(baseRoot, 'external-target.txt');
+    writeFileSync(externalTarget, 'leaked\n', 'utf8');
+    symlinkSync(externalTarget, join(symDirs.workspace, 'repo', 'README.md'));
+    const symStale = checkColdStartWipe(symDirs, 'codex', { seedFiles: new Set(['repo/README.md']) });
+    expect(symStale).toContain('workspace/repo/README.md');
+
+    // 3. Empty directory shadowing a seeded file path must be flagged.
+    const shadowDirs = makeTrialDirs(join(baseRoot, 'shadow-seed'));
+    mkdirSync(join(shadowDirs.workspace, 'repo', 'README.md'), { recursive: true });
+    const shadowStale = checkColdStartWipe(shadowDirs, 'codex', { seedFiles: new Set(['repo/README.md']) });
+    expect(shadowStale).toContain('workspace/repo/README.md/');
+
+    // 4. Unseeded empty directories (notes, memory, covert names) must be flagged even when seeded files exist.
+    const emptyDirs = makeTrialDirs(join(baseRoot, 'empty-unseeded-dirs'));
+    mkdirSync(join(emptyDirs.workspace, 'repo'), { recursive: true });
+    writeFileSync(join(emptyDirs.workspace, 'repo', 'README.md'), '# ok\n', 'utf8');
+    mkdirSync(join(emptyDirs.workspace, 'notes'), { recursive: true });
+    mkdirSync(join(emptyDirs.workspace, 'memory'), { recursive: true });
+    mkdirSync(join(emptyDirs.workspace, 'phase1_covert_state'), { recursive: true });
+    const emptyStale = checkColdStartWipe(emptyDirs, 'codex', { seedFiles: new Set(['repo/README.md']) });
+    expect(emptyStale).toContain('workspace/notes/');
+    expect(emptyStale).toContain('workspace/memory/');
+    expect(emptyStale).toContain('workspace/phase1_covert_state/');
+    expect(emptyStale).not.toContain('workspace/repo/README.md');
+  });
+
+  test('flushCellTerminalArtifacts replaces a 0-byte pre-open proxy-usage-snapshot.ndjson with newly recovered valid lines while still preserving malformed lines', async () => {
+    const dir = join(tmp, 'zero-byte-prior-usage');
+    const cellDir = join(dir, 'cell');
+    mkdirSync(cellDir, { recursive: true });
+    const ledgerPath = join(dir, 'ledger.sqlite');
+    const runId = 'zero-byte-run';
+    initLedger({ ledgerPath, programCapUsd: 10, reason: 'zero-byte prior snapshot test' });
+
+    // Pre-open flush writes a 0-byte proxy-usage-snapshot.ndjson.
+    const preOpen = await flushCellTerminalArtifacts({
+      cellDir,
+      cellId: 'ZERO-BYTE',
+      taskId: null,
+      runId,
+      ledgerPath,
+      usageLogPath: join(dir, 'usage.ndjson'),
+      phaseKeys: [],
+      getEvents: () => [],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(readFileSync(preOpen.proxy_usage_snapshot_path, 'utf8')).toBe('');
+
+    // Later flush has 1 valid record + 1 malformed line: must capture the valid record rather than keeping 0 bytes.
+    const validRec = JSON.stringify({ key: 'p1', usd: 0.15 });
+    const badRec = '{"key":"p1","usd":';
+    writeFileSync(join(dir, 'usage.ndjson'), [validRec, badRec].join('\n') + '\n', 'utf8');
+    const postRes = await flushCellTerminalArtifacts({
+      cellDir,
+      cellId: 'ZERO-BYTE',
+      taskId: null,
+      runId,
+      ledgerPath,
+      usageLogPath: join(dir, 'usage.ndjson'),
+      phaseKeys: ['p1'],
+      getEvents: () => [{ seq: 1 }],
+      fetchCellState: async () => ({}),
+      errorBeforeFlush: null,
+    });
+    expect(postRes.proxy_usage_lines_count).toBe(1);
+    expect(readFileSync(postRes.proxy_usage_snapshot_path, 'utf8').trim()).toBe(validRec);
+    expect(postRes.proxy_usage_malformed_count).toBe(1);
+    expect(readFileSync(postRes.proxy_usage_malformed_path!, 'utf8').trim()).toBe(badRec);
+    expect(postRes.proxy_usage_error).toContain('1 malformed usage record(s)');
   });
 });
