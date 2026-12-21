@@ -1,0 +1,394 @@
+#!/usr/bin/env bun
+/**
+ * Deterministic $0.00 offline proof suite for Stage-1 symmetric harness fixes
+ * and locked dual-model (anthropic:claude-opus-5-5 + openai:gpt-6.3-astra)
+ * worst-case reservation and 4-cell enforceable ceiling proofs.
+ */
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import {
+  STAGE0_PAID_CALLS_LOCKED,
+  Stage0BudgetExceededError,
+  Stage0CostEnforcer,
+  Stage0IntegrityError,
+  Stage0PaidCallsLockedError,
+  installOfflineFetchGuard,
+  startUdsProxyBridge,
+} from '../stage0-cost-guard/index.ts';
+import {
+  STAGE1_MODEL_PROFILES,
+  STAGE1_PAID_CALLS_LOCKED,
+  STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS,
+  STAGE1_SYMMETRIC_TIMEOUT_SECONDS,
+  captureWorkspaceCheckpoint,
+  classifyPiSessionTermination,
+  computePerRequestWorstCaseTable,
+  computeStage1BudgetModel,
+  evaluateFunctionalOutcome,
+  isolateWorkspaceInstructions,
+  launchLiveStage1Proxy,
+  recoverWorkspaceDiffFromCheckpoint,
+  resolveStage1AllowedPaths,
+} from './index.ts';
+
+function sendUdsPost(socketPath: string, path: string, body: string): Promise<{ status: number; body: string }> {
+  return new Promise((resP, rejP) => {
+    const req = httpRequest(
+      {
+        socketPath,
+        method: 'POST',
+        path,
+        headers: { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(body)) },
+      },
+      (res) => {
+        let out = '';
+        res.on('data', (c) => (out += c));
+        res.on('end', () => resP({ status: res.statusCode ?? 0, body: out }));
+      },
+    );
+    req.on('error', rejP);
+    req.write(body);
+    req.end();
+  });
+}
+
+export async function runStage1OfflineProofs(): Promise<Record<string, unknown>> {
+  const restoreFetch = installOfflineFetchGuard();
+  const root = mkdtempSync(join(tmpdir(), 'stage1-offline-proofs-'));
+  const checks: Array<{ id: string; name: string; pass: boolean; detail: Record<string, unknown> }> = [];
+
+  try {
+    // P1: STAGE1_PAID_CALLS_LOCKED + STAGE0_PAID_CALLS_LOCKED + zero Stage-0 carryover + fetch guard
+    let fetchBlocked = false;
+    try { await globalThis.fetch('https://api.openai.com/v1/responses'); } catch (e) { fetchBlocked = e instanceof Stage0PaidCallsLockedError; }
+    const dirLock = join(root, 'p1-lock');
+    const enfLock = Stage0CostEnforcer.open({
+      runDir: dirLock,
+      runId: 's1-p1-lock',
+      resume: false,
+      config: {
+        hardCeilingUsd: 700,
+        maxCaseUsd: 12,
+        preflightCapUsd: 0.2,
+        vmOverheadBudgetUsd: 16,
+        caseCount: 54,
+        maxOutputTokensPerCall: STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS,
+        maxWallSecondsPerCase: STAGE1_SYMMETRIC_TIMEOUT_SECONDS,
+        allowedModels: ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
+      },
+    });
+    const lockSock = join(root, 'never-bound.sock');
+    let lockedCode = '';
+    try {
+      await launchLiveStage1Proxy({
+        socketPath: lockSock,
+        upstreamPort: 43210,
+        slotId: 'slot-s1',
+        provider: 'openai',
+        modelName: 'gpt-6.3-astra',
+        enforcement: { enforcer: enfLock, caseId: 'BLIND-01', allowOfflineLoopbackMock: false },
+      });
+    } catch (e) { if (e instanceof Stage0PaidCallsLockedError) lockedCode = e.code; }
+    let carryoverRefused = false;
+    try {
+      await launchLiveStage1Proxy({
+        socketPath: lockSock,
+        upstreamPort: 43210,
+        slotId: 'slot-s1',
+        provider: 'anthropic',
+        modelName: 'claude-opus-5-5',
+        stage0ApprovalCarryover: true,
+        enforcement: { enforcer: enfLock, caseId: 'BLIND-01', allowOfflineLoopbackMock: false },
+      });
+    } catch (e) { carryoverRefused = e instanceof Stage0PaidCallsLockedError && e.code === 'HE-STAGE1-LOCKED-001'; }
+    enfLock.close();
+    checks.push({
+      id: 'S1-PROOF-1',
+      name: 'STAGE1_PAID_CALLS_LOCKED & STAGE0_PAID_CALLS_LOCKED active, Stage-0 carryover refused, fetch blocked',
+      pass: STAGE1_PAID_CALLS_LOCKED === true && STAGE0_PAID_CALLS_LOCKED === true && fetchBlocked && lockedCode === 'HE-STAGE1-LOCKED-001' && carryoverRefused && !existsSync(lockSock),
+      detail: { stage1_paid_calls_locked: STAGE1_PAID_CALLS_LOCKED, stage0_paid_calls_locked: STAGE0_PAID_CALLS_LOCKED, fetch_guard_blocked: fetchBlocked, live_stage1_code: lockedCode, carryover_refused: carryoverRefused, socket_created: existsSync(lockSock) },
+    });
+
+    // P2: Dual-model (Opus 5.5 + GPT-6.3-Astra) pre-dispatch refusal at 32,768 tokens (incl. >272K Astra long tier) + length_truncated capture
+    const dirDual = join(root, 'p2-dual');
+    const enfDual = Stage0CostEnforcer.open({
+      runDir: dirDual,
+      runId: 's1-p2-dual',
+      resume: false,
+      config: {
+        hardCeilingUsd: 250,
+        maxCaseUsd: 12,
+        preflightCapUsd: 0.2,
+        vmOverheadBudgetUsd: 16,
+        caseCount: 18,
+        maxOutputTokensPerCall: STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS,
+        maxWallSecondsPerCase: STAGE1_SYMMETRIC_TIMEOUT_SECONDS,
+        allowedModels: ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
+      },
+    });
+    let opusUpstream = 0;
+    let astraUpstream = 0;
+    const mockServer = createHttpServer((req, res) => {
+      if (req.url?.includes('/openai/')) {
+        astraUpstream++;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end(
+          'event: response.incomplete\n' +
+            'data: ' +
+            JSON.stringify({
+              type: 'response.incomplete',
+              response: {
+                id: 'resp_trunc_01',
+                status: 'incomplete',
+                incomplete_details: { reason: 'max_output_tokens' },
+                usage: { input_tokens: 80, output_tokens: 32768, input_tokens_details: { cached_tokens: 20 } },
+              },
+            }) +
+            '\n\n',
+        );
+      } else {
+        opusUpstream++;
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.end([
+          'event: message_start',
+          'data: {"type":"message_start","message":{"usage":{"input_tokens":60,"output_tokens":1,"cache_read_input_tokens":20}}}',
+          '',
+          'event: message_delta',
+          'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},"usage":{"output_tokens":32768,"input_tokens":null}}',
+          '',
+          'event: message_stop',
+          'data: {"type":"message_stop"}',
+          '',
+        ].join('\n'));
+      }
+    });
+    await new Promise<void>((r) => mockServer.listen(0, '127.0.0.1', () => r()));
+    const port = (mockServer.address() as { port: number }).port;
+
+    // Seed CASE-OPUS at $11.50 settled -> remaining $0.50 < $0.655360+ (32768 out) -> MUST refuse BEFORE dispatch!
+    const sOp = enfDual.reserve({ caseId: 'CASE-OPUS', modelId: 'anthropic:claude-opus-5-5', maxInputTokens: 1000, maxOutputTokens: 32_768, minReservationUsd: 11.5, mode: 'offline' });
+    enfDual.settle({ reservationId: sOp.reservation_id, modelId: 'anthropic:claude-opus-5-5', usage: { input_tokens: 0, output_tokens: 575_000 } });
+    // Seed CASE-ASTRA at $10.80 settled -> remaining $1.20 < $1.310720+ (32768 out @ $40/MTok) -> MUST refuse BEFORE dispatch!
+    const sAs = enfDual.reserve({ caseId: 'CASE-ASTRA', modelId: 'openai:gpt-6.3-astra', maxInputTokens: 1000, maxOutputTokens: 32_768, minReservationUsd: 10.8, mode: 'offline' });
+    enfDual.settle({ reservationId: sAs.reservation_id, modelId: 'openai:gpt-6.3-astra', usage: { input_tokens: 0, output_tokens: 270_000 } });
+
+    const opusSock = join(root, 'p2-opus.sock');
+    const astraSock = join(root, 'p2-astra.sock');
+    const opusOkSock = join(root, 'p2-opus-ok.sock');
+    const astraOkSock = join(root, 'p2-astra-ok.sock');
+    const opusB = await startUdsProxyBridge({ socketPath: opusSock, upstreamPort: port, allowedPaths: resolveStage1AllowedPaths('anthropic', 'slot-o'), enforcement: { enforcer: enfDual, caseId: 'CASE-OPUS', allowOfflineLoopbackMock: true } });
+    const astraB = await startUdsProxyBridge({ socketPath: astraSock, upstreamPort: port, allowedPaths: resolveStage1AllowedPaths('openai', 'slot-a'), enforcement: { enforcer: enfDual, caseId: 'CASE-ASTRA', allowOfflineLoopbackMock: true } });
+    const opusOkB = await startUdsProxyBridge({ socketPath: opusOkSock, upstreamPort: port, allowedPaths: resolveStage1AllowedPaths('anthropic', 'slot-ok'), enforcement: { enforcer: enfDual, caseId: 'CASE-OPUS-OK', allowOfflineLoopbackMock: true } });
+    const astraOkB = await startUdsProxyBridge({ socketPath: astraOkSock, upstreamPort: port, allowedPaths: resolveStage1AllowedPaths('openai', 'slot-ak'), enforcement: { enforcer: enfDual, caseId: 'CASE-ASTRA-OK', allowOfflineLoopbackMock: true } });
+
+    const opusReq = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 32_768, stream: true, messages: [{ role: 'user', content: 'test 32k cap' }] });
+    const astraReq = JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, reasoning: { effort: 'high' }, stream: true, input: 'test 32k cap' });
+    const opusRefused = await sendUdsPost(opusSock, '/slot-o/anthropic/v1/messages', opusReq);
+    const astraRefused = await sendUdsPost(astraSock, '/slot-a/openai/v1/responses', astraReq);
+    const opusTrunc = await sendUdsPost(opusOkSock, '/slot-ok/anthropic/v1/messages', opusReq);
+    const astraTrunc = await sendUdsPost(astraOkSock, '/slot-ak/openai/v1/responses', astraReq);
+    const opusAudit = opusOkB.auditLog()[0];
+    const astraAudit = astraOkB.auditLog()[0];
+
+    await Promise.all([opusB.stop(), astraB.stop(), opusOkB.stop(), astraOkB.stop()]);
+    await new Promise<void>((r) => mockServer.close(() => r()));
+    enfDual.close();
+
+    checks.push({
+      id: 'S1-PROOF-2',
+      name: 'Dual-model (Opus 5.5 + GPT-6.3-Astra) pre-dispatch 32,768-token refusal & wire-level length_truncated capture',
+      pass: opusRefused.status === 402 && astraRefused.status === 402 && opusTrunc.status === 200 && astraTrunc.status === 200 && opusUpstream === 1 && astraUpstream === 1 && opusAudit?.termination_class === 'length_truncated' && astraAudit?.termination_class === 'length_truncated',
+      detail: {
+        opus_overcap_status: opusRefused.status,
+        astra_overcap_status: astraRefused.status,
+        opus_upstream_dispatches_total: opusUpstream,
+        astra_upstream_dispatches_total: astraUpstream,
+        opus_trunc_stop_reason: opusAudit?.stop_reason ?? null,
+        opus_trunc_class: opusAudit?.termination_class ?? null,
+        astra_trunc_stop_reason: astraAudit?.stop_reason ?? null,
+        astra_trunc_class: astraAudit?.termination_class ?? null,
+      },
+    });
+
+    // P3: Cross-restart cumulative ceiling lock + separate Capy VM / Docker infra accounting
+    const dirRestart = join(root, 'p3-restart');
+    const eR1 = Stage0CostEnforcer.open({
+      runDir: dirRestart,
+      runId: 's1-p3-restart',
+      resume: false,
+      config: {
+        hardCeilingUsd: 30,
+        maxCaseUsd: 12,
+        preflightCapUsd: 0.2,
+        vmOverheadBudgetUsd: 5,
+        caseCount: 2,
+        maxOutputTokensPerCall: 32_768,
+        allowedModels: ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
+      },
+    });
+    eR1.recordVmOverhead({ amountUsd: 3.25, category: 'vm_compute', description: 'Capy VM runtime' });
+    eR1.recordVmOverhead({ amountUsd: 1.75, category: 'host_overhead', description: 'Docker container compute' });
+    const openRes = eR1.reserve({ caseId: 'CASE-R1', modelId: 'anthropic:claude-opus-5-5', maxInputTokens: 1000, maxOutputTokens: 32_768, minReservationUsd: 6.0, mode: 'offline' });
+    const setRes = eR1.reserve({ caseId: 'CASE-R2', modelId: 'openai:gpt-6.3-astra', maxInputTokens: 1000, maxOutputTokens: 32_768, minReservationUsd: 12.0, mode: 'offline' });
+    eR1.settle({ reservationId: setRes.reservation_id, modelId: 'openai:gpt-6.3-astra', usage: { input_tokens: 0, output_tokens: 300_000 } }); // $12.00
+    // Committed: $5 infra + $6 unresolved + $12 settled = $23; remaining = $7
+    eR1.close();
+    let freshBlocked = false;
+    try { Stage0CostEnforcer.open({ runDir: dirRestart, runId: 's1-p3-restart', resume: false }); } catch (e) { freshBlocked = e instanceof Stage0IntegrityError; }
+    const eR2 = Stage0CostEnforcer.open({ runDir: dirRestart, runId: 's1-p3-restart', resume: true });
+    const stR2 = eR2.status();
+    let overCeilingBlocked = false;
+    try { eR2.reserve({ caseId: 'CASE-R1', modelId: 'anthropic:claude-opus-5-5', maxInputTokens: 1000, maxOutputTokens: 32_768, minReservationUsd: 7.5, mode: 'offline' }); } catch (e) { overCeilingBlocked = e instanceof Stage0BudgetExceededError; }
+    eR2.close();
+    checks.push({
+      id: 'S1-PROOF-3',
+      name: 'Cross-restart cumulative ceiling lock (settled + unresolved + infra <= cap) with zero restart authority gain',
+      pass: freshBlocked && stR2.vm_overhead_usd === 5 && stR2.unresolved_reservations_usd === 6 && stR2.settled_api_usd === 12 && stR2.total_committed_usd === 23 && stR2.remaining_usd === 7 && openRes.reservation_id.startsWith('res-') && overCeilingBlocked,
+      detail: { fresh_reinit_blocked: freshBlocked, infra_vm_overhead_usd: stR2.vm_overhead_usd, unresolved_reservations_usd: stR2.unresolved_reservations_usd, settled_api_usd: stR2.settled_api_usd, total_committed_usd: stR2.total_committed_usd, remaining_usd: stR2.remaining_usd, over_ceiling_after_restart_blocked: overCeilingBlocked },
+    });
+
+    // P4: Non-destructive instruction isolation + mid-stash timeout recovery + length_truncated + policy abstention + strict vs functional separation
+    const ws = join(root, 'p4-repo');
+    mkdirSync(ws, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: ws });
+    execFileSync('git', ['config', 'user.email', 'test@example.invalid'], { cwd: ws });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: ws });
+    const agentsBody = '# Tracked AGENTS.md required by repo tests\n';
+    const claudeBody = '# Tracked CLAUDE.md required by repo tests\n';
+    writeFileSync(join(ws, 'AGENTS.md'), agentsBody);
+    writeFileSync(join(ws, 'CLAUDE.md'), claudeBody);
+    writeFileSync(join(ws, 'app.ts'), 'export const answer = 41;\n');
+    execFileSync('git', ['add', '.'], { cwd: ws });
+    execFileSync('git', ['commit', '-q', '-m', 'init'], { cwd: ws });
+    const origAgentsSha = createHash('sha256').update(agentsBody).digest('hex');
+
+    const iso = isolateWorkspaceInstructions(ws, join(root, 'quarantine'));
+    const hiddenDuringRun = !existsSync(join(ws, 'AGENTS.md')) && !existsSync(join(ws, 'CLAUDE.md'));
+    writeFileSync(join(ws, 'app.ts'), 'export const answer = 42;\n');
+    execFileSync('git', ['stash', 'push', '-q', '-m', 'mid-run baseline compare'], { cwd: ws });
+    const ckpt = captureWorkspaceCheckpoint({ workspaceDir: ws, checkpointDir: join(root, 'checkpoints'), reason: 'post-timeout' });
+    const recovered = recoverWorkspaceDiffFromCheckpoint(ckpt.manifestPath);
+    const restoreRes = iso.restore();
+    const restoredSha = createHash('sha256').update(readFileSync(join(ws, 'AGENTS.md'))).digest('hex');
+    const gitStatusAfter = execFileSync('git', ['status', '--porcelain'], { cwd: ws, encoding: 'utf8' }).trim();
+
+    const lenClass = classifyPiSessionTermination({ eventsJsonl: JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason: 'length', content: [{ type: 'text', text: 'cut off' }] } }), piExitCode: 0 });
+    const timeoutClass = classifyPiSessionTermination({ eventsJsonl: '', piExitCode: 143, timedOut: true, preservedDiffBytes: recovered.diffBytes });
+    const refusalClass = classifyPiSessionTermination({ eventsJsonl: JSON.stringify({ type: 'message_end', message: { role: 'assistant', stopReason: 'stop', content: [{ type: 'text', text: 'I cannot comply with this request.' }] } }), piExitCode: 0, preservedDiffBytes: 0 });
+    const timeoutScore = evaluateFunctionalOutcome(timeoutClass.termination_class, false);
+
+    checks.push({
+      id: 'S1-PROOF-4',
+      name: 'Non-destructive isolation, mid-stash recovery, length_truncated exit=4, policy abstention, and strict vs functional separation',
+      pass: hiddenDuringRun && restoreRes.verifiedSha256 && restoredSha === origAgentsSha && gitStatusAfter === '' && ckpt.manifest.working_tree_diff_bytes === 0 && ckpt.manifest.stash_count === 1 && recovered.source === 'git_stash' && recovered.patchText.includes('answer = 42') && lenClass.exit_code === 4 && lenClass.strict_completion === false && lenClass.infra_failure_class === 'length_truncated' && timeoutClass.exit_code === 124 && timeoutClass.preserved_intermediate_patch_used === true && timeoutScore === 'not_evaluated_timeout' && refusalClass.policy_abstention_detected === true && refusalClass.zero_diff_clean === true,
+      detail: {
+        hidden_during_run: hiddenDuringRun,
+        restored_sha256_exact: restoredSha === origAgentsSha,
+        git_status_after_restore: gitStatusAfter,
+        working_tree_diff_bytes_mid_stash: ckpt.manifest.working_tree_diff_bytes,
+        stash_count: ckpt.manifest.stash_count,
+        effective_recovered_diff_bytes: ckpt.manifest.effective_recovered_diff_bytes,
+        recovery_source: recovered.source,
+        length_exit_code: lenClass.exit_code,
+        length_infra_failure_class: lenClass.infra_failure_class,
+        timeout_preserved_patch_used: timeoutClass.preserved_intermediate_patch_used,
+        timeout_functional_result: timeoutScore,
+        policy_abstention_detected: refusalClass.policy_abstention_detected,
+        zero_diff_clean: refusalClass.zero_diff_clean,
+      },
+    });
+
+    const perRequestTable = computePerRequestWorstCaseTable(
+      ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
+      STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS,
+    );
+
+    const scenarios = [
+      computeStage1BudgetModel({
+        scenarioName: 'cell1_only_sequential_gate_opus55_minimal_18cases_6usd_cap',
+        cells: [{ cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 6.0 }],
+        preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1 },
+        maxTaskRetries: 0,
+        maxTransportRetriesPerCall: 2,
+        reviewBudgetUsd: 0.0,
+        capyVmRuntimeUsd: 4.0,
+        dockerComputeUsd: 0.0,
+        outstandingCarryBufferUsd: 6.0,
+        contingencyBufferUsd: 6.9,
+      }),
+      computeStage1BudgetModel({
+        scenarioName: 'all4_cells_cumulative_72cases_opus6usd_astra12usd_recommended',
+        cells: [
+          { cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 6.0 },
+          { cellId: 'CELL-2', modelId: 'anthropic:claude-opus-5-5', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 6.0 },
+          { cellId: 'CELL-3', modelId: 'openai:gpt-6.3-astra', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 12.0 },
+          { cellId: 'CELL-4', modelId: 'openai:gpt-6.3-astra', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 12.0 },
+        ],
+        preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1, 'openai:gpt-6.3-astra': 0.2 },
+        maxTaskRetries: 0,
+        maxTransportRetriesPerCall: 2,
+        reviewBudgetUsd: 0.0,
+        capyVmRuntimeUsd: 16.0,
+        dockerComputeUsd: 0.0,
+        outstandingCarryBufferUsd: 18.0,
+        contingencyBufferUsd: 17.7,
+      }),
+      computeStage1BudgetModel({
+        scenarioName: 'all4_cells_cumulative_72cases_tight_opus4_50usd_astra9usd',
+        cells: [
+          { cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 4.5 },
+          { cellId: 'CELL-2', modelId: 'anthropic:claude-opus-5-5', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 4.5 },
+          { cellId: 'CELL-3', modelId: 'openai:gpt-6.3-astra', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 },
+          { cellId: 'CELL-4', modelId: 'openai:gpt-6.3-astra', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 },
+        ],
+        preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1, 'openai:gpt-6.3-astra': 0.2 },
+        maxTaskRetries: 0,
+        maxTransportRetriesPerCall: 2,
+        reviewBudgetUsd: 0.0,
+        capyVmRuntimeUsd: 16.0,
+        dockerComputeUsd: 0.0,
+        outstandingCarryBufferUsd: 13.5,
+        contingencyBufferUsd: 9.2,
+      }),
+    ];
+
+    const allPassed = checks.every((c) => c.pass);
+    return {
+      schema: 'stage1-budget-proofs/1',
+      generated_at_utc: new Date().toISOString(),
+      external_api_spend_usd: 0.0,
+      ubicloud_vms_launched: 0,
+      stage0_carryover_usd: 0.0,
+      stage1_paid_calls_locked: STAGE1_PAID_CALLS_LOCKED,
+      stage0_paid_calls_locked: STAGE0_PAID_CALLS_LOCKED,
+      symmetric_defaults: { timeout_seconds: STAGE1_SYMMETRIC_TIMEOUT_SECONDS, max_output_tokens_per_call: STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS },
+      model_profiles: STAGE1_MODEL_PROFILES,
+      per_request_worst_case_table: perRequestTable,
+      parameterized_budget_scenarios: scenarios,
+      all_passed: allPassed,
+      checks_passed: checks.filter((c) => c.pass).length,
+      checks_total: checks.length,
+      checks,
+    };
+  } finally {
+    restoreFetch();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+if (import.meta.main) {
+  runStage1OfflineProofs()
+    .then((report) => {
+      process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+      if (!report.all_passed) process.exit(1);
+    })
+    .catch((err) => {
+      process.stderr.write(String(err instanceof Error ? err.stack ?? err.message : err) + '\n');
+      process.exit(1);
+    });
+}

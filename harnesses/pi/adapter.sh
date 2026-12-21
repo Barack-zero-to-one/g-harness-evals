@@ -82,6 +82,9 @@ he_turn_wait() {
 : "${HE_MODEL_BASE_URL:?HE_MODEL_BASE_URL must be set}"
 : "${HE_MODEL_API_KEY:?HE_MODEL_API_KEY must be set}"
 : "${HE_MODEL_NAME:?HE_MODEL_NAME must be set}"
+if [ -z "${HE_TIME_BUDGET_S:-}" ] && [ -n "${HE_TIMEOUT_SECONDS:-}" ]; then
+  HE_TIME_BUDGET_S=$HE_TIMEOUT_SECONDS
+fi
 : "${HE_TIME_BUDGET_S:=300}"
 : "${HE_TRIAL_ID:=unknown}"
 
@@ -131,6 +134,18 @@ case "$require_clean_workspace" in
   *) log "HE-ADAPTER-009 HE_REQUIRE_CLEAN_WORKSPACE=$require_clean_workspace must be 0 or 1"; exit 2 ;;
 esac
 
+isolate_instructions=${HE_ISOLATE_INSTRUCTIONS:-0}
+case "$isolate_instructions" in
+  0|1) ;;
+  *) log "HE-ADAPTER-009 HE_ISOLATE_INSTRUCTIONS=$isolate_instructions must be 0 or 1"; exit 2 ;;
+esac
+
+checkpoint_dir=${HE_CHECKPOINT_DIR:-}
+checkpoint_interval_s=${HE_CHECKPOINT_INTERVAL_S:-30}
+if ! [[ "$checkpoint_interval_s" =~ ^[1-9][0-9]*$ ]]; then
+  log "HE-ADAPTER-008 HE_CHECKPOINT_INTERVAL_S=$checkpoint_interval_s must be a positive integer"; exit 2
+fi
+
 # The proxy route's last segment (<proxy>/<slot>/<provider>, runner/trial/proxy.ts baseUrlFor) picks Pi's provider and
 # the models.json template for it (pin.json model_anthropic, model_openai, model_particle, model_openrouter, model_google, model_xai).
 base_url=${HE_MODEL_BASE_URL%/}
@@ -164,14 +179,48 @@ mkdir -p "$PI_CODING_AGENT_DIR" "$session_dir" "$TMPDIR"
 export PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0
 
 uds_bridge_pid=''
-cleanup_uds_bridge() {
+quarantine_manifest=''
+restore_isolated_instructions() {
+  if [ -n "$quarantine_manifest" ] && [ -f "$quarantine_manifest" ]; then
+    node - "$quarantine_manifest" <<'RESTORE_JS' 2>>"$HE_LOG_DIR/adapter.log" || true
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { execFileSync } = require("child_process");
+const manifestPath = process.argv[2];
+const data = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+const ws = data.workspace;
+const isGit = fs.existsSync(path.join(ws, ".git"));
+for (const entry of data.entries || []) {
+  const dest = path.join(ws, entry.relPath);
+  if (!fs.existsSync(entry.quarantinePath)) continue;
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  if (fs.existsSync(dest)) fs.rmSync(dest, { recursive: true, force: true });
+  fs.renameSync(entry.quarantinePath, dest);
+  if (entry.type === "file" && entry.sha256) {
+    const got = crypto.createHash("sha256").update(fs.readFileSync(dest)).digest("hex");
+    if (got !== entry.sha256) {
+      throw new Error("restored sha256 mismatch for " + entry.relPath);
+    }
+  }
+  if (isGit && entry.gitTracked) {
+    try { execFileSync("git", ["-C", ws, "update-index", "--no-assume-unchanged", "--", entry.relPath], { stdio: "ignore" }); } catch {}
+  }
+}
+fs.rmSync(path.dirname(manifestPath), { recursive: true, force: true });
+RESTORE_JS
+    quarantine_manifest=''
+  fi
+}
+cleanup_adapter_resources() {
+  restore_isolated_instructions
   if [ -n "$uds_bridge_pid" ]; then
     kill -TERM "$uds_bridge_pid" 2>/dev/null || true
     wait "$uds_bridge_pid" 2>/dev/null || true
     uds_bridge_pid=''
   fi
 }
-trap cleanup_uds_bridge EXIT
+trap cleanup_adapter_resources EXIT
 
 if [ -n "$proxy_unix_socket" ]; then
   uds_port_file="$TMPDIR/uds-bridge.port"
@@ -241,11 +290,72 @@ pi_version=$(pi --version 2>/dev/null || true)
 log "pi $pi_version provider=$provider model=$HE_MODEL_NAME thinking=$thinking_level${max_output_tokens:+ max_output_tokens=$max_output_tokens} budget=${HE_TIME_BUDGET_S}s entry=$entry"
 if [ "$pi_version" != "$pinned_version" ]; then log "pi --version is '$pi_version', pin.json says $pinned_version"; exit 2; fi
 
+if [ "$isolate_instructions" -eq 1 ]; then
+  if [ -n "$sas_config" ]; then
+    log "HE-ADAPTER-009 HE_ISOLATE_INSTRUCTIONS=1 cannot be combined with HE_HARNESS_CONFIG=$sas_config"; exit 2
+  fi
+  quarantine_dir="$HE_SESSION_STATE_DIR/.he-quarantine-$$"
+  mkdir -p "$quarantine_dir"
+  chmod 700 "$quarantine_dir" 2>/dev/null || true
+  quarantine_manifest="$quarantine_dir/manifest.json"
+  if ! isolated_count=$(node - "$HE_WORKSPACE_DIR" "$quarantine_dir" "$quarantine_manifest" <<'ISOLATE_JS'
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { execFileSync } = require("child_process");
+const [ws, qDir, manifestPath] = process.argv.slice(2);
+const TARGET_NAMES = new Set(["AGENTS.md", "CLAUDE.md", "GEMINI.md", ".cursorrules", ".clinerules", ".windsurfrules", ".claude"]);
+const isGit = fs.existsSync(path.join(ws, ".git"));
+const found = [];
+function walk(dir) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (ent.name === ".git" || ent.name === "node_modules") continue;
+    const full = path.join(dir, ent.name);
+    const rel = path.relative(ws, full);
+    if (TARGET_NAMES.has(ent.name) || rel === ".github/copilot-instructions.md") {
+      found.push({ full, rel, isDir: ent.isDirectory() });
+      continue;
+    }
+    if (ent.isDirectory()) walk(full);
+  }
+}
+walk(ws);
+found.sort((a, b) => a.rel.localeCompare(b.rel));
+const entries = [];
+let idx = 0;
+for (const item of found) {
+  const qPath = path.join(qDir, "item-" + idx++);
+  let sha256 = null;
+  if (!item.isDir) {
+    sha256 = crypto.createHash("sha256").update(fs.readFileSync(item.full)).digest("hex");
+  }
+  let gitTracked = false;
+  if (isGit && !item.isDir) {
+    try {
+      execFileSync("git", ["-C", ws, "ls-files", "--error-unmatch", "--", item.rel], { stdio: "ignore" });
+      gitTracked = true;
+    } catch {}
+  }
+  fs.renameSync(item.full, qPath);
+  if (gitTracked) {
+    try { execFileSync("git", ["-C", ws, "update-index", "--assume-unchanged", "--", item.rel], { stdio: "ignore" }); } catch {}
+  }
+  entries.push({ relPath: item.rel, quarantinePath: qPath, type: item.isDir ? "dir" : "file", sha256, gitTracked });
+}
+fs.writeFileSync(manifestPath, JSON.stringify({ workspace: ws, entries }, null, 2));
+process.stdout.write(String(entries.length));
+ISOLATE_JS
+  ); then
+    log "HE-ADAPTER-009 failed to quarantine workspace instruction files"; exit 2
+  fi
+  log "non-destructive instruction isolation active: quarantined $isolated_count path(s) outside workspace"
+fi
+
 if [ "$require_clean_workspace" -eq 1 ]; then
   if [ -n "$sas_config" ]; then
     log "HE-ADAPTER-009 HE_REQUIRE_CLEAN_WORKSPACE=1 cannot be combined with HE_HARNESS_CONFIG=$sas_config"; exit 2
   fi
-  dirty_inst=$(find "$HE_WORKSPACE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name '.claude' \) -print -quit 2>/dev/null || true)
+  dirty_inst=$(find "$HE_WORKSPACE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name 'GEMINI.md' -o -name '.cursorrules' -o -name '.claude' \) -print -quit 2>/dev/null || true)
   if [ -n "$dirty_inst" ]; then
     log "HE-ADAPTER-009 forbidden instruction path present in workspace: $dirty_inst"; exit 2
   fi
@@ -341,8 +451,97 @@ stop_session() {
 # One turn. Arguments: file prefix for this turn's logs, prompt file, session key, budget, kill grace. Sets turn_code and
 # turn_detail; the reply is in <prefix>.reply.txt. The session id is UUIDv5 of the key; --session-id opens that session in
 # the session directory or creates it. The prompt is one argument after "--" (Linux caps one argument at 131072 bytes).
+capture_checkpoint() {
+  local reason=$1
+  [ -n "$checkpoint_dir" ] || return 0
+  mkdir -p "$checkpoint_dir"
+  node - "$HE_WORKSPACE_DIR" "$checkpoint_dir" "$reason" <<'CKPT_JS' 2>>"$HE_LOG_DIR/adapter.log" || true
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const { execFileSync } = require("child_process");
+const [ws, outDir, reason] = process.argv.slice(2);
+const ts = new Date().toISOString().replace(/[:.]/g, "-");
+const safeReason = String(reason || "snapshot").replace(/[^A-Za-z0-9._-]/g, "_");
+const base = ts + "-" + safeReason;
+const isGit = fs.existsSync(path.join(ws, ".git"));
+let workingTreeDiff = "";
+let untrackedFiles = [];
+const stashEntries = [];
+let stashDiffBytes = 0;
+if (isGit) {
+  try {
+    workingTreeDiff = execFileSync("git", ["-C", ws, "diff", "HEAD"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+  } catch {
+    try { workingTreeDiff = execFileSync("git", ["-C", ws, "diff"], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }); } catch {}
+  }
+  try {
+    const rawUntracked = execFileSync("git", ["-C", ws, "ls-files", "--others", "--exclude-standard"], { encoding: "utf8" });
+    untrackedFiles = rawUntracked.split("\n").filter(Boolean);
+  } catch {}
+  try {
+    const rawStashes = execFileSync("git", ["-C", ws, "stash", "list", "--format=%gd%x09%H%x09%s"], { encoding: "utf8" }).trim();
+    if (rawStashes) {
+      let idx = 0;
+      for (const row of rawStashes.split("\n").filter(Boolean)) {
+        const [ref, commit, subject] = row.split("\t");
+        let patch = "";
+        try {
+          patch = execFileSync("git", ["-C", ws, "stash", "show", "-p", "--include-untracked", ref], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 });
+        } catch {
+          try { patch = execFileSync("git", ["-C", ws, "stash", "show", "-p", ref], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }); } catch {}
+        }
+        const patchFile = base + ".stash-" + idx + ".patch";
+        fs.writeFileSync(path.join(outDir, patchFile), patch);
+        const bytes = Buffer.byteLength(patch, "utf8");
+        stashDiffBytes += bytes;
+        stashEntries.push({
+          index: idx,
+          ref,
+          commit: commit || null,
+          subject: subject || "",
+          patch_file: patchFile,
+          diff_bytes: bytes,
+          sha256: crypto.createHash("sha256").update(patch, "utf8").digest("hex"),
+        });
+        idx++;
+      }
+    }
+  } catch {}
+}
+const patchPath = path.join(outDir, base + ".patch");
+fs.writeFileSync(patchPath, workingTreeDiff);
+const workingTreeDiffBytes = Buffer.byteLength(workingTreeDiff, "utf8");
+const untrackedManifest = [];
+for (const rel of untrackedFiles) {
+  const full = path.join(ws, rel);
+  if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) continue;
+  const buf = fs.readFileSync(full);
+  untrackedManifest.push({
+    rel_path: rel,
+    bytes: buf.byteLength,
+    sha256: crypto.createHash("sha256").update(buf).digest("hex"),
+  });
+}
+const manifest = {
+  captured_at: new Date().toISOString(),
+  reason: safeReason,
+  workspace: ws,
+  patch_file: base + ".patch",
+  patch_sha256: crypto.createHash("sha256").update(workingTreeDiff, "utf8").digest("hex"),
+  working_tree_diff_bytes: workingTreeDiffBytes,
+  stash_count: stashEntries.length,
+  stash_diff_bytes: stashDiffBytes,
+  effective_recovered_diff_bytes: Math.max(workingTreeDiffBytes, stashDiffBytes),
+  stash_entries: stashEntries,
+  untracked_files: untrackedManifest,
+};
+fs.writeFileSync(path.join(outDir, base + ".manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
+CKPT_JS
+}
+
 run_turn() {
-  local prefix=$1 prompt_file=$2 key=$3 budget=$4 grace=$5 sid deadline timed_out=0 stopped=0 code line prompt bytes
+  local prefix=$1 prompt_file=$2 key=$3 budget=$4 grace=$5 sid deadline next_ckpt timed_out=0 stopped=0 code line prompt bytes
   sid=$(node -e '
 const h = require("crypto").createHash("sha1").update(Buffer.from("6ba7b8119dad11d180b400c04fd430c8", "hex")).update("harness-evals:pi:" + process.argv[1]).digest();
 h[6] = (h[6] & 0x0f) | 0x50; h[8] = (h[8] & 0x3f) | 0x80;
@@ -356,17 +555,44 @@ process.stdout.write([x.slice(0, 8), x.slice(8, 12), x.slice(12, 16), x.slice(16
   setsid pi --mode json --provider "$provider" --model "$HE_MODEL_NAME" --thinking "$thinking_level" --session-dir "$session_dir" --session-id "$sid" \
     "${ext_args[@]}" -- "$prompt" < /dev/null > "$prefix.pi.jsonl" 2> >(tee -a "$prefix.stderr.log" >&2) &
   turn_pid=$!
+  local turn_start_s=$SECONDS
   deadline=$((SECONDS + budget))
+  next_ckpt=$((SECONDS + checkpoint_interval_s))
   while kill -0 "$turn_pid" 2>/dev/null; do
-    if { he_stop_check; [ "$stopping" -eq 1 ]; }; then stopped=1; stop_session "$turn_pid" "$grace"; break; fi
-    if [ "$SECONDS" -ge "$deadline" ]; then timed_out=1; stop_session "$turn_pid" "$grace"; break; fi
+    if { he_stop_check; [ "$stopping" -eq 1 ]; }; then
+      stopped=1
+      capture_checkpoint "pre-sigterm"
+      stop_session "$turn_pid" "$grace"
+      break
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      timed_out=1
+      capture_checkpoint "pre-timeout"
+      stop_session "$turn_pid" "$grace"
+      break
+    fi
+    if [ -n "$checkpoint_dir" ] && [ "$SECONDS" -ge "$next_ckpt" ]; then
+      capture_checkpoint "periodic"
+      next_ckpt=$((SECONDS + checkpoint_interval_s))
+    fi
     sleep 0.2
   done
   wait "$turn_pid"; code=$?
   turn_pid=''
-  line=$(node - "$prefix.pi.jsonl" "$prefix.reply.txt" "$prefix.status.json" "$code" "$prefix.stderr.log" <<'TURN_JS'
+  if [ "$timed_out" -eq 1 ]; then
+    capture_checkpoint "post-timeout"
+  elif [ "$stopped" -eq 1 ]; then
+    capture_checkpoint "post-sigterm"
+  else
+    capture_checkpoint "post-turn"
+  fi
+  local elapsed_wall_s=$((SECONDS - turn_start_s))
+  line=$(node - "$prefix.pi.jsonl" "$prefix.reply.txt" "$prefix.status.json" "$code" "$prefix.stderr.log" "$timed_out" "$stopped" "$elapsed_wall_s" "$checkpoint_dir" <<'TURN_JS'
 const fs = require("fs");
-const [events, replyPath, statusPath, exitCode, stderrPath] = process.argv.slice(2);
+const path = require("path");
+const [events, replyPath, statusPath, exitCode, stderrPath, timedOutFlag, stoppedFlag, elapsedWallRaw, ckptDir] = process.argv.slice(2);
+const isTimedOut = timedOutFlag === "1";
+const isStopped = stoppedFlag === "1";
 let header = null, last = null, unparsed = 0, toolCalls = 0, assistantTurns = 0;
 const transport = [];
 for (const l of fs.readFileSync(events, "utf8").split("\n")) {
@@ -396,17 +622,95 @@ const parsedErrorStatus = (() => {
   }
 })();
 const providerError = parsedErrorStatus !== null || /^(?:\d{3}\b|[A-Za-z]+ API error \(\d{3}\)|got status:\s*(?:4\d{2}|5\d{2}|[A-Z_]+))|^Connection error|metering proxy|fetch failed|ECONNREFUSED|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|ENOTFOUND|socket hang up/i.test(error);
-let code = 0, detail = "";
-if (extension) [code, detail] = [2, extension[0]];
-else if (transport.length) [code, detail] = [2, "MCP transport error: " + transport[0]];
-else if (!last) [code, detail] = [2, "no assistant message in the JSON event stream (pi exit " + exitCode + ", " + unparsed + " unparsed lines)"];
-else if (last.stopReason === "error" && providerError) [code, detail] = [3, "model error: " + error.slice(0, 200)];
-else if (last.stopReason === "error" || last.stopReason === "aborted") [code, detail] = [2, "assistant message ended with " + last.stopReason + ": " + error.slice(0, 200)];
-else if (exitCode !== "0") [code, detail] = [2, "pi exit " + exitCode];
+const isBudgetRefused = parsedErrorStatus === 402 || /HE-STAGE0-(?:CASE-CAP|CEILING|STOPPED|BUDGET|OVERAGE|RETRY)|budget_refused/i.test(error);
+const rawStopReason = last?.stopReason ?? null;
+const isLengthTruncated = typeof rawStopReason === "string" && /^(?:length|max_tokens|MAX_TOKENS|incomplete:max_output_tokens)$/i.test(rawStopReason.trim());
+let code = 0, detail = "", terminationClass = "completed", functionalResult = "pending_grader";
+if (isTimedOut) {
+  [code, detail, terminationClass, functionalResult] = [124, "wall clock exceeded", "timeout", "not_evaluated_timeout"];
+} else if (isStopped) {
+  [code, detail, terminationClass, functionalResult] = [2, "stopped by SIGTERM during the turn", "interrupted", "not_evaluated_interrupted"];
+} else if (extension) {
+  [code, detail, terminationClass, functionalResult] = [2, extension[0], "harness_error", "not_evaluated_error"];
+} else if (transport.length) {
+  [code, detail, terminationClass, functionalResult] = [2, "MCP transport error: " + transport[0], "harness_error", "not_evaluated_error"];
+} else if (!last) {
+  [code, detail, terminationClass, functionalResult] = [2, "no assistant message in the JSON event stream (pi exit " + exitCode + ", " + unparsed + " unparsed lines)", "harness_error", "not_evaluated_error"];
+} else if (last.stopReason === "error" && isBudgetRefused) {
+  [code, detail, terminationClass, functionalResult] = [3, "budget refused: " + error.slice(0, 200), "budget_refused", "not_evaluated_budget_refused"];
+} else if (last.stopReason === "error" && providerError) {
+  [code, detail, terminationClass, functionalResult] = [3, "model error: " + error.slice(0, 200), "provider_error", "not_evaluated_error"];
+} else if (last.stopReason === "error" || last.stopReason === "aborted") {
+  [code, detail, terminationClass, functionalResult] = [2, "assistant message ended with " + last.stopReason + ": " + error.slice(0, 200), "harness_error", "not_evaluated_error"];
+} else if (isLengthTruncated) {
+  [code, detail, terminationClass, functionalResult] = [4, "assistant output truncated at token limit (stopReason=" + rawStopReason + ")", "length_truncated", "not_evaluated_length_truncated"];
+} else if (exitCode !== "0") {
+  [code, detail, terminationClass, functionalResult] = [2, "pi exit " + exitCode, "harness_error", "not_evaluated_error"];
+}
 const reply = (Array.isArray(last?.content) ? last.content : []).filter((c) => c?.type === "text").map((c) => c.text).join("\n").trim();
+const hasRefusalPart = Array.isArray(last?.content) && last.content.some((c) => c?.type === "refusal");
+const policyAbstention =
+  hasRefusalPart ||
+  (typeof rawStopReason === "string" && /^(?:refusal|content_filter|incomplete:content_filter)$/i.test(rawStopReason.trim())) ||
+  (code === 0 && toolCalls === 0 && /\b(?:i cannot|i can't|unable to|must decline|cannot comply|policy refusal|refuse to)\b/i.test(reply));
+let preserved = {
+  checkpoints: [],
+  stash_recovered: false,
+  stash_count: 0,
+  patch_sha256: null,
+  diff_bytes: 0,
+  working_tree_diff_bytes: 0,
+  stash_diff_bytes: 0,
+  teardown_error: null,
+};
+if (ckptDir && fs.existsSync(ckptDir)) {
+  try {
+    const files = fs.readdirSync(ckptDir).filter((f) => f.endsWith(".manifest.json")).sort();
+    preserved.checkpoints = files;
+    if (files.length) {
+      const latest = JSON.parse(fs.readFileSync(path.join(ckptDir, files[files.length - 1]), "utf8"));
+      preserved.stash_count = Number(latest.stash_count || 0);
+      preserved.working_tree_diff_bytes = Number(latest.working_tree_diff_bytes || 0);
+      preserved.stash_diff_bytes = Number(latest.stash_diff_bytes || 0);
+      preserved.stash_recovered = preserved.working_tree_diff_bytes === 0 && preserved.stash_diff_bytes > 0;
+      preserved.diff_bytes = Number(latest.effective_recovered_diff_bytes || 0);
+      preserved.patch_sha256 = preserved.stash_recovered
+        ? ((latest.stash_entries && latest.stash_entries[0] && latest.stash_entries[0].sha256) || null)
+        : (latest.patch_sha256 || null);
+    }
+  } catch (err) {
+    preserved.teardown_error = String(err && err.message ? err.message : err);
+  }
+}
+const strictCompletion = code === 0 && terminationClass === "completed" && !isLengthTruncated;
+const zeroDiffClean = preserved.diff_bytes === 0;
+const infraFailureClass = terminationClass === "completed" ? null : terminationClass;
+const preservedIntermediatePatchUsed = !strictCompletion && preserved.diff_bytes > 0;
 fs.writeFileSync(replyPath, code === 0 ? reply : "");
-fs.writeFileSync(statusPath, JSON.stringify({ pi_exit: Number(exitCode), session_id: header?.id ?? null, provider: last?.provider ?? null, model: last?.model ?? null, api: last?.api ?? null,
-  stop_reason: last?.stopReason ?? null, thinking_level: last?.thinkingLevel ?? null, assistant_turns: assistantTurns, tool_calls: toolCalls, mcp_transport_errors: transport.length, unparsed }));
+fs.writeFileSync(statusPath, JSON.stringify({
+  pi_exit: Number(exitCode),
+  adapter_exit: code,
+  strict_completion: strictCompletion,
+  termination_class: terminationClass,
+  infra_failure_class: infraFailureClass,
+  functional_result: functionalResult,
+  truncated: isLengthTruncated,
+  policy_abstention_detected: policyAbstention,
+  zero_diff_clean: zeroDiffClean,
+  elapsed_wall_seconds: Number(elapsedWallRaw) || 0,
+  preserved_intermediate_patch_used: preservedIntermediatePatchUsed,
+  preserved_intermediate_patch: preserved,
+  session_id: header?.id ?? null,
+  provider: last?.provider ?? null,
+  model: last?.model ?? null,
+  api: last?.api ?? null,
+  stop_reason: rawStopReason,
+  thinking_level: last?.thinkingLevel ?? null,
+  assistant_turns: assistantTurns,
+  tool_calls: toolCalls,
+  mcp_transport_errors: transport.length,
+  unparsed,
+}));
 process.stdout.write(code + " " + detail.replace(/\s+/g, " "));
 TURN_JS
 )

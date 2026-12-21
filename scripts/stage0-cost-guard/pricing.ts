@@ -25,6 +25,12 @@ export const MICRODOLLAR = 1_000_000;
 /** Protocol/framing token margin added above raw UTF-8 request byte count. */
 export const INPUT_TOKEN_FRAMING_MARGIN = 1024;
 
+/** Google Gemini synchronous combined output + thinking token hardware ceiling. */
+export const GEMINI_HARD_MAX_OUTPUT_TOKENS = 65_536;
+
+/** OpenAI Responses API hardware output ceiling for frontier reasoning models. */
+export const OPENAI_RESPONSES_HARD_MAX_OUTPUT_TOKENS = 128_000;
+
 /** Round UP to the nearest microdollar so reservations and charges never undercount. */
 export function ceilMicroUsd(usd: number): number {
   if (!Number.isFinite(usd) || usd < 0) {
@@ -243,6 +249,290 @@ export function computeAnthropicRequestUpperBound(
     rawBodyBytes,
     inputTokensUpperBound,
     maxOutputTokens: maxTokens,
+    inputRateUpperBoundPerMtok,
+    outputRatePerMtok,
+    maxPossibleCallUsd,
+  };
+}
+
+const GOOGLE_HOSTED_TOOL_KEYS = [
+  'googleSearch',
+  'google_search',
+  'googleSearchRetrieval',
+  'google_search_retrieval',
+  'codeExecution',
+  'code_execution',
+  'urlContext',
+  'url_context',
+  'googleMaps',
+  'google_maps',
+  'fileSearch',
+  'file_search',
+];
+
+function findGoogleHostedServerTool(body: Record<string, unknown>): string | null {
+  if (!Array.isArray(body.tools)) return null;
+  for (const tool of body.tools) {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) continue;
+    const obj = tool as Record<string, unknown>;
+    for (const key of GOOGLE_HOSTED_TOOL_KEYS) {
+      if (obj[key] !== undefined && obj[key] !== null) {
+        return key;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Theorem-level pre-dispatch upper bound for a raw Google Gemini generateContent /
+ * streamGenerateContent POST body:
+ *   - Rejects invalid JSON, disallowed/unpriced models (Stage0StoppedError),
+ *     candidateCount > 1, provider-hosted tools (Google Search/Maps/Code Execution/URL Context),
+ *     and missing/non-positive/over-cap generationConfig.maxOutputTokens or thinkingBudget.
+ *   - Bounds input_tokens <= Buffer.byteLength(rawBody, 'utf8') + 1024 at dearest input rate.
+ *   - Prices combined output + thinking tokens at max(maxOutputTokens, explicitThinkingBudget)
+ *     multiplied by tier.output (rounded UP to the microdollar).
+ */
+export function computeGoogleRequestUpperBound(
+  rawBody: Buffer | string,
+  limits: {
+    modelFromPath: string;
+    allowedModels: readonly string[];
+    maxOutputTokensPerCall: number;
+  },
+): AnthropicRequestUpperBound {
+  const buf = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
+  const rawBodyBytes = buf.byteLength;
+  if (rawBodyBytes === 0) {
+    throw new Stage0BudgetExceededError('HE-STAGE0-REQ-INVALID', 'empty request body refused before dispatch');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch (err) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-REQ-INVALID',
+      `malformed JSON request body refused before dispatch: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Stage0BudgetExceededError('HE-STAGE0-REQ-INVALID', 'request body must be a JSON object');
+  }
+  const body = parsed as Record<string, unknown>;
+
+  const rawModel = limits.modelFromPath.trim();
+  if (!rawModel) {
+    throw new Stage0StoppedError('HE-STAGE0-UNKNOWN-PRICE', 'missing Gemini model name in request path');
+  }
+  const modelId = rawModel.includes(':') ? rawModel : `google:${rawModel}`;
+
+  // Strictly lookup model price FIRST so unpriced models trigger permanent STOP latch.
+  const pricing = lookupStrictModelPrice(modelId);
+
+  if (!limits.allowedModels.includes(modelId)) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-MODEL-REFUSED',
+      `model ${modelId} is not in allowlisted models [${limits.allowedModels.join(', ')}]`,
+    );
+  }
+
+  const hostedTool = findGoogleHostedServerTool(body);
+  if (hostedTool !== null) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-HOSTED-TOOL-REFUSED',
+      `provider-hosted Google tool ${JSON.stringify(hostedTool)} is refused before dispatch`,
+    );
+  }
+
+  const genRaw = (body.generationConfig ?? body.generation_config) as Record<string, unknown> | undefined;
+  const gen = genRaw && typeof genRaw === 'object' && !Array.isArray(genRaw) ? genRaw : {};
+
+  const candCount = gen.candidateCount ?? gen.candidate_count;
+  if (candCount !== undefined && candCount !== 1) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-REQ-INVALID',
+      `multi-candidate Gemini request candidateCount=${String(candCount)} is refused`,
+    );
+  }
+
+  const rawMaxOut = gen.maxOutputTokens ?? gen.max_output_tokens;
+  if (typeof rawMaxOut !== 'number' || !Number.isInteger(rawMaxOut) || rawMaxOut < 1) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-OUTPUT-CAP',
+      `Gemini generationConfig.maxOutputTokens must be a positive integer (got ${String(rawMaxOut)})`,
+    );
+  }
+  const effectiveCap = Math.min(limits.maxOutputTokensPerCall, GEMINI_HARD_MAX_OUTPUT_TOKENS);
+  if (rawMaxOut > effectiveCap) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-OUTPUT-CAP',
+      `Gemini maxOutputTokens=${rawMaxOut} exceeds locked cap ${effectiveCap}`,
+    );
+  }
+
+  const tcRaw = (gen.thinkingConfig ?? gen.thinking_config) as Record<string, unknown> | undefined;
+  const tc = tcRaw && typeof tcRaw === 'object' && !Array.isArray(tcRaw) ? tcRaw : {};
+  const tbRaw = tc.thinkingBudget ?? tc.thinking_budget;
+  let explicitThinkingBudget = 0;
+  if (tbRaw !== undefined && tbRaw !== null) {
+    if (typeof tbRaw !== 'number' || !Number.isInteger(tbRaw) || tbRaw < 0) {
+      throw new Stage0BudgetExceededError(
+        'HE-STAGE0-OUTPUT-CAP',
+        `Gemini thinkingBudget must be a non-negative integer (got ${String(tbRaw)})`,
+      );
+    }
+    if (tbRaw > effectiveCap) {
+      throw new Stage0BudgetExceededError(
+        'HE-STAGE0-OUTPUT-CAP',
+        `Gemini thinkingBudget=${tbRaw} exceeds locked cap ${effectiveCap}`,
+      );
+    }
+    explicitThinkingBudget = tbRaw;
+  }
+
+  const maxOutputTokens = Math.max(rawMaxOut, explicitThinkingBudget);
+  const inputTokensUpperBound = rawBodyBytes + INPUT_TOKEN_FRAMING_MARGIN;
+  const tier = priceAtPromptSize(pricing, inputTokensUpperBound);
+  const inputRateUpperBoundPerMtok = Math.max(tier.input, tier.cache_write ?? 0, tier.cache_read ?? 0);
+  const outputRatePerMtok = tier.output;
+  const maxPossibleCallUsd = ceilMicroUsd(
+    (inputTokensUpperBound * inputRateUpperBoundPerMtok + maxOutputTokens * outputRatePerMtok) / 1_000_000,
+  );
+
+  return {
+    modelId,
+    rawBodyBytes,
+    inputTokensUpperBound,
+    maxOutputTokens,
+    inputRateUpperBoundPerMtok,
+    outputRatePerMtok,
+    maxPossibleCallUsd,
+  };
+}
+
+const OPENAI_HOSTED_TOOL_TYPES = new Set([
+  'web_search',
+  'web_search_preview',
+  'web_search_preview_2025_03_11',
+  'file_search',
+  'code_interpreter',
+  'computer_use_preview',
+  'image_generation',
+  'mcp',
+]);
+
+function findOpenAiHostedServerTool(body: Record<string, unknown>): string | null {
+  if (!Array.isArray(body.tools)) return null;
+  for (const tool of body.tools) {
+    if (!tool || typeof tool !== 'object' || Array.isArray(tool)) continue;
+    const t = String((tool as Record<string, unknown>).type ?? '').trim();
+    if (t && t !== 'function' && (OPENAI_HOSTED_TOOL_TYPES.has(t) || t !== 'custom')) {
+      return t;
+    }
+  }
+  return null;
+}
+
+/**
+ * Theorem-level pre-dispatch upper bound for a raw OpenAI Responses API POST body
+ * (`POST /<slot>/openai/v1/responses`):
+ *   - Rejects invalid JSON, missing/unpriced/disallowed model (Stage0StoppedError),
+ *     previous_response_id chaining, provider-hosted tools (web_search, file_search,
+ *     code_interpreter, etc.), and missing/non-positive/over-cap max_output_tokens.
+ *   - Bounds input_tokens <= Buffer.byteLength(rawBody, 'utf8') + 1024 and applies
+ *     long_prompt pricing automatically via priceAtPromptSize (>272,000 tokens for
+ *     openai:gpt-6.3-astra: $16/$60/$20/$0.80 vs $8/$40/$10/$0.40 standard).
+ *   - Prices every input token at max(tier.input, tier.cache_write, tier.cache_read)
+ *     and every output/reasoning token at tier.output (rounded UP to microdollar).
+ */
+export function computeOpenAiResponsesRequestUpperBound(
+  rawBody: Buffer | string,
+  limits: {
+    allowedModels: readonly string[];
+    maxOutputTokensPerCall: number;
+  },
+): AnthropicRequestUpperBound {
+  const buf = typeof rawBody === 'string' ? Buffer.from(rawBody, 'utf8') : rawBody;
+  const rawBodyBytes = buf.byteLength;
+  if (rawBodyBytes === 0) {
+    throw new Stage0BudgetExceededError('HE-STAGE0-REQ-INVALID', 'empty OpenAI Responses body refused before dispatch');
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch (err) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-REQ-INVALID',
+      `malformed JSON OpenAI Responses body refused: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Stage0BudgetExceededError('HE-STAGE0-REQ-INVALID', 'OpenAI Responses body must be a JSON object');
+  }
+  const body = parsed as Record<string, unknown>;
+
+  if (typeof body.model !== 'string' || !body.model.trim()) {
+    throw new Stage0StoppedError('HE-STAGE0-UNKNOWN-PRICE', 'missing model field in OpenAI Responses body');
+  }
+  const rawModel = body.model.trim();
+  const modelId = rawModel.includes(':') ? rawModel : `openai:${rawModel}`;
+
+  // Strictly lookup model price FIRST so unknown/unpriced models latch STOPPED.
+  const pricing = lookupStrictModelPrice(modelId);
+
+  if (!limits.allowedModels.includes(modelId)) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-MODEL-REFUSED',
+      `model ${modelId} is not in allowlisted models [${limits.allowedModels.join(', ')}]`,
+    );
+  }
+
+  if (body.previous_response_id !== undefined && body.previous_response_id !== null) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-REQ-INVALID',
+      'OpenAI Responses previous_response_id is forbidden (stateless per-call metering required)',
+    );
+  }
+
+  const hostedTool = findOpenAiHostedServerTool(body);
+  if (hostedTool !== null) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-HOSTED-TOOL-REFUSED',
+      `provider-hosted OpenAI tool ${JSON.stringify(hostedTool)} is refused before dispatch`,
+    );
+  }
+
+  const maxOut = body.max_output_tokens;
+  if (typeof maxOut !== 'number' || !Number.isInteger(maxOut) || maxOut < 1) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-OUTPUT-CAP',
+      `OpenAI Responses max_output_tokens must be a positive integer (got ${String(maxOut)})`,
+    );
+  }
+  const effectiveCap = Math.min(limits.maxOutputTokensPerCall, OPENAI_RESPONSES_HARD_MAX_OUTPUT_TOKENS);
+  if (maxOut > effectiveCap) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-OUTPUT-CAP',
+      `OpenAI Responses max_output_tokens=${maxOut} exceeds locked cap ${effectiveCap}`,
+    );
+  }
+
+  const inputTokensUpperBound = rawBodyBytes + INPUT_TOKEN_FRAMING_MARGIN;
+  const tier = priceAtPromptSize(pricing, inputTokensUpperBound);
+  const inputRateUpperBoundPerMtok = Math.max(tier.input, tier.cache_write ?? 0, tier.cache_read ?? 0);
+  const outputRatePerMtok = tier.output;
+  const maxPossibleCallUsd = ceilMicroUsd(
+    (inputTokensUpperBound * inputRateUpperBoundPerMtok + maxOut * outputRatePerMtok) / 1_000_000,
+  );
+
+  return {
+    modelId,
+    rawBodyBytes,
+    inputTokensUpperBound,
+    maxOutputTokens: maxOut,
     inputRateUpperBoundPerMtok,
     outputRatePerMtok,
     maxPossibleCallUsd,

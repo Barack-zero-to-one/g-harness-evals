@@ -40,7 +40,11 @@ import {
 } from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { Stage0CostEnforcer } from './enforcer.ts';
-import { computeAnthropicRequestUpperBound } from './pricing.ts';
+import {
+  computeAnthropicRequestUpperBound,
+  computeGoogleRequestUpperBound,
+  computeOpenAiResponsesRequestUpperBound,
+} from './pricing.ts';
 import {
   STAGE0_PAID_CALLS_LOCKED,
   Stage0BudgetExceededError,
@@ -109,6 +113,9 @@ export interface UdsBridgeAuditEntry {
   max_possible_call_usd?: number;
   actual_usd?: number;
   settlement_status?: string;
+  stop_reason?: string | null;
+  termination_class?: 'completed' | 'length_truncated' | 'unbilled_error' | 'unknown_cost';
+  policy_abstention?: boolean;
   stopped?: boolean;
 }
 
@@ -119,7 +126,13 @@ export interface UdsProxyBridge {
 }
 
 export type ParsedAnthropicUsageResult =
-  | { kind: 'usage'; usage: TokenUsage }
+  | {
+      kind: 'usage';
+      usage: TokenUsage;
+      stopReason?: string | null;
+      terminationClass?: 'completed' | 'length_truncated';
+      policyAbstention?: boolean;
+    }
   | { kind: 'unbilled_error'; retryable: boolean; reason: string }
   | { kind: 'unknown_cost'; reason: string };
 
@@ -253,6 +266,7 @@ export function parseAnthropicResponseUsage(input: {
   if (ct.includes('text/event-stream')) {
     let sawMessageStop = false;
     let sawSseError: string | null = null;
+    let sseStopReason: string | null = null;
     const merged: Record<string, unknown> = {};
 
     for (const rawLine of input.rawBody.split(/\r?\n/)) {
@@ -278,6 +292,10 @@ export function parseAnthropicResponseUsage(input: {
           }
         }
       } else if (ev.type === 'message_delta') {
+        const delta = ev.delta as Record<string, unknown> | undefined;
+        if (delta && typeof delta.stop_reason === 'string' && delta.stop_reason.trim()) {
+          sseStopReason = delta.stop_reason.trim();
+        }
         if (ev.usage !== undefined && ev.usage !== null) {
           if (!mergeSseUsageNullSafe(merged, ev.usage)) {
             return { kind: 'unknown_cost', reason: 'Anthropic SSE message_delta.usage was not an object' };
@@ -298,7 +316,10 @@ export function parseAnthropicResponseUsage(input: {
     if (!usage) {
       return { kind: 'unknown_cost', reason: 'Anthropic SSE stream missing valid finite token usage' };
     }
-    return { kind: 'usage', usage };
+    const truncated = sseStopReason !== null && /^(?:max_tokens|length)$/i.test(sseStopReason);
+    return truncated
+      ? { kind: 'usage', usage, stopReason: sseStopReason, terminationClass: 'length_truncated' }
+      : { kind: 'usage', usage };
   }
 
   // Non-streaming JSON response
@@ -311,11 +332,320 @@ export function parseAnthropicResponseUsage(input: {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { kind: 'unknown_cost', reason: 'HTTP 2xx JSON response was not an object' };
   }
-  const usage = normalizeUsageObject((parsed as Record<string, unknown>).usage);
+  const rec = parsed as Record<string, unknown>;
+  const usage = normalizeUsageObject(rec.usage);
   if (!usage) {
     return { kind: 'unknown_cost', reason: 'HTTP 2xx JSON response missing valid finite usage object' };
   }
-  return { kind: 'usage', usage };
+  const stopReason = typeof rec.stop_reason === 'string' && rec.stop_reason.trim() ? rec.stop_reason.trim() : null;
+  const truncated = stopReason !== null && /^(?:max_tokens|length)$/i.test(stopReason);
+  return truncated
+    ? { kind: 'usage', usage, stopReason, terminationClass: 'length_truncated' }
+    : { kind: 'usage', usage };
+}
+
+/**
+ * Strictly parse Google Gemini JSON or SSE (alt=sse) usageMetadata and candidate finishReason.
+ * - Counts candidatesTokenCount + thoughtsTokenCount as billed output tokens.
+ * - Subtracts cachedContentTokenCount from promptTokenCount for uncached input tokens.
+ * - Surfaces finishReason === 'MAX_TOKENS' explicitly as terminationClass: 'length_truncated'.
+ * - Fails closed as unknown_cost on incomplete stream, missing finishReason, or invalid/negative counts.
+ */
+export function parseGoogleResponseUsage(input: {
+  statusCode: number;
+  contentType: string;
+  rawBody: string;
+  complete: boolean;
+}): ParsedAnthropicUsageResult {
+  if (!input.complete) {
+    return { kind: 'unknown_cost', reason: 'upstream Google HTTP response ended prematurely before completion' };
+  }
+  const ct = input.contentType.toLowerCase();
+
+  if (UNBILLED_4XX_STATUSES.has(input.statusCode) || input.statusCode === 529) {
+    try {
+      const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
+      const isGoogleError = parsed && typeof parsed === 'object' && typeof parsed.error === 'object' && parsed.error !== null;
+      const hasUsage = parsed && typeof parsed === 'object' && 'usageMetadata' in parsed && parsed.usageMetadata !== null && parsed.usageMetadata !== undefined;
+      if (isGoogleError && !hasUsage) {
+        return {
+          kind: 'unbilled_error',
+          retryable: input.statusCode === 429 || input.statusCode === 529,
+          reason: `verified unbilled HTTP ${input.statusCode} Google error envelope`,
+        };
+      }
+    } catch {
+      // Fail closed as unknown cost
+    }
+    return {
+      kind: 'unknown_cost',
+      reason: `HTTP ${input.statusCode} Google response lacked a verified unbilled JSON error envelope`,
+    };
+  }
+
+  if (input.statusCode < 200 || input.statusCode >= 300) {
+    return { kind: 'unknown_cost', reason: `HTTP ${input.statusCode} Google error has unconfirmed billing` };
+  }
+
+  const frames: Record<string, unknown>[] = [];
+  if (ct.includes('text/event-stream')) {
+    for (const rawLine of input.rawBody.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      try {
+        const ev = JSON.parse(dataStr);
+        if (ev && typeof ev === 'object' && !Array.isArray(ev)) {
+          frames.push(ev as Record<string, unknown>);
+        } else {
+          return { kind: 'unknown_cost', reason: 'Google SSE frame was not a JSON object' };
+        }
+      } catch {
+        return { kind: 'unknown_cost', reason: 'unparseable JSON frame in Google SSE stream' };
+      }
+    }
+  } else {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(input.rawBody);
+    } catch {
+      return { kind: 'unknown_cost', reason: 'HTTP 2xx Google response was not valid JSON' };
+    }
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          return { kind: 'unknown_cost', reason: 'Google JSON array element was not an object' };
+        }
+        frames.push(item as Record<string, unknown>);
+      }
+    } else if (parsed && typeof parsed === 'object') {
+      frames.push(parsed as Record<string, unknown>);
+    } else {
+      return { kind: 'unknown_cost', reason: 'HTTP 2xx Google response was not an object or array' };
+    }
+  }
+
+  if (!frames.length) {
+    return { kind: 'unknown_cost', reason: 'Google response contained zero JSON frames' };
+  }
+
+  let finishReason: string | null = null;
+  const mergedMeta: Record<string, unknown> = {};
+  for (const frame of frames) {
+    if (frame.error && typeof frame.error === 'object') {
+      return { kind: 'unknown_cost', reason: `Google stream emitted error frame: ${JSON.stringify(frame.error).slice(0, 160)}` };
+    }
+    if (frame.usageMetadata !== undefined && frame.usageMetadata !== null) {
+      if (!mergeSseUsageNullSafe(mergedMeta, frame.usageMetadata)) {
+        return { kind: 'unknown_cost', reason: 'Google usageMetadata was not an object' };
+      }
+    }
+    if (Array.isArray(frame.candidates)) {
+      for (const cand of frame.candidates) {
+        if (cand && typeof cand === 'object' && typeof (cand as Record<string, unknown>).finishReason === 'string') {
+          const fr = String((cand as Record<string, unknown>).finishReason).trim();
+          if (fr) finishReason = fr;
+        }
+      }
+    }
+  }
+
+  if (!finishReason) {
+    return { kind: 'unknown_cost', reason: 'Google response ended without candidate finishReason' };
+  }
+
+  const promptTotal = mergedMeta.promptTokenCount;
+  const candToks = mergedMeta.candidatesTokenCount === undefined ? 0 : mergedMeta.candidatesTokenCount;
+  const thoughtToks = mergedMeta.thoughtsTokenCount === undefined ? 0 : mergedMeta.thoughtsTokenCount;
+  const cachedToks = mergedMeta.cachedContentTokenCount === undefined ? 0 : mergedMeta.cachedContentTokenCount;
+  if (
+    !isValidNonNegInt(promptTotal) ||
+    !isValidNonNegInt(candToks) ||
+    !isValidNonNegInt(thoughtToks) ||
+    !isValidNonNegInt(cachedToks)
+  ) {
+    return { kind: 'unknown_cost', reason: 'Google usageMetadata missing valid finite non-negative token counts' };
+  }
+  if (cachedToks > promptTotal) {
+    return { kind: 'unknown_cost', reason: `Google cachedContentTokenCount (${cachedToks}) exceeded promptTokenCount (${promptTotal})` };
+  }
+
+  const truncated = /^(?:MAX_TOKENS|LENGTH)$/i.test(finishReason);
+  return {
+    kind: 'usage',
+    usage: {
+      input_tokens: promptTotal - cachedToks,
+      output_tokens: candToks + thoughtToks,
+      cache_read_tokens: cachedToks,
+      cache_write_tokens: 0,
+    },
+    stopReason: finishReason,
+    terminationClass: truncated ? 'length_truncated' : 'completed',
+  };
+}
+
+/**
+ * Strictly parse OpenAI Responses API JSON or SSE (`POST /v1/responses`) usage,
+ * incomplete max_output_tokens truncation, and policy refusal indicators.
+ * - Handles `response.completed` and `response.incomplete` terminal events.
+ * - Maps `status === "incomplete"` + `incomplete_details.reason === "max_output_tokens"`
+ *   explicitly to `stopReason: "incomplete:max_output_tokens"`, `terminationClass: "length_truncated"`.
+ * - Fails closed as `unknown_cost` on `response.failed`, SSE error, missing terminal
+ *   event, or missing/negative/non-integer usage counts.
+ */
+export function parseOpenAiResponsesUsage(input: {
+  statusCode: number;
+  contentType: string;
+  rawBody: string;
+  complete: boolean;
+}): ParsedAnthropicUsageResult {
+  if (!input.complete) {
+    return { kind: 'unknown_cost', reason: 'upstream OpenAI Responses HTTP stream ended prematurely' };
+  }
+  const ct = input.contentType.toLowerCase();
+
+  if (UNBILLED_4XX_STATUSES.has(input.statusCode) || input.statusCode === 529) {
+    try {
+      const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
+      const isErr = parsed && typeof parsed === 'object' && typeof parsed.error === 'object' && parsed.error !== null;
+      const hasUsage = parsed && typeof parsed === 'object' && 'usage' in parsed && parsed.usage !== null && parsed.usage !== undefined;
+      if (isErr && !hasUsage) {
+        return {
+          kind: 'unbilled_error',
+          retryable: input.statusCode === 429 || input.statusCode === 529,
+          reason: `verified unbilled HTTP ${input.statusCode} OpenAI error envelope`,
+        };
+      }
+    } catch {
+      // Fail closed
+    }
+    return {
+      kind: 'unknown_cost',
+      reason: `HTTP ${input.statusCode} OpenAI response lacked a verified unbilled JSON error envelope`,
+    };
+  }
+
+  if (input.statusCode < 200 || input.statusCode >= 300) {
+    return { kind: 'unknown_cost', reason: `HTTP ${input.statusCode} OpenAI error has unconfirmed billing` };
+  }
+
+  let finalResponse: Record<string, unknown> | null = null;
+  if (ct.includes('text/event-stream')) {
+    for (const rawLine of input.rawBody.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      let ev: Record<string, unknown>;
+      try {
+        ev = JSON.parse(dataStr) as Record<string, unknown>;
+      } catch {
+        return { kind: 'unknown_cost', reason: 'unparseable JSON frame in OpenAI Responses SSE stream' };
+      }
+      if (ev.type === 'error') {
+        return { kind: 'unknown_cost', reason: `OpenAI Responses SSE emitted error event: ${JSON.stringify(ev.error ?? ev).slice(0, 160)}` };
+      }
+      if (ev.type === 'response.failed') {
+        return { kind: 'unknown_cost', reason: 'OpenAI Responses SSE emitted response.failed with unconfirmed billing' };
+      }
+      if (ev.type === 'response.completed' || ev.type === 'response.incomplete') {
+        if (ev.response && typeof ev.response === 'object' && !Array.isArray(ev.response)) {
+          finalResponse = ev.response as Record<string, unknown>;
+        }
+      }
+    }
+    if (!finalResponse) {
+      return { kind: 'unknown_cost', reason: 'OpenAI Responses SSE ended without response.completed or response.incomplete' };
+    }
+  } else {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(input.rawBody);
+    } catch {
+      return { kind: 'unknown_cost', reason: 'HTTP 2xx OpenAI Responses body was not valid JSON' };
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { kind: 'unknown_cost', reason: 'HTTP 2xx OpenAI Responses body was not an object' };
+    }
+    finalResponse = parsed as Record<string, unknown>;
+    if (finalResponse.status === 'failed') {
+      return { kind: 'unknown_cost', reason: 'OpenAI Responses returned status=failed' };
+    }
+  }
+
+  const rawUsage = finalResponse.usage;
+  if (!rawUsage || typeof rawUsage !== 'object' || Array.isArray(rawUsage)) {
+    return { kind: 'unknown_cost', reason: 'OpenAI Responses missing usage object' };
+  }
+  const u = rawUsage as Record<string, unknown>;
+  const inputTotal = u.input_tokens;
+  const outputTotal = u.output_tokens;
+  if (!isValidNonNegInt(inputTotal) || !isValidNonNegInt(outputTotal)) {
+    return { kind: 'unknown_cost', reason: 'OpenAI Responses usage missing finite non-negative input_tokens/output_tokens' };
+  }
+  let cachedToks = 0;
+  if (u.input_tokens_details !== undefined && u.input_tokens_details !== null) {
+    if (typeof u.input_tokens_details !== 'object' || Array.isArray(u.input_tokens_details)) {
+      return { kind: 'unknown_cost', reason: 'OpenAI Responses input_tokens_details was not an object' };
+    }
+    const ctVal = (u.input_tokens_details as Record<string, unknown>).cached_tokens;
+    if (ctVal !== undefined && ctVal !== null) {
+      if (!isValidNonNegInt(ctVal)) {
+        return { kind: 'unknown_cost', reason: 'OpenAI Responses cached_tokens was not a valid non-negative integer' };
+      }
+      cachedToks = ctVal;
+    }
+  }
+  if (cachedToks > inputTotal) {
+    return { kind: 'unknown_cost', reason: `OpenAI Responses cached_tokens (${cachedToks}) exceeded input_tokens (${inputTotal})` };
+  }
+
+  const respStatus = typeof finalResponse.status === 'string' ? finalResponse.status : 'completed';
+  const incDetails =
+    finalResponse.incomplete_details && typeof finalResponse.incomplete_details === 'object'
+      ? (finalResponse.incomplete_details as Record<string, unknown>)
+      : null;
+  const incReason = incDetails && typeof incDetails.reason === 'string' ? incDetails.reason.trim() : null;
+
+  let stopReason = respStatus;
+  let terminationClass: 'completed' | 'length_truncated' = 'completed';
+  let policyAbstention = false;
+
+  if (respStatus === 'incomplete') {
+    stopReason = incReason ? `incomplete:${incReason}` : 'incomplete';
+    if (incReason === 'max_output_tokens' || incReason === 'length') {
+      terminationClass = 'length_truncated';
+    } else if (incReason === 'content_filter') {
+      policyAbstention = true;
+    }
+  }
+
+  if (Array.isArray(finalResponse.output)) {
+    for (const item of finalResponse.output) {
+      const content = item && typeof item === 'object' ? (item as Record<string, unknown>).content : null;
+      if (Array.isArray(content)) {
+        for (const part of content) {
+          if (part && typeof part === 'object' && (part as Record<string, unknown>).type === 'refusal') {
+            policyAbstention = true;
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    kind: 'usage',
+    usage: {
+      input_tokens: inputTotal - cachedToks,
+      output_tokens: outputTotal,
+      cache_read_tokens: cachedToks,
+      cache_write_tokens: 0,
+    },
+    stopReason,
+    terminationClass,
+    ...(policyAbstention ? { policyAbstention: true } : {}),
+  };
 }
 
 function readRequestBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
@@ -542,15 +872,29 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
         return;
       }
 
-      // 3. Parse request strictly and compute theorem-level worst-case cost upper bound.
+      // 3. Parse request strictly and compute theorem-level worst-case cost upper bound (Anthropic, OpenAI Responses, or Google).
       const enforcer = enforcement.enforcer;
       const st = enforcer.status();
+      const googleMatch = pathname.match(/^\/[^/]+\/google\/(?:generativelanguage\.googleapis\.com\/)?v1beta\/models\/([^/:]+):(?:generateContent|streamGenerateContent)$/);
+      const isGoogleRoute = Boolean(googleMatch);
+      const isOpenAiResponsesRoute = /^\/[^/]+\/openai\/v1\/responses$/.test(pathname);
       let bound: ReturnType<typeof computeAnthropicRequestUpperBound>;
       try {
-        bound = computeAnthropicRequestUpperBound(rawBody, {
-          allowedModels: st.allowed_models,
-          maxOutputTokensPerCall: st.max_output_tokens_per_call,
-        });
+        bound = isGoogleRoute
+          ? computeGoogleRequestUpperBound(rawBody, {
+              modelFromPath: decodeURIComponent(googleMatch![1]!),
+              allowedModels: st.allowed_models,
+              maxOutputTokensPerCall: st.max_output_tokens_per_call,
+            })
+          : isOpenAiResponsesRoute
+            ? computeOpenAiResponsesRequestUpperBound(rawBody, {
+                allowedModels: st.allowed_models,
+                maxOutputTokensPerCall: st.max_output_tokens_per_call,
+              })
+            : computeAnthropicRequestUpperBound(rawBody, {
+                allowedModels: st.allowed_models,
+                maxOutputTokensPerCall: st.max_output_tokens_per_call,
+              });
       } catch (err) {
         if (err instanceof Stage0StoppedError) {
           enforcer.haltUnknownCost({
@@ -645,6 +989,9 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
             max_possible_call_usd: bound.maxPossibleCallUsd,
             actual_usd: settledRes.actual_total_usd,
             settlement_status: settledRes.status,
+            ...(outcome.stopReason !== undefined ? { stop_reason: outcome.stopReason } : {}),
+            ...(outcome.terminationClass !== undefined ? { termination_class: outcome.terminationClass } : {}),
+            ...(outcome.policyAbstention ? { policy_abstention: true } : {}),
             stopped: settledRes.stopped,
           });
           return;
@@ -717,7 +1064,13 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
           });
           upRes.on('end', () => {
             const rawResp = Buffer.concat(respChunks).toString('utf8');
-            const parsed = parseAnthropicResponseUsage({
+            const parsed = (
+              isGoogleRoute
+                ? parseGoogleResponseUsage
+                : isOpenAiResponsesRoute
+                  ? parseOpenAiResponsesUsage
+                  : parseAnthropicResponseUsage
+            )({
               statusCode,
               contentType,
               rawBody: rawResp,
