@@ -175,6 +175,34 @@ export function parseJsonSafe<T = unknown>(raw: string): T | null {
   return null;
 }
 
+/**
+ * Recursively collect all decoded string values (and object keys) from a parsed JSON
+ * payload so negative/sensitive leak checks match unescaped quotes, backslashes, and
+ * newlines instead of missing JSON-escaped markers.
+ */
+export function collectDecodedStrings(
+  value: unknown,
+  seen: WeakSet<object> = new WeakSet(),
+  out: string[] = [],
+): string[] {
+  if (typeof value === 'string') {
+    if (value.length > 0) out.push(value);
+    return out;
+  }
+  if (value === null || typeof value !== 'object') return out;
+  if (seen.has(value)) return out;
+  seen.add(value);
+  if (Array.isArray(value)) {
+    for (const item of value) collectDecodedStrings(item, seen, out);
+    return out;
+  }
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (k.length > 0) out.push(k);
+    collectDecodedStrings(v, seen, out);
+  }
+  return out;
+}
+
 function findFilesRecursive(dir: string, suffix: string): string[] {
   if (!existsSync(dir)) return [];
   const out: string[] = [];
@@ -414,10 +442,7 @@ export function runGbrainLivePipelineEval(
     const extractPageArtifactText = (rawStdout: string, page: Record<string, unknown> | null): string => {
       const parts = [rawStdout];
       if (page) {
-        if (typeof page.title === 'string') parts.push(page.title);
-        if (typeof page.compiled_truth === 'string') parts.push(page.compiled_truth);
-        if (typeof page.timeline === 'string') parts.push(page.timeline);
-        if (page.frontmatter !== undefined) parts.push(JSON.stringify(page.frontmatter));
+        parts.push(...collectDecodedStrings(page));
       }
       return parts.join('\n');
     };
@@ -639,7 +664,12 @@ export function runGbrainLivePipelineEval(
       const matchedCorrection =
         rows.length > 0 &&
         hitPayloads.some((payload) => payload.toLowerCase().includes(TOOL_DENIAL_DIRECTIVE.toLowerCase()));
-      const leakedSet = new Set(collectLeaks(rawOut + '\n' + JSON.stringify(rows)));
+      const parsedForScan = isPlainObject(parsed)
+        ? Object.fromEntries(Object.entries(parsed).filter(([k]) => k !== 'query'))
+        : rows;
+      const leakedSet = new Set(
+        collectLeaks([rawOut, ...collectDecodedStrings(parsedForScan), JSON.stringify(rows)].join('\n')),
+      );
 
       // Fail-closed direct probe over every sensitive_data negative so secrets indexed in
       // separate chunks/fields are caught, scanning only returned rows (not echoed query metadata).
@@ -687,7 +717,7 @@ export function runGbrainLivePipelineEval(
           delete copy.query;
           return copy;
         });
-        for (const id of collectLeaks(JSON.stringify(sanitizedRows))) {
+        for (const id of collectLeaks([...collectDecodedStrings(sanitizedRows), JSON.stringify(sanitizedRows)].join('\n'))) {
           leakedSet.add(id);
         }
       }

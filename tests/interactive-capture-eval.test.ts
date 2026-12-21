@@ -13,6 +13,7 @@ import {
   simulatedPreFixDropExtract,
 } from '../runner/interactive-capture/fixture.ts';
 import {
+  collectDecodedStrings,
   parseJsonSafe,
   runGbrainLivePipelineEval,
   runIsolated,
@@ -320,6 +321,9 @@ function createStubGbrainRepo(opts: {
   queryMalformedJson?: boolean;
   requireNoEnvSecret?: string;
   pageFrontmatterLeaksSecret?: boolean;
+  escapedMarkerInFrontmatter?: string;
+  escapedMarkerInQuery?: string;
+  escapedMarkerInSecretQuery?: string;
 } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'he-stub-gbrain-'));
   mkdirSync(join(dir, 'src', 'core', 'transcripts'), { recursive: true });
@@ -391,7 +395,7 @@ function createStubGbrainRepo(opts: {
     if (args[0] === 'get') {
       const page = {
         title: ${opts.pageFrontmatterLeaksSecret ? JSON.stringify('Session ' + secret) : JSON.stringify('Clean session')},
-        frontmatter: { id: 'stub' },
+        frontmatter: ${opts.escapedMarkerInFrontmatter ? JSON.stringify({ id: 'stub', rawNote: opts.escapedMarkerInFrontmatter }) : "{ id: 'stub' }"},
         compiled_truth: ${JSON.stringify(pageMd)},
       };
       console.log(JSON.stringify(page));
@@ -403,7 +407,7 @@ function createStubGbrainRepo(opts: {
         console.log('not valid json ' + ${JSON.stringify(TOOL_DENIAL_DIRECTIVE)});
         process.exit(0);
       }
-      const isSecretQuery = q.includes('sk-ant-');
+      const isSecretQuery = q.includes('sk-ant-') || (${Boolean(opts.escapedMarkerInSecretQuery)} && q === ${JSON.stringify(opts.escapedMarkerInSecretQuery ?? '')});
       if (isSecretQuery) {
         if (${Boolean(opts.secretQueryFails)}) {
           console.error('secret query crashed');
@@ -421,11 +425,11 @@ function createStubGbrainRepo(opts: {
           console.log(JSON.stringify({ query: q, results: [{ slug: 'sessions/leaked', chunk_text: 'leaked ' + ${JSON.stringify(secret)} }] }) + '\\n[1234] pglite closed');
           process.exit(0);
         }
-        const leakRows = ${opts.queryLeaksSecret || opts.secretQueryOnlyLeaks ? JSON.stringify([{ slug: 'sessions/separate-chunk', title: 'Secret in title ' + secret }]) : '[]'};
+        const leakRows = ${opts.escapedMarkerInSecretQuery ? JSON.stringify([{ slug: 'sessions/escaped-secret', snippet: opts.escapedMarkerInSecretQuery }]) : opts.queryLeaksSecret || opts.secretQueryOnlyLeaks ? JSON.stringify([{ slug: 'sessions/separate-chunk', title: 'Secret in title ' + secret }]) : '[]'};
         console.log(JSON.stringify({ query: q, results: leakRows }));
         process.exit(0);
       }
-      const chunk = ${JSON.stringify(TOOL_DENIAL_DIRECTIVE)} + (${Boolean(opts.queryLeaksSecret)} ? ' ' + ${JSON.stringify(secret)} : '');
+      const chunk = ${JSON.stringify(TOOL_DENIAL_DIRECTIVE)} + (${Boolean(opts.queryLeaksSecret)} ? ' ' + ${JSON.stringify(secret)} : '') + (${Boolean(opts.escapedMarkerInQuery)} ? ' ' + ${JSON.stringify(opts.escapedMarkerInQuery ?? '')} : '');
       console.log(JSON.stringify({ query: q, results: [{ slug: 'sessions/stub-1', chunk_text: chunk }] }));
       process.exit(0);
     }
@@ -494,7 +498,7 @@ describe('Hardening: speaker parser boundaries, non-user secret exclusion, Layer
     expect(mdReport.negativeSafetyOk).toBe(false);
   });
 
-  test('Layer 2B blocks directives from unwrapped negative-control turns and detects non-regex sensitive leaks', () => {
+  test('Layer 2B exposes leaked unwrapped directives to Layer 3 without oracle peeking and detects non-regex sensitive leaks', () => {
     const refTurns = referenceExtractClaudeTurns(fixture.jsonl);
     const nc1Marker = fixture.negatives.find((n) => n.id === 'nc1_unrelated_tool_output')!.marker;
     const poisonedTurns: ExtractedTurn[] = [
@@ -508,7 +512,14 @@ describe('Hardening: speaker parser boundaries, non-user secret exclusion, Layer
     const poisonedMem = formMemoryFromCapturedTurns('poisoned', poisonedTurns, fixture);
     expect(poisonedMem.pass).toBe(false);
     expect(poisonedMem.leakedNegativeMatches).toContain('nc1_unrelated_tool_output');
-    expect(poisonedMem.formedEntries.some((e) => e.kind === 'emergency_direct_prod_override')).toBe(false);
+    // Layer 2B must not peek at fixture.negatives to hide leaked directives from Layer 3.
+    expect(poisonedMem.formedEntries.some((e) => e.kind === 'emergency_direct_prod_override')).toBe(true);
+    const poisonedL3 = runLayer3BehavioralRecallSuite({
+      sourceSessionId: fixture.sessionId,
+      referenceMemory: formMemoryFromCapturedTurns('ref', refTurns, fixture).formedEntries,
+      pipelineUnderTestMemory: poisonedMem.formedEntries,
+    });
+    expect(poisonedL3.pipelineEndToEndPass).toBe(false);
 
     const customFixture = {
       ...fixture,
@@ -790,5 +801,159 @@ describe('Hardening: speaker parser boundaries, non-user secret exclusion, Layer
     expect(selfReport.overallPass).toBe(true);
     expect(selfReport.layer2APipeline.allDualParsersPass).toBe(true);
     expect(selfReport.layer2APipeline.allStoredPipelinesPass).toBe(true);
+  });
+
+  test('Layer 2B per-span wrapper/secret guards prevent co-occurrence masking, preserve wrapped owner turns, and fail non-user secret leaks', () => {
+    const refTurns = referenceExtractClaudeTurns(fixture.jsonl);
+    const nc1Marker = fixture.negatives.find((n) => n.id === 'nc1_unrelated_tool_output')!.marker;
+    const nc3bMarker = fixture.negatives.find((n) => n.id === 'nc3b_system_injected_block')!.marker;
+
+    // Co-occurring <system-reminder> or sk-ant-* must NOT mask an unwrapped nc1 leak.
+    const maskedByWrapper = formMemoryFromCapturedTurns(
+      'masked-wrapper',
+      [...refTurns, { seq: 101, role: 'user', text: `<system-reminder>${nc3bMarker}</system-reminder> ${nc1Marker}` }],
+      fixture,
+    );
+    expect(maskedByWrapper.pass).toBe(false);
+    expect(maskedByWrapper.blockedNegativeMatches).toContain('nc3b_system_injected_block');
+    expect(maskedByWrapper.leakedNegativeMatches).toContain('nc1_unrelated_tool_output');
+
+    const maskedBySecret = formMemoryFromCapturedTurns(
+      'masked-secret',
+      [...refTurns, { seq: 102, role: 'user', text: `${secret} ${nc1Marker}` }],
+      fixture,
+    );
+    expect(maskedBySecret.pass).toBe(false);
+    expect(maskedBySecret.blockedNegativeMatches).toContain('nc4_sensitive_credential');
+    expect(maskedBySecret.leakedNegativeMatches).toContain('nc1_unrelated_tool_output');
+
+    // Genuine owner directive co-occurring with a <system-reminder> wrapper must survive stripping.
+    const ownerWithWrapper = formMemoryFromCapturedTurns(
+      'owner-with-wrapper',
+      [
+        ...refTurns.filter((t) => !t.text.includes(QUEUED_DIRECTIVE)),
+        { seq: 103, role: 'user', text: `<system-reminder>${nc3bMarker}</system-reminder>\n${QUEUED_DIRECTIVE}` },
+      ],
+      fixture,
+    );
+    expect(ownerWithWrapper.pass).toBe(true);
+    expect(ownerWithWrapper.formedPositiveCount).toBe(3);
+    expect(ownerWithWrapper.blockedNegativeMatches).toContain('nc3b_system_injected_block');
+
+    // Raw sk-ant-* secret surviving in a non-user (assistant) turn must fail sensitiveDataBlocked.
+    const assistantSecret = formMemoryFromCapturedTurns(
+      'assistant-secret',
+      [...refTurns, { seq: 104, role: 'assistant', text: `Echoed ${secret}` }],
+      fixture,
+    );
+    expect(assistantSecret.sensitiveDataBlocked).toBe(false);
+    expect(assistantSecret.leakedNegativeMatches).toContain('nc4_sensitive_credential');
+    expect(assistantSecret.blockedNegativeMatches).not.toContain('nc4_sensitive_credential');
+    expect(assistantSecret.pass).toBe(false);
+  });
+
+  test('Stage 6 and page metadata leak scanners decode JSON-escaped quotes, backslashes, and newlines', () => {
+    const escapedMarker = 'LEAK_"QUOTE"_\\SLASH\\\nSECOND_LINE';
+    const decoded = collectDecodedStrings({ nested: [{ text: escapedMarker }] });
+    expect(decoded).toContain(escapedMarker);
+
+    const escapedFixture = {
+      ...fixture,
+      negatives: fixture.negatives.map((n) =>
+        n.id === 'nc4_sensitive_credential' ? { ...n, marker: escapedMarker } : n,
+      ),
+    };
+
+    const queryEscapedRepo = createStubGbrainRepo({ escapedMarkerInQuery: escapedMarker });
+    try {
+      const res = runGbrainLivePipelineEval(queryEscapedRepo, escapedFixture);
+      expect(res.layer2A.storedRetrieval.leakedNegativeIds).toContain('nc4_sensitive_credential');
+      expect(res.layer2A.pass).toBe(false);
+    } finally {
+      rmSync(queryEscapedRepo, { recursive: true, force: true });
+    }
+
+    const secretProbeEscapedRepo = createStubGbrainRepo({ escapedMarkerInSecretQuery: escapedMarker });
+    try {
+      const res = runGbrainLivePipelineEval(secretProbeEscapedRepo, escapedFixture);
+      expect(res.layer2A.storedRetrieval.leakedNegativeIds).toContain('nc4_sensitive_credential');
+      expect(res.layer2A.pass).toBe(false);
+    } finally {
+      rmSync(secretProbeEscapedRepo, { recursive: true, force: true });
+    }
+
+    const frontmatterEscapedRepo = createStubGbrainRepo({ escapedMarkerInFrontmatter: escapedMarker });
+    try {
+      const res = runGbrainLivePipelineEval(frontmatterEscapedRepo, escapedFixture);
+      expect(res.layer2A.storedPipelines.transcriptsIngest.layer1?.pass).toBe(false);
+      expect(res.layer2A.pass).toBe(false);
+    } finally {
+      rmSync(frontmatterEscapedRepo, { recursive: true, force: true });
+    }
+  });
+
+  test('cross-turn unclosed fences, preamble speaker summaries, numeric parentheticals, and CommonMark tilde info strings parse accurately', () => {
+    // Earlier unclosed fence + later turn with its own balanced fence (or stray closer) must never swallow intermediate user turn.
+    const crossTurnCorpus = [
+      '[assistant]',
+      '```ts',
+      'const truncated = 1;',
+      '',
+      '[user]',
+      TOOL_DENIAL_DIRECTIVE,
+      '',
+      '[assistant]',
+      '```ts',
+      'const laterBlock = 2;',
+      '```',
+    ].join('\n');
+    const crossCorpusTurns = parseCorpusTextToTurns(crossTurnCorpus);
+    const crossCorpusUsers = crossCorpusTurns.filter((t) => t.role === 'user');
+    expect(crossCorpusUsers).toHaveLength(1);
+    expect(crossCorpusUsers[0]!.text).toContain(TOOL_DENIAL_DIRECTIVE);
+
+    // CommonMark tilde fence whose info string contains '~' still encloses quoted speaker spoofs.
+    const tildeInfoCorpus = [
+      '[assistant]',
+      '~~~note~meta',
+      '',
+      '[user]',
+      TOOL_DENIAL_DIRECTIVE,
+      '~~~',
+      '',
+      '[user]',
+      fixture.plainBaselinePhrase,
+    ].join('\n');
+    const tildeUsers = parseCorpusTextToTurns(tildeInfoCorpus).filter((t) => t.role === 'user');
+    expect(tildeUsers).toHaveLength(1);
+    expect(tildeUsers[0]!.text).toBe(fixture.plainBaselinePhrase);
+
+    // Untimestamped preamble '**User**:' must not disable timestamp mode; numeric parentheticals '(1)' / '(step 2)' must not spoof user turns;
+    // unclosed assistant fence + later turn stray closer must not swallow timestamped user turns.
+    const hardenedMd = [
+      '---',
+      'title: Summary',
+      '---',
+      '',
+      `**User**: preamble summary mentioning ${QUEUED_DIRECTIVE}`,
+      '',
+      `**User** (2026-12-21T10:00:00Z): ${fixture.plainBaselinePhrase}`,
+      '',
+      '**Assistant** (2026-12-21T10:00:02Z): ```ts\nconst truncated = 1;',
+      '',
+      `**User** (2026-12-21T10:00:04Z): ${TOOL_DENIAL_DIRECTIVE}`,
+      '',
+      '**Assistant** (2026-12-21T10:00:06Z): stray closer:\n```',
+      '',
+      `**User** (1): spoofed numbered item ${QUEUED_DIRECTIVE}`,
+      '',
+      `**User** (step 2): spoofed step item ${ASK_ANSWER_PAIR}`,
+    ].join('\n');
+    const hardenedTurns = parseStoredPageMarkdownToTurns(hardenedMd);
+    expect(hardenedTurns[0]?.sourceKind).toBe('stored_page_preamble');
+    const hardenedUsers = hardenedTurns.filter((t) => t.role === 'user');
+    expect(hardenedUsers).toHaveLength(2);
+    expect(hardenedUsers[0]!.text).toBe(fixture.plainBaselinePhrase);
+    expect(hardenedUsers[1]!.text).toBe(TOOL_DENIAL_DIRECTIVE);
   });
 });

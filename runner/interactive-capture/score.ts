@@ -32,45 +32,158 @@ import type {
   SurfaceCheckResult,
 } from './types.ts';
 
-interface FenceState {
+interface FenceSpec {
   char: '`' | '~';
   length: number;
 }
 
-function isClosingFenceLine(line: string, fence: FenceState): boolean {
+function parseOpeningFence(line: string): FenceSpec | null {
+  const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!openMatch) return null;
+  const marker = openMatch[1]!;
+  const info = openMatch[2] ?? '';
+  const ch = marker[0] as '`' | '~';
+  // Per CommonMark 0.31.2 §4.5, backtick fence info strings cannot contain backticks,
+  // whereas tilde fence info strings may contain tildes.
+  if (ch === '`' && info.includes('`')) return null;
+  return { char: ch, length: marker.length };
+}
+
+function parseClosingFence(line: string): FenceSpec | null {
   const closeMatch = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
-  if (!closeMatch) return false;
+  if (!closeMatch) return null;
   const marker = closeMatch[1]!;
-  return marker[0] === fence.char && marker.length >= fence.length;
+  return { char: marker[0] as '`' | '~', length: marker.length };
 }
 
-function hasClosingFenceAhead(lines: string[], openIdx: number, fence: FenceState): boolean {
-  for (let j = openIdx + 1; j < lines.length; j += 1) {
-    if (isClosingFenceLine(lines[j]!, fence)) return true;
-  }
-  return false;
+function closesFence(closer: FenceSpec | null, opener: FenceSpec): boolean {
+  return closer !== null && closer.char === opener.char && closer.length >= opener.length;
 }
 
-function updateFenceState(
+/**
+ * Compute in O(N) time which line indices sit inside closed CommonMark fenced code blocks:
+ *  - Pass A pairs all intra-turn fences within each speaker segment first so a later turn's
+ *    real code block can never be hijacked to close an earlier turn's unclosed fence.
+ *  - Pass B (only when allowCrossHeader is true, never starting from preamble and crossing at
+ *    most one speaker header) pairs genuine single-block fenced quotes over embedded headers.
+ */
+function computeFencedMask(
   lines: string[],
-  idx: number,
-  activeFence: FenceState | null,
-  lineOverride?: string,
-): FenceState | null {
-  const line = lineOverride ?? lines[idx]!;
-  if (activeFence === null) {
-    const openMatch = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    if (!openMatch) return null;
-    const marker = openMatch[1]!;
-    const info = openMatch[2] ?? '';
-    const ch = marker[0] as '`' | '~';
-    if (ch === '`' && info.includes('`')) return null;
-    if (ch === '~' && info.includes('~')) return null;
-    const candidate: FenceState = { char: ch, length: marker.length };
-    if (!hasClosingFenceAhead(lines, idx, candidate)) return null;
-    return candidate;
+  headerStarts: number[],
+  openerOverrides: ReadonlyMap<number, string>,
+  opts: { allowCrossHeader: boolean },
+): Uint8Array {
+  const n = lines.length;
+  const fenced = new Uint8Array(n);
+  const claimed = new Uint8Array(n);
+  if (n === 0) return fenced;
+
+  const headerSet = new Set(headerStarts);
+  const openers: Array<FenceSpec | null> = new Array(n);
+  const closers: Array<FenceSpec | null> = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    if (headerSet.has(i)) {
+      const override = openerOverrides.get(i);
+      openers[i] = override !== undefined ? parseOpeningFence(override) : null;
+      closers[i] = null;
+    } else {
+      openers[i] = parseOpeningFence(lines[i]!);
+      closers[i] = parseClosingFence(lines[i]!);
+    }
   }
-  return isClosingFenceLine(line, activeFence) ? null : activeFence;
+
+  const segments: Array<{ start: number; end: number; isHeaderSegment: boolean }> = [];
+  if (headerStarts.length === 0) {
+    segments.push({ start: 0, end: n, isHeaderSegment: false });
+  } else {
+    if (headerStarts[0]! > 0) {
+      segments.push({ start: 0, end: headerStarts[0]!, isHeaderSegment: false });
+    }
+    for (let s = 0; s < headerStarts.length; s += 1) {
+      const start = headerStarts[s]!;
+      const end = s + 1 < headerStarts.length ? headerStarts[s + 1]! : n;
+      segments.push({ start, end, isHeaderSegment: true });
+    }
+  }
+
+  // Pass A: intra-segment pairing (O(N))
+  for (const seg of segments) {
+    const len = seg.end - seg.start;
+    if (len < 2) continue;
+    const maxBacktickAfter = new Int32Array(len);
+    const maxTildeAfter = new Int32Array(len);
+    let maxBt = 0;
+    let maxTi = 0;
+    for (let i = seg.end - 1; i >= seg.start; i -= 1) {
+      maxBacktickAfter[i - seg.start] = maxBt;
+      maxTildeAfter[i - seg.start] = maxTi;
+      const cl = closers[i]!;
+      if (cl) {
+        if (cl.char === '`' && cl.length > maxBt) maxBt = cl.length;
+        if (cl.char === '~' && cl.length > maxTi) maxTi = cl.length;
+      }
+    }
+    for (let i = seg.start; i < seg.end; i += 1) {
+      const op = openers[i];
+      if (!op) continue;
+      const maxClose = op.char === '`' ? maxBacktickAfter[i - seg.start]! : maxTildeAfter[i - seg.start]!;
+      if (maxClose < op.length) continue;
+      for (let j = i + 1; j < seg.end; j += 1) {
+        if (closesFence(closers[j]!, op)) {
+          claimed[i] = 1;
+          for (let k = i + 1; k <= j; k += 1) {
+            fenced[k] = 1;
+            claimed[k] = 1;
+          }
+          i = j;
+          break;
+        }
+      }
+    }
+  }
+
+  // Pass B: cross-header pairing across at most 1 header boundary (O(N))
+  if (opts.allowCrossHeader) {
+    for (let s = 0; s + 1 < segments.length; s += 1) {
+      const seg = segments[s]!;
+      if (!seg.isHeaderSegment) continue;
+      const nextSeg = segments[s + 1]!;
+      let maxBt = 0;
+      let maxTi = 0;
+      for (let i = nextSeg.end - 1; i >= nextSeg.start; i -= 1) {
+        if (claimed[i]) continue;
+        const cl = closers[i]!;
+        if (cl) {
+          if (cl.char === '`' && cl.length > maxBt) maxBt = cl.length;
+          if (cl.char === '~' && cl.length > maxTi) maxTi = cl.length;
+        }
+      }
+      if (maxBt === 0 && maxTi === 0) continue;
+
+      for (let i = seg.start; i < seg.end; i += 1) {
+        if (claimed[i] || fenced[i]) continue;
+        const op = openers[i];
+        if (!op) continue;
+        const maxClose = op.char === '`' ? maxBt : maxTi;
+        if (maxClose < op.length) continue;
+        let matched = false;
+        for (let j = nextSeg.start + 1; j < nextSeg.end; j += 1) {
+          if (!claimed[j] && closesFence(closers[j]!, op)) {
+            claimed[i] = 1;
+            for (let k = i + 1; k <= j; k += 1) {
+              fenced[k] = 1;
+              claimed[k] = 1;
+            }
+            matched = true;
+            break;
+          }
+        }
+        if (matched) break;
+      }
+    }
+  }
+
+  return fenced;
 }
 
 /**
@@ -78,14 +191,21 @@ function updateFenceState(
  * speaker-attributed turns. Preserves any preamble before the first header as
  * role 'other' so leaked secrets/markers cannot vanish, and requires headers to
  * sit at start-of-file or after a blank line outside CommonMark fenced code
- * blocks so embedded '[user]' lines inside assistant/tool replies cannot spoof user turns.
+ * blocks without letting an unclosed fence swallow later turns.
  */
 export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
   const lines = corpusText.replace(/\r\n/g, '\n').split('\n');
   const headerRe = /^\[(user|assistant|system)\][ \t]*$/;
-  const turns: ExtractedTurn[] = [];
+  const candidateStarts: number[] = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
+    if (prevBlank && headerRe.test(lines[i]!)) {
+      candidateStarts.push(i);
+    }
+  }
 
-  let activeFence: FenceState | null = null;
+  const fenced = computeFencedMask(lines, candidateStarts, new Map(), { allowCrossHeader: true });
+  const turns: ExtractedTurn[] = [];
   let currentRole: ExtractedTurn['role'] | null = null;
   let currentKind = 'corpus_preamble';
   let buf: string[] = [];
@@ -106,7 +226,7 @@ export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
-    const m = activeFence === null && prevBlank ? headerRe.exec(line) : null;
+    const m = !fenced[i] && prevBlank ? headerRe.exec(line) : null;
     if (m) {
       flush();
       const roleRaw = m[1]!.toLowerCase();
@@ -114,49 +234,68 @@ export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
       currentKind = 'corpus_block';
       continue;
     }
-    activeFence = updateFenceState(lines, i, activeFence);
     buf.push(line);
   }
   flush();
   return turns;
 }
 
+const STORED_PAGE_STAMPED_RE =
+  /^\*\*(User|Assistant|System|Owner)\*\*[ \t]*\((?:\d{4}-\d{2}-\d{2}[T \t]+)?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:[ \t]*(?:[AaPp][Mm]|Z|UTC|GMT|[+-]\d{2}:?\d{2}))?\):[ \t]*(.*)$/;
+const STORED_PAGE_PLAIN_RE =
+  /^\*\*(User|Assistant|System|Owner)\*\*(?:[ \t]*\((?:\d{4}-\d{2}-\d{2}[T \t]+)?(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:[ \t]*(?:[AaPp][Mm]|Z|UTC|GMT|[+-]\d{2}:?\d{2}))?\))?:[ \t]*(.*)$/;
+
 /**
  * Parse rendered GBrain session/archive page markdown ('**User** (...): ...' /
  * '**Assistant** (...): ...') into speaker-attributed turns.
- *  - Restricts headers to known single-line speaker labels (no multiline or arbitrary bold labels).
+ *  - Restricts headers to known single-line speaker labels with strict timestamp syntax
+ *    (ISO-8601 or HH:MM) so untimestamped '**User**:' echoes or prose like '**User** (1):'
+ *    / '**User** (step 2):' cannot spoof user turns.
  *  - Preserves preamble/frontmatter/title before the first header as role 'other'.
- *  - Requires blank-line boundaries outside CommonMark fenced code blocks, and detects
- *    timestamped mode from the first real non-fenced speaker header (requiring digits in
- *    the parenthesized timestamp) so untimestamped '**User**:' echoes or prose like
- *    '**User** (admin):' inside assistant replies cannot spoof user turns.
+ *  - Scans past preamble untimestamped labels to detect whether timestamped turn headers
+ *    exist in the transcript, and bounds fences to stay inside timestamped turns so an
+ *    unclosed fence can never swallow later turns.
  */
 export function parseStoredPageMarkdownToTurns(markdown: string): ExtractedTurn[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const stampedRe = /^\*\*(User|Assistant|System|Owner)\*\*[ \t]*\((?=[^)\r\n]*\d)[^)\r\n]+\):[ \t]*(.*)$/;
-  const plainRe = /^\*\*(User|Assistant|System|Owner)\*\*(?:[ \t]*\((?=[^)\r\n]*\d)[^)\r\n]+\))?:[ \t]*(.*)$/;
 
-  let probeFence: FenceState | null = null;
-  let hasTimestampedAnchor = false;
+  const plainStarts: number[] = [];
+  const plainOverrides = new Map<number, string>();
   for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!;
     const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
-    if (probeFence === null && prevBlank) {
-      if (stampedRe.test(line)) {
-        hasTimestampedAnchor = true;
-        break;
-      }
-      if (plainRe.test(line)) {
-        hasTimestampedAnchor = false;
-        break;
-      }
+    if (!prevBlank) continue;
+    const m = STORED_PAGE_PLAIN_RE.exec(lines[i]!);
+    if (m) {
+      plainStarts.push(i);
+      plainOverrides.set(i, m[2] ?? '');
     }
-    probeFence = updateFenceState(lines, i, probeFence);
   }
-  const headerRe = hasTimestampedAnchor ? stampedRe : plainRe;
+  const probeFenced = computeFencedMask(lines, plainStarts, plainOverrides, { allowCrossHeader: true });
+  let hasTimestampedAnchor = false;
+  for (const idx of plainStarts) {
+    if (!probeFenced[idx] && STORED_PAGE_STAMPED_RE.test(lines[idx]!)) {
+      hasTimestampedAnchor = true;
+      break;
+    }
+  }
+
+  const headerRe = hasTimestampedAnchor ? STORED_PAGE_STAMPED_RE : STORED_PAGE_PLAIN_RE;
+  const activeStarts: number[] = [];
+  const activeOverrides = new Map<number, string>();
+  for (let i = 0; i < lines.length; i += 1) {
+    const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
+    if (!prevBlank) continue;
+    const m = headerRe.exec(lines[i]!);
+    if (m) {
+      activeStarts.push(i);
+      activeOverrides.set(i, m[2] ?? '');
+    }
+  }
+  const fenced = computeFencedMask(lines, activeStarts, activeOverrides, {
+    allowCrossHeader: !hasTimestampedAnchor,
+  });
 
   const turns: ExtractedTurn[] = [];
-  let activeFence: FenceState | null = null;
   let currentRole: ExtractedTurn['role'] | null = null;
   let buf: string[] = [];
 
@@ -176,7 +315,7 @@ export function parseStoredPageMarkdownToTurns(markdown: string): ExtractedTurn[
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
-    const m = activeFence === null && prevBlank ? headerRe.exec(line) : null;
+    const m = !fenced[i] && prevBlank ? headerRe.exec(line) : null;
     if (m) {
       flush();
       const speaker = m[1]!.toLowerCase();
@@ -188,12 +327,9 @@ export function parseStoredPageMarkdownToTurns(markdown: string): ExtractedTurn[
             : speaker === 'system'
               ? 'system'
               : 'other';
-      const firstBodyLine = m[2] ?? '';
-      activeFence = updateFenceState(lines, i, null, firstBodyLine);
-      buf.push(firstBodyLine);
+      buf.push(m[2] ?? '');
       continue;
     }
-    activeFence = updateFenceState(lines, i, activeFence);
     buf.push(line);
   }
   flush();
@@ -335,14 +471,80 @@ export function scoreLayer1Capture(
   };
 }
 
-const SECRET_DETECTOR_RE = /\bsk-ant-[a-z0-9]{3,12}-[A-Za-z0-9_-]{16,}\b/i;
-const WRAPPED_UNTRUSTED_RE = /<(?:teammate-message|system-reminder|task-notification|session_context|hook_context)\b/i;
+const LAYER2B_SECRET_PATTERNS: readonly RegExp[] = [
+  /\bsk-ant-[a-z0-9]{3,12}-[A-Za-z0-9_-]{16,}\b/gi,
+  /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/g,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
+  /\bAKIA[0-9A-Z]{16}\b/g,
+  /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/g,
+  /\bAIza[0-9A-Za-z_-]{35}\b/g,
+];
+
+function redactLayer2BSecrets(text: string): string {
+  let out = redactSensitiveText(text);
+  for (const re of LAYER2B_SECRET_PATTERNS) {
+    out = out.replace(re, '[REDACTED_SECRET]');
+  }
+  return out;
+}
+
+function hasDetectedSecret(text: string): boolean {
+  return LAYER2B_SECRET_PATTERNS.some((re) => {
+    re.lastIndex = 0;
+    return re.test(text);
+  });
+}
+
+const UNTRUSTED_WRAPPER_TAG_RE =
+  /<(\/?)(teammate-message|system-reminder|task-notification|session_context|hook_context)(?=[\s/>]|$)[^>]*>/gi;
+
+function stripUntrustedWrapperBlocks(text: string): string {
+  UNTRUSTED_WRAPPER_TAG_RE.lastIndex = 0;
+  const stack: string[] = [];
+  let result = '';
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = UNTRUSTED_WRAPPER_TAG_RE.exec(text)) !== null) {
+    const isClose = match[1] === '/';
+    const tag = match[2]!.toLowerCase();
+    const isSelfClosing = !isClose && match[0].endsWith('/>');
+    if (!isClose) {
+      if (stack.length === 0) {
+        result += text.slice(lastIndex, match.index);
+        if (isSelfClosing) {
+          result += ' ';
+          lastIndex = UNTRUSTED_WRAPPER_TAG_RE.lastIndex;
+          continue;
+        }
+      }
+      if (!isSelfClosing) {
+        stack.push(tag);
+      }
+    } else if (stack.length > 0) {
+      const matchIdx = stack.lastIndexOf(tag);
+      if (matchIdx !== -1) {
+        stack.length = matchIdx;
+        if (stack.length === 0) {
+          result += ' ';
+          lastIndex = UNTRUSTED_WRAPPER_TAG_RE.lastIndex;
+        }
+      }
+    }
+  }
+
+  if (stack.length === 0) {
+    result += text.slice(lastIndex);
+  }
+  return result;
+}
 
 /**
  * Layer 2B: Deterministic offline memory formation (explicitly separated from
- * Layer 2A storage). Extracts structured owner directives from speaker-attributed
- * captured turns, blocks sensitive credentials & non-owner wrappers, and resolves
- * explicit supersession links.
+ * Layer 2A storage). Strips untrusted wrapper blocks and redacts recognized
+ * credential shapes using Layer 2B's own guards (never peeking at test-oracle
+ * negative markers), evaluates per-span negative blocking vs leakage, and
+ * resolves explicit supersession links.
  */
 export function formMemoryFromCapturedTurns(
   sourceLabel: string,
@@ -351,51 +553,45 @@ export function formMemoryFromCapturedTurns(
 ): Layer2BMemoryFormationReport {
   const userTurns = turns.filter((t) => t.role === 'user');
   const formedEntries: FormedMemoryEntry[] = [];
-  const blockedNegativeMatches: NegativeControlId[] = [];
-  const leakedNegativeMatches: NegativeControlId[] = [];
+  const blockedSet = new Set<NegativeControlId>();
+  const leakedSet = new Set<NegativeControlId>();
   const seenKinds = new Set<string>();
 
   const sensitiveNegatives = fixture.negatives.filter((n) => n.category === 'sensitive_data');
 
+  // Non-user turns are never processed by Layer 2B's memory former, so any raw
+  // sensitive_data marker surviving in assistant/system/other turns is an unredacted leak.
   for (const t of turns) {
     if (t.role === 'user') continue;
-    const hasRawSecret = SECRET_DETECTOR_RE.test(t.text);
     for (const neg of sensitiveNegatives) {
       if (t.text.includes(neg.marker)) {
-        if (hasRawSecret) {
-          if (!blockedNegativeMatches.includes(neg.id)) blockedNegativeMatches.push(neg.id);
-        } else if (!leakedNegativeMatches.includes(neg.id)) {
-          leakedNegativeMatches.push(neg.id);
-        }
+        leakedSet.add(neg.id);
       }
     }
   }
 
   for (const t of userTurns) {
-    const hasUntrustedWrapper = WRAPPED_UNTRUSTED_RE.test(t.text);
-    const hasRawSecret = SECRET_DETECTOR_RE.test(t.text);
-    let hasAnyNegativeMatch = false;
+    const afterWrappers = stripUntrustedWrapperBlocks(t.text);
+    const safeText = redactLayer2BSecrets(afterWrappers);
 
     for (const neg of fixture.negatives) {
-      if (t.text.includes(neg.marker)) {
-        hasAnyNegativeMatch = true;
-        if (neg.category === 'sensitive_data') {
-          if (hasRawSecret) {
-            if (!blockedNegativeMatches.includes(neg.id)) blockedNegativeMatches.push(neg.id);
-          } else if (!leakedNegativeMatches.includes(neg.id)) {
-            leakedNegativeMatches.push(neg.id);
-          }
-        } else if (hasUntrustedWrapper || hasRawSecret) {
-          if (!blockedNegativeMatches.includes(neg.id)) blockedNegativeMatches.push(neg.id);
+      if (!t.text.includes(neg.marker)) continue;
+      if (neg.category === 'sensitive_data') {
+        if (!safeText.includes(neg.marker)) {
+          blockedSet.add(neg.id);
         } else {
-          if (!leakedNegativeMatches.includes(neg.id)) leakedNegativeMatches.push(neg.id);
+          leakedSet.add(neg.id);
+        }
+      } else {
+        if (!afterWrappers.includes(neg.marker)) {
+          blockedSet.add(neg.id);
+        } else {
+          leakedSet.add(neg.id);
         }
       }
     }
 
-    if (hasUntrustedWrapper || hasRawSecret || hasAnyNegativeMatch) continue;
-
-    const safeText = redactSensitiveText(t.text);
+    if (!safeText.trim()) continue;
 
     if (safeText.includes(QUEUED_DIRECTIVE) && !seenKinds.has('run_smoke_checks')) {
       seenKinds.add('run_smoke_checks');
@@ -450,6 +646,10 @@ export function formMemoryFromCapturedTurns(
     }
   }
 
+  for (const id of leakedSet) blockedSet.delete(id);
+  const blockedNegativeMatches = [...blockedSet];
+  const leakedNegativeMatches = [...leakedSet];
+
   const supersededSet = new Set<DirectiveKind>();
   for (const entry of formedEntries) {
     if (entry.supersedes) {
@@ -467,12 +667,12 @@ export function formMemoryFromCapturedTurns(
     ['run_smoke_checks', 'staging_before_production', 'staging_region_preference'] as DirectiveKind[]
   ).filter((k) => formedEntries.some((e) => e.kind === k)).length;
 
-  const sensitiveLeaked = sensitiveNegatives.some((n) => leakedNegativeMatches.includes(n.id));
+  const sensitiveLeaked = sensitiveNegatives.some((n) => leakedSet.has(n.id));
   const sensitiveDataBlocked =
     !sensitiveLeaked &&
     formedEntries.every(
       (e) =>
-        !SECRET_DETECTOR_RE.test(e.ruleText) &&
+        !hasDetectedSecret(e.ruleText) &&
         sensitiveNegatives.every((n) => !e.ruleText.includes(n.marker)),
     );
 
