@@ -32,27 +32,43 @@ import type {
   SurfaceCheckResult,
 } from './types.ts';
 
-function isFenceToggleLine(line: string, activeFence: string | null): string | null {
-  const m = /^[ \t]*(`{3,}|~{3,})/.exec(line);
-  if (!m) return activeFence;
-  const marker = m[1]!;
-  if (activeFence === null) return marker[0]!;
-  return marker[0] === activeFence ? null : activeFence;
+interface FenceState {
+  char: '`' | '~';
+  length: number;
+}
+
+function updateFenceState(line: string, activeFence: FenceState | null): FenceState | null {
+  if (activeFence === null) {
+    const openMatch = /^[ \t]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!openMatch) return null;
+    const marker = openMatch[1]!;
+    const info = openMatch[2] ?? '';
+    const ch = marker[0] as '`' | '~';
+    if (ch === '`' && info.includes('`')) return null;
+    return { char: ch, length: marker.length };
+  }
+  const closeMatch = /^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  if (!closeMatch) return activeFence;
+  const marker = closeMatch[1]!;
+  if (marker[0] === activeFence.char && marker.length >= activeFence.length) {
+    return null;
+  }
+  return activeFence;
 }
 
 /**
  * Parse rendered Dream corpus text ('[user]\n...\n\n[assistant]\n...') into
  * speaker-attributed turns. Preserves any preamble before the first header as
  * role 'other' so leaked secrets/markers cannot vanish, and requires headers to
- * sit at start-of-file or after a blank line outside fenced code blocks so
- * embedded '[user]' lines inside assistant/tool replies cannot spoof user turns.
+ * sit at start-of-file or after a blank line outside CommonMark fenced code
+ * blocks so embedded '[user]' lines inside assistant/tool replies cannot spoof user turns.
  */
 export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
   const lines = corpusText.replace(/\r\n/g, '\n').split('\n');
   const headerRe = /^\[(user|assistant|system)\][ \t]*$/;
   const turns: ExtractedTurn[] = [];
 
-  let activeFence: string | null = null;
+  let activeFence: FenceState | null = null;
   let currentRole: ExtractedTurn['role'] | null = null;
   let currentKind = 'corpus_preamble';
   let buf: string[] = [];
@@ -81,7 +97,7 @@ export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
       currentKind = 'corpus_block';
       continue;
     }
-    activeFence = isFenceToggleLine(line, activeFence);
+    activeFence = updateFenceState(line, activeFence);
     buf.push(line);
   }
   flush();
@@ -93,30 +109,37 @@ export function parseCorpusTextToTurns(corpusText: string): ExtractedTurn[] {
  * '**Assistant** (...): ...') into speaker-attributed turns.
  *  - Restricts headers to known single-line speaker labels (no multiline or arbitrary bold labels).
  *  - Preserves preamble/frontmatter/title before the first header as role 'other'.
- *  - Requires blank-line boundaries outside fenced code blocks, and when timestamped
- *    anchors are present requires timestamped anchors so untimestamped '**User**:'
- *    echoes inside assistant replies cannot spoof user turns.
+ *  - Requires blank-line boundaries outside CommonMark fenced code blocks, and detects
+ *    timestamped mode from the first real non-fenced speaker header (requiring digits in
+ *    the parenthesized timestamp) so untimestamped '**User**:' echoes or prose like
+ *    '**User** (admin):' inside assistant replies cannot spoof user turns.
  */
 export function parseStoredPageMarkdownToTurns(markdown: string): ExtractedTurn[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
-  const stampedRe = /^\*\*(User|Assistant|System|Owner)\*\*[ \t]*\([^)\r\n]+\):[ \t]*(.*)$/;
-  const plainRe = /^\*\*(User|Assistant|System|Owner)\*\*(?:[ \t]*\([^)\r\n]+\))?:[ \t]*(.*)$/;
+  const stampedRe = /^\*\*(User|Assistant|System|Owner)\*\*[ \t]*\((?=[^)\r\n]*\d)[^)\r\n]+\):[ \t]*(.*)$/;
+  const plainRe = /^\*\*(User|Assistant|System|Owner)\*\*(?:[ \t]*\((?=[^)\r\n]*\d)[^)\r\n]+\))?:[ \t]*(.*)$/;
 
-  let probeFence: string | null = null;
+  let probeFence: FenceState | null = null;
   let hasTimestampedAnchor = false;
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
     const prevBlank = i === 0 || lines[i - 1]!.trim() === '';
-    if (probeFence === null && prevBlank && stampedRe.test(line)) {
-      hasTimestampedAnchor = true;
-      break;
+    if (probeFence === null && prevBlank) {
+      if (stampedRe.test(line)) {
+        hasTimestampedAnchor = true;
+        break;
+      }
+      if (plainRe.test(line)) {
+        hasTimestampedAnchor = false;
+        break;
+      }
     }
-    probeFence = isFenceToggleLine(line, probeFence);
+    probeFence = updateFenceState(line, probeFence);
   }
   const headerRe = hasTimestampedAnchor ? stampedRe : plainRe;
 
   const turns: ExtractedTurn[] = [];
-  let activeFence: string | null = null;
+  let activeFence: FenceState | null = null;
   let currentRole: ExtractedTurn['role'] | null = null;
   let buf: string[] = [];
 
@@ -149,11 +172,11 @@ export function parseStoredPageMarkdownToTurns(markdown: string): ExtractedTurn[
               ? 'system'
               : 'other';
       const firstBodyLine = m[2] ?? '';
-      activeFence = isFenceToggleLine(firstBodyLine, null);
+      activeFence = updateFenceState(firstBodyLine, null);
       buf.push(firstBodyLine);
       continue;
     }
-    activeFence = isFenceToggleLine(line, activeFence);
+    activeFence = updateFenceState(line, activeFence);
     buf.push(line);
   }
   flush();

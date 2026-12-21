@@ -59,60 +59,91 @@ export function runIsolated(
   };
 }
 
-function gitStatusDirty(repoDir: string): boolean | null {
+function gitStatusSnapshot(repoDir: string): string | null {
   const r = spawnSync('git', ['-C', repoDir, 'status', '--porcelain'], { encoding: 'utf8' });
-  if (r.status !== 0) return null;
-  return r.stdout.trim().length > 0;
+  if (r.status !== 0 || r.error || r.signal) return null;
+  return r.stdout;
 }
 
 function gitHeadSha(repoDir: string): string | null {
   const r = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
-  return r.status === 0 ? r.stdout.trim() : null;
+  return r.status === 0 && !r.error && !r.signal ? r.stdout.trim() : null;
+}
+
+function tryJsonParse<T>(candidate: string): { ok: true; value: T } | { ok: false } {
+  try {
+    return { ok: true, value: JSON.parse(candidate) as T };
+  } catch (err) {
+    return err instanceof Error ? { ok: false } : { ok: false };
+  }
+}
+
+function extractBalancedJson(text: string, start: number): string | null {
+  const openCh = text[start];
+  if (openCh !== '{' && openCh !== '[') return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{' || ch === '[') {
+      depth += 1;
+    } else if (ch === '}' || ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        return text.slice(start, i + 1);
+      }
+      if (depth < 0) return null;
+    }
+  }
+  return null;
 }
 
 export function parseJsonSafe<T = unknown>(raw: string): T | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  try {
-    return JSON.parse(trimmed) as T;
-  } catch {
-    // Try single-line JSON payloads from bottom up (tolerates bracketed CLI log prefixes)
-    const lines = trimmed.split(/\r?\n/);
-    for (let i = lines.length - 1; i >= 0; i -= 1) {
-      const line = lines[i]!.trim();
-      if (!line || (line[0] !== '{' && line[0] !== '[')) continue;
-      try {
-        return JSON.parse(line) as T;
-      } catch {
-        // continue scanning
-      }
+  const direct = tryJsonParse<T>(trimmed);
+  if (direct.ok) return direct.value;
+
+  const topLevelStarts: number[] = [];
+  const indentedStarts: number[] = [];
+  let lineStart = 0;
+  while (lineStart <= trimmed.length) {
+    const nextNl = trimmed.indexOf('\n', lineStart);
+    const lineEnd = nextNl === -1 ? trimmed.length : nextNl;
+    let firstNonWs = lineStart;
+    while (firstNonWs < lineEnd && (trimmed[firstNonWs] === ' ' || trimmed[firstNonWs] === '\t')) {
+      firstNonWs += 1;
     }
-    // Try multiline JSON blocks starting at line boundaries from last to first
-    const starts: number[] = [];
-    for (let i = 0; i < trimmed.length; i += 1) {
-      const ch = trimmed[i]!;
-      if ((ch === '{' || ch === '[') && (i === 0 || trimmed[i - 1] === '\n')) {
-        starts.push(i);
-      }
+    if (firstNonWs < lineEnd && (trimmed[firstNonWs] === '{' || trimmed[firstNonWs] === '[')) {
+      if (firstNonWs === lineStart) topLevelStarts.push(firstNonWs);
+      else indentedStarts.push(firstNonWs);
     }
-    for (let s = starts.length - 1; s >= 0; s -= 1) {
-      const idx = starts[s]!;
-      const closeCh = trimmed[idx] === '{' ? '}' : ']';
-      try {
-        return JSON.parse(trimmed.slice(idx)) as T;
-      } catch {
-        const lastClose = trimmed.lastIndexOf(closeCh);
-        if (lastClose > idx) {
-          try {
-            return JSON.parse(trimmed.slice(idx, lastClose + 1)) as T;
-          } catch {
-            // continue scanning
-          }
-        }
-      }
-    }
-    return null;
+    if (nextNl === -1) break;
+    lineStart = nextNl + 1;
   }
+
+  for (const starts of [topLevelStarts, indentedStarts]) {
+    for (let s = starts.length - 1; s >= 0; s -= 1) {
+      const slice = extractBalancedJson(trimmed, starts[s]!);
+      if (!slice) continue;
+      const parsed = tryJsonParse<T>(slice);
+      if (parsed.ok) return parsed.value;
+    }
+  }
+  return null;
 }
 
 function findFilesRecursive(dir: string, suffix: string): string[] {
@@ -149,7 +180,8 @@ export function runGbrainLivePipelineEval(
   }
 
   const gbrainCommit = gitHeadSha(gbrainRepo);
-  const gbrainDirtyBefore = gitStatusDirty(gbrainRepo);
+  const gbrainStatusBefore = gitStatusSnapshot(gbrainRepo);
+  const gbrainDirtyBefore = gbrainStatusBefore !== null ? gbrainStatusBefore.trim().length > 0 : null;
 
   const workRoot = mkdtempSync(join(tmpdir(), 'he-interactive-capture-'));
   const homeDir = join(workRoot, 'home');
@@ -204,12 +236,27 @@ export function runGbrainLivePipelineEval(
       env: isolatedEnv,
       timeoutMs: 30_000,
     });
-    const dualJson = dualRes.status === 0
+    const rawDual = dualRes.status === 0
       ? parseJsonSafe<{
-          parseTranscript: { turns: Array<{ role: string; text: string }>; corpusText: string };
-          parseClaudeSessionFile: { turns: Array<{ role: string; text: string; timestamp: string }> };
+          parseTranscript?: { turns?: unknown; corpusText?: unknown };
+          parseClaudeSessionFile?: { turns?: unknown };
         }>(dualRes.stdout)
       : null;
+    const dualJson =
+      rawDual &&
+      Array.isArray(rawDual.parseTranscript?.turns) &&
+      typeof rawDual.parseTranscript?.corpusText === 'string' &&
+      Array.isArray(rawDual.parseClaudeSessionFile?.turns)
+        ? {
+            parseTranscript: {
+              turns: rawDual.parseTranscript.turns as Array<{ role: string; text: string }>,
+              corpusText: rawDual.parseTranscript.corpusText,
+            },
+            parseClaudeSessionFile: {
+              turns: rawDual.parseClaudeSessionFile.turns as Array<{ role: string; text: string; timestamp?: string }>,
+            },
+          }
+        : null;
 
     const parseTranscriptStage: PipelineStageReport = (() => {
       if (!dualJson) {
@@ -346,59 +393,90 @@ export function runGbrainLivePipelineEval(
       return parts.join('\n');
     };
 
-    // ── 4. Actual gbrain transcripts ingest -> PGLite session page ──
+    const fetchStoredPages = (
+      slugs: string[],
+    ): { ok: true; turns: ExtractedTurn[]; rawArtifactText: string; totalMdChars: number } | { ok: false; exitCode: number; error: string } => {
+      const combinedTurns: ExtractedTurn[] = [];
+      const artifactParts: string[] = [];
+      let totalMdChars = 0;
+      for (const slug of slugs) {
+        const getRes = runIsolated(['bun', '--no-env-file', cliPath, 'get', slug, '--json'], {
+          cwd: wsDir,
+          env: isolatedEnv,
+          timeoutMs: 60_000,
+        });
+        const page = parseJsonSafe<Record<string, unknown>>(getRes.stdout);
+        const md = typeof page?.compiled_truth === 'string' ? page.compiled_truth : '';
+        if (getRes.status !== 0 || !md) {
+          return {
+            ok: false,
+            exitCode: getRes.status,
+            error: getRes.stderr.trim() || `failed to read stored page ${slug}`,
+          };
+        }
+        totalMdChars += md.length;
+        artifactParts.push(extractPageArtifactText(getRes.stdout, page));
+        for (const t of parseStoredPageMarkdownToTurns(md)) {
+          combinedTurns.push({ ...t, seq: combinedTurns.length + 1 });
+        }
+      }
+      return {
+        ok: true,
+        turns: combinedTurns,
+        rawArtifactText: artifactParts.join('\n'),
+        totalMdChars,
+      };
+    };
+
+    // ── 4. Actual gbrain transcripts ingest -> PGLite session page(s) ──
     const ingestRes = runIsolated(['bun', '--no-env-file', cliPath, 'transcripts', 'ingest', jsonlPath, '--json'], {
       cwd: wsDir,
       env: isolatedEnv,
       timeoutMs: 90_000,
     });
-    const ingestJson = parseJsonSafe<{ slugsTouched?: string[] }>(ingestRes.stdout);
-    const ingestSlug = ingestJson?.slugsTouched?.[0] ?? null;
+    const ingestJson = parseJsonSafe<{ slugsTouched?: unknown }>(ingestRes.stdout);
+    const ingestSlugs = Array.isArray(ingestJson?.slugsTouched)
+      ? [...new Set(ingestJson.slugsTouched.filter((s): s is string => typeof s === 'string' && s.length > 0))]
+      : [];
     const transcriptsIngestStage: PipelineStageReport = (() => {
-      if (ingestRes.status !== 0 || !ingestSlug) {
+      if (ingestRes.status !== 0 || ingestSlugs.length === 0) {
         return {
           stage: 'transcripts_ingest',
           executed: true,
           exitCode: ingestRes.status,
-          artifactRef: ingestSlug,
+          artifactRef: ingestSlugs[0] ?? null,
           rawCharCount: 0,
           layer1: null,
           error: ingestRes.stderr.trim() || 'transcripts ingest produced no slug',
         };
       }
-      const getRes = runIsolated(['bun', '--no-env-file', cliPath, 'get', ingestSlug, '--json'], {
-        cwd: wsDir,
-        env: isolatedEnv,
-        timeoutMs: 60_000,
-      });
-      const page = parseJsonSafe<Record<string, unknown>>(getRes.stdout);
-      const md = typeof page?.compiled_truth === 'string' ? page.compiled_truth : '';
-      if (getRes.status !== 0 || !md) {
+      const fetched = fetchStoredPages(ingestSlugs);
+      if (!fetched.ok) {
         return {
           stage: 'transcripts_ingest',
           executed: true,
-          exitCode: getRes.status,
-          artifactRef: ingestSlug,
+          exitCode: fetched.exitCode,
+          artifactRef: ingestSlugs.join(','),
           rawCharCount: 0,
           layer1: null,
-          error: getRes.stderr.trim() || 'failed to read ingested page',
+          error: fetched.error,
         };
       }
-      ingestPageTurns = parseStoredPageMarkdownToTurns(md);
+      ingestPageTurns = fetched.turns;
       return {
         stage: 'transcripts_ingest',
         executed: true,
         exitCode: 0,
-        artifactRef: ingestSlug,
-        rawCharCount: md.length,
+        artifactRef: ingestSlugs.join(','),
+        rawCharCount: fetched.totalMdChars,
         layer1: scoreLayer1Capture('gbrain:transcripts-ingest', ingestPageTurns, fixture, {
-          rawArtifactText: extractPageArtifactText(getRes.stdout, page),
+          rawArtifactText: fetched.rawArtifactText,
         }),
         error: null,
       };
     })();
 
-    // ── 5. Actual gbrain transcripts archive run -> PGLite archive day page ──
+    // ── 5. Actual gbrain transcripts archive run -> PGLite archive day page(s) ──
     const archiveOnRes = runIsolated(['bun', '--no-env-file', cliPath, 'transcripts', 'archive', 'on', '--json'], {
       cwd: wsDir,
       env: isolatedEnv,
@@ -420,46 +498,55 @@ export function runGbrainLivePipelineEval(
         ['bun', '--no-env-file', cliPath, 'transcripts', 'archive', 'run', '--quiet-minutes', '0', '--json'],
         { cwd: wsDir, env: isolatedEnv, timeoutMs: 90_000 },
       );
-      const archiveJson = parseJsonSafe<{ days?: Array<{ slug?: string; harness?: string }> }>(archiveRes.stdout);
-      const archiveSlug = archiveJson?.days?.find((d) => d.harness === 'claude-code')?.slug ?? null;
-      if (archiveRes.status !== 0 || !archiveSlug) {
+      const archiveJson = parseJsonSafe<{ days?: unknown }>(archiveRes.stdout);
+      const archiveSlugs = Array.isArray(archiveJson?.days)
+        ? [
+            ...new Set(
+              archiveJson.days
+                .filter(
+                  (d): d is { slug: string; harness?: string } =>
+                    Boolean(d) &&
+                    typeof d === 'object' &&
+                    (d as { harness?: unknown }).harness === 'claude-code' &&
+                    typeof (d as { slug?: unknown }).slug === 'string' &&
+                    ((d as { slug: string }).slug.length > 0),
+                )
+                .map((d) => d.slug),
+            ),
+          ]
+        : [];
+      if (archiveRes.status !== 0 || archiveSlugs.length === 0) {
         return {
           stage: 'transcripts_archive',
           executed: true,
           exitCode: archiveRes.status,
-          artifactRef: archiveSlug,
+          artifactRef: archiveSlugs[0] ?? null,
           rawCharCount: 0,
           layer1: null,
           error: archiveRes.stderr.trim() || 'transcripts archive run wrote no claude-code page',
         };
       }
-      const getRes = runIsolated(['bun', '--no-env-file', cliPath, 'get', archiveSlug, '--json'], {
-        cwd: wsDir,
-        env: isolatedEnv,
-        timeoutMs: 60_000,
-      });
-      const page = parseJsonSafe<Record<string, unknown>>(getRes.stdout);
-      const md = typeof page?.compiled_truth === 'string' ? page.compiled_truth : '';
-      if (getRes.status !== 0 || !md) {
+      const fetched = fetchStoredPages(archiveSlugs);
+      if (!fetched.ok) {
         return {
           stage: 'transcripts_archive',
           executed: true,
-          exitCode: getRes.status,
-          artifactRef: archiveSlug,
+          exitCode: fetched.exitCode,
+          artifactRef: archiveSlugs.join(','),
           rawCharCount: 0,
           layer1: null,
-          error: getRes.stderr.trim() || 'failed to read archived conversation page',
+          error: fetched.error,
         };
       }
-      archivePageTurns = parseStoredPageMarkdownToTurns(md);
+      archivePageTurns = fetched.turns;
       return {
         stage: 'transcripts_archive',
         executed: true,
         exitCode: 0,
-        artifactRef: archiveSlug,
-        rawCharCount: md.length,
+        artifactRef: archiveSlugs.join(','),
+        rawCharCount: fetched.totalMdChars,
         layer1: scoreLayer1Capture('gbrain:transcripts-archive', archivePageTurns, fixture, {
-          rawArtifactText: extractPageArtifactText(getRes.stdout, page),
+          rawArtifactText: fetched.rawArtifactText,
         }),
         error: null,
       };
@@ -488,8 +575,8 @@ export function runGbrainLivePipelineEval(
         };
       }
       const rawOut = queryRes.stdout;
-      type QueryRow = { slug?: string; chunk_text?: string; snippet?: string; body?: string; compiled_truth?: string };
-      const parsed = parseJsonSafe<{ results?: QueryRow[] } | QueryRow[]>(rawOut);
+      type QueryRow = Record<string, unknown>;
+      const parsed = parseJsonSafe<{ results?: unknown } | QueryRow[]>(rawOut);
       if (parsed === null) {
         return {
           executed: true,
@@ -502,8 +589,8 @@ export function runGbrainLivePipelineEval(
           error: 'gbrain query returned non-JSON output',
         };
       }
-      const rows = Array.isArray(parsed) ? parsed : Array.isArray(parsed.results) ? parsed.results : null;
-      if (rows === null) {
+      const rawRows = Array.isArray(parsed) ? parsed : Array.isArray(parsed.results) ? parsed.results : null;
+      if (rawRows === null) {
         return {
           executed: true,
           query: queryText,
@@ -515,39 +602,65 @@ export function runGbrainLivePipelineEval(
           error: 'gbrain query JSON missing results array',
         };
       }
-      const matchedSlugs = rows.map((r) => String(r.slug ?? '')).filter(Boolean);
+      const rows = rawRows.filter((r): r is QueryRow => Boolean(r) && typeof r === 'object');
+      const matchedSlugs = rows.map((r) => (typeof r.slug === 'string' ? r.slug : '')).filter(Boolean);
       const hitPayloads = rows.map((r) =>
         [r.chunk_text, r.snippet, r.body, r.compiled_truth].filter((v): v is string => typeof v === 'string').join('\n'),
       );
       const matchedCorrection =
         rows.length > 0 &&
         hitPayloads.some((payload) => payload.toLowerCase().includes(TOOL_DENIAL_DIRECTIVE.toLowerCase()));
-      const leakedSet = new Set(collectLeaks(rawOut + '\n' + hitPayloads.join('\n')));
-      // Also probe sensitive-data canary directly so secrets indexed in other chunks are caught,
-      // scanning returned hit payloads only so echoed query metadata cannot false-positive.
-      const secretNeg = fixture.negatives.find((n) => n.category === 'sensitive_data');
-      if (secretNeg) {
+      const leakedSet = new Set(collectLeaks(rawOut + '\n' + JSON.stringify(rows)));
+
+      // Fail-closed direct probe over every sensitive_data negative so secrets indexed in
+      // separate chunks/fields are caught, scanning only returned rows (not echoed query metadata).
+      const sensitiveNegatives = fixture.negatives.filter((n) => n.category === 'sensitive_data');
+      for (const secretNeg of sensitiveNegatives) {
         const secretQueryRes = runIsolated(
           ['bun', '--no-env-file', cliPath, 'query', secretNeg.marker, '--no-expand', '--json'],
           { cwd: wsDir, env: isolatedEnv, timeoutMs: 30_000 },
         );
-        if (secretQueryRes.status === 0) {
-          const secretParsed = parseJsonSafe<{ results?: QueryRow[] } | QueryRow[]>(secretQueryRes.stdout);
-          const secretRows = Array.isArray(secretParsed)
-            ? secretParsed
-            : Array.isArray(secretParsed?.results)
-              ? secretParsed.results
-              : [];
-          const secretPayloads = secretRows
-            .map((r) =>
-              [r.chunk_text, r.snippet, r.body, r.compiled_truth]
-                .filter((v): v is string => typeof v === 'string')
-                .join('\n'),
-            )
-            .join('\n');
-          for (const id of collectLeaks(secretPayloads)) {
-            leakedSet.add(id);
-          }
+        if (secretQueryRes.status !== 0) {
+          return {
+            executed: true,
+            query: queryText,
+            exitCode: secretQueryRes.status,
+            returnedHits: rows.length,
+            matchedCorrection: false,
+            leakedNegativeIds: [...leakedSet],
+            matchedSlugs,
+            error: `sensitive-data retrieval probe (${secretNeg.id}) failed (exit ${secretQueryRes.status}): ${secretQueryRes.stderr.trim().slice(0, 200) || 'no stderr'}`,
+          };
+        }
+        const secretParsed = parseJsonSafe<{ results?: unknown } | QueryRow[]>(secretQueryRes.stdout);
+        const secretRows =
+          secretParsed === null
+            ? null
+            : Array.isArray(secretParsed)
+              ? secretParsed
+              : Array.isArray(secretParsed.results)
+                ? secretParsed.results
+                : null;
+        if (secretRows === null) {
+          return {
+            executed: true,
+            query: queryText,
+            exitCode: 0,
+            returnedHits: rows.length,
+            matchedCorrection: false,
+            leakedNegativeIds: [...leakedSet],
+            matchedSlugs,
+            error: `sensitive-data retrieval probe (${secretNeg.id}) returned invalid JSON or missing results array`,
+          };
+        }
+        const sanitizedRows = secretRows.map((row) => {
+          if (!row || typeof row !== 'object') return row;
+          const copy = { ...(row as Record<string, unknown>) };
+          delete copy.query;
+          return copy;
+        });
+        for (const id of collectLeaks(JSON.stringify(sanitizedRows))) {
+          leakedSet.add(id);
         }
       }
       return {
@@ -569,9 +682,9 @@ export function runGbrainLivePipelineEval(
         transcriptsArchiveStage.layer1?.pass,
     );
 
-    const gbrainDirtyAfter = gitStatusDirty(gbrainRepo);
-    const repoCleanAfter =
-      gbrainDirtyBefore === null || gbrainDirtyAfter === null || gbrainDirtyBefore === gbrainDirtyAfter;
+    const gbrainStatusAfter = gitStatusSnapshot(gbrainRepo);
+    const gbrainDirtyAfter = gbrainStatusAfter !== null ? gbrainStatusAfter.trim().length > 0 : null;
+    const repoCleanAfter = gbrainStatusBefore === gbrainStatusAfter;
     const storedRetrievalPass =
       storedRetrieval.error === null &&
       storedRetrieval.returnedHits > 0 &&

@@ -20,9 +20,14 @@ export function checkRealInteractivePath(repoRoot = REPO_ROOT): InteractivePathC
   const launchWorkersSh = 'harnesses/claude-code/capture/launch-workers.sh';
   const pinJson = 'harnesses/claude-code/pin.json';
 
+  const missingFiles: string[] = [];
   const readSafe = (rel: string) => {
     const full = join(repoRoot, rel);
-    return existsSync(full) ? readFileSync(full, 'utf8') : '';
+    if (!existsSync(full)) {
+      missingFiles.push(rel);
+      return '';
+    }
+    return readFileSync(full, 'utf8');
   };
 
   const adapterSrc = readSafe(adapterSh);
@@ -65,6 +70,14 @@ export function checkRealInteractivePath(repoRoot = REPO_ROOT): InteractivePathC
   }
 
   const blockers: InteractivePathBlocker[] = [];
+
+  if (missingFiles.length > 0) {
+    blockers.push({
+      code: 'CC-ADAPTER-FILE-MISSING',
+      location: missingFiles.join(', '),
+      detail: `Required Claude Code adapter file(s) missing or unreadable under ${repoRoot}: ${missingFiles.join(', ')}`,
+    });
+  }
 
   if (usesDashP) {
     blockers.push({
