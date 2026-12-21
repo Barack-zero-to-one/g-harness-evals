@@ -112,6 +112,25 @@ esac
 if [ -n "${HE_GBRAIN_INSTALL:-}" ]; then log "HE-ADAPTER-006 HE_GBRAIN_INSTALL=$HE_GBRAIN_INSTALL is not implemented for pi; fix: run this cell without gbrain.install"; exit 2; fi
 if [ -n "${HE_GBRAIN_MCP_URL:-}" ]; then log "HE_GBRAIN_MCP_URL is set: the pi adapter registers the world MCP server only; fix: run this cell without gbrain"; exit 2; fi
 
+thinking_level=${HE_THINKING_LEVEL:-medium}
+case "$thinking_level" in
+  off|minimal|low|medium|high|xhigh|max) ;;
+  *) log "HE-ADAPTER-008 HE_THINKING_LEVEL=$thinking_level is invalid; expected one of off, minimal, low, medium, high, xhigh, max"; exit 2 ;;
+esac
+
+max_output_tokens=${HE_MAX_OUTPUT_TOKENS:-}
+if [ -n "$max_output_tokens" ]; then
+  if ! [[ "$max_output_tokens" =~ ^[1-9][0-9]*$ ]]; then
+    log "HE-ADAPTER-008 HE_MAX_OUTPUT_TOKENS=$max_output_tokens must be a positive integer"; exit 2
+  fi
+fi
+
+require_clean_workspace=${HE_REQUIRE_CLEAN_WORKSPACE:-0}
+case "$require_clean_workspace" in
+  0|1) ;;
+  *) log "HE-ADAPTER-009 HE_REQUIRE_CLEAN_WORKSPACE=$require_clean_workspace must be 0 or 1"; exit 2 ;;
+esac
+
 # The proxy route's last segment (<proxy>/<slot>/<provider>, runner/trial/proxy.ts baseUrlFor) picks Pi's provider and
 # the models.json template for it (pin.json model_anthropic, model_openai, model_particle, model_openrouter, model_google, model_xai).
 base_url=${HE_MODEL_BASE_URL%/}
@@ -120,6 +139,11 @@ case "$provider" in
   anthropic|openai|particle|openrouter|google|xai) ;;
   *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle, /openrouter, /google or /xai: no Pi provider for that route"; exit 2 ;;
 esac
+
+proxy_unix_socket=${HE_PROXY_UNIX_SOCKET:-}
+if [ -n "$proxy_unix_socket" ] && [ ! -S "$proxy_unix_socket" ]; then
+  log "HE-ADAPTER-010 HE_PROXY_UNIX_SOCKET=$proxy_unix_socket is not a Unix domain socket"; exit 2
+fi
 
 # Set before anything long runs: bash is PID 1 in the container and ignores a SIGTERM it has no trap for. A turn checks the flag.
 stopping=0
@@ -139,11 +163,72 @@ mkdir -p "$PI_CODING_AGENT_DIR" "$session_dir" "$TMPDIR"
 # install telemetry.
 export PI_OFFLINE=1 PI_SKIP_VERSION_CHECK=1 PI_TELEMETRY=0
 
-if ! models_sha=$(node - "$harness_dir/config/models.$provider.json" "$PI_CODING_AGENT_DIR/models.json" "$base_url" "$HE_MODEL_NAME" <<'MODELS_JS'
+uds_bridge_pid=''
+cleanup_uds_bridge() {
+  if [ -n "$uds_bridge_pid" ]; then
+    kill -TERM "$uds_bridge_pid" 2>/dev/null || true
+    wait "$uds_bridge_pid" 2>/dev/null || true
+    uds_bridge_pid=''
+  fi
+}
+trap cleanup_uds_bridge EXIT
+
+if [ -n "$proxy_unix_socket" ]; then
+  uds_port_file="$TMPDIR/uds-bridge.port"
+  rm -f "$uds_port_file" "$uds_port_file.tmp"
+  node - "$proxy_unix_socket" "$uds_port_file" <<'UDS_JS' >/dev/null 2>>"$HE_LOG_DIR/uds-bridge.stderr.log" &
 const fs = require("fs");
-const [template, out, base, model] = process.argv.slice(2);
-const text = fs.readFileSync(template, "utf8").replaceAll("${HE_MODEL_BASE_URL}", base).replaceAll("${HE_MODEL_NAME}", model);
-JSON.parse(text);
+const net = require("net");
+const [sockPath, portFile] = process.argv.slice(2);
+const server = net.createServer((client) => {
+  const upstream = net.connect(sockPath);
+  client.pipe(upstream);
+  upstream.pipe(client);
+  const closeBoth = () => { client.destroy(); upstream.destroy(); };
+  client.on("error", closeBoth);
+  upstream.on("error", closeBoth);
+});
+server.listen(0, "127.0.0.1", () => {
+  const addr = server.address();
+  fs.writeFileSync(portFile + ".tmp", String(addr.port));
+  fs.renameSync(portFile + ".tmp", portFile);
+});
+const shutdown = () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 500).unref(); };
+process.on("SIGTERM", shutdown);
+process.on("SIGINT", shutdown);
+UDS_JS
+  uds_bridge_pid=$!
+  uds_waited=0
+  while [ ! -s "$uds_port_file" ] && kill -0 "$uds_bridge_pid" 2>/dev/null && [ "$uds_waited" -lt 50 ]; do
+    sleep 0.1
+    uds_waited=$((uds_waited + 1))
+  done
+  if [ ! -s "$uds_port_file" ] || ! kill -0 "$uds_bridge_pid" 2>/dev/null; then
+    log "HE-ADAPTER-010 failed to start loopback UDS bridge for $proxy_unix_socket"; exit 2
+  fi
+  uds_port=$(tr -d '[:space:]' < "$uds_port_file")
+  base_url=$(node -e 'const u = new URL(process.argv[1]); process.stdout.write("http://127.0.0.1:" + process.argv[2] + u.pathname.replace(/\/+$/, ""));' "$base_url" "$uds_port")
+  log "proxy UDS loopback bridge ready on 127.0.0.1:$uds_port -> $proxy_unix_socket (route path preserved)"
+fi
+
+if ! models_sha=$(node - "$harness_dir/config/models.$provider.json" "$PI_CODING_AGENT_DIR/models.json" "$base_url" "$HE_MODEL_NAME" "$provider" "$max_output_tokens" <<'MODELS_JS'
+const fs = require("fs");
+const [template, out, base, model, prov, maxOut] = process.argv.slice(2);
+let text = fs.readFileSync(template, "utf8").replaceAll("${HE_MODEL_BASE_URL}", base).replaceAll("${HE_MODEL_NAME}", model);
+const parsed = JSON.parse(text);
+if (maxOut) {
+  const cap = Number(maxOut);
+  const p = parsed.providers && parsed.providers[prov];
+  if (!p) throw new Error("missing provider " + prov);
+  if (p.modelOverrides && p.modelOverrides[model]) {
+    p.modelOverrides[model].maxTokens = cap;
+  } else if (Array.isArray(p.models) && p.models[0]) {
+    p.models[0].maxTokens = cap;
+  } else {
+    p.modelOverrides = { ...(p.modelOverrides || {}), [model]: { maxTokens: cap } };
+  }
+  text = JSON.stringify(parsed, null, 2) + "\n";
+}
 fs.writeFileSync(out + ".tmp", text);
 fs.renameSync(out + ".tmp", out);
 process.stdout.write(require("crypto").createHash("sha256").update(text).digest("hex"));
@@ -153,8 +238,32 @@ log "provider $provider: $PI_CODING_AGENT_DIR/models.json from config/models.$pr
 
 pinned_version=$(node -e 'process.stdout.write(String(require(process.argv[1]).version))' "$harness_dir/pin.json")
 pi_version=$(pi --version 2>/dev/null || true)
-log "pi $pi_version provider=$provider model=$HE_MODEL_NAME thinking=medium budget=${HE_TIME_BUDGET_S}s entry=$entry"
+log "pi $pi_version provider=$provider model=$HE_MODEL_NAME thinking=$thinking_level${max_output_tokens:+ max_output_tokens=$max_output_tokens} budget=${HE_TIME_BUDGET_S}s entry=$entry"
 if [ "$pi_version" != "$pinned_version" ]; then log "pi --version is '$pi_version', pin.json says $pinned_version"; exit 2; fi
+
+if [ "$require_clean_workspace" -eq 1 ]; then
+  if [ -n "$sas_config" ]; then
+    log "HE-ADAPTER-009 HE_REQUIRE_CLEAN_WORKSPACE=1 cannot be combined with HE_HARNESS_CONFIG=$sas_config"; exit 2
+  fi
+  dirty_inst=$(find "$HE_WORKSPACE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name '.claude' \) -print -quit 2>/dev/null || true)
+  if [ -n "$dirty_inst" ]; then
+    log "HE-ADAPTER-009 forbidden instruction path present in workspace: $dirty_inst"; exit 2
+  fi
+  dirty_state=$(find "$HE_SESSION_STATE_DIR" \( -name 'CLAUDE.md' -o -name 'AGENTS.md' -o -name '.claude' -o -path '*/skills/*' \) -print -quit 2>/dev/null || true)
+  if [ -n "$dirty_state" ]; then
+    log "HE-ADAPTER-009 forbidden instruction or skill path present in session state: $dirty_state"; exit 2
+  fi
+  if [ -d "$HE_WORKSPACE_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+    dirty_remotes=$(git -C "$HE_WORKSPACE_DIR" remote 2>/dev/null || true)
+    if [ -n "$dirty_remotes" ]; then
+      log "HE-ADAPTER-009 forbidden git remote(s) present in clean workspace: $dirty_remotes"; exit 2
+    fi
+    dirty_tags=$(git -C "$HE_WORKSPACE_DIR" tag 2>/dev/null || true)
+    if [ -n "$dirty_tags" ]; then
+      log "HE-ADAPTER-009 forbidden git tag(s) present in clean workspace: $dirty_tags"; exit 2
+    fi
+  fi
+fi
 
 # The skills-at-scale arms (scripts/skills-at-scale/README.md), on HE_HARNESS_CONFIG skills-catalog, skills-gbrain-setup
 # or skills-gbrain-pins. The kit's bin/sas-arm (${HE_SAS_DIR:-/opt/skills-at-scale}, scripts/skills-at-scale/build-kit.ts)
@@ -244,7 +353,7 @@ process.stdout.write([x.slice(0, 8), x.slice(8, 12), x.slice(12, 16), x.slice(16
   prompt=$(cat "$prompt_file"; printf x); prompt=${prompt%x}
   log "session $key: --session-id $sid"
   set +e
-  setsid pi --mode json --provider "$provider" --model "$HE_MODEL_NAME" --thinking medium --session-dir "$session_dir" --session-id "$sid" \
+  setsid pi --mode json --provider "$provider" --model "$HE_MODEL_NAME" --thinking "$thinking_level" --session-dir "$session_dir" --session-id "$sid" \
     "${ext_args[@]}" -- "$prompt" < /dev/null > "$prefix.pi.jsonl" 2> >(tee -a "$prefix.stderr.log" >&2) &
   turn_pid=$!
   deadline=$((SECONDS + budget))
@@ -258,14 +367,14 @@ process.stdout.write([x.slice(0, 8), x.slice(8, 12), x.slice(12, 16), x.slice(16
   line=$(node - "$prefix.pi.jsonl" "$prefix.reply.txt" "$prefix.status.json" "$code" "$prefix.stderr.log" <<'TURN_JS'
 const fs = require("fs");
 const [events, replyPath, statusPath, exitCode, stderrPath] = process.argv.slice(2);
-let header = null, last = null, unparsed = 0, toolCalls = 0;
+let header = null, last = null, unparsed = 0, toolCalls = 0, assistantTurns = 0;
 const transport = [];
 for (const l of fs.readFileSync(events, "utf8").split("\n")) {
   if (!l.trim()) continue;
   let ev;
   try { ev = JSON.parse(l); } catch { unparsed++; continue; }
   if (ev.type === "session" && !header) header = ev;
-  if (ev.type === "message_end" && ev.message?.role === "assistant") last = ev.message;
+  if (ev.type === "message_end" && ev.message?.role === "assistant") { assistantTurns++; last = ev.message; }
   if (ev.type === "tool_execution_end") {
     toolCalls++;
     const text = (ev.result?.content ?? []).map((c) => c?.text ?? "").join(" ").trim();
@@ -297,7 +406,7 @@ else if (exitCode !== "0") [code, detail] = [2, "pi exit " + exitCode];
 const reply = (Array.isArray(last?.content) ? last.content : []).filter((c) => c?.type === "text").map((c) => c.text).join("\n").trim();
 fs.writeFileSync(replyPath, code === 0 ? reply : "");
 fs.writeFileSync(statusPath, JSON.stringify({ pi_exit: Number(exitCode), session_id: header?.id ?? null, provider: last?.provider ?? null, model: last?.model ?? null, api: last?.api ?? null,
-  stop_reason: last?.stopReason ?? null, thinking_level: last?.thinkingLevel ?? null, tool_calls: toolCalls, mcp_transport_errors: transport.length, unparsed }));
+  stop_reason: last?.stopReason ?? null, thinking_level: last?.thinkingLevel ?? null, assistant_turns: assistantTurns, tool_calls: toolCalls, mcp_transport_errors: transport.length, unparsed }));
 process.stdout.write(code + " " + detail.replace(/\s+/g, " "));
 TURN_JS
 )
@@ -311,9 +420,10 @@ TURN_JS
 }
 
 if [ "$entry" = "run" ]; then
-  [ -r "$HE_WORKSPACE_DIR/instruction.md" ] || { log "no readable $HE_WORKSPACE_DIR/instruction.md"; exit 2; }
+  instruction_file=${HE_INSTRUCTION_FILE:-$HE_WORKSPACE_DIR/instruction.md}
+  [ -r "$instruction_file" ] || { log "no readable $instruction_file"; exit 2; }
   { he_stop_check; [ "$stopping" -eq 0 ]; } || { log "stopped by SIGTERM before the turn"; exit 2; }
-  run_turn "$HE_LOG_DIR/run" "$HE_WORKSPACE_DIR/instruction.md" "run:$HE_TRIAL_ID" "$HE_TIME_BUDGET_S" 60
+  run_turn "$HE_LOG_DIR/run" "$instruction_file" "run:$HE_TRIAL_ID" "$HE_TIME_BUDGET_S" 60
   case "$turn_code" in
     0) cat "$HE_LOG_DIR/run.reply.txt"; echo; log "completed" ;;
     124) log "wall clock exceeded (HE_TIME_BUDGET_S=$HE_TIME_BUDGET_S)" ;;
