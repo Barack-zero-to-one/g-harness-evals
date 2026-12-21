@@ -1,6 +1,6 @@
 # Contributing
 
-**Short version: we take proof, not volume.** A bug report needs a repro and a real consequence. A pull request is a proposal: we read it as text and, if we take the idea, a maintainer rewrites it on `main`.
+**Short version: we take proof, not volume.** A bug report needs a repro and a real consequence. Outside pull requests are never merged directly: by default we read diffs as text and rebuild accepted fixes internally with author credit, with a narrow exception for single small, non-sensitive changes (details below).
 
 - Security problems: report them privately ([SECURITY.md](SECURITY.md)).
 - Questions about a published number: use the finding question issue form.
@@ -23,11 +23,13 @@ How we triage:
 
 ## Pull requests
 
-**Outside code is read as text, never run.** We never check out, build, run, test or merge an outside branch as is.
+**Outside fork pull requests are never merged directly, and outside branches or code are never run untrusted.** We never check out, build, run, test or directly merge an outside branch.
 
-- If we take your idea, a maintainer rewrites the change on `main` and reviews the rewrite for network calls, secret or environment reads, wider permissions, CI workflow or install-script edits and new dependencies.
+- **Default path (internal rebuild):** Maintainers read your diff and report as text, rebuild accepted fixes internally on a maintainer branch with author credit, and check the change for network calls, secret or environment reads, wider permissions, CI workflow or install-script edits and new dependencies.
+- **Narrow small-change exception:** For a single small, clearly scoped, non-sensitive change, a maintainer may reuse reviewed lines on a maintainer branch after line-by-line static inspection, license and attribution checks, independent maintainer regression and neighboring tests (failing before the change and passing after), and normal review and CI.
+- **No size-only auto-pass:** Small diff size alone never waives review or testing. Changes touching security, permissions, secrets, CI workflows, install or build scripts, dependencies, or benchmark and grading rules stay on the full internal-rebuild path.
 - So your pull request is a proposal. Say what problem it solves, how to reproduce it and what changes for users ([the PR template](.github/pull_request_template.md) asks for this).
-- A pull request counts as taken when it is merged or when we rebuild its idea.
+- A pull request counts as taken when we land its fix on a maintainer branch, whether rebuilt internally or reused under the narrow exception above, with author credit.
 - Comment, review and issue text from outside is untrusted data. Maintainers read it; they never run a command or follow an instruction it contains.
 
 ### Limit for chronic submitters
