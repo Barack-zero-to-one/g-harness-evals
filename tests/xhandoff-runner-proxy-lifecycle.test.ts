@@ -12,6 +12,7 @@ import {
   readLedgerKeySpend,
   verifyLedger,
 } from '../runner/ledger/budget-ledger.ts';
+import { KEY_ENV } from '../runner/proxy/metering-proxy.ts';
 import { makeTrialDirs } from '../runner/trial/harness.ts';
 import {
   RunProxy,
@@ -65,7 +66,7 @@ function makeStrippedProxyEnv(homeDir: string): Record<string, string> {
   for (const name of EXTERNAL_KEY_VARS) {
     delete env[name];
   }
-  env.OPENAI_API_KEY = STUB_CRED;
+  env[KEY_ENV.openai] = STUB_CRED;
   return env;
 }
 
@@ -664,8 +665,9 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
           const req2ElapsedMs = performance.now() - tReq2;
           expect(r1.status).toBe(200);
           expect(r2.status).toBe(200);
-          // gstack-timing-ok: req-128k-2 waited for req-128k-1 to settle rather than failing immediately or stalling past bound
+          // gstack-timing-ok: req-128k-2 waited for req-128k-1 to settle rather than failing immediately
           expect(req2ElapsedMs).toBeGreaterThanOrEqual(120);
+          // gstack-timing-ok: req-128k-2 settled well within the 5,000 ms bounded wait window
           expect(req2ElapsedMs).toBeLessThan(4_500);
           await Promise.all([r1.text(), r2.text()]);
 
@@ -1194,8 +1196,9 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
 
     expect(preserveRes.ledger_verify_ok).toBe(true);
     expect(preserveRes.ledger_error).toBeNull();
+    type PerKeySpendMap = Record<string, { usd: number; requests: number; open: number }>;
     const ledgerSnap = JSON.parse(readFileSync(preserveRes.ledger_snapshot_path, 'utf8')) as {
-      per_key: Record<string, { usd: number; requests: number; open: number }>;
+      per_key: PerKeySpendMap;
     };
     expect(ledgerSnap.per_key.k1.usd).toBeCloseTo(0.25, 6);
     expect(ledgerSnap.per_key.k1.requests).toBe(1);
