@@ -18,6 +18,7 @@
     "verify": "bun scripts/verify/verify.ts",
     "quick-eval": "bun scripts/quick-eval/cli.ts",
     "knowing-doing": "bun runner/knowing-doing/run.ts",
+    "remote-skills-conformance": "bun runner/remote-skills-conformance/run.ts",
     "warp-orchestration": "bun runner/orchestration/cli.ts",
     "xhandoff": "bun runner/xhandoff/run.ts"
   },
