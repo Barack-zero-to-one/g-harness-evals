@@ -874,18 +874,22 @@ export interface VerifyReport {
   totals: { committed_usd: number; requests: number; program_cap_usd: number | null } | null;
 }
 
-/**
- * Read-only check (CLI `verify`): SQLite's integrity check, the format
- * marker, and that the stored per-run and program totals equal the sums of
- * their entries. Recovery: docs/budget-ledger.md.
- */
-export function verifyLedger(ledgerPath: string): VerifyReport {
-  const paths = ledgerPaths(ledgerPath);
+export interface KeySpendSummary {
+  usd: number;
+  requests: number;
+  open: number;
+}
+
+export interface VerifiedLedgerSnapshot {
+  ledger: string;
+  verify: VerifyReport;
+  status: LedgerStatus | null;
+  per_key: { [k: string]: KeySpendSummary };
+}
+
+function verifyLedgerInTransaction(db: Database, ledgerPath: string): VerifyReport {
   const problems: string[] = [];
-  if (!existsSync(paths.ledger)) return { ledger: paths.ledger, ok: false, problems: [missingLedgerMessage(paths.ledger)], totals: null };
-  let db: Database | null = null;
   try {
-    db = new Database(paths.ledger, { readonly: true, strict: true });
     const integrity = (db.query('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>).map(r => r.integrity_check);
     if (!(integrity.length === 1 && integrity[0] === 'ok')) problems.push(...integrity.slice(0, 20).map(x => `integrity: ${x}`));
     const format = db.query(`SELECT value FROM ledger_meta WHERE key = 'format'`).get() as { value: string } | null;
@@ -923,10 +927,144 @@ export function verifyLedger(ledgerPath: string): VerifyReport {
         FROM runs r JOIN lease_extensions x ON x.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; budget_usd: number; max_ext: number }>;
       for (const r of runExt) if (r.budget_usd + 1e-6 < r.max_ext) problems.push(`run ${r.run_id}: budget_usd $${r.budget_usd.toFixed(6)} is below recorded extension $${r.max_ext.toFixed(6)}`);
     }
-    return { ledger: paths.ledger, ok: problems.length === 0, problems, totals: { ...totals, program_cap_usd: cap?.program_cap_usd ?? null } };
+    return { ledger: ledgerPath, ok: problems.length === 0, problems, totals: { ...totals, program_cap_usd: cap?.program_cap_usd ?? null } };
   } catch (error) {
     problems.push(`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`);
-    return { ledger: paths.ledger, ok: false, problems, totals: null };
+    return { ledger: ledgerPath, ok: false, problems, totals: null };
+  }
+}
+
+/**
+ * Read-only check (CLI `verify`): SQLite's integrity check, the format
+ * marker, and that the stored per-run and program totals equal the sums of
+ * their entries. Recovery: docs/budget-ledger.md.
+ */
+export function verifyLedger(ledgerPath: string): VerifyReport {
+  const paths = ledgerPaths(ledgerPath);
+  if (!existsSync(paths.ledger)) return { ledger: paths.ledger, ok: false, problems: [missingLedgerMessage(paths.ledger)], totals: null };
+  let db: Database | null = null;
+  try {
+    db = new Database(paths.ledger, { readonly: true, strict: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    return db.transaction(() => verifyLedgerInTransaction(db!, paths.ledger))();
+  } catch (error) {
+    return { ledger: paths.ledger, ok: false, problems: [`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`], totals: null };
+  } finally { db?.close(); }
+}
+
+/**
+ * Atomic read-only snapshot capturing verify, status, and per-key spends inside one
+ * SQLite read transaction without opening or caching a read-write handle. Preserves
+ * verify.problems even on format or schema errors so terminal flushes never lose diagnostics.
+ */
+export function readLedgerSnapshot(options: {
+  ledgerPath?: string;
+  runId?: string | null;
+  keys?: readonly string[];
+} = {}): VerifiedLedgerSnapshot {
+  const t0 = performance.now();
+  const paths = ledgerPaths(options.ledgerPath ?? DEFAULT_LEDGER_PATH);
+  const keys = options.keys ?? [];
+  const exists = existsSync(paths.ledger);
+  if (!exists) {
+    const status = ledgerStatus({ ledgerPath: paths.ledger, runId: options.runId });
+    const per_key: Record<string, { usd: number; requests: number; open: number }> = {};
+    for (const k of keys) per_key[k] = { usd: 0, requests: 0, open: 0 };
+    return {
+      ledger: paths.ledger,
+      verify: { ledger: paths.ledger, ok: false, problems: [missingLedgerMessage(paths.ledger)], totals: null },
+      status,
+      per_key,
+    };
+  }
+  const legacy = legacyState(paths.legacy);
+  const state: LedgerStatus['state'] = legacy.kind === 'ledger' ? 'conflict' : 'sqlite';
+  const hints: string[] = [];
+  if (legacy.kind === 'ledger') hints.push(bothPresentMessage(paths, legacy.file).message);
+  if (legacy.kind === 'unrecognized') hints.push(unrecognizedLegacy(paths, legacy.detail).message);
+  let db: Database | null = null;
+  try {
+    db = new Database(paths.ledger, { readonly: true, strict: true });
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    const snap = db.transaction(() => {
+      const verify = verifyLedgerInTransaction(db!, paths.ledger);
+      let statusData: {
+        cap: number;
+        agg: { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
+        program: { committed_usd: number; overshoot_usd: number };
+        runs: LedgerRun[];
+        capRow: LedgerStatus['last_cap_change'];
+        runRow: LedgerRunStatus | null;
+      } | null = null;
+      const perKey: Record<string, { usd: number; requests: number; open: number }> = {};
+      if (verify.totals !== null) {
+        try {
+          const cap = currentCap(db!);
+          const agg = db!.query(`SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS committed_usd, COALESCE(SUM(actual_usd), 0) AS reconciled_usd,
+            COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS open_usd,
+            COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) AS max_open_usd,
+            COUNT(*) AS requests, ${MEASURED_SQL} AS measured_usd FROM entries`).get() as { committed_usd: number; reconciled_usd: number; open_usd: number; max_open_usd: number; requests: number; measured_usd: number };
+          const program = programRow(db!);
+          const runs = db!.query(`SELECT ${RUN_COLUMNS} FROM runs`).all() as LedgerRun[];
+          const capRow = db!.query('SELECT program_cap_usd, kind, reason, by, at FROM caps ORDER BY seq DESC LIMIT 1').get() as LedgerStatus['last_cap_change'];
+          let runRow: LedgerRunStatus | null = null;
+          if (options.runId) {
+            const r = db!.query(`SELECT ${RUN_COLUMNS}, committed_usd, overshoot_usd,
+              (SELECT COALESCE(SUM(actual_usd), 0) FROM entries WHERE entries.run_id = runs.run_id) AS settled_usd,
+              (SELECT COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS inflight_reserved_usd,
+              (SELECT COALESCE(MAX(CASE WHEN actual_usd IS NULL THEN reserved_usd ELSE 0 END), 0) FROM entries WHERE entries.run_id = runs.run_id) AS max_inflight_reserved_usd,
+              (SELECT ${MEASURED_SQL} FROM entries WHERE entries.run_id = runs.run_id) AS measured_usd
+              FROM runs WHERE run_id = ?`).get(options.runId) as (LedgerRun & { committed_usd: number; settled_usd: number; inflight_reserved_usd: number; max_inflight_reserved_usd: number; overshoot_usd: number; measured_usd: number }) | null;
+            if (r) runRow = { ...r, remaining_usd: r.budget_usd - r.committed_usd, usage_unknown_usd: r.committed_usd - r.measured_usd };
+          }
+          statusData = { cap, agg, program, runs, capRow, runRow };
+          if (options.runId && keys.length > 0) {
+            const keyQuery = db!.query<{ usd: number; requests: number; open: number }, [string, string, string]>(
+              `SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS usd, COUNT(*) AS requests,
+                 COALESCE(SUM(CASE WHEN actual_usd IS NULL THEN 1 ELSE 0 END), 0) AS open
+               FROM entries WHERE run_id = ? AND substr(description, -length(?)) = ?`,
+            );
+            for (const k of keys) {
+              const suffix = ` [${k}]`;
+              const row = keyQuery.get(options.runId, suffix, suffix);
+              perKey[k] = { usd: Number(row?.usd) || 0, requests: Number(row?.requests) || 0, open: Number(row?.open) || 0 };
+            }
+          }
+        } catch (statusErr) {
+          verify.ok = false;
+          verify.problems.push(`status: ${(statusErr as Error).message}`);
+        }
+      }
+      return { verify, statusData, perKey };
+    })();
+    let status: LedgerStatus | null = null;
+    if (snap.statusData) {
+      const sd = snap.statusData;
+      const size = statSync(paths.ledger).size + (existsSync(`${paths.ledger}-wal`) ? statSync(`${paths.ledger}-wal`).size : 0);
+      if (size > COMPACTION_HINT_BYTES) hints.push(`the ledger is ${(size / 1e6).toFixed(0)} MB; compaction is not implemented yet (TODOS.md), but reads stay constant-time`);
+      const totals: LedgerTotals = {
+        program_cap_usd: sd.cap, committed_usd: sd.agg.committed_usd, settled_usd: sd.agg.reconciled_usd,
+        inflight_reserved_usd: sd.agg.open_usd, max_inflight_reserved_usd: sd.agg.max_open_usd,
+        reconciled_usd: sd.agg.reconciled_usd, open_reservations_usd: sd.agg.open_usd,
+        remaining_usd: sd.cap - sd.agg.committed_usd, requests: sd.agg.requests,
+        overshoot_usd: sd.program.overshoot_usd, measured_usd: sd.agg.measured_usd,
+        usage_unknown_usd: sd.agg.committed_usd - sd.agg.measured_usd,
+      };
+      status = {
+        ledger: paths.ledger, state, totals, run: sd.runRow, runs: sd.runs.length,
+        open_runs: sd.runs.filter(r => r.finished_at === null).length,
+        last_cap_change: sd.capRow, size_bytes: size, read_ms: Number((performance.now() - t0).toFixed(2)),
+        hints: [...hints, ...RUNBOOK_HINTS],
+      };
+    }
+    return { ledger: paths.ledger, verify: snap.verify, status, per_key: snap.perKey };
+  } catch (error) {
+    return {
+      ledger: paths.ledger,
+      verify: { ledger: paths.ledger, ok: false, problems: [`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`], totals: null },
+      status: null,
+      per_key: {},
+    };
   } finally { db?.close(); }
 }
 
