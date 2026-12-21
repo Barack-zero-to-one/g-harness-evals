@@ -1230,6 +1230,35 @@ describe('Offline runner proxy reservation, terminal finally flush, and cold-sta
     expect(reflushRes.ledger_error).not.toBeNull();
     expect(readFileSync(reflushRes.ledger_snapshot_path, 'utf8')).toBe(priorLedgerSnap);
 
+    // Mixed valid + malformed re-flush must preserve an existing complete proxy-usage-snapshot.ndjson intact.
+    const mixedCellDir = join(runDir, 'cell-mixed-reflush');
+    mkdirSync(mixedCellDir, { recursive: true });
+    const rec1 = JSON.stringify({ key: 'k1', usd: 0.1 });
+    const rec2 = JSON.stringify({ key: 'k1', usd: 0.2 });
+    const priorCompleteUsage = [rec1, rec2].join('\n') + '\n';
+    writeFileSync(join(mixedCellDir, 'proxy-usage-snapshot.ndjson'), priorCompleteUsage, 'utf8');
+    const partiallyDamagedLog = join(runDir, 'partially-damaged-usage.ndjson');
+    const damagedLine = '{"key":"k1","usd":0.2';
+    writeFileSync(partiallyDamagedLog, [rec1, damagedLine].join('\n') + '\n', 'utf8');
+    const mixedReflushRes = await flushCellTerminalArtifacts({
+      cellDir: mixedCellDir,
+      cellId: 'MIXED-REFLUSH',
+      taskId: null,
+      runId,
+      ledgerPath: jsonLedgerPath,
+      usageLogPath: partiallyDamagedLog,
+      phaseKeys: ['k1'],
+      getEvents: () => [{ seq: 1 }],
+      fetchCellState: async () => ({ ok: true }),
+      errorBeforeFlush: null,
+    });
+    expect(mixedReflushRes.proxy_usage_lines_count).toBe(0);
+    expect(mixedReflushRes.proxy_usage_malformed_count).toBe(1);
+    expect(mixedReflushRes.proxy_usage_error).toContain('existing proxy-usage-snapshot.ndjson preserved');
+    expect(mixedReflushRes.proxy_usage_error).toContain('1 malformed usage record(s)');
+    expect(readFileSync(mixedReflushRes.proxy_usage_snapshot_path, 'utf8')).toBe(priorCompleteUsage);
+    expect(readFileSync(mixedReflushRes.proxy_usage_malformed_path!, 'utf8').trim()).toBe(damagedLine);
+
     // Missing (disappeared) usage log and ledger files on re-flush must also preserve prior snapshots and report errors.
     const missingReflushRes = await flushCellTerminalArtifacts({
       cellDir,

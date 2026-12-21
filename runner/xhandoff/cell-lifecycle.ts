@@ -58,6 +58,14 @@ function joinErrors(...errors: Array<string | null | undefined>): string | null 
   return parts.length ? parts.join('; ') : null;
 }
 
+function hasExistingFile(filePath: string): boolean {
+  try {
+    return lstatSync(filePath).isFile();
+  } catch {
+    return false;
+  }
+}
+
 async function awaitWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | null = null;
   const timeoutPromise = new Promise<never>((_resolve, reject) => {
@@ -305,9 +313,13 @@ export async function flushCellTerminalArtifacts(
           }
         }
       }
-      proxyUsageLinesCount = cellUsageLines.length;
+      const preservePriorSnapshot = malformedRawLines.length > 0 && hasExistingFile(proxySnapPath);
+      proxyUsageLinesCount = preservePriorSnapshot ? 0 : cellUsageLines.length;
       proxyUsageBody = cellUsageLines.join('\n') + (cellUsageLines.length ? '\n' : '');
-      usageReadOk = !(cellUsageLines.length === 0 && malformedRawLines.length > 0 && existsSync(proxySnapPath));
+      usageReadOk = !preservePriorSnapshot;
+      if (preservePriorSnapshot) {
+        proxyUsageError = joinErrors(proxyUsageError, 'existing proxy-usage-snapshot.ndjson preserved');
+      }
     } catch (err) {
       proxyUsageError = errorMessage(err);
     }
