@@ -21,12 +21,12 @@ const PROVIDER_ERROR_RE =
 export function classifyProviderStopReason(
   provider: Stage1Provider,
   stopReason: string | null | undefined,
-): 'completed' | 'length_truncated' | 'policy_abstention' | 'provider_error' | 'unknown' {
+): 'completed' | 'output_length_truncation' | 'policy_abstention' | 'provider_error' | 'unknown' {
   if (!stopReason || typeof stopReason !== 'string' || !stopReason.trim()) {
     return 'unknown';
   }
   const s = stopReason.trim();
-  if (LENGTH_STOP_RE.test(s)) return 'length_truncated';
+  if (LENGTH_STOP_RE.test(s)) return 'output_length_truncation';
   if (REFUSAL_STOP_RE.test(s)) return 'policy_abstention';
   if (provider === 'anthropic') {
     if (s === 'end_turn' || s === 'tool_use' || s === 'stop_sequence' || s === 'stop' || s === 'pause_turn') {
@@ -151,7 +151,7 @@ export function classifyPiSessionTermination(input: {
     return makeResult('harness_error', 'not_evaluated_error', 2, `assistant message ended with ${rawStopReason}: ${errorMsg.slice(0, 200)}`);
   }
   if (truncated) {
-    return makeResult('length_truncated', 'not_evaluated_length_truncated', 4, `assistant output truncated at token limit (stopReason=${rawStopReason})`);
+    return makeResult('output_length_truncation', 'not_evaluated_output_length_truncation', 4, `assistant output truncated at token limit (stopReason=${rawStopReason})`);
   }
   if (input.piExitCode !== 0) {
     return makeResult('harness_error', 'not_evaluated_error', 2, `pi exit ${input.piExitCode}`);
@@ -166,8 +166,8 @@ export function evaluateFunctionalOutcome(
   switch (terminationClass) {
     case 'timeout':
       return 'not_evaluated_timeout';
-    case 'length_truncated':
-      return 'not_evaluated_length_truncated';
+    case 'output_length_truncation':
+      return 'not_evaluated_output_length_truncation';
     case 'budget_refused':
       return 'not_evaluated_budget_refused';
     case 'interrupted':

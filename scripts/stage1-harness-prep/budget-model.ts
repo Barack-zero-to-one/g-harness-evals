@@ -47,7 +47,7 @@ function makeExactSizedRequestBody(modelId: string, maxOutputTokens: number, tar
   const isOpenAi = modelId.startsWith('openai:');
   const modelName = modelId.slice(modelId.indexOf(':') + 1);
   const base = isOpenAi
-    ? JSON.stringify({ model: modelName, max_output_tokens: maxOutputTokens, reasoning: { effort: 'high' }, input: 'X' })
+    ? JSON.stringify({ model: modelName, store: false, max_output_tokens: maxOutputTokens, reasoning: { effort: 'high' }, input: 'X' })
     : JSON.stringify({ model: modelName, max_tokens: maxOutputTokens, messages: [{ role: 'user', content: 'X' }] });
   const pad = Math.max(0, targetBytes - Buffer.byteLength(base, 'utf8'));
   return base.replace('"X"', '"' + 'a'.repeat(1 + pad) + '"');
@@ -142,8 +142,11 @@ export function computeStage1BudgetModel(input: Stage1BudgetScenarioInput): Stag
     });
   }
 
+  const preflightMode = input.preflightMode ?? 'per_cell';
+  const maxTurns = input.maxTurnsPerCase ?? 60;
   let preflightsWorst = 0;
-  for (const m of uniqueModels) {
+  const preflightTargets = preflightMode === 'per_cell' ? input.cells.map((c) => c.modelId) : uniqueModels;
+  for (const m of preflightTargets) {
     const pf = input.preflightCapUsdByModel[m];
     if (typeof pf !== 'number' || !Number.isFinite(pf) || pf < 0) {
       throw new Error(`missing preflightCapUsdByModel for ${m}`);
@@ -151,19 +154,27 @@ export function computeStage1BudgetModel(input: Stage1BudgetScenarioInput): Stag
     preflightsWorst = roundMicroUsd(preflightsWorst + pf);
   }
 
+  const worstCaseApiTotal = roundMicroUsd(evaluatedCasesWorstCase + preflightsWorst);
   const taskRetryReserve = roundMicroUsd(evaluatedCasesWorstCase * maxTaskRetries);
   const reviewUsd = roundMicroUsd(input.reviewBudgetUsd);
   const capyVmUsd = roundMicroUsd(input.capyVmRuntimeUsd);
   const dockerUsd = roundMicroUsd(input.dockerComputeUsd);
   const infraTotal = roundMicroUsd(capyVmUsd + dockerUsd);
+  const restartCrashUsd = roundMicroUsd(input.restartCrashAllowanceUsd ?? 0);
+  const outstandingPriorUsd = roundMicroUsd(input.outstandingPriorChargesUsd ?? 0);
   const carryBuf = roundMicroUsd(input.outstandingCarryBufferUsd);
   const contingency = roundMicroUsd(input.contingencyBufferUsd);
-  const enforceableCeiling = roundMicroUsd(
-    evaluatedCasesWorstCase + preflightsWorst + taskRetryReserve + reviewUsd + infraTotal + carryBuf + contingency,
-  );
   const hardSum = roundMicroUsd(
-    evaluatedCasesWorstCase + preflightsWorst + taskRetryReserve + reviewUsd + infraTotal + carryBuf,
+    worstCaseApiTotal + taskRetryReserve + reviewUsd + infraTotal + restartCrashUsd + outstandingPriorUsd + carryBuf,
   );
+  const enforceableCeiling = roundMicroUsd(hardSum + contingency);
+
+  const vmExpRate = input.vmExpectedHourlyRateUsd ?? 0.2;
+  const vmResRate = input.vmReserveHourlyRateUsd ?? 0.5;
+  const vmExpHours = input.expectedVmHours ?? 0;
+  const vmMaxHours = input.maxVmHours ?? (vmResRate > 0 ? roundMicroUsd(infraTotal / vmResRate) : 0);
+  const vmExpUsd = roundMicroUsd(vmExpHours * vmExpRate);
+  const expectedApi = input.expectedApiUsd !== undefined ? roundMicroUsd(input.expectedApiUsd) : null;
 
   return {
     schema: 'stage1-budget-model/1',
@@ -175,30 +186,48 @@ export function computeStage1BudgetModel(input: Stage1BudgetScenarioInput): Stag
     pricing_table_sha256: priceId.sha256,
     symmetric_timeout_seconds: timeoutSeconds,
     symmetric_max_output_tokens: maxOutputTokens,
+    symmetric_max_turns_per_case: maxTurns,
     counts: {
       cell_count: input.cells.length,
       blind_defects_total: blindTotal,
       clean_controls_total: controlTotal,
       evaluated_sessions: evaluatedSessions,
-      preflight_sessions: uniqueModels.length,
-      total_sessions: evaluatedSessions + uniqueModels.length,
+      preflight_sessions: preflightTargets.length,
+      total_sessions: evaluatedSessions + preflightTargets.length,
+    },
+    vm_tariff: {
+      expected_hourly_rate_usd: vmExpRate,
+      reserve_hourly_rate_usd: vmResRate,
+      expected_vm_hours: vmExpHours,
+      max_vm_hours: vmMaxHours,
+      expected_vm_usd: vmExpUsd,
+      max_vm_cap_usd: infraTotal,
     },
     per_model_request_bounds: perModelBounds,
     cells: cellRows,
+    expected_summary_usd: {
+      expected_api_usd: expectedApi,
+      expected_vm_usd: vmExpUsd,
+      expected_all_in_usd: expectedApi !== null ? roundMicroUsd(expectedApi + vmExpUsd) : null,
+    },
     components_usd: {
       evaluated_cases_worst_case_usd: evaluatedCasesWorstCase,
       preflights_worst_case_usd: preflightsWorst,
+      worst_case_api_total_usd: worstCaseApiTotal,
       task_retry_reserve_usd: taskRetryReserve,
       transport_retries_incremental_usd: 0,
       review_budget_usd: reviewUsd,
       capy_vm_runtime_usd: capyVmUsd,
       docker_compute_usd: dockerUsd,
       infra_total_usd: infraTotal,
+      restart_crash_allowance_usd: restartCrashUsd,
+      outstanding_prior_charges_usd: outstandingPriorUsd,
       outstanding_carry_buffer_usd: carryBuf,
+      enforceable_sum_before_unallocated_buffer_usd: hardSum,
       contingency_buffer_usd: contingency,
       enforceable_ceiling_usd: enforceableCeiling,
     },
-    invariant: 'settled + unresolved + preflights + review + infra (Capy VM + Docker) + outstanding_carry <= enforceable_ceiling_usd',
+    invariant: 'settled + unresolved + preflights + review + infra (Capy VM + Docker) + restart_allowance + outstanding_prior <= enforceable_ceiling_usd',
     invariant_holds: hardSum <= enforceableCeiling + 1e-9,
   };
 }

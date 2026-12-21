@@ -490,6 +490,13 @@ export function computeOpenAiResponsesRequestUpperBound(
     );
   }
 
+  if (body.store !== false) {
+    throw new Stage0BudgetExceededError(
+      'HE-STAGE0-REQ-INVALID',
+      `OpenAI Responses request must explicitly set store: false (got ${JSON.stringify(body.store ?? null)}; missing or true refused fail-closed)`,
+    );
+  }
+
   if (body.previous_response_id !== undefined && body.previous_response_id !== null) {
     throw new Stage0BudgetExceededError(
       'HE-STAGE0-REQ-INVALID',

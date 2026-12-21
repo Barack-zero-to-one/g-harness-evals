@@ -37,6 +37,7 @@ import {
   launchLiveStage1Proxy,
   recoverWorkspaceDiffFromCheckpoint,
   resolveStage1AllowedPaths,
+  validateStrippedReviewBundle,
 } from '../scripts/stage1-harness-prep/index.ts';
 import { runStage1OfflineProofs } from '../scripts/stage1-harness-prep/run-proofs.ts';
 
@@ -260,7 +261,7 @@ describe('2. Mid-stash & mid-edit timeout checkpoint preservation + strict vs fu
 });
 
 describe('3. Explicit stopReason="length" / OpenAI incomplete:max_output_tokens & policy abstention (Fix 1c / S-5, S-6)', () => {
-  test('adapter exits non-zero (4) with termination_class="length_truncated" when stopReason="length" — NEVER silent exit=0', () => {
+  test('adapter exits non-zero (4) with infra_failure_class="output_length_truncation" when stopReason="length" — NEVER silent exit=0', () => {
     const ws = initTempGitRepo({ 'a.ts': 'export const a = 1;\n' });
     const stateDir = makeTempDir('stage1-state-');
     const logDir = makeTempDir('stage1-logs-');
@@ -297,9 +298,9 @@ describe('3. Explicit stopReason="length" / OpenAI incomplete:max_output_tokens 
       pi_exit: 0,
       adapter_exit: 4,
       strict_completion: false,
-      termination_class: 'length_truncated',
-      infra_failure_class: 'length_truncated',
-      functional_result: 'not_evaluated_length_truncated',
+      termination_class: 'output_length_truncation',
+      infra_failure_class: 'output_length_truncation',
+      functional_result: 'not_evaluated_output_length_truncation',
       truncated: true,
       stop_reason: 'length',
     });
@@ -319,7 +320,7 @@ describe('3. Explicit stopReason="length" / OpenAI incomplete:max_output_tokens 
       kind: 'usage',
       usage: { input_tokens: 8_000, output_tokens: 32_768, cache_read_tokens: 2_000, cache_write_tokens: 0 },
       stopReason: 'incomplete:max_output_tokens',
-      terminationClass: 'length_truncated',
+      terminationClass: 'output_length_truncation',
     });
 
     const refusalResp = JSON.stringify({
@@ -342,28 +343,74 @@ describe('3. Explicit stopReason="length" / OpenAI incomplete:max_output_tokens 
 });
 
 describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget model, & fail-closed locks (Deliverable 2 / B-1..B-4)', () => {
-  test('computeOpenAiResponsesRequestUpperBound enforces >272K long-prompt tier ($16/$60/$20), blocks hosted tools, and blocks previous_response_id', () => {
-    const stdBody = JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, input: 'x'.repeat(16_000) });
+  test('computeOpenAiResponsesRequestUpperBound enforces store:false fail-closed, >272K long-prompt tier ($16/$60/$20), blocks hosted tools & previous_response_id', () => {
+    const stdBody = JSON.stringify({ model: 'gpt-6.3-astra', store: false, max_output_tokens: 32_768, input: 'x'.repeat(16_000) });
     const stdBound = computeOpenAiResponsesRequestUpperBound(stdBody, { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 });
     expect(stdBound.inputRateUpperBoundPerMtok).toBe(10);
     expect(stdBound.outputRatePerMtok).toBe(40);
     expect(stdBound.maxPossibleCallUsd).toBeGreaterThan(1.31072);
 
     // > 272,000 bytes crosses OpenAI GPT-6.3-Astra long_prompt threshold -> $20 dearest input, $60 output!
-    const longBody = JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, input: 'x'.repeat(280_000) });
+    const longBody = JSON.stringify({ model: 'gpt-6.3-astra', store: false, max_output_tokens: 32_768, input: 'x'.repeat(280_000) });
     const longBound = computeOpenAiResponsesRequestUpperBound(longBody, { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 });
     expect(longBound.inputRateUpperBoundPerMtok).toBe(20);
     expect(longBound.outputRatePerMtok).toBe(60);
     expect(longBound.maxPossibleCallUsd).toBeGreaterThan(7.5);
 
+    // Missing store or store:true refused fail-closed before dispatch!
+    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0BudgetExceededError);
+    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-6.3-astra', store: true, max_output_tokens: 32_768, input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0BudgetExceededError);
+
     // Hosted tools & previous_response_id refused before dispatch
-    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, tools: [{ type: 'web_search' }], input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0BudgetExceededError);
-    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, previous_response_id: 'resp_1', input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0BudgetExceededError);
+    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-6.3-astra', store: false, max_output_tokens: 32_768, tools: [{ type: 'web_search' }], input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0BudgetExceededError);
+    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-6.3-astra', store: false, max_output_tokens: 32_768, previous_response_id: 'resp_1', input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0BudgetExceededError);
     // Unpriced model immediately throws Stage0StoppedError
-    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-unpriced-99', max_output_tokens: 32_768, input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0StoppedError);
+    expect(() => computeOpenAiResponsesRequestUpperBound(JSON.stringify({ model: 'gpt-unpriced-99', store: false, max_output_tokens: 32_768, input: 'hi' }), { allowedModels: ['openai:gpt-6.3-astra'], maxOutputTokensPerCall: 32_768 })).toThrow(Stage0StoppedError);
   });
 
-  test('locked Stage-1 model profiles, parameterized Cell-1 & 4-cell budget models, and full offline proofs pass at $0.00', async () => {
+  test('validateStrippedReviewBundle proves 0-overlap against all 14 target modules and refuses CHANGELOG/test/docs/.git/traversal/symlinks', () => {
+    const targets = [
+      'lib/factory-scorecard.ts', 'bin/gstack-capy-install', 'careful/bin/check-careful.sh',
+      'lib/redact-patterns.ts', 'lib/outside-review-result.ts', 'setup', 'lib/capy-review-pass.js',
+      'lib/ship-queue-land-direct.ts', 'lib/skill-route.ts', 'lib/review-risk.ts',
+      'lib/gbrain-local-status.ts', 'lib/gstack-memory-helpers.ts', 'scripts/write-version-files.sh',
+      'bin/gstack-artifacts-init',
+    ];
+    const clean = validateStrippedReviewBundle({
+      excludedTargetPaths: targets,
+      entries: [
+        { relPath: 'review/SKILL.md', content: '# Review Skill' },
+        { relPath: 'review/checklist.md', content: '# Checklist' },
+        { relPath: 'review/references/blocker-gate.md', content: '# Gate' },
+        { relPath: 'bin/gstack-gate-diff', content: '#!/bin/sh' },
+      ],
+    });
+    expect(clean.valid).toBe(true);
+    expect(clean.target_overlap_count).toBe(0);
+    expect(clean.manifest_sha256).toMatch(/^[a-f0-9]{64}$/);
+
+    // Injecting ANY excluded target module, CHANGELOG, test, docs, .git, or traversal fails closed
+    const bad = validateStrippedReviewBundle({
+      excludedTargetPaths: targets,
+      entries: [
+        { relPath: 'review/SKILL.md', content: '# Review Skill' },
+        { relPath: 'review/checklist.md', content: '# Checklist' },
+        { relPath: 'review/references/blocker-gate.md', content: '# Gate' },
+        { relPath: 'lib/factory-scorecard.ts', content: 'leak' },
+        { relPath: 'CHANGELOG.md', content: 'leak' },
+        { relPath: 'test/x.test.ts', content: 'leak' },
+        { relPath: 'docs/x.md', content: 'leak' },
+        { relPath: '.git/config', content: 'leak' },
+        { relPath: '../escape.txt', content: 'leak' },
+      ],
+    });
+    expect(bad.valid).toBe(false);
+    expect(bad.target_overlap_count).toBe(1);
+    expect(bad.forbidden_path_count).toBe(4);
+    expect(bad.manifest_sha256).toBeNull();
+  });
+
+  test('locked Stage-1 model profiles, reconciled Cell-1 & 4-cell budget models, and 5/5 offline proofs pass at $0.00', async () => {
     expect(STAGE1_PAID_CALLS_LOCKED).toBe(true);
     expect(STAGE0_PAID_CALLS_LOCKED).toBe(true);
     expect(STAGE1_SYMMETRIC_TIMEOUT_SECONDS).toBe(600);
@@ -380,6 +427,15 @@ describe('4. OpenAI Responses >272K long-prompt tier, dual-model 32768 budget mo
     expect(proofReport.all_passed).toBe(true);
     expect(proofReport.external_api_spend_usd).toBe(0);
     expect(proofReport.stage0_carryover_usd).toBe(0);
-    expect(proofReport.checks_passed).toBe(4);
+    expect(proofReport.checks_passed).toBe(5);
+    const sc = proofReport.parameterized_budget_scenarios as Array<any>;
+    expect(sc[0].counts.total_sessions).toBe(19);
+    expect(sc[0].expected_summary_usd.expected_all_in_usd).toBe(49.31);
+    expect(sc[0].components_usd.enforceable_sum_before_unallocated_buffer_usd).toBe(169.6);
+    expect(sc[0].components_usd.enforceable_ceiling_usd).toBe(180);
+    expect(sc[1].counts.total_sessions).toBe(76);
+    expect(sc[1].expected_summary_usd.expected_all_in_usd).toBe(357.85);
+    expect(sc[1].components_usd.enforceable_sum_before_unallocated_buffer_usd).toBe(1008.6);
+    expect(sc[1].components_usd.enforceable_ceiling_usd).toBe(1050);
   });
 });

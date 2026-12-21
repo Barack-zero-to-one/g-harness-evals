@@ -114,7 +114,7 @@ export interface UdsBridgeAuditEntry {
   actual_usd?: number;
   settlement_status?: string;
   stop_reason?: string | null;
-  termination_class?: 'completed' | 'length_truncated' | 'unbilled_error' | 'unknown_cost';
+  termination_class?: 'completed' | 'output_length_truncation' | 'unbilled_error' | 'unknown_cost';
   policy_abstention?: boolean;
   stopped?: boolean;
 }
@@ -130,7 +130,7 @@ export type ParsedAnthropicUsageResult =
       kind: 'usage';
       usage: TokenUsage;
       stopReason?: string | null;
-      terminationClass?: 'completed' | 'length_truncated';
+      terminationClass?: 'completed' | 'output_length_truncation';
       policyAbstention?: boolean;
     }
   | { kind: 'unbilled_error'; retryable: boolean; reason: string }
@@ -318,7 +318,7 @@ export function parseAnthropicResponseUsage(input: {
     }
     const truncated = sseStopReason !== null && /^(?:max_tokens|length)$/i.test(sseStopReason);
     return truncated
-      ? { kind: 'usage', usage, stopReason: sseStopReason, terminationClass: 'length_truncated' }
+      ? { kind: 'usage', usage, stopReason: sseStopReason, terminationClass: 'output_length_truncation' }
       : { kind: 'usage', usage };
   }
 
@@ -340,7 +340,7 @@ export function parseAnthropicResponseUsage(input: {
   const stopReason = typeof rec.stop_reason === 'string' && rec.stop_reason.trim() ? rec.stop_reason.trim() : null;
   const truncated = stopReason !== null && /^(?:max_tokens|length)$/i.test(stopReason);
   return truncated
-    ? { kind: 'usage', usage, stopReason, terminationClass: 'length_truncated' }
+    ? { kind: 'usage', usage, stopReason, terminationClass: 'output_length_truncation' }
     : { kind: 'usage', usage };
 }
 
@@ -348,7 +348,7 @@ export function parseAnthropicResponseUsage(input: {
  * Strictly parse Google Gemini JSON or SSE (alt=sse) usageMetadata and candidate finishReason.
  * - Counts candidatesTokenCount + thoughtsTokenCount as billed output tokens.
  * - Subtracts cachedContentTokenCount from promptTokenCount for uncached input tokens.
- * - Surfaces finishReason === 'MAX_TOKENS' explicitly as terminationClass: 'length_truncated'.
+ * - Surfaces finishReason === 'MAX_TOKENS' explicitly as terminationClass: 'output_length_truncation'.
  * - Fails closed as unknown_cost on incomplete stream, missing finishReason, or invalid/negative counts.
  */
 export function parseGoogleResponseUsage(input: {
@@ -481,7 +481,7 @@ export function parseGoogleResponseUsage(input: {
       cache_write_tokens: 0,
     },
     stopReason: finishReason,
-    terminationClass: truncated ? 'length_truncated' : 'completed',
+    terminationClass: truncated ? 'output_length_truncation' : 'completed',
   };
 }
 
@@ -490,7 +490,7 @@ export function parseGoogleResponseUsage(input: {
  * incomplete max_output_tokens truncation, and policy refusal indicators.
  * - Handles `response.completed` and `response.incomplete` terminal events.
  * - Maps `status === "incomplete"` + `incomplete_details.reason === "max_output_tokens"`
- *   explicitly to `stopReason: "incomplete:max_output_tokens"`, `terminationClass: "length_truncated"`.
+ *   explicitly to `stopReason: "incomplete:max_output_tokens"`, `terminationClass: "output_length_truncation"`.
  * - Fails closed as `unknown_cost` on `response.failed`, SSE error, missing terminal
  *   event, or missing/negative/non-integer usage counts.
  */
@@ -609,13 +609,13 @@ export function parseOpenAiResponsesUsage(input: {
   const incReason = incDetails && typeof incDetails.reason === 'string' ? incDetails.reason.trim() : null;
 
   let stopReason = respStatus;
-  let terminationClass: 'completed' | 'length_truncated' = 'completed';
+  let terminationClass: 'completed' | 'output_length_truncation' = 'completed';
   let policyAbstention = false;
 
   if (respStatus === 'incomplete') {
     stopReason = incReason ? `incomplete:${incReason}` : 'incomplete';
     if (incReason === 'max_output_tokens' || incReason === 'length') {
-      terminationClass = 'length_truncated';
+      terminationClass = 'output_length_truncation';
     } else if (incReason === 'content_filter') {
       policyAbstention = true;
     }

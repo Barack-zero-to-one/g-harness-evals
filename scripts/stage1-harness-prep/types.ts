@@ -61,7 +61,7 @@ export const STAGE1_MODEL_PROFILES: readonly Stage1ModelProfile[] = [
 
 export type TerminationClass =
   | 'completed'
-  | 'length_truncated'
+  | 'output_length_truncation'
   | 'timeout'
   | 'budget_refused'
   | 'provider_error'
@@ -72,7 +72,7 @@ export type FunctionalResult =
   | 'pass'
   | 'fail'
   | 'not_evaluated_timeout'
-  | 'not_evaluated_length_truncated'
+  | 'not_evaluated_output_length_truncation'
   | 'not_evaluated_budget_refused'
   | 'not_evaluated_interrupted'
   | 'not_evaluated_error'
@@ -157,13 +157,22 @@ export interface Stage1BudgetScenarioInput {
   scenarioName: string;
   cells: readonly Stage1CellSpec[];
   preflightCapUsdByModel: Record<string, number>;
+  preflightMode?: 'per_cell' | 'per_model';
+  maxTurnsPerCase?: number;
   maxOutputTokensPerCall?: number;
   timeoutSeconds?: number;
   maxTaskRetries?: number;
   maxTransportRetriesPerCall?: number;
+  expectedApiUsd?: number;
+  expectedVmHours?: number;
+  maxVmHours?: number;
+  vmExpectedHourlyRateUsd?: number;
+  vmReserveHourlyRateUsd?: number;
   reviewBudgetUsd: number;
   capyVmRuntimeUsd: number;
   dockerComputeUsd: number;
+  restartCrashAllowanceUsd?: number;
+  outstandingPriorChargesUsd?: number;
   outstandingCarryBufferUsd: number;
   contingencyBufferUsd: number;
 }
@@ -190,6 +199,7 @@ export interface Stage1BudgetModelOutput {
   pricing_table_sha256: string;
   symmetric_timeout_seconds: number;
   symmetric_max_output_tokens: number;
+  symmetric_max_turns_per_case: number;
   counts: {
     cell_count: number;
     blind_defects_total: number;
@@ -197,6 +207,14 @@ export interface Stage1BudgetModelOutput {
     evaluated_sessions: number;
     preflight_sessions: number;
     total_sessions: number;
+  };
+  vm_tariff: {
+    expected_hourly_rate_usd: number;
+    reserve_hourly_rate_usd: number;
+    expected_vm_hours: number;
+    max_vm_hours: number;
+    expected_vm_usd: number;
+    max_vm_cap_usd: number;
   };
   per_model_request_bounds: PerModelRequestUpperBoundRow[];
   cells: Array<{
@@ -209,16 +227,25 @@ export interface Stage1BudgetModelOutput {
     per_case_cap_usd: number;
     cell_worst_case_usd: number;
   }>;
+  expected_summary_usd: {
+    expected_api_usd: number | null;
+    expected_vm_usd: number;
+    expected_all_in_usd: number | null;
+  };
   components_usd: {
     evaluated_cases_worst_case_usd: number;
     preflights_worst_case_usd: number;
+    worst_case_api_total_usd: number;
     task_retry_reserve_usd: number;
     transport_retries_incremental_usd: number;
     review_budget_usd: number;
     capy_vm_runtime_usd: number;
     docker_compute_usd: number;
     infra_total_usd: number;
+    restart_crash_allowance_usd: number;
+    outstanding_prior_charges_usd: number;
     outstanding_carry_buffer_usd: number;
+    enforceable_sum_before_unallocated_buffer_usd: number;
     contingency_buffer_usd: number;
     enforceable_ceiling_usd: number;
   };

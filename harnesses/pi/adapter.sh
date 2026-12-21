@@ -643,7 +643,7 @@ if (isTimedOut) {
 } else if (last.stopReason === "error" || last.stopReason === "aborted") {
   [code, detail, terminationClass, functionalResult] = [2, "assistant message ended with " + last.stopReason + ": " + error.slice(0, 200), "harness_error", "not_evaluated_error"];
 } else if (isLengthTruncated) {
-  [code, detail, terminationClass, functionalResult] = [4, "assistant output truncated at token limit (stopReason=" + rawStopReason + ")", "length_truncated", "not_evaluated_length_truncated"];
+  [code, detail, terminationClass, functionalResult] = [4, "assistant output truncated at token limit (stopReason=" + rawStopReason + ")", "output_length_truncation", "not_evaluated_output_length_truncation"];
 } else if (exitCode !== "0") {
   [code, detail, terminationClass, functionalResult] = [2, "pi exit " + exitCode, "harness_error", "not_evaluated_error"];
 }

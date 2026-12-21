@@ -39,3 +39,14 @@ export {
   resolveStage1AllowedPaths,
   type LiveStage1LaunchConfig,
 } from './budget-model.ts';
+
+export {
+  DEFAULT_REVIEW_BUNDLE_ALLOWLIST_FILES,
+  DEFAULT_REVIEW_BUNDLE_REQUIRED_FILES,
+  FORBIDDEN_BUNDLE_DIR_PREFIXES,
+  FORBIDDEN_BUNDLE_EXACT_PATHS,
+  validateStrippedReviewBundle,
+  type BundleFileDigest,
+  type BundleValidationViolation,
+  type StrippedReviewBundleValidationResult,
+} from './bundle-validator.ts';

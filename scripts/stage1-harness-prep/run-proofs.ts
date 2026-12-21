@@ -34,7 +34,25 @@ import {
   launchLiveStage1Proxy,
   recoverWorkspaceDiffFromCheckpoint,
   resolveStage1AllowedPaths,
+  validateStrippedReviewBundle,
 } from './index.ts';
+
+const TARGET_MODULE_CLUSTER_PATHS: readonly string[] = [
+  'lib/factory-scorecard.ts',
+  'bin/gstack-capy-install',
+  'careful/bin/check-careful.sh',
+  'lib/redact-patterns.ts',
+  'lib/outside-review-result.ts',
+  'setup',
+  'lib/capy-review-pass.js',
+  'lib/ship-queue-land-direct.ts',
+  'lib/skill-route.ts',
+  'lib/review-risk.ts',
+  'lib/gbrain-local-status.ts',
+  'lib/gstack-memory-helpers.ts',
+  'scripts/write-version-files.sh',
+  'bin/gstack-artifacts-init',
+] as const;
 
 function sendUdsPost(socketPath: string, path: string, body: string): Promise<{ status: number; body: string }> {
   return new Promise((resP, rejP) => {
@@ -187,13 +205,17 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
     const astraOkB = await startUdsProxyBridge({ socketPath: astraOkSock, upstreamPort: port, allowedPaths: resolveStage1AllowedPaths('openai', 'slot-ak'), enforcement: { enforcer: enfDual, caseId: 'CASE-ASTRA-OK', allowOfflineLoopbackMock: true } });
 
     const opusReq = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 32_768, stream: true, messages: [{ role: 'user', content: 'test 32k cap' }] });
-    const astraReq = JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, reasoning: { effort: 'high' }, stream: true, input: 'test 32k cap' });
+    const astraReq = JSON.stringify({ model: 'gpt-6.3-astra', store: false, max_output_tokens: 32_768, reasoning: { effort: 'high' }, stream: true, input: 'test 32k cap' });
+    const astraNoStoreReq = JSON.stringify({ model: 'gpt-6.3-astra', max_output_tokens: 32_768, reasoning: { effort: 'high' }, stream: true, input: 'missing store' });
+    const astraStoreTrueReq = JSON.stringify({ model: 'gpt-6.3-astra', store: true, max_output_tokens: 32_768, reasoning: { effort: 'high' }, stream: true, input: 'store true' });
     const opusRefused = await sendUdsPost(opusSock, '/slot-o/anthropic/v1/messages', opusReq);
     const astraRefused = await sendUdsPost(astraSock, '/slot-a/openai/v1/responses', astraReq);
+    const astraMissingStoreRefused = await sendUdsPost(astraOkSock, '/slot-ak/openai/v1/responses', astraNoStoreReq);
+    const astraStoreTrueRefused = await sendUdsPost(astraOkSock, '/slot-ak/openai/v1/responses', astraStoreTrueReq);
     const opusTrunc = await sendUdsPost(opusOkSock, '/slot-ok/anthropic/v1/messages', opusReq);
     const astraTrunc = await sendUdsPost(astraOkSock, '/slot-ak/openai/v1/responses', astraReq);
-    const opusAudit = opusOkB.auditLog()[0];
-    const astraAudit = astraOkB.auditLog()[0];
+    const opusAudit = opusOkB.auditLog().find((e) => e.decision === 'forwarded');
+    const astraAudit = astraOkB.auditLog().find((e) => e.decision === 'forwarded');
 
     await Promise.all([opusB.stop(), astraB.stop(), opusOkB.stop(), astraOkB.stop()]);
     await new Promise<void>((r) => mockServer.close(() => r()));
@@ -201,11 +223,23 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
 
     checks.push({
       id: 'S1-PROOF-2',
-      name: 'Dual-model (Opus 5.5 + GPT-6.3-Astra) pre-dispatch 32,768-token refusal & wire-level length_truncated capture',
-      pass: opusRefused.status === 402 && astraRefused.status === 402 && opusTrunc.status === 200 && astraTrunc.status === 200 && opusUpstream === 1 && astraUpstream === 1 && opusAudit?.termination_class === 'length_truncated' && astraAudit?.termination_class === 'length_truncated',
+      name: 'Dual-model (Opus 5.5 + GPT-6.3-Astra) pre-dispatch 32,768-token + store:false refusal & wire-level output_length_truncation capture',
+      pass:
+        opusRefused.status === 402 &&
+        astraRefused.status === 402 &&
+        astraMissingStoreRefused.status === 400 &&
+        astraStoreTrueRefused.status === 400 &&
+        opusTrunc.status === 200 &&
+        astraTrunc.status === 200 &&
+        opusUpstream === 1 &&
+        astraUpstream === 1 &&
+        opusAudit?.termination_class === 'output_length_truncation' &&
+        astraAudit?.termination_class === 'output_length_truncation',
       detail: {
         opus_overcap_status: opusRefused.status,
         astra_overcap_status: astraRefused.status,
+        astra_missing_store_status: astraMissingStoreRefused.status,
+        astra_store_true_status: astraStoreTrueRefused.status,
         opus_upstream_dispatches_total: opusUpstream,
         astra_upstream_dispatches_total: astraUpstream,
         opus_trunc_stop_reason: opusAudit?.stop_reason ?? null,
@@ -284,8 +318,8 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
 
     checks.push({
       id: 'S1-PROOF-4',
-      name: 'Non-destructive isolation, mid-stash recovery, length_truncated exit=4, policy abstention, and strict vs functional separation',
-      pass: hiddenDuringRun && restoreRes.verifiedSha256 && restoredSha === origAgentsSha && gitStatusAfter === '' && ckpt.manifest.working_tree_diff_bytes === 0 && ckpt.manifest.stash_count === 1 && recovered.source === 'git_stash' && recovered.patchText.includes('answer = 42') && lenClass.exit_code === 4 && lenClass.strict_completion === false && lenClass.infra_failure_class === 'length_truncated' && timeoutClass.exit_code === 124 && timeoutClass.preserved_intermediate_patch_used === true && timeoutScore === 'not_evaluated_timeout' && refusalClass.policy_abstention_detected === true && refusalClass.zero_diff_clean === true,
+      name: 'Non-destructive isolation, mid-stash recovery, output_length_truncation exit=4, policy abstention, and strict vs functional separation',
+      pass: hiddenDuringRun && restoreRes.verifiedSha256 && restoredSha === origAgentsSha && gitStatusAfter === '' && ckpt.manifest.working_tree_diff_bytes === 0 && ckpt.manifest.stash_count === 1 && recovered.source === 'git_stash' && recovered.patchText.includes('answer = 42') && lenClass.exit_code === 4 && lenClass.strict_completion === false && lenClass.infra_failure_class === 'output_length_truncation' && timeoutClass.exit_code === 124 && timeoutClass.preserved_intermediate_patch_used === true && timeoutScore === 'not_evaluated_timeout' && refusalClass.policy_abstention_detected === true && refusalClass.zero_diff_clean === true,
       detail: {
         hidden_during_run: hiddenDuringRun,
         restored_sha256_exact: restoredSha === origAgentsSha,
@@ -303,6 +337,61 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
       },
     });
 
+    // P5: Stripped /opt/gstack-review-v1.113.1.0:ro allowlisted bundle 0-overlap leak validator
+    const cleanBundle = validateStrippedReviewBundle({
+      excludedTargetPaths: TARGET_MODULE_CLUSTER_PATHS,
+      entries: [
+        { relPath: 'review/SKILL.md', content: '# Review Skill v1.113.1.0\n' },
+        { relPath: 'review/checklist.md', content: '# Review Checklist\n' },
+        { relPath: 'review/sections/preamble.md', content: '# Preamble\n' },
+        { relPath: 'review/sections/edge-case-audit.md', content: '# Edge Case Audit\n' },
+        { relPath: 'review/sections/shared-code-reuse.md', content: '# Reuse\n' },
+        { relPath: 'review/references/blocker-gate.md', content: '# Blocker Gate\n' },
+        { relPath: 'review/references/secondary-flows.md', content: '# Secondary Flows\n' },
+        { relPath: 'bin/gstack-skill-start', content: '#!/usr/bin/env bash\n' },
+        { relPath: 'bin/gstack-review-precision', content: '#!/usr/bin/env bash\n' },
+        { relPath: 'bin/gstack-gate-diff', content: '#!/usr/bin/env bash\n' },
+        { relPath: 'bin/gstack-review-log', content: '#!/usr/bin/env bash\n' },
+      ],
+    });
+    const leakyBundle = validateStrippedReviewBundle({
+      excludedTargetPaths: TARGET_MODULE_CLUSTER_PATHS,
+      entries: [
+        { relPath: 'review/SKILL.md', content: '# Review Skill\n' },
+        { relPath: 'review/checklist.md', content: '# Checklist\n' },
+        { relPath: 'review/references/blocker-gate.md', content: '# Blocker Gate\n' },
+        { relPath: 'lib/review-risk.ts', content: '// post-fix target module leak!\n' },
+        { relPath: 'CHANGELOG.md', content: '# Changelog leak\n' },
+        { relPath: 'test/review.test.ts', content: '// test leak\n' },
+        { relPath: 'docs/architecture.md', content: '# docs leak\n' },
+        { relPath: '.git/HEAD', content: 'ref: refs/heads/main\n' },
+      ],
+    });
+    checks.push({
+      id: 'S1-PROOF-5',
+      name: 'Stripped /opt/gstack-review-v1.113.1.0:ro allowlisted bundle 0-overlap leak validator (14 target paths + CHANGELOG/test/docs/.git)',
+      pass:
+        cleanBundle.valid === true &&
+        cleanBundle.target_overlap_count === 0 &&
+        cleanBundle.forbidden_path_count === 0 &&
+        typeof cleanBundle.manifest_sha256 === 'string' &&
+        cleanBundle.manifest_sha256.length === 64 &&
+        leakyBundle.valid === false &&
+        leakyBundle.target_overlap_count === 1 &&
+        leakyBundle.forbidden_path_count === 4 &&
+        leakyBundle.manifest_sha256 === null,
+      detail: {
+        clean_valid: cleanBundle.valid,
+        clean_file_count: cleanBundle.file_count,
+        clean_target_overlap_count: cleanBundle.target_overlap_count,
+        clean_manifest_sha256: cleanBundle.manifest_sha256,
+        leaky_valid: leakyBundle.valid,
+        leaky_target_overlap_count: leakyBundle.target_overlap_count,
+        leaky_forbidden_path_count: leakyBundle.forbidden_path_count,
+        excluded_target_module_count: TARGET_MODULE_CLUSTER_PATHS.length,
+      },
+    });
+
     const perRequestTable = computePerRequestWorstCaseTable(
       ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
       STAGE1_SYMMETRIC_MAX_OUTPUT_TOKENS,
@@ -310,19 +399,54 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
 
     const scenarios = [
       computeStage1BudgetModel({
-        scenarioName: 'cell1_only_sequential_gate_opus55_minimal_18cases_6usd_cap',
-        cells: [{ cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 6.0 }],
+        scenarioName: 'scenario_a_cell1_saturation_stop_prereg_canonical_opus9usd',
+        cells: [{ cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 }],
         preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1 },
+        preflightMode: 'per_cell',
+        maxTurnsPerCase: 60,
         maxTaskRetries: 0,
         maxTransportRetriesPerCall: 2,
+        expectedApiUsd: 48.76,
+        expectedVmHours: 2.75,
+        maxVmHours: 6.0,
+        vmExpectedHourlyRateUsd: 0.2,
+        vmReserveHourlyRateUsd: 0.5,
         reviewBudgetUsd: 0.0,
-        capyVmRuntimeUsd: 4.0,
+        capyVmRuntimeUsd: 3.0,
         dockerComputeUsd: 0.0,
-        outstandingCarryBufferUsd: 6.0,
-        contingencyBufferUsd: 6.9,
+        restartCrashAllowanceUsd: 4.5,
+        outstandingPriorChargesUsd: 0.0,
+        outstandingCarryBufferUsd: 0.0,
+        contingencyBufferUsd: 10.4,
       }),
       computeStage1BudgetModel({
-        scenarioName: 'all4_cells_cumulative_72cases_opus6usd_astra12usd_recommended',
+        scenarioName: 'scenario_b_full_2x2_prereg_canonical_opus9usd_astra18usd',
+        cells: [
+          { cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 },
+          { cellId: 'CELL-2', modelId: 'anthropic:claude-opus-5-5', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 },
+          { cellId: 'CELL-3', modelId: 'openai:gpt-6.3-astra', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 18.0 },
+          { cellId: 'CELL-4', modelId: 'openai:gpt-6.3-astra', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 18.0 },
+        ],
+        preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1, 'openai:gpt-6.3-astra': 0.2 },
+        preflightMode: 'per_cell',
+        maxTurnsPerCase: 60,
+        maxTaskRetries: 0,
+        maxTransportRetriesPerCall: 2,
+        expectedApiUsd: 356.0,
+        expectedVmHours: 9.25,
+        maxVmHours: 18.0,
+        vmExpectedHourlyRateUsd: 0.2,
+        vmReserveHourlyRateUsd: 0.5,
+        reviewBudgetUsd: 0.0,
+        capyVmRuntimeUsd: 9.0,
+        dockerComputeUsd: 0.0,
+        restartCrashAllowanceUsd: 27.0,
+        outstandingPriorChargesUsd: 0.0,
+        outstandingCarryBufferUsd: 0.0,
+        contingencyBufferUsd: 41.4,
+      }),
+      computeStage1BudgetModel({
+        scenarioName: 'scenario_c_tight_sensitivity_opus6usd_astra12usd',
         cells: [
           { cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 6.0 },
           { cellId: 'CELL-2', modelId: 'anthropic:claude-opus-5-5', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 6.0 },
@@ -330,30 +454,22 @@ export async function runStage1OfflineProofs(): Promise<Record<string, unknown>>
           { cellId: 'CELL-4', modelId: 'openai:gpt-6.3-astra', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 12.0 },
         ],
         preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1, 'openai:gpt-6.3-astra': 0.2 },
+        preflightMode: 'per_cell',
+        maxTurnsPerCase: 60,
         maxTaskRetries: 0,
         maxTransportRetriesPerCall: 2,
+        expectedApiUsd: 356.0,
+        expectedVmHours: 9.25,
+        maxVmHours: 18.0,
+        vmExpectedHourlyRateUsd: 0.2,
+        vmReserveHourlyRateUsd: 0.5,
         reviewBudgetUsd: 0.0,
-        capyVmRuntimeUsd: 16.0,
+        capyVmRuntimeUsd: 9.0,
         dockerComputeUsd: 0.0,
-        outstandingCarryBufferUsd: 18.0,
-        contingencyBufferUsd: 17.7,
-      }),
-      computeStage1BudgetModel({
-        scenarioName: 'all4_cells_cumulative_72cases_tight_opus4_50usd_astra9usd',
-        cells: [
-          { cellId: 'CELL-1', modelId: 'anthropic:claude-opus-5-5', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 4.5 },
-          { cellId: 'CELL-2', modelId: 'anthropic:claude-opus-5-5', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 4.5 },
-          { cellId: 'CELL-3', modelId: 'openai:gpt-6.3-astra', arm: 'minimal_unaided', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 },
-          { cellId: 'CELL-4', modelId: 'openai:gpt-6.3-astra', arm: 'shipped_gstack', blindDefectCount: 14, cleanControlCount: 4, perCaseCapUsd: 9.0 },
-        ],
-        preflightCapUsdByModel: { 'anthropic:claude-opus-5-5': 0.1, 'openai:gpt-6.3-astra': 0.2 },
-        maxTaskRetries: 0,
-        maxTransportRetriesPerCall: 2,
-        reviewBudgetUsd: 0.0,
-        capyVmRuntimeUsd: 16.0,
-        dockerComputeUsd: 0.0,
-        outstandingCarryBufferUsd: 13.5,
-        contingencyBufferUsd: 9.2,
+        restartCrashAllowanceUsd: 18.0,
+        outstandingPriorChargesUsd: 0.0,
+        outstandingCarryBufferUsd: 0.0,
+        contingencyBufferUsd: 24.4,
       }),
     ];
 
