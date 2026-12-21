@@ -9,7 +9,7 @@
  */
 
 import { Database } from 'bun:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
@@ -17,21 +17,30 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readFileSync,
   renameSync,
+  statSync,
   writeSync,
 } from 'node:fs';
 import { request as httpRequest } from 'node:http';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import {
   STAGE0_PAID_CALLS_LOCKED,
   Stage0BudgetExceededError,
+  Stage0CostEnforcer,
   Stage0IntegrityError,
   Stage0PaidCallsLockedError,
   Stage0StoppedError,
+  classifyAuthenticatedProviderPolicyRefusal,
   computeAnthropicRequestUpperBound,
   computeOpenAiResponsesRequestUpperBound,
   lookupStrictModelPrice,
+  parseAnthropicResponseUsage,
+  parseOpenAiResponsesUsage,
   roundMicroUsd,
+  type AuthenticatedPolicyRefusalProvider,
+  type AuthenticatedPolicyRefusalSource,
+  type RecoverStage0PolicyRefusalResult,
 } from '../stage0-cost-guard/index.ts';
 import {
   PINNED_FULL_GSTACK_MANIFEST_SHA256,
@@ -233,6 +242,118 @@ export interface Stage1LaunchLedgerConfig {
   offlineLoopbackDryRun?: boolean;
 }
 
+export interface Stage1TerminatedCaseSnapshot {
+  cell_id: Stage1CellId;
+  case_id: string;
+  termination_class: string;
+  policy_code: string;
+  reservation_id: string;
+  conservative_refusal_charge_usd: number;
+  reason: string;
+  terminated_at_utc: string;
+}
+
+export interface Stage1PolicyRefusalEvent {
+  event_type: 'POLICY_REFUSAL_CONSERVATIVE_CHARGE';
+  event_id: string;
+  run_id: string;
+  cell_id: Stage1CellId;
+  case_id: string;
+  reservation_id: string;
+  provider: AuthenticatedPolicyRefusalProvider;
+  policy_code: string;
+  source: string;
+  termination_class: 'policy_abstention';
+  conservative_refusal_charge_usd: number;
+  settled_api_usd: number;
+  cumulative_spend_usd: number;
+  total_committed_usd: number;
+  stopped: boolean;
+  reason: string;
+  timestamp_utc: string;
+}
+
+export interface Stage1PolicyRefusalOutcome {
+  matched: true;
+  provider: AuthenticatedPolicyRefusalProvider;
+  policy_code: string;
+  source: Exclude<AuthenticatedPolicyRefusalSource, 'persisted_stop_reason'>;
+  termination_class: 'policy_abstention';
+  conservative_refusal_charge_usd: number;
+  reason: string;
+  event: Stage1PolicyRefusalEvent;
+}
+
+export interface RecoverStage1PolicyRefusalOptions {
+  ledgerPath: string;
+  stage0LedgerPath?: string;
+  stage0ReservationId?: string;
+  evidencePath: string;
+  caseId: string;
+  reservationId: string;
+  recoveryToken: string;
+  actualExecVmUsd?: number;
+  additionalPrepInfraUsd?: number;
+}
+
+export interface Stage1RecoveryAuditRecord {
+  recovery_token: string;
+  reservation_id: string;
+  cell_id: Stage1CellId;
+  case_id: string;
+  original_stop_code: string;
+  original_stop_reason: string;
+  policy_code: string;
+  conservative_refusal_charge_usd: number;
+  prev_settled_exec_vm_usd: number;
+  new_settled_exec_vm_usd: number;
+  vm_true_up_delta_usd: number;
+  prev_prep_infra_usd: number;
+  new_prep_infra_usd: number;
+  prep_delta_usd: number;
+  evidence_path: string;
+  evidence_sha256: string;
+  stage0_ledger_path: string | null;
+  recovered_at_utc: string;
+}
+
+export interface Stage1RecoveryConversionInvariant {
+  reserved_in_flight_before_usd: number;
+  reserved_in_flight_after_usd: number;
+  reserved_in_flight_delta_usd: number;
+  conservative_refusal_charge_before_usd: number;
+  conservative_refusal_charge_after_usd: number;
+  conservative_refusal_charge_delta_usd: number;
+  settled_api_before_usd: number;
+  settled_api_after_usd: number;
+  settled_api_delta_usd: number;
+  cumulative_spend_before_usd: number;
+  cumulative_spend_after_usd: number;
+  cumulative_spend_delta_usd: number;
+  total_committed_before_usd: number;
+  total_committed_after_usd: number;
+  total_committed_delta_usd: number;
+  vm_true_up_delta_usd: number;
+  prep_delta_usd: number;
+  net_conversion_committed_delta_usd: number;
+  zero_double_count_verified: true;
+}
+
+export interface RecoverStage1PolicyRefusalResult {
+  schema: 'stage1-policy-refusal-recovery-receipt/1';
+  run_id: string;
+  ledger_path: string;
+  stage0_ledger_path: string | null;
+  audit_record: Stage1RecoveryAuditRecord;
+  conversion_invariant: Stage1RecoveryConversionInvariant;
+  stage1_snapshot_before: Stage1BudgetSnapshot;
+  stage1_snapshot_after: Stage1BudgetSnapshot;
+  stage0_recovery: RecoverStage0PolicyRefusalResult | null;
+  paid_calls_locked: boolean;
+  stage1_code_lock_active: boolean;
+  receipt_path: string;
+}
+
 export interface Stage1BudgetSnapshot {
   run_id: string;
   prep_infra_usd: number;
@@ -242,6 +363,7 @@ export interface Stage1BudgetSnapshot {
   net_full_exec_cap_usd: number;
   stage0_carryover_usd: number;
   settled_api_usd: number;
+  conservative_refusal_charge_usd: number;
   settled_exec_vm_usd: number;
   reserved_in_flight_usd: number;
   exec_vm_reserve_usd: number;
@@ -256,6 +378,7 @@ export interface Stage1BudgetSnapshot {
   stop_code: string | null;
   stop_reason: string | null;
   cell_statuses: Record<Stage1CellId, string>;
+  terminated_cases: Stage1TerminatedCaseSnapshot[];
 }
 
 export interface Stage1ReserveRequest {
@@ -394,6 +517,74 @@ function writeJsonAtomic(filePath: string, payload: unknown): void {
 function appendMilestoneLog(runDir: string, payload: unknown): void {
   const logPath = join(runDir, 'milestones.jsonl');
   appendFileSync(logPath, JSON.stringify(payload) + '\n', 'utf8');
+}
+
+function appendAuditEventLog(runDir: string, payload: unknown): void {
+  const logPath = join(runDir, 'audit-events.jsonl');
+  appendFileSync(logPath, JSON.stringify(payload) + '\n', 'utf8');
+}
+
+function ensureStage1V15Tables(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS policy_refusal_charges (
+      charge_id TEXT PRIMARY KEY,
+      reservation_id TEXT NOT NULL UNIQUE,
+      cell_id TEXT NOT NULL,
+      case_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      policy_code TEXT NOT NULL,
+      amount_usd REAL NOT NULL,
+      reason TEXT NOT NULL,
+      source TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_stage1_policy_refusal_case ON policy_refusal_charges (cell_id, case_id);
+
+    CREATE TABLE IF NOT EXISTS terminated_cases (
+      cell_id TEXT NOT NULL,
+      case_id TEXT NOT NULL,
+      termination_class TEXT NOT NULL,
+      policy_code TEXT NOT NULL,
+      reservation_id TEXT NOT NULL,
+      conservative_refusal_charge_usd REAL NOT NULL,
+      reason TEXT NOT NULL,
+      terminated_at_utc TEXT NOT NULL,
+      PRIMARY KEY (cell_id, case_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS recovery_audit (
+      recovery_token TEXT PRIMARY KEY,
+      reservation_id TEXT NOT NULL UNIQUE,
+      cell_id TEXT NOT NULL,
+      case_id TEXT NOT NULL,
+      original_stop_code TEXT NOT NULL,
+      original_stop_reason TEXT NOT NULL,
+      policy_code TEXT NOT NULL,
+      conservative_refusal_charge_usd REAL NOT NULL,
+      prev_settled_exec_vm_usd REAL NOT NULL,
+      new_settled_exec_vm_usd REAL NOT NULL,
+      vm_true_up_delta_usd REAL NOT NULL,
+      prev_prep_infra_usd REAL NOT NULL,
+      new_prep_infra_usd REAL NOT NULL,
+      prep_delta_usd REAL NOT NULL,
+      evidence_path TEXT NOT NULL,
+      evidence_sha256 TEXT NOT NULL,
+      stage0_ledger_path TEXT,
+      recovered_at_utc TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS audit_events (
+      event_id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      cell_id TEXT,
+      case_id TEXT,
+      reservation_id TEXT,
+      payload_json TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL
+    );
+  `);
 }
 
 function validateNonNegUsd(val: number, label: string): number {
@@ -560,6 +751,7 @@ export class Stage1LaunchLedger {
         PRIMARY KEY (cell_id, case_id)
       );
     `);
+    ensureStage1V15Tables(db);
 
     const nowUtc = new Date().toISOString();
     let emitMilestone1 = false;
@@ -724,57 +916,7 @@ export class Stage1LaunchLedger {
   }
 
   private computeSnapshotInTx(): Stage1BudgetSnapshot {
-    const meta = this.db.query('SELECT * FROM run_meta WHERE id = 1').get() as Record<string, any>;
-    const settledRow = this.db
-      .query("SELECT COALESCE(SUM(settled_usd), 0) AS s FROM reservations WHERE status = 'SETTLED'")
-      .get() as { s: number };
-    const reservedRow = this.db
-      .query("SELECT COALESCE(SUM(reserved_usd), 0) AS r FROM reservations WHERE status IN ('RESERVED', 'UNKNOWN_HALT')")
-      .get() as { r: number };
-    const cellRows = this.db.query('SELECT cell_id, status FROM cells').all() as Array<{ cell_id: Stage1CellId; status: string }>;
-    const cellStatuses: Record<Stage1CellId, string> = {
-      'CELL-1': 'PENDING',
-      'CELL-2': 'PENDING',
-      'CELL-3': 'PENDING',
-      'CELL-4': 'PENDING',
-    };
-    for (const r of cellRows) cellStatuses[r.cell_id] = r.status;
-
-    const prep = roundMicroUsd(Number(meta.prep_infra_usd));
-    const settledApi = roundMicroUsd(Number(settledRow.s));
-    const settledVm = roundMicroUsd(Number(meta.settled_exec_vm_usd));
-    const reservedInFlight = roundMicroUsd(Number(reservedRow.r));
-    const execVmRes = roundMicroUsd(Number(meta.exec_vm_reserve_usd));
-    const restartRes = roundMicroUsd(Number(meta.restart_reserve_usd));
-    const cumulativeSpend = roundMicroUsd(prep + settledApi + settledVm);
-    const totalCommitted = roundMicroUsd(prep + settledApi + settledVm + reservedInFlight + execVmRes + restartRes);
-    const cell1Sub = roundMicroUsd(Number(meta.cell1_all_in_sublimit_usd));
-    const fullCeil = roundMicroUsd(Number(meta.full_all_in_ceiling_usd));
-
-    return {
-      run_id: String(meta.run_id),
-      prep_infra_usd: prep,
-      cell1_all_in_sublimit_usd: cell1Sub,
-      full_all_in_ceiling_usd: fullCeil,
-      net_cell1_exec_cap_usd: roundMicroUsd(Number(meta.net_cell1_exec_cap_usd)),
-      net_full_exec_cap_usd: roundMicroUsd(Number(meta.net_full_exec_cap_usd)),
-      stage0_carryover_usd: 0,
-      settled_api_usd: settledApi,
-      settled_exec_vm_usd: settledVm,
-      reserved_in_flight_usd: reservedInFlight,
-      exec_vm_reserve_usd: execVmRes,
-      restart_reserve_usd: restartRes,
-      cumulative_spend_usd: cumulativeSpend,
-      total_committed_usd: totalCommitted,
-      remaining_cell1_sublimit_usd: roundMicroUsd(Math.max(0, cell1Sub - totalCommitted)),
-      remaining_full_ceiling_usd: roundMicroUsd(Math.max(0, fullCeil - totalCommitted)),
-      paid_calls_locked: Boolean(meta.paid_calls_locked) || this.runtimePaidCallsLocked,
-      calibration_latch: (meta.calibration_latch as Stage1CalibrationLatch | null) ?? null,
-      stopped: Boolean(meta.stopped),
-      stop_code: meta.stop_code ?? null,
-      stop_reason: meta.stop_reason ?? null,
-      cell_statuses: cellStatuses,
-    };
+    return readStage1SnapshotDirect(this.db, this.runtimePaidCallsLocked);
   }
 
   status(): Stage1BudgetSnapshot {
@@ -789,7 +931,7 @@ export class Stage1LaunchLedger {
     try {
       const snap = this.computeSnapshotInTx();
       const newCommitted = roundMicroUsd(
-        snap.prep_infra_usd + snap.settled_api_usd + snap.settled_exec_vm_usd + snap.reserved_in_flight_usd + vmRes + rstRes,
+        snap.cumulative_spend_usd + snap.reserved_in_flight_usd + vmRes + rstRes,
       );
       if (newCommitted > snap.full_all_in_ceiling_usd + FLOAT_EPS) {
         throw new Stage0BudgetExceededError(
@@ -983,6 +1125,17 @@ export class Stage1LaunchLedger {
         }
       }
 
+      // Permanently terminated case check (authenticated policy refusal -> ZERO retries or alternate attempts)
+      const terminated = this.db
+        .query('SELECT termination_class, policy_code, reservation_id FROM terminated_cases WHERE cell_id = ? AND case_id = ?')
+        .get(req.cellId, req.caseId) as { termination_class: string; policy_code: string; reservation_id: string } | null;
+      if (terminated) {
+        throw new Stage0BudgetExceededError(
+          'HE-STAGE1-CASE-POLICY-REFUSED',
+          `${req.cellId}/${req.caseId} is permanently terminated (${terminated.termination_class}, ${terminated.policy_code}, reservation=${terminated.reservation_id}); retries and alternate attempts are forbidden (0 upstream hits).`,
+        );
+      }
+
       // Retry-limit check
       if (attemptIndex > Number(meta.max_retries_per_case)) {
         throw new Stage0BudgetExceededError(
@@ -991,7 +1144,7 @@ export class Stage1LaunchLedger {
         );
       }
 
-      // Per-case cap check (includes settled + unresolved in-flight for this cell/case)
+      // Per-case cap check (includes settled + conservative refusal charges + unresolved in-flight for this cell/case)
       const caseRow = this.db
         .query(`
           SELECT
@@ -1000,7 +1153,10 @@ export class Stage1LaunchLedger {
           FROM reservations WHERE cell_id = ? AND case_id = ?
         `)
         .get(req.cellId, req.caseId) as { s: number; r: number };
-      const nextCaseTotal = roundMicroUsd(Number(caseRow.s) + Number(caseRow.r) + worstCaseUsd);
+      const caseRefusalRow = this.db
+        .query('SELECT COALESCE(SUM(amount_usd), 0) AS c FROM policy_refusal_charges WHERE cell_id = ? AND case_id = ?')
+        .get(req.cellId, req.caseId) as { c: number };
+      const nextCaseTotal = roundMicroUsd(Number(caseRow.s) + Number(caseRefusalRow.c) + Number(caseRow.r) + worstCaseUsd);
       if (nextCaseTotal > perCaseCap + FLOAT_EPS) {
         throw new Stage0BudgetExceededError(
           'HE-STAGE1-CASE-CAP',
@@ -1107,6 +1263,156 @@ export class Stage1LaunchLedger {
     }
   }
 
+  /**
+   * Permanently settles an authenticated terminal provider policy refusal:
+   * charges the FULL reservation amount to conservative_refusal_charge_usd
+   * (strictly distinct from confirmed settled_api_usd), releases reserved_in_flight_usd,
+   * permanently terminates ONLY the affected case (policy_abstention, strict=0, functional=0),
+   * emits a structured POLICY_REFUSAL_CONSERVATIVE_CHARGE audit event, and does NOT trip
+   * global stopped=true unless a hard ceiling was actually exceeded.
+   */
+  settlePolicyRefusalReservation(opts: {
+    reservationId: string;
+    provider: AuthenticatedPolicyRefusalProvider;
+    policyCode: string;
+    source: string;
+    reason: string;
+    kind?: 'preflight' | 'blind_defect' | 'clean_control';
+  }): { snapshot: Stage1BudgetSnapshot; event: Stage1PolicyRefusalEvent } {
+    const nowUtc = new Date().toISOString();
+    const chargeId = `prc-${randomUUID().slice(0, 12)}`;
+    const eventId = `evt-${randomUUID().slice(0, 12)}`;
+    let snapshot: Stage1BudgetSnapshot;
+    let event: Stage1PolicyRefusalEvent;
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db
+        .query('SELECT cell_id, case_id, is_preflight, model_id, reserved_usd, status FROM reservations WHERE reservation_id = ?')
+        .get(opts.reservationId) as {
+        cell_id: Stage1CellId;
+        case_id: string;
+        is_preflight: number;
+        model_id: string;
+        reserved_usd: number;
+        status: string;
+      } | null;
+      if (!row) {
+        throw new Stage0IntegrityError('HE-STAGE1-RESERVATION-MISSING', `Unknown reservation_id: ${opts.reservationId}`);
+      }
+      if (row.status !== 'RESERVED') {
+        throw new Stage0IntegrityError(
+          'HE-STAGE1-RESERVATION-STATE',
+          `Reservation ${opts.reservationId} already in state ${row.status}`,
+        );
+      }
+
+      const conservativeChargeUsd = roundMicroUsd(Number(row.reserved_usd));
+      const trimmedReason = opts.reason.trim().slice(0, 400);
+
+      this.db
+        .query("UPDATE reservations SET status = 'POLICY_REFUSED_CHARGED', settled_usd = 0, settled_at_utc = ? WHERE reservation_id = ?")
+        .run(nowUtc, opts.reservationId);
+
+      this.db
+        .query(`
+          INSERT INTO policy_refusal_charges (
+            charge_id, reservation_id, cell_id, case_id, model_id, provider, policy_code, amount_usd, reason, source, created_at_utc
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          chargeId,
+          opts.reservationId,
+          row.cell_id,
+          row.case_id,
+          row.model_id,
+          opts.provider,
+          opts.policyCode,
+          conservativeChargeUsd,
+          trimmedReason,
+          opts.source,
+          nowUtc,
+        );
+
+      this.db
+        .query(`
+          INSERT OR REPLACE INTO terminated_cases (
+            cell_id, case_id, termination_class, policy_code, reservation_id, conservative_refusal_charge_usd, reason, terminated_at_utc
+          ) VALUES (?, ?, 'policy_abstention', ?, ?, ?, ?, ?)
+        `)
+        .run(row.cell_id, row.case_id, opts.policyCode, opts.reservationId, conservativeChargeUsd, trimmedReason, nowUtc);
+
+      const inferredKind: 'preflight' | 'blind_defect' | 'clean_control' =
+        opts.kind ?? (row.is_preflight === 1 ? 'preflight' : row.case_id.startsWith('CTRL-') ? 'clean_control' : 'blind_defect');
+      const confirmedCaseApi = this.db
+        .query("SELECT COALESCE(SUM(settled_usd), 0) AS s FROM reservations WHERE cell_id = ? AND case_id = ? AND status = 'SETTLED'")
+        .get(row.cell_id, row.case_id) as { s: number };
+      this.db
+        .query(`
+          INSERT OR REPLACE INTO sessions (
+            cell_id, case_id, kind, exit_code, strict_completion, functional_correctness, clean_control_passed, settled_api_usd, completed_at_utc
+          ) VALUES (?, ?, ?, 5, 0, 0, ?, ?, ?)
+        `)
+        .run(
+          row.cell_id,
+          row.case_id,
+          inferredKind,
+          inferredKind === 'clean_control' ? 0 : null,
+          roundMicroUsd(Number(confirmedCaseApi.s)),
+          nowUtc,
+        );
+
+      const postSnap = this.computeSnapshotInTx();
+      if (
+        (row.cell_id === 'CELL-1' && postSnap.total_committed_usd > postSnap.cell1_all_in_sublimit_usd + FLOAT_EPS) ||
+        postSnap.total_committed_usd > postSnap.full_all_in_ceiling_usd + FLOAT_EPS
+      ) {
+        this.db
+          .query(
+            "UPDATE run_meta SET stopped = 1, stop_code = 'HE-STAGE1-SETTLED-OVERAGE', stop_reason = 'Conservative policy refusal charge exceeded ceiling', paid_calls_locked = 1 WHERE id = 1",
+          )
+          .run();
+        this.runtimePaidCallsLocked = true;
+      }
+
+      snapshot = this.computeSnapshotInTx();
+      event = {
+        event_type: 'POLICY_REFUSAL_CONSERVATIVE_CHARGE',
+        event_id: eventId,
+        run_id: this.runId,
+        cell_id: row.cell_id,
+        case_id: row.case_id,
+        reservation_id: opts.reservationId,
+        provider: opts.provider,
+        policy_code: opts.policyCode,
+        source: opts.source,
+        termination_class: 'policy_abstention',
+        conservative_refusal_charge_usd: conservativeChargeUsd,
+        settled_api_usd: snapshot.settled_api_usd,
+        cumulative_spend_usd: snapshot.cumulative_spend_usd,
+        total_committed_usd: snapshot.total_committed_usd,
+        stopped: snapshot.stopped,
+        reason: trimmedReason,
+        timestamp_utc: nowUtc,
+      };
+
+      this.db
+        .query(`
+          INSERT INTO audit_events (event_id, event_type, cell_id, case_id, reservation_id, payload_json, created_at_utc)
+          VALUES (?, 'POLICY_REFUSAL_CONSERVATIVE_CHARGE', ?, ?, ?, ?, ?)
+        `)
+        .run(eventId, row.cell_id, row.case_id, opts.reservationId, JSON.stringify(event), nowUtc);
+
+      this.db.exec('COMMIT');
+    } catch (err) {
+      try { dbRollback(this.db); } catch {}
+      throw err;
+    }
+
+    appendAuditEventLog(this.runDir, event);
+    return { snapshot, event };
+  }
+
   /** Latches full worst-case reservation permanently on ambiguous/failed HTTP response. */
   haltUnknownReservation(reservationId: string, reason: string): Stage1BudgetSnapshot {
     const nowUtc = new Date().toISOString();
@@ -1137,7 +1443,13 @@ export class Stage1LaunchLedger {
     reservation: Stage1ReserveRequest;
     endpointUrl: string;
     parseActualUsd: (statusCode: number, bodyText: string) => number | null;
-  }): Promise<{ reservation: Stage1ReserveReceipt; statusCode: number; bodyText: string; actualUsd: number }> {
+  }): Promise<{
+    reservation: Stage1ReserveReceipt;
+    statusCode: number;
+    bodyText: string;
+    actualUsd: number;
+    policyRefusal?: Stage1PolicyRefusalOutcome;
+  }> {
     const parsedUrl = new URL(opts.endpointUrl);
     const isLoopbackHost = parsedUrl.hostname === '127.0.0.1' || parsedUrl.hostname === 'localhost';
     if (this.offlineLoopbackDryRun && !isLoopbackHost) {
@@ -1153,40 +1465,129 @@ export class Stage1LaunchLedger {
       );
     }
 
+    const spec = getCellSchedule(opts.reservation.cellId);
+
     // Atomic reservation FIRST — throws before opening any socket!
     const resReceipt = this.reserveApiCall(opts.reservation);
 
-    const { statusCode, bodyText } = await new Promise<{ statusCode: number; bodyText: string }>((resP, rejP) => {
-      const req = httpRequest(
-        {
-          hostname: parsedUrl.hostname,
-          port: Number(parsedUrl.port) || 80,
-          path: parsedUrl.pathname + parsedUrl.search,
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'content-length': String(Buffer.byteLength(opts.reservation.requestBodyJson, 'utf8')),
-          },
-          timeout: 15_000,
-        },
-        (res) => {
-          let out = '';
-          res.on('data', (c) => (out += c));
-          res.on('end', () => resP({ statusCode: res.statusCode ?? 0, bodyText: out }));
+    let statusCode: number;
+    let contentType: string;
+    let bodyText: string;
+    let complete: boolean;
+    try {
+      const resp = await new Promise<{ statusCode: number; contentType: string; bodyText: string; complete: boolean }>(
+        (resP, rejP) => {
+          let settledP = false;
+          const finishOk = (v: { statusCode: number; contentType: string; bodyText: string; complete: boolean }) => {
+            if (settledP) return;
+            settledP = true;
+            resP(v);
+          };
+          const finishErr = (e: Error) => {
+            if (settledP) return;
+            settledP = true;
+            rejP(e);
+          };
+          const req = httpRequest(
+            {
+              hostname: parsedUrl.hostname,
+              port: Number(parsedUrl.port) || 80,
+              path: parsedUrl.pathname + parsedUrl.search,
+              method: 'POST',
+              headers: {
+                'content-type': 'application/json',
+                'content-length': String(Buffer.byteLength(opts.reservation.requestBodyJson, 'utf8')),
+              },
+              timeout: 15_000,
+            },
+            (res) => {
+              let out = '';
+              res.on('data', (c) => (out += c));
+              res.on('end', () =>
+                finishOk({
+                  statusCode: res.statusCode ?? 0,
+                  contentType: String(res.headers['content-type'] ?? ''),
+                  bodyText: out,
+                  complete: Boolean(res.complete),
+                }),
+              );
+              res.on('close', () => {
+                if (!settledP) {
+                  finishErr(new Error('upstream response closed prematurely before end'));
+                }
+              });
+              res.on('error', (err) => finishErr(err));
+            },
+          );
+          req.on('error', (err) => finishErr(err));
+          req.on('timeout', () => req.destroy(new Error('loopback request timeout')));
+          req.write(opts.reservation.requestBodyJson);
+          req.end();
         },
       );
-      req.on('error', rejP);
-      req.on('timeout', () => req.destroy(new Error('loopback request timeout')));
-      req.write(opts.reservation.requestBodyJson);
-      req.end();
+      statusCode = resp.statusCode;
+      contentType = resp.contentType;
+      bodyText = resp.bodyText;
+      complete = resp.complete;
+    } catch (err) {
+      const transportReason = `Upstream transport error after reservation: ${err instanceof Error ? err.message : String(err)}`;
+      this.haltUnknownReservation(resReceipt.reservation_id, transportReason);
+      throw new Stage0StoppedError('HE-STAGE1-UNKNOWN-COST', transportReason);
+    }
+
+    // Check strict provider parser for authenticated terminal policy refusals or truncated/errored SSE streams.
+    const providerParsed = (spec.provider === 'openai' ? parseOpenAiResponsesUsage : parseAnthropicResponseUsage)({
+      statusCode,
+      contentType,
+      rawBody: bodyText,
+      complete,
     });
+
+    if (providerParsed.kind === 'policy_refusal') {
+      const { event } = this.settlePolicyRefusalReservation({
+        reservationId: resReceipt.reservation_id,
+        provider: providerParsed.provider,
+        policyCode: providerParsed.policyCode,
+        source: providerParsed.source,
+        reason: providerParsed.reason,
+      });
+      return {
+        reservation: resReceipt,
+        statusCode,
+        bodyText,
+        actualUsd: 0,
+        policyRefusal: {
+          matched: true,
+          provider: providerParsed.provider,
+          policy_code: providerParsed.policyCode,
+          source: providerParsed.source,
+          termination_class: 'policy_abstention',
+          conservative_refusal_charge_usd: resReceipt.reserved_usd,
+          reason: providerParsed.reason,
+          event,
+        },
+      };
+    }
+
+    if (!complete || (contentType.toLowerCase().includes('text/event-stream') && providerParsed.kind === 'unknown_cost')) {
+      const reason =
+        providerParsed.kind === 'unknown_cost'
+          ? providerParsed.reason
+          : `Incomplete HTTP response on status ${statusCode}`;
+      this.haltUnknownReservation(resReceipt.reservation_id, reason);
+      throw new Stage0StoppedError('HE-STAGE1-UNKNOWN-COST', reason);
+    }
 
     const actualUsd = opts.parseActualUsd(statusCode, bodyText);
     if (statusCode < 200 || statusCode >= 300 || actualUsd === null || !Number.isFinite(actualUsd)) {
-      this.haltUnknownReservation(resReceipt.reservation_id, `Ambiguous or error HTTP status ${statusCode}`);
+      const reason =
+        providerParsed.kind === 'unknown_cost'
+          ? providerParsed.reason
+          : `Ambiguous or error HTTP status ${statusCode}`;
+      this.haltUnknownReservation(resReceipt.reservation_id, reason);
       throw new Stage0StoppedError(
         'HE-STAGE1-UNKNOWN-COST',
-        `Halted with full worst-case reservation held after HTTP ${statusCode}`,
+        `Halted with full worst-case reservation held: ${reason}`,
       );
     }
     this.settleReservation(resReceipt.reservation_id, actualUsd);
@@ -1534,3 +1935,629 @@ export async function runSequentialStage1Plan(
     paid_lock_restored_in_finally: finalStatus.paid_calls_locked === true && STAGE1_PAID_CALLS_LOCKED === true,
   };
 }
+
+function parseStrictFiniteNonNegFlag(raw: string, flagName: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed || !NUMBER_STR_RE.test(trimmed)) {
+    throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-INVALID', `Malformed ${flagName} value "${raw}"`);
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || Number.isNaN(num) || num < 0) {
+    throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-INVALID', `${flagName} must be finite and >= 0 (got "${raw}")`);
+  }
+  return roundMicroUsd(num);
+}
+
+export function parseRecoverPolicyRefusalCliArgs(argv: readonly string[]): RecoverStage1PolicyRefusalOptions {
+  let ledgerPath = '';
+  let stage0LedgerPath: string | undefined;
+  let stage0ReservationId: string | undefined;
+  let evidencePath = '';
+  let caseId = '';
+  let reservationId = '';
+  let recoveryToken = '';
+  let actualExecVmUsd: number | undefined;
+  let additionalPrepInfraUsd: number | undefined;
+
+  const takeValue = (flag: string, i: number): { val: string; nextIdx: number } => {
+    const arg = argv[i]!;
+    const eq = arg.indexOf('=');
+    if (eq >= 0) return { val: arg.slice(eq + 1), nextIdx: i };
+    if (i + 1 >= argv.length) {
+      throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', `${flag} requires a value`);
+    }
+    return { val: argv[i + 1]!, nextIdx: i + 1 };
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    const flag = arg.includes('=') ? arg.slice(0, arg.indexOf('=')) : arg;
+    if (flag === '--ledger-path') {
+      const r = takeValue(flag, i);
+      ledgerPath = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--stage0-ledger-path') {
+      const r = takeValue(flag, i);
+      stage0LedgerPath = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--stage0-reservation-id') {
+      const r = takeValue(flag, i);
+      stage0ReservationId = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--evidence-path') {
+      const r = takeValue(flag, i);
+      evidencePath = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--case-id') {
+      const r = takeValue(flag, i);
+      caseId = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--reservation-id') {
+      const r = takeValue(flag, i);
+      reservationId = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--recovery-token') {
+      const r = takeValue(flag, i);
+      recoveryToken = r.val;
+      i = r.nextIdx;
+    } else if (flag === '--actual-exec-vm-usd') {
+      const r = takeValue(flag, i);
+      actualExecVmUsd = parseStrictFiniteNonNegFlag(r.val, '--actual-exec-vm-usd');
+      i = r.nextIdx;
+    } else if (flag === '--additional-prep-infra-usd') {
+      const r = takeValue(flag, i);
+      additionalPrepInfraUsd = parseStrictFiniteNonNegFlag(r.val, '--additional-prep-infra-usd');
+      i = r.nextIdx;
+    } else {
+      throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', `Unknown recover-policy-refusal CLI flag: ${arg}`);
+    }
+  }
+
+  if (!ledgerPath.trim()) throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', 'Missing required --ledger-path');
+  if (!evidencePath.trim()) throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', 'Missing required --evidence-path');
+  if (!caseId.trim()) throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', 'Missing required --case-id');
+  if (!reservationId.trim()) throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', 'Missing required --reservation-id');
+  if (!recoveryToken.trim()) throw new Stage0IntegrityError('HE-STAGE1-CLI-INVALID', 'Missing required --recovery-token');
+
+  return {
+    ledgerPath,
+    ...(stage0LedgerPath ? { stage0LedgerPath } : {}),
+    ...(stage0ReservationId ? { stage0ReservationId } : {}),
+    evidencePath,
+    caseId,
+    reservationId,
+    recoveryToken,
+    ...(actualExecVmUsd !== undefined ? { actualExecVmUsd } : {}),
+    ...(additionalPrepInfraUsd !== undefined ? { additionalPrepInfraUsd } : {}),
+  };
+}
+
+function readStage1SnapshotDirect(db: Database, runtimePaidCallsLocked = false): Stage1BudgetSnapshot {
+  const meta = db.query('SELECT * FROM run_meta WHERE id = 1').get() as Record<string, any>;
+  const settledRow = db
+    .query("SELECT COALESCE(SUM(settled_usd), 0) AS s FROM reservations WHERE status = 'SETTLED'")
+    .get() as { s: number };
+  const refusalRow = db
+    .query('SELECT COALESCE(SUM(amount_usd), 0) AS c FROM policy_refusal_charges')
+    .get() as { c: number };
+  const reservedRow = db
+    .query("SELECT COALESCE(SUM(reserved_usd), 0) AS r FROM reservations WHERE status IN ('RESERVED', 'UNKNOWN_HALT')")
+    .get() as { r: number };
+  const cellRows = db.query('SELECT cell_id, status FROM cells').all() as Array<{ cell_id: Stage1CellId; status: string }>;
+  const cellStatuses: Record<Stage1CellId, string> = {
+    'CELL-1': 'PENDING',
+    'CELL-2': 'PENDING',
+    'CELL-3': 'PENDING',
+    'CELL-4': 'PENDING',
+  };
+  for (const r of cellRows) cellStatuses[r.cell_id] = r.status;
+  const termRows = db
+    .query(
+      'SELECT cell_id, case_id, termination_class, policy_code, reservation_id, conservative_refusal_charge_usd, reason, terminated_at_utc FROM terminated_cases ORDER BY cell_id, case_id',
+    )
+    .all() as Stage1TerminatedCaseSnapshot[];
+
+  const prep = roundMicroUsd(Number(meta.prep_infra_usd));
+  const settledApi = roundMicroUsd(Number(settledRow.s));
+  const conservativeRefusalCharge = roundMicroUsd(Number(refusalRow.c));
+  const settledVm = roundMicroUsd(Number(meta.settled_exec_vm_usd));
+  const reservedInFlight = roundMicroUsd(Number(reservedRow.r));
+  const execVmRes = roundMicroUsd(Number(meta.exec_vm_reserve_usd));
+  const restartRes = roundMicroUsd(Number(meta.restart_reserve_usd));
+  const cumulativeSpend = roundMicroUsd(prep + settledApi + conservativeRefusalCharge + settledVm);
+  const totalCommitted = roundMicroUsd(cumulativeSpend + reservedInFlight + execVmRes + restartRes);
+  const cell1Sub = roundMicroUsd(Number(meta.cell1_all_in_sublimit_usd));
+  const fullCeil = roundMicroUsd(Number(meta.full_all_in_ceiling_usd));
+
+  return {
+    run_id: String(meta.run_id),
+    prep_infra_usd: prep,
+    cell1_all_in_sublimit_usd: cell1Sub,
+    full_all_in_ceiling_usd: fullCeil,
+    net_cell1_exec_cap_usd: roundMicroUsd(Number(meta.net_cell1_exec_cap_usd)),
+    net_full_exec_cap_usd: roundMicroUsd(Number(meta.net_full_exec_cap_usd)),
+    stage0_carryover_usd: 0,
+    settled_api_usd: settledApi,
+    conservative_refusal_charge_usd: conservativeRefusalCharge,
+    settled_exec_vm_usd: settledVm,
+    reserved_in_flight_usd: reservedInFlight,
+    exec_vm_reserve_usd: execVmRes,
+    restart_reserve_usd: restartRes,
+    cumulative_spend_usd: cumulativeSpend,
+    total_committed_usd: totalCommitted,
+    remaining_cell1_sublimit_usd: roundMicroUsd(Math.max(0, cell1Sub - totalCommitted)),
+    remaining_full_ceiling_usd: roundMicroUsd(Math.max(0, fullCeil - totalCommitted)),
+    paid_calls_locked: Boolean(meta.paid_calls_locked) || runtimePaidCallsLocked,
+    calibration_latch: (meta.calibration_latch as Stage1CalibrationLatch | null) ?? null,
+    stopped: Boolean(meta.stopped),
+    stop_code: meta.stop_code ?? null,
+    stop_reason: meta.stop_reason ?? null,
+    cell_statuses: cellStatuses,
+    terminated_cases: termRows.map((tr) => ({
+      ...tr,
+      conservative_refusal_charge_usd: roundMicroUsd(Number(tr.conservative_refusal_charge_usd)),
+    })),
+  };
+}
+
+/**
+ * Audited, deterministic, single-use recovery & monotonic VM/prep reconciliation
+ * for an ALREADY-STOPPED Stage-1 launch ledger (and optional paired Stage-0
+ * cell guard ledger) halted solely by an authenticated provider policy refusal.
+ *
+ * Strictly fail-closed on every precondition, enforces a UNIQUE SQLite single-use
+ * recovery latch, preserves confirmed settled_api_usd unchanged while recording
+ * the full open reservation under conservative_refusal_charge_usd, marks the
+ * refused case permanently terminated (policy_abstention, strict=0, functional=0),
+ * and ALWAYS preserves paid_calls_locked = true.
+ */
+export function recoverStoppedPolicyRefusalLedger(
+  opts: RecoverStage1PolicyRefusalOptions,
+): RecoverStage1PolicyRefusalResult {
+  const token = opts.recoveryToken?.trim() ?? '';
+  if (!token || token.length < 8 || !/^[A-Za-z0-9._:-]{8,128}$/.test(token)) {
+    throw new Stage0IntegrityError(
+      'HE-STAGE1-RECOVERY-INVALID',
+      'recoveryToken must be 8..128 chars matching /^[A-Za-z0-9._:-]+$/',
+    );
+  }
+  const caseId = opts.caseId?.trim() ?? '';
+  const reservationId = opts.reservationId?.trim() ?? '';
+  if (!caseId || !reservationId) {
+    throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-INVALID', 'caseId and reservationId must be non-empty');
+  }
+
+  // 1. Read-only evidence artifact verification & SHA-256 digest (NEVER modifies evidence file).
+  const absEvidencePath = resolve(opts.evidencePath);
+  if (!existsSync(absEvidencePath) || !statSync(absEvidencePath).isFile()) {
+    throw new Stage0IntegrityError(
+      'HE-STAGE1-RECOVERY-EVIDENCE-MISSING',
+      `Read-only evidence artifact not found: ${absEvidencePath}`,
+    );
+  }
+  const evidenceSha256 = createHash('sha256').update(readFileSync(absEvidencePath)).digest('hex');
+
+  // 2. Resolve Stage-1 SQLite path (accepts either stage1-driver.sqlite or containing runDir).
+  const rawLedgerPath = resolve(opts.ledgerPath);
+  if (!existsSync(rawLedgerPath)) {
+    throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-LEDGER-MISSING', `Stage-1 ledger not found: ${rawLedgerPath}`);
+  }
+  const stage1DbPath = statSync(rawLedgerPath).isDirectory()
+    ? join(rawLedgerPath, 'stage1-driver.sqlite')
+    : rawLedgerPath;
+  if (!existsSync(stage1DbPath) || !statSync(stage1DbPath).isFile()) {
+    throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-LEDGER-MISSING', `Stage-1 SQLite file not found: ${stage1DbPath}`);
+  }
+  const stage1RunDir = dirname(stage1DbPath);
+
+  // 3. Validate numeric reconciliation flags up front.
+  const actualExecVmOpt =
+    opts.actualExecVmUsd !== undefined ? validateNonNegUsd(opts.actualExecVmUsd, 'actualExecVmUsd') : undefined;
+  const additionalPrepOpt =
+    opts.additionalPrepInfraUsd !== undefined
+      ? validateNonNegUsd(opts.additionalPrepInfraUsd, 'additionalPrepInfraUsd')
+      : 0;
+
+  // 4. Open optional Stage-0 cell guard ledger and pre-validate BEFORE mutating either DB.
+  let stage0Enforcer: Stage0CostEnforcer | null = null;
+  let absStage0LedgerPath: string | null = null;
+  const stage0ResId = opts.stage0ReservationId?.trim() || reservationId;
+
+  const db = new Database(stage1DbPath, { create: false, readwrite: true });
+  db.exec('PRAGMA busy_timeout = 15000;');
+  db.exec('PRAGMA synchronous = FULL;');
+
+  try {
+    const qc = db.query('PRAGMA quick_check').get() as { quick_check?: string } | null;
+    if (!qc || qc.quick_check !== 'ok') {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-CORRUPT',
+        `Stage-1 SQLite quick_check failed: ${String(qc?.quick_check)}`,
+      );
+    }
+    ensureStage1V15Tables(db);
+
+    // Pre-validate Stage-1 preconditions before touching Stage-0 or Stage-1.
+    const preMeta = db.query('SELECT * FROM run_meta WHERE id = 1').get() as Record<string, any> | null;
+    if (!preMeta) {
+      throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-CORRUPT', 'Stage-1 SQLite missing run_meta row');
+    }
+    if (!preMeta.stopped) {
+      throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-NOT-STOPPED', 'Refusing recovery: Stage-1 ledger is not STOPPED');
+    }
+    if (preMeta.stop_code !== 'HE-STAGE1-UNKNOWN-COST') {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-WRONG-CODE',
+        `Refusing recovery: Stage-1 stop_code must be HE-STAGE1-UNKNOWN-COST (got ${String(preMeta.stop_code)})`,
+      );
+    }
+    const classifiedS1 = classifyAuthenticatedProviderPolicyRefusal({
+      kind: 'stop_reason',
+      stopReason: String(preMeta.stop_reason ?? ''),
+    });
+    if (!classifiedS1) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-NOT-POLICY-REFUSAL',
+        'Refusing recovery: Stage-1 stop_reason does not pass strict authenticated provider policy-refusal classification',
+      );
+    }
+    const existingLatch = db
+      .query('SELECT recovery_token, reservation_id FROM recovery_audit WHERE recovery_token = ? OR reservation_id = ?')
+      .get(token, reservationId) as { recovery_token: string; reservation_id: string } | null;
+    if (existingLatch) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-ALREADY-USED',
+        `Single-use recovery latch triggered: token or reservation (${existingLatch.reservation_id}) already recovered`,
+      );
+    }
+    const resRow = db
+      .query('SELECT * FROM reservations WHERE reservation_id = ?')
+      .get(reservationId) as Record<string, any> | null;
+    if (!resRow) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-RESERVATION-MISSING',
+        `Refusing recovery: reservation_id "${reservationId}" not found in Stage-1 ledger`,
+      );
+    }
+    if (String(resRow.case_id) !== caseId) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-CASE-MISMATCH',
+        `Refusing recovery: reservation "${reservationId}" belongs to case "${String(resRow.case_id)}", not "${caseId}"`,
+      );
+    }
+    if (resRow.status !== 'RESERVED' && resRow.status !== 'UNKNOWN_HALT') {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-RESERVATION-STATE',
+        `Refusing recovery: reservation "${reservationId}" has non-open status "${String(resRow.status)}"`,
+      );
+    }
+    const chargeUsd = roundMicroUsd(Number(resRow.reserved_usd));
+    if (!Number.isFinite(chargeUsd) || chargeUsd <= 0) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-ZERO-AMOUNT',
+        `Refusing recovery: reservation "${reservationId}" has non-positive reserved_usd (${String(resRow.reserved_usd)})`,
+      );
+    }
+    const prevSettledVm = roundMicroUsd(Number(preMeta.settled_exec_vm_usd));
+    const newSettledVm = actualExecVmOpt !== undefined ? actualExecVmOpt : prevSettledVm;
+    if (newSettledVm + FLOAT_EPS < prevSettledVm) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-NONMONOTONIC',
+        `Refusing recovery: --actual-exec-vm-usd ($${newSettledVm.toFixed(6)}) cannot be less than current settled_exec_vm_usd ($${prevSettledVm.toFixed(6)})`,
+      );
+    }
+    const vmDeltaUsd = roundMicroUsd(newSettledVm - prevSettledVm);
+    const prevPrep = roundMicroUsd(Number(preMeta.prep_infra_usd));
+    const newPrep = roundMicroUsd(prevPrep + additionalPrepOpt);
+    const cell1Sub = roundMicroUsd(Number(preMeta.cell1_all_in_sublimit_usd));
+    const fullCeil = roundMicroUsd(Number(preMeta.full_all_in_ceiling_usd));
+    if (newPrep >= cell1Sub - FLOAT_EPS || newPrep >= fullCeil - FLOAT_EPS) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE1-RECOVERY-CAP-EXCEEDED',
+        `Refusing recovery: reconciled prep_infra_usd ($${newPrep.toFixed(6)}) exceeds ceiling`,
+      );
+    }
+    const preSnap = readStage1SnapshotDirect(db);
+    // Reclassifying reserved_in_flight -> conservative_refusal_charge keeps total_committed unchanged before VM + prep deltas.
+    const projectedCommitted = roundMicroUsd(preSnap.total_committed_usd + vmDeltaUsd + additionalPrepOpt);
+    if (projectedCommitted > fullCeil + FLOAT_EPS) {
+      throw new Stage0BudgetExceededError(
+        'HE-STAGE1-FULL-CEILING',
+        `Refusing recovery: reconciled committed total ($${projectedCommitted.toFixed(6)}) exceeds full ceiling ($${fullCeil.toFixed(2)})`,
+      );
+    }
+    if (String(resRow.cell_id) === 'CELL-1' && projectedCommitted > cell1Sub + FLOAT_EPS) {
+      throw new Stage0BudgetExceededError(
+        'HE-STAGE1-CELL1-SUBLIMIT',
+        `Refusing recovery: CELL-1 reconciled committed total ($${projectedCommitted.toFixed(6)}) exceeds Cell-1 sublimit ($${cell1Sub.toFixed(2)})`,
+      );
+    }
+
+    if (opts.stage0LedgerPath) {
+      const rawS0 = resolve(opts.stage0LedgerPath);
+      if (!existsSync(rawS0)) {
+        throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-LEDGER-MISSING', `Stage-0 ledger path not found: ${rawS0}`);
+      }
+      const s0RunDir = statSync(rawS0).isDirectory() ? rawS0 : dirname(rawS0);
+      const s0LockPath = join(s0RunDir, 'stage0-lock.json');
+      if (!existsSync(s0LockPath)) {
+        throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-LEDGER-MISSING', `Missing stage0-lock.json in ${s0RunDir}`);
+      }
+      const lockObj = JSON.parse(readFileSync(s0LockPath, 'utf8')) as { run_id?: string };
+      if (!lockObj.run_id) {
+        throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-CORRUPT', `Invalid stage0-lock.json in ${s0RunDir}`);
+      }
+      absStage0LedgerPath = join(s0RunDir, 'stage0-guard.sqlite');
+      stage0Enforcer = Stage0CostEnforcer.open({ runDir: s0RunDir, runId: lockObj.run_id, resume: true });
+      stage0Enforcer.validatePolicyRefusalRecoveryPreconditions({
+        caseId,
+        reservationId: stage0ResId,
+        recoveryToken: token,
+        evidencePath: absEvidencePath,
+        evidenceSha256,
+      });
+    }
+
+    // 5. Commit Stage-0 recovery first (if provided), then Stage-1 recovery atomically under BEGIN IMMEDIATE.
+    let stage0Recovery: RecoverStage0PolicyRefusalResult | null = null;
+    if (stage0Enforcer) {
+      stage0Recovery = stage0Enforcer.recoverStoppedPolicyRefusal({
+        caseId,
+        reservationId: stage0ResId,
+        recoveryToken: token,
+        evidencePath: absEvidencePath,
+        evidenceSha256,
+      });
+    }
+
+    const recoveredAt = new Date().toISOString();
+    const eventId = `evt-${randomUUID().slice(0, 12)}`;
+    let auditRecord!: Stage1RecoveryAuditRecord;
+    let stage1Before!: Stage1BudgetSnapshot;
+    let stage1After!: Stage1BudgetSnapshot;
+    let conversionInvariant!: Stage1RecoveryConversionInvariant;
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const meta = db.query('SELECT * FROM run_meta WHERE id = 1').get() as Record<string, any>;
+      if (!meta.stopped || meta.stop_code !== 'HE-STAGE1-UNKNOWN-COST') {
+        throw new Stage0IntegrityError('HE-STAGE1-RECOVERY-RACE', 'Stage-1 stopped state changed concurrently');
+      }
+      stage1Before = readStage1SnapshotDirect(db);
+      const origStopCode = String(meta.stop_code);
+      const origStopReason = String(meta.stop_reason ?? '');
+      const cellId = String(resRow.cell_id) as Stage1CellId;
+      const newNetCell1 = roundMicroUsd(cell1Sub - newPrep);
+      const newNetFull = roundMicroUsd(fullCeil - newPrep);
+
+      // Permanently convert open/halted reservation to conservative_refusal_charge_usd (ZERO change to settled_api_usd!).
+      db.query(
+        "UPDATE reservations SET status = 'POLICY_REFUSED_CHARGED', settled_usd = 0, settled_at_utc = ? WHERE reservation_id = ?",
+      ).run(recoveredAt, reservationId);
+
+      db.query(`
+        INSERT INTO policy_refusal_charges (
+          charge_id, reservation_id, cell_id, case_id, model_id, provider, policy_code, amount_usd, reason, source, created_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'audited_single_use_recovery', ?)
+      `).run(
+        `prc-${randomUUID().slice(0, 12)}`,
+        reservationId,
+        cellId,
+        caseId,
+        String(resRow.model_id),
+        classifiedS1.provider,
+        classifiedS1.policy_code,
+        chargeUsd,
+        origStopReason.slice(0, 400),
+        recoveredAt,
+      );
+
+      db.query(`
+        INSERT OR REPLACE INTO terminated_cases (
+          cell_id, case_id, termination_class, policy_code, reservation_id, conservative_refusal_charge_usd, reason, terminated_at_utc
+        ) VALUES (?, ?, 'policy_abstention', ?, ?, ?, ?, ?)
+      `).run(cellId, caseId, classifiedS1.policy_code, reservationId, chargeUsd, origStopReason.slice(0, 400), recoveredAt);
+
+      const inferredKind: 'preflight' | 'blind_defect' | 'clean_control' =
+        Number(resRow.is_preflight) === 1 ? 'preflight' : caseId.startsWith('CTRL-') ? 'clean_control' : 'blind_defect';
+      const confirmedCaseApi = db
+        .query("SELECT COALESCE(SUM(settled_usd), 0) AS s FROM reservations WHERE cell_id = ? AND case_id = ? AND status = 'SETTLED'")
+        .get(cellId, caseId) as { s: number };
+
+      db.query(`
+        INSERT OR REPLACE INTO sessions (
+          cell_id, case_id, kind, exit_code, strict_completion, functional_correctness, clean_control_passed, settled_api_usd, completed_at_utc
+        ) VALUES (?, ?, ?, 5, 0, 0, ?, ?, ?)
+      `).run(
+        cellId,
+        caseId,
+        inferredKind,
+        inferredKind === 'clean_control' ? 0 : null,
+        roundMicroUsd(Number(confirmedCaseApi.s)),
+        recoveredAt,
+      );
+
+      // Apply monotonic VM true-up & incremental prep_infra_usd delta, clear stopped=0, and ALWAYS keep paid_calls_locked=1!
+      db.query(`
+        UPDATE run_meta
+        SET settled_exec_vm_usd = ?,
+            prep_infra_usd = ?,
+            net_cell1_exec_cap_usd = ?,
+            net_full_exec_cap_usd = ?,
+            stopped = 0,
+            stop_code = NULL,
+            stop_reason = NULL,
+            paid_calls_locked = 1
+        WHERE id = 1
+      `).run(newSettledVm, newPrep, newNetCell1, newNetFull);
+
+      auditRecord = {
+        recovery_token: token,
+        reservation_id: reservationId,
+        cell_id: cellId,
+        case_id: caseId,
+        original_stop_code: origStopCode,
+        original_stop_reason: origStopReason,
+        policy_code: classifiedS1.policy_code,
+        conservative_refusal_charge_usd: chargeUsd,
+        prev_settled_exec_vm_usd: prevSettledVm,
+        new_settled_exec_vm_usd: newSettledVm,
+        vm_true_up_delta_usd: vmDeltaUsd,
+        prev_prep_infra_usd: prevPrep,
+        new_prep_infra_usd: newPrep,
+        prep_delta_usd: additionalPrepOpt,
+        evidence_path: absEvidencePath,
+        evidence_sha256: evidenceSha256,
+        stage0_ledger_path: absStage0LedgerPath,
+        recovered_at_utc: recoveredAt,
+      };
+
+      db.query(`
+        INSERT INTO recovery_audit (
+          recovery_token, reservation_id, cell_id, case_id, original_stop_code, original_stop_reason,
+          policy_code, conservative_refusal_charge_usd, prev_settled_exec_vm_usd, new_settled_exec_vm_usd,
+          vm_true_up_delta_usd, prev_prep_infra_usd, new_prep_infra_usd, prep_delta_usd,
+          evidence_path, evidence_sha256, stage0_ledger_path, recovered_at_utc
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        auditRecord.recovery_token,
+        auditRecord.reservation_id,
+        auditRecord.cell_id,
+        auditRecord.case_id,
+        auditRecord.original_stop_code,
+        auditRecord.original_stop_reason,
+        auditRecord.policy_code,
+        auditRecord.conservative_refusal_charge_usd,
+        auditRecord.prev_settled_exec_vm_usd,
+        auditRecord.new_settled_exec_vm_usd,
+        auditRecord.vm_true_up_delta_usd,
+        auditRecord.prev_prep_infra_usd,
+        auditRecord.new_prep_infra_usd,
+        auditRecord.prep_delta_usd,
+        auditRecord.evidence_path,
+        auditRecord.evidence_sha256,
+        auditRecord.stage0_ledger_path,
+        auditRecord.recovered_at_utc,
+      );
+
+      stage1After = readStage1SnapshotDirect(db);
+      const reservedDelta = roundMicroUsd(stage1After.reserved_in_flight_usd - stage1Before.reserved_in_flight_usd);
+      const refusalDelta = roundMicroUsd(
+        stage1After.conservative_refusal_charge_usd - stage1Before.conservative_refusal_charge_usd,
+      );
+      const settledApiDelta = roundMicroUsd(stage1After.settled_api_usd - stage1Before.settled_api_usd);
+      const cumulativeDelta = roundMicroUsd(stage1After.cumulative_spend_usd - stage1Before.cumulative_spend_usd);
+      const totalCommittedDelta = roundMicroUsd(stage1After.total_committed_usd - stage1Before.total_committed_usd);
+      const netConversionCommittedDelta = roundMicroUsd(totalCommittedDelta - vmDeltaUsd - additionalPrepOpt);
+
+      if (
+        Math.abs(netConversionCommittedDelta) > FLOAT_EPS ||
+        Math.abs(settledApiDelta) > FLOAT_EPS ||
+        Math.abs(reservedDelta + refusalDelta) > FLOAT_EPS ||
+        Math.abs(refusalDelta - chargeUsd) > FLOAT_EPS
+      ) {
+        throw new Stage0IntegrityError(
+          'HE-STAGE1-RECOVERY-DOUBLE-COUNT',
+          `Zero-double-count conversion invariant violated (net_conversion=${netConversionCommittedDelta.toFixed(6)}, settled_api_delta=${settledApiDelta.toFixed(6)}, reserved_delta=${reservedDelta.toFixed(6)}, refusal_delta=${refusalDelta.toFixed(6)})`,
+        );
+      }
+
+      conversionInvariant = {
+        reserved_in_flight_before_usd: stage1Before.reserved_in_flight_usd,
+        reserved_in_flight_after_usd: stage1After.reserved_in_flight_usd,
+        reserved_in_flight_delta_usd: reservedDelta,
+        conservative_refusal_charge_before_usd: stage1Before.conservative_refusal_charge_usd,
+        conservative_refusal_charge_after_usd: stage1After.conservative_refusal_charge_usd,
+        conservative_refusal_charge_delta_usd: refusalDelta,
+        settled_api_before_usd: stage1Before.settled_api_usd,
+        settled_api_after_usd: stage1After.settled_api_usd,
+        settled_api_delta_usd: settledApiDelta,
+        cumulative_spend_before_usd: stage1Before.cumulative_spend_usd,
+        cumulative_spend_after_usd: stage1After.cumulative_spend_usd,
+        cumulative_spend_delta_usd: cumulativeDelta,
+        total_committed_before_usd: stage1Before.total_committed_usd,
+        total_committed_after_usd: stage1After.total_committed_usd,
+        total_committed_delta_usd: totalCommittedDelta,
+        vm_true_up_delta_usd: vmDeltaUsd,
+        prep_delta_usd: additionalPrepOpt,
+        net_conversion_committed_delta_usd: netConversionCommittedDelta,
+        zero_double_count_verified: true,
+      };
+
+      if (stage1After.total_committed_usd > stage1After.full_all_in_ceiling_usd + FLOAT_EPS) {
+        throw new Stage0BudgetExceededError(
+          'HE-STAGE1-FULL-CEILING',
+          `Post-recovery committed total ($${stage1After.total_committed_usd.toFixed(6)}) exceeds ceiling`,
+        );
+      }
+
+      db.query(`
+        INSERT INTO audit_events (event_id, event_type, cell_id, case_id, reservation_id, payload_json, created_at_utc)
+        VALUES (?, 'POLICY_REFUSAL_RECOVERY_COMPLETED', ?, ?, ?, ?, ?)
+      `).run(eventId, cellId, caseId, reservationId, JSON.stringify({ audit_record: auditRecord, stage1_snapshot_after: stage1After }), recoveredAt);
+
+      db.exec('COMMIT');
+    } catch (err) {
+      try { dbRollback(db); } catch {}
+      throw err;
+    }
+
+    const safeTokenFile = token.replace(/[^A-Za-z0-9._-]/g, '_');
+    const receiptPath = join(stage1RunDir, `recovery-receipt-${safeTokenFile}.json`);
+    const result: RecoverStage1PolicyRefusalResult = {
+      schema: 'stage1-policy-refusal-recovery-receipt/1',
+      run_id: stage1After.run_id,
+      ledger_path: stage1DbPath,
+      stage0_ledger_path: absStage0LedgerPath,
+      audit_record: auditRecord,
+      conversion_invariant: conversionInvariant,
+      stage1_snapshot_before: stage1Before,
+      stage1_snapshot_after: stage1After,
+      stage0_recovery: stage0Recovery,
+      paid_calls_locked: stage1After.paid_calls_locked === true,
+      stage1_code_lock_active: STAGE1_PAID_CALLS_LOCKED,
+      receipt_path: receiptPath,
+    };
+
+    writeJsonAtomic(receiptPath, result);
+    appendAuditEventLog(stage1RunDir, {
+      event_type: 'POLICY_REFUSAL_RECOVERY_COMPLETED',
+      event_id: eventId,
+      ...result,
+    });
+    return result;
+  } finally {
+    if (stage0Enforcer) {
+      stage0Enforcer.close();
+    }
+    db.close();
+  }
+}
+
+if (import.meta.main) {
+  const argv = process.argv.slice(2);
+  const sub = argv[0];
+  if (sub === 'recover-policy-refusal') {
+    try {
+      const parsed = parseRecoverPolicyRefusalCliArgs(argv.slice(1));
+      const res = recoverStoppedPolicyRefusalLedger(parsed);
+      process.stdout.write(JSON.stringify(res, null, 2) + '\n');
+      process.exit(0);
+    } catch (err) {
+      const code = (err as { code?: string })?.code ?? 'HE-STAGE1-RECOVERY-FAILED';
+      const msg = err instanceof Error ? err.message : String(err);
+      process.stderr.write(JSON.stringify({ ok: false, code, error: msg }) + '\n');
+      process.exit(22);
+    }
+  } else {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        code: 'HE-STAGE1-CLI-USAGE',
+        error: 'Supported CLI subcommand: recover-policy-refusal --ledger-path <p> --evidence-path <p> --case-id <id> --reservation-id <id> --recovery-token <tok> [--stage0-ledger-path <p>] [--stage0-reservation-id <id>] [--actual-exec-vm-usd <usd>] [--additional-prep-infra-usd <usd>]',
+      }) + '\n',
+    );
+    process.exit(2);
+  }
+}
+

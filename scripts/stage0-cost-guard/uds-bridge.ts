@@ -51,6 +51,8 @@ import {
   Stage0IntegrityError,
   Stage0PaidCallsLockedError,
   Stage0StoppedError,
+  classifyAuthenticatedProviderPolicyRefusal,
+  type AuthenticatedPolicyRefusalSource,
   type TokenUsage,
 } from './types.ts';
 
@@ -107,14 +109,22 @@ export interface UdsBridgeAuditEntry {
   url: string;
   decision: 'forwarded' | 'blocked';
   status: number;
+  event_type?: 'POLICY_REFUSAL_CONSERVATIVE_CHARGE';
   reason?: string;
   error_code?: string;
+  policy_code?: string;
   reservation_id?: string;
   max_possible_call_usd?: number;
   actual_usd?: number;
+  conservative_refusal_charge_usd?: number;
   settlement_status?: string;
   stop_reason?: string | null;
-  termination_class?: 'completed' | 'output_length_truncation' | 'unbilled_error' | 'unknown_cost';
+  termination_class?:
+    | 'completed'
+    | 'output_length_truncation'
+    | 'policy_abstention'
+    | 'unbilled_error'
+    | 'unknown_cost';
   policy_abstention?: boolean;
   stopped?: boolean;
 }
@@ -132,6 +142,14 @@ export type ParsedAnthropicUsageResult =
       stopReason?: string | null;
       terminationClass?: 'completed' | 'output_length_truncation';
       policyAbstention?: boolean;
+    }
+  | {
+      kind: 'policy_refusal';
+      provider: 'openai' | 'anthropic';
+      source: Exclude<AuthenticatedPolicyRefusalSource, 'persisted_stop_reason'>;
+      policyCode: string;
+      matchedSignature: string;
+      reason: string;
     }
   | { kind: 'unbilled_error'; retryable: boolean; reason: string }
   | { kind: 'unknown_cost'; reason: string };
@@ -232,7 +250,49 @@ export function parseAnthropicResponseUsage(input: {
 
   const ct = input.contentType.toLowerCase();
 
-  // Handle verified unbilled provider refusal envelopes (4xx and 529 overloaded_error only).
+  // HTTP 400: authenticate explicit provider policy refusal -> conservative refusal charge; generic 400 non-policy lacking usage fails closed as unknown_cost.
+  if (input.statusCode === 400) {
+    try {
+      const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
+      const hasUsage = parsed && typeof parsed === 'object' && 'usage' in parsed && parsed.usage !== null && parsed.usage !== undefined;
+      const isAnthropicError = parsed && typeof parsed === 'object' && (parsed.type === 'error' || (typeof parsed.error === 'object' && parsed.error !== null));
+      if (isAnthropicError && !hasUsage) {
+        const errObj =
+          parsed.error && typeof parsed.error === 'object' && !Array.isArray(parsed.error)
+            ? (parsed.error as Record<string, unknown>)
+            : parsed;
+        const refusal = classifyAuthenticatedProviderPolicyRefusal({
+          kind: 'wire',
+          provider: 'anthropic',
+          source: 'anthropic_http_400',
+          statusCode: 400,
+          errorObject: errObj,
+        });
+        if (refusal) {
+          return {
+            kind: 'policy_refusal',
+            provider: 'anthropic',
+            source: 'anthropic_http_400',
+            policyCode: refusal.policy_code,
+            matchedSignature: refusal.matched_signature,
+            reason: `Anthropic HTTP 400 policy refusal: ${JSON.stringify(errObj).slice(0, 200)}`,
+          };
+        }
+        return {
+          kind: 'unknown_cost',
+          reason: `HTTP 400 Anthropic non-policy error lacked usage: ${JSON.stringify(errObj).slice(0, 160)}`,
+        };
+      }
+    } catch {
+      // Non-JSON error body fails closed as unknown cost
+    }
+    return {
+      kind: 'unknown_cost',
+      reason: 'HTTP 400 response lacked an authenticated Anthropic policy refusal or usage envelope',
+    };
+  }
+
+  // Handle verified unbilled provider refusal envelopes (other 4xx and 529 overloaded_error only).
   if (UNBILLED_4XX_STATUSES.has(input.statusCode) || input.statusCode === 529) {
     try {
       const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
@@ -281,6 +341,27 @@ export function parseAnthropicResponseUsage(input: {
         return { kind: 'unknown_cost', reason: 'unparseable JSON frame in Anthropic SSE stream' };
       }
       if (ev.type === 'error') {
+        const errObj =
+          ev.error && typeof ev.error === 'object' && !Array.isArray(ev.error)
+            ? (ev.error as Record<string, unknown>)
+            : ev;
+        const refusal = classifyAuthenticatedProviderPolicyRefusal({
+          kind: 'wire',
+          provider: 'anthropic',
+          source: 'anthropic_sse_error',
+          statusCode: input.statusCode,
+          errorObject: errObj,
+        });
+        if (refusal) {
+          return {
+            kind: 'policy_refusal',
+            provider: 'anthropic',
+            source: 'anthropic_sse_error',
+            policyCode: refusal.policy_code,
+            matchedSignature: refusal.matched_signature,
+            reason: `Anthropic SSE stream emitted error event: ${JSON.stringify(errObj).slice(0, 200)}`,
+          };
+        }
         sawSseError = JSON.stringify(ev.error ?? ev).slice(0, 200);
         break;
       }
@@ -505,6 +586,45 @@ export function parseOpenAiResponsesUsage(input: {
   }
   const ct = input.contentType.toLowerCase();
 
+  // HTTP 400: explicit authenticated provider policy refusal -> conservative refusal charge; generic 400 non-policy lacking usage fails closed as unknown_cost.
+  if (input.statusCode === 400) {
+    try {
+      const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
+      const isErr = parsed && typeof parsed === 'object' && typeof parsed.error === 'object' && parsed.error !== null && !Array.isArray(parsed.error);
+      const hasUsage = parsed && typeof parsed === 'object' && 'usage' in parsed && parsed.usage !== null && parsed.usage !== undefined;
+      if (isErr && !hasUsage) {
+        const errObj = parsed.error as Record<string, unknown>;
+        const refusal = classifyAuthenticatedProviderPolicyRefusal({
+          kind: 'wire',
+          provider: 'openai',
+          source: 'openai_http_400',
+          statusCode: 400,
+          errorObject: errObj,
+        });
+        if (refusal) {
+          return {
+            kind: 'policy_refusal',
+            provider: 'openai',
+            source: 'openai_http_400',
+            policyCode: refusal.policy_code,
+            matchedSignature: refusal.matched_signature,
+            reason: `OpenAI HTTP 400 policy refusal: ${JSON.stringify(errObj).slice(0, 200)}`,
+          };
+        }
+        return {
+          kind: 'unknown_cost',
+          reason: `HTTP 400 OpenAI non-policy error lacked usage: ${JSON.stringify(errObj).slice(0, 160)}`,
+        };
+      }
+    } catch {
+      // Fail closed
+    }
+    return {
+      kind: 'unknown_cost',
+      reason: 'HTTP 400 OpenAI response lacked an authenticated policy refusal or usage envelope',
+    };
+  }
+
   if (UNBILLED_4XX_STATUSES.has(input.statusCode) || input.statusCode === 529) {
     try {
       const parsed = JSON.parse(input.rawBody) as Record<string, unknown>;
@@ -544,9 +664,59 @@ export function parseOpenAiResponsesUsage(input: {
         return { kind: 'unknown_cost', reason: 'unparseable JSON frame in OpenAI Responses SSE stream' };
       }
       if (ev.type === 'error') {
+        const errObj =
+          ev.error && typeof ev.error === 'object' && !Array.isArray(ev.error)
+            ? (ev.error as Record<string, unknown>)
+            : ev;
+        const refusal = classifyAuthenticatedProviderPolicyRefusal({
+          kind: 'wire',
+          provider: 'openai',
+          source: 'openai_responses_sse_error',
+          statusCode: input.statusCode,
+          errorObject: errObj,
+        });
+        if (refusal) {
+          return {
+            kind: 'policy_refusal',
+            provider: 'openai',
+            source: 'openai_responses_sse_error',
+            policyCode: refusal.policy_code,
+            matchedSignature: refusal.matched_signature,
+            reason: `OpenAI Responses SSE emitted error event: ${JSON.stringify(errObj).slice(0, 200)}`,
+          };
+        }
         return { kind: 'unknown_cost', reason: `OpenAI Responses SSE emitted error event: ${JSON.stringify(ev.error ?? ev).slice(0, 160)}` };
       }
       if (ev.type === 'response.failed') {
+        const respObj =
+          ev.response && typeof ev.response === 'object' && !Array.isArray(ev.response)
+            ? (ev.response as Record<string, unknown>)
+            : null;
+        const errCandidate =
+          respObj && respObj.error && typeof respObj.error === 'object' && !Array.isArray(respObj.error)
+            ? (respObj.error as Record<string, unknown>)
+            : ev.error && typeof ev.error === 'object' && !Array.isArray(ev.error)
+              ? (ev.error as Record<string, unknown>)
+              : null;
+        if (errCandidate) {
+          const refusal = classifyAuthenticatedProviderPolicyRefusal({
+            kind: 'wire',
+            provider: 'openai',
+            source: 'openai_responses_failed',
+            statusCode: input.statusCode,
+            errorObject: errCandidate,
+          });
+          if (refusal) {
+            return {
+              kind: 'policy_refusal',
+              provider: 'openai',
+              source: 'openai_responses_failed',
+              policyCode: refusal.policy_code,
+              matchedSignature: refusal.matched_signature,
+              reason: `OpenAI Responses SSE emitted response.failed: ${JSON.stringify(errCandidate).slice(0, 200)}`,
+            };
+          }
+        }
         return { kind: 'unknown_cost', reason: 'OpenAI Responses SSE emitted response.failed with unconfirmed billing' };
       }
       if (ev.type === 'response.completed' || ev.type === 'response.incomplete') {
@@ -570,6 +740,29 @@ export function parseOpenAiResponsesUsage(input: {
     }
     finalResponse = parsed as Record<string, unknown>;
     if (finalResponse.status === 'failed') {
+      const errObj =
+        finalResponse.error && typeof finalResponse.error === 'object' && !Array.isArray(finalResponse.error)
+          ? (finalResponse.error as Record<string, unknown>)
+          : null;
+      if (errObj) {
+        const refusal = classifyAuthenticatedProviderPolicyRefusal({
+          kind: 'wire',
+          provider: 'openai',
+          source: 'openai_responses_failed',
+          statusCode: input.statusCode,
+          errorObject: errObj,
+        });
+        if (refusal) {
+          return {
+            kind: 'policy_refusal',
+            provider: 'openai',
+            source: 'openai_responses_failed',
+            policyCode: refusal.policy_code,
+            matchedSignature: refusal.matched_signature,
+            reason: `OpenAI Responses returned status=failed: ${JSON.stringify(errObj).slice(0, 200)}`,
+          };
+        }
+      }
       return { kind: 'unknown_cost', reason: 'OpenAI Responses returned status=failed' };
     }
   }
@@ -992,6 +1185,39 @@ export async function startUdsProxyBridge(opts: UdsProxyBridgeOptions): Promise<
             ...(outcome.stopReason !== undefined ? { stop_reason: outcome.stopReason } : {}),
             ...(outcome.terminationClass !== undefined ? { termination_class: outcome.terminationClass } : {}),
             ...(outcome.policyAbstention ? { policy_abstention: true } : {}),
+            stopped: settledRes.stopped,
+          });
+          return;
+        }
+
+        if (outcome.kind === 'policy_refusal') {
+          lastRetryableError = null;
+          const settledRes = enforcer.settle({
+            reservationId: reservation.reservation_id,
+            modelId: bound.modelId,
+            policyRefusal: {
+              provider: outcome.provider,
+              policyCode: outcome.policyCode,
+              source: outcome.source,
+              reason: outcome.reason,
+            },
+          });
+          audit.push({
+            at: new Date().toISOString(),
+            method,
+            url: pathname,
+            decision: 'forwarded',
+            status: statusCode,
+            event_type: 'POLICY_REFUSAL_CONSERVATIVE_CHARGE',
+            reason: outcome.reason,
+            policy_code: outcome.policyCode,
+            reservation_id: reservation.reservation_id,
+            max_possible_call_usd: bound.maxPossibleCallUsd,
+            actual_usd: settledRes.actual_total_usd,
+            conservative_refusal_charge_usd: settledRes.conservative_refusal_charge_usd,
+            settlement_status: settledRes.status,
+            termination_class: 'policy_abstention',
+            policy_abstention: true,
             stopped: settledRes.stopped,
           });
           return;

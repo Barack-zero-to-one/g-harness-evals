@@ -45,6 +45,7 @@ import {
 } from './pricing.ts';
 import {
   STAGE0_DEFAULT_CONFIG,
+  classifyAuthenticatedProviderPolicyRefusal,
   STAGE0_LOCK_SCHEMA,
   STAGE0_PAID_CALLS_LOCKED,
   STAGE0_STATUS_SCHEMA,
@@ -61,12 +62,15 @@ import {
   type OverheadCategory,
   type RecordVmOverheadInput,
   type RecordVmOverheadResult,
+  type RecoverStage0PolicyRefusalInput,
+  type RecoverStage0PolicyRefusalResult,
   type ReserveInput,
   type ReserveResult,
   type SettleInput,
   type SettleResult,
   type Stage0EnforcerConfig,
   type Stage0LockRecord,
+  type TerminatedCaseSnapshot,
 } from './types.ts';
 
 const FLOAT_EPS = 1e-9;
@@ -325,6 +329,49 @@ function initSchema(db: Database): void {
       created_at TEXT NOT NULL
     );
   `);
+  ensurePolicyRefusalTables(db);
+}
+
+function ensurePolicyRefusalTables(db: Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS policy_refusal_charges (
+      id TEXT PRIMARY KEY,
+      reservation_id TEXT NOT NULL UNIQUE,
+      case_id TEXT NOT NULL,
+      model_id TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      policy_code TEXT NOT NULL,
+      amount_usd REAL NOT NULL,
+      reason TEXT NOT NULL,
+      source TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_policy_refusal_charges_case ON policy_refusal_charges (case_id);
+
+    CREATE TABLE IF NOT EXISTS terminated_cases (
+      case_id TEXT PRIMARY KEY,
+      reason_code TEXT NOT NULL,
+      policy_code TEXT NOT NULL,
+      reservation_id TEXT NOT NULL,
+      conservative_charge_usd REAL NOT NULL,
+      reason TEXT NOT NULL,
+      terminated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS recovery_audit (
+      recovery_token TEXT PRIMARY KEY,
+      reservation_id TEXT NOT NULL UNIQUE,
+      case_id TEXT NOT NULL,
+      original_stop_code TEXT NOT NULL,
+      original_stop_reason TEXT NOT NULL,
+      policy_code TEXT NOT NULL,
+      conservative_refusal_charge_usd REAL NOT NULL,
+      evidence_path TEXT NOT NULL,
+      evidence_sha256 TEXT NOT NULL,
+      recovered_at TEXT NOT NULL
+    );
+  `);
 }
 
 function validateConfig(cfg: Stage0EnforcerConfig): void {
@@ -545,6 +592,7 @@ export class Stage0CostEnforcer {
         );
       }
 
+      ensurePolicyRefusalTables(db);
       return new Stage0CostEnforcer(runDir, opts.runId, lockPath, guardDbPath, ledgerPath, db, budgetRun);
     }
 
@@ -675,6 +723,7 @@ export class Stage0CostEnforcer {
 
   private computeTotalsTx(): {
     settledApiUsd: number;
+    conservativeRefusalChargeUsd: number;
     unresolvedApiUsd: number;
     settledResVmUsd: number;
     unresolvedResVmUsd: number;
@@ -702,10 +751,12 @@ export class Stage0CostEnforcer {
       total_cnt: number;
     };
 
+    const refAgg = this.db.query('SELECT COALESCE(SUM(amount_usd), 0) AS ref_usd FROM policy_refusal_charges').get() as { ref_usd: number };
     const ovAgg = this.db.query('SELECT COALESCE(SUM(amount_usd), 0) AS ov FROM overhead_charges').get() as { ov: number };
     const unkAgg = this.db.query('SELECT COALESCE(SUM(amount_usd), 0) AS unk FROM unknown_liabilities').get() as { unk: number };
 
     const settledApiUsd = roundMicroUsd(resAgg.settled_api);
+    const conservativeRefusalChargeUsd = roundMicroUsd(refAgg.ref_usd);
     const unresolvedApiUsd = roundMicroUsd(resAgg.unresolved_api);
     const settledResVmUsd = roundMicroUsd(resAgg.settled_vm);
     const unresolvedResVmUsd = roundMicroUsd(resAgg.unresolved_vm);
@@ -714,6 +765,7 @@ export class Stage0CostEnforcer {
 
     const totalCommittedUsd = roundMicroUsd(
       settledApiUsd +
+        conservativeRefusalChargeUsd +
         unresolvedApiUsd +
         settledResVmUsd +
         unresolvedResVmUsd +
@@ -723,6 +775,7 @@ export class Stage0CostEnforcer {
 
     return {
       settledApiUsd,
+      conservativeRefusalChargeUsd,
       unresolvedApiUsd,
       settledResVmUsd,
       unresolvedResVmUsd,
@@ -738,6 +791,7 @@ export class Stage0CostEnforcer {
     turnsCount: number;
     retriesCount: number;
     settledUsd: number;
+    conservativeRefusalChargeUsd: number;
     unresolvedUsd: number;
     overheadUsd: number;
     unknownLiabilityUsd: number;
@@ -761,19 +815,26 @@ export class Stage0CostEnforcer {
       has_preflight: number;
     };
 
+    const ref = this.db
+      .query('SELECT COALESCE(SUM(amount_usd), 0) AS ref_usd FROM policy_refusal_charges WHERE case_id = ?')
+      .get(caseId) as { ref_usd: number };
     const ov = this.db.query('SELECT COALESCE(SUM(amount_usd), 0) AS ov FROM overhead_charges WHERE case_id = ?').get(caseId) as { ov: number };
     const unk = this.db.query('SELECT COALESCE(SUM(amount_usd), 0) AS unk FROM unknown_liabilities WHERE case_id = ?').get(caseId) as { unk: number };
 
     const settledUsd = roundMicroUsd(r.settled_usd);
+    const conservativeRefusalChargeUsd = roundMicroUsd(ref.ref_usd);
     const unresolvedUsd = roundMicroUsd(r.unresolved_usd);
     const overheadUsd = roundMicroUsd(ov.ov);
     const unknownLiabilityUsd = roundMicroUsd(unk.unk);
-    const committedUsd = roundMicroUsd(settledUsd + unresolvedUsd + overheadUsd + unknownLiabilityUsd);
+    const committedUsd = roundMicroUsd(
+      settledUsd + conservativeRefusalChargeUsd + unresolvedUsd + overheadUsd + unknownLiabilityUsd,
+    );
 
     return {
       turnsCount: Number(r.turns_cnt),
       retriesCount: Number(r.retries_cnt),
       settledUsd,
+      conservativeRefusalChargeUsd,
       unresolvedUsd,
       overheadUsd,
       unknownLiabilityUsd,
@@ -847,6 +908,16 @@ export class Stage0CostEnforcer {
         throw new Stage0StoppedError(
           meta.stop_code ?? 'HE-STAGE0-STOPPED',
           `Run ${meta.run_id} is permanently STOPPED (${meta.stop_code ?? 'STOPPED'}): ${meta.stop_reason ?? 'halted'}. No further reservations are permitted.`,
+        );
+      }
+
+      const terminatedCase = this.db
+        .query('SELECT reason_code, policy_code, reservation_id FROM terminated_cases WHERE case_id = ?')
+        .get(input.caseId) as { reason_code: string; policy_code: string; reservation_id: string } | null;
+      if (terminatedCase) {
+        throw new Stage0BudgetExceededError(
+          terminatedCase.reason_code || 'HE-STAGE0-CASE-POLICY-REFUSED',
+          `Case ${input.caseId} is permanently terminated after authenticated provider policy refusal (${terminatedCase.policy_code}, reservation=${terminatedCase.reservation_id}); retries and alternate attempts are forbidden.`,
         );
       }
 
@@ -1097,6 +1168,89 @@ export class Stage0CostEnforcer {
           actual_vm_usd: actualVmUsd,
           actual_total_usd: actualTotalUsd,
           overshoot_usd: 0,
+          stopped: updatedMeta.stopped === 1,
+          stop_code: updatedMeta.stop_code,
+          stop_reason: updatedMeta.stop_reason,
+          total_committed_usd: totals.totalCommittedUsd,
+          total_remaining_usd: roundMicroUsd(Math.max(0, meta.hard_ceiling_usd - totals.totalCommittedUsd)),
+        };
+      }
+
+      // Case 1b: Authenticated terminal provider policy refusal -> permanently charge full reservation into conservative_refusal_charge_usd, terminate ONLY this case, do NOT trip global STOPPED.
+      if (
+        input.policyRefusal &&
+        !input.usageUnknown &&
+        !input.unbilledError &&
+        !vmInvalidReason &&
+        input.modelId === row.model_id &&
+        input.policyRefusal.policyCode.trim().length > 0 &&
+        input.policyRefusal.reason.trim().length > 0
+      ) {
+        const conservativeChargeUsd = roundMicroUsd(row.reserved_api_usd);
+        const actualVmOnlyUsd = roundMicroUsd(actualVmUsd);
+
+        this.db.query(`
+          UPDATE reservations
+          SET actual_api_usd = 0, actual_vm_usd = ?, actual_total_usd = ?,
+              status = 'charged-reservation', settled_at = ?
+          WHERE id = ?
+        `).run(actualVmOnlyUsd, actualVmOnlyUsd, settledAt, row.id);
+
+        this.db.query(`
+          INSERT INTO policy_refusal_charges (
+            id, reservation_id, case_id, model_id, provider, policy_code, amount_usd, reason, source, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          `prc-${randomUUID()}`,
+          row.id,
+          row.case_id,
+          row.model_id,
+          input.policyRefusal.provider,
+          input.policyRefusal.policyCode.trim(),
+          conservativeChargeUsd,
+          input.policyRefusal.reason.trim().slice(0, 400),
+          input.policyRefusal.source.trim(),
+          settledAt,
+        );
+
+        this.db.query(`
+          INSERT OR IGNORE INTO terminated_cases (
+            case_id, reason_code, policy_code, reservation_id, conservative_charge_usd, reason, terminated_at
+          ) VALUES (?, 'HE-STAGE0-CASE-POLICY-REFUSED', ?, ?, ?, ?, ?)
+        `).run(
+          row.case_id,
+          input.policyRefusal.policyCode.trim(),
+          row.id,
+          conservativeChargeUsd,
+          input.policyRefusal.reason.trim().slice(0, 400),
+          settledAt,
+        );
+
+        if (row.ledger_entry_id) {
+          this.budgetRun.settle(row.ledger_entry_id, null);
+        }
+
+        const totals = this.computeTotalsTx();
+        if (totals.totalCommittedUsd > meta.hard_ceiling_usd + FLOAT_EPS) {
+          this.latchStoppedTx(
+            'HE-STAGE0-OVERAGE',
+            `Conservative policy refusal charge on ${row.id} pushed total to $${totals.totalCommittedUsd.toFixed(6)} > ceiling $${meta.hard_ceiling_usd.toFixed(2)}`,
+            row.id,
+          );
+        }
+
+        const updatedMeta = this.getMeta();
+        return {
+          reservation_id: row.id,
+          case_id: row.case_id,
+          status: 'policy-refusal-conservative-charge',
+          reserved_total_usd: row.reserved_total_usd,
+          actual_api_usd: 0,
+          conservative_refusal_charge_usd: conservativeChargeUsd,
+          actual_vm_usd: actualVmOnlyUsd,
+          actual_total_usd: actualVmOnlyUsd,
+          overshoot_usd: 0,
+          case_terminated: true,
           stopped: updatedMeta.stopped === 1,
           stop_code: updatedMeta.stop_code,
           stop_reason: updatedMeta.stop_reason,
@@ -1441,6 +1595,224 @@ export class Stage0CostEnforcer {
   }
 
   /**
+   * Validate all fail-closed preconditions for single-use audited recovery of a
+   * Stage-0 guard database stopped specifically by an authenticated provider policy refusal.
+   */
+  validatePolicyRefusalRecoveryPreconditions(input: RecoverStage0PolicyRefusalInput): {
+    meta: MetaRow;
+    row: ReservationRow;
+    policyCode: string;
+    provider: 'openai' | 'anthropic';
+    conservativeChargeUsd: number;
+  } {
+    this.assertOpen();
+    const token = input.recoveryToken?.trim() ?? '';
+    if (!token || token.length < 8 || !/^[A-Za-z0-9._:-]{8,128}$/.test(token)) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-INVALID',
+        'recoveryToken must be 8..128 chars matching /^[A-Za-z0-9._:-]+$/',
+      );
+    }
+    if (!/^[0-9a-fA-F]{64}$/.test(input.evidenceSha256?.trim() ?? '')) {
+      throw new Stage0IntegrityError('HE-STAGE0-RECOVERY-INVALID', 'evidenceSha256 must be a valid 64-hex SHA-256');
+    }
+    const meta = this.getMeta();
+    if (meta.stopped !== 1) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-NOT-STOPPED',
+        `Refusing recovery: Stage-0 enforcer ${meta.run_id} is not in STOPPED state`,
+      );
+    }
+    if (meta.stop_code !== 'HE-STAGE0-UNKNOWN-COST') {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-WRONG-CODE',
+        `Refusing recovery: Stage-0 stop_code must be HE-STAGE0-UNKNOWN-COST (got ${String(meta.stop_code)})`,
+      );
+    }
+    const classified = classifyAuthenticatedProviderPolicyRefusal({
+      kind: 'stop_reason',
+      stopReason: meta.stop_reason ?? '',
+    });
+    if (!classified) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-NOT-POLICY-REFUSAL',
+        `Refusing recovery: Stage-0 stop_reason does not match an authenticated provider policy refusal`,
+      );
+    }
+    const existingToken = this.db
+      .query('SELECT recovery_token, reservation_id FROM recovery_audit WHERE recovery_token = ? OR reservation_id = ?')
+      .get(token, input.reservationId) as { recovery_token: string; reservation_id: string } | null;
+    if (existingToken) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-ALREADY-USED',
+        `Single-use recovery latch triggered: recovery_token or reservation_id (${existingToken.reservation_id}) already recovered`,
+      );
+    }
+    const row = this.db.query('SELECT * FROM reservations WHERE id = ?').get(input.reservationId) as ReservationRow | null;
+    if (!row) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-RESERVATION-MISSING',
+        `Refusing recovery: reservation_id ${JSON.stringify(input.reservationId)} not found in Stage-0 guard DB`,
+      );
+    }
+    if (row.case_id !== input.caseId) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-CASE-MISMATCH',
+        `Refusing recovery: reservation ${row.id} belongs to case ${row.case_id}, not ${input.caseId}`,
+      );
+    }
+    if (meta.stop_trigger_id && meta.stop_trigger_id !== row.id) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-TRIGGER-MISMATCH',
+        `Refusing recovery: stop_trigger_id is ${meta.stop_trigger_id}, not ${row.id}`,
+      );
+    }
+    if (row.status !== 'charged-reservation' && row.status !== 'reserved') {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-RESERVATION-STATE',
+        `Refusing recovery: reservation ${row.id} has non-recoverable status ${row.status}`,
+      );
+    }
+    const conservativeChargeUsd = roundMicroUsd(
+      Math.max(row.reserved_api_usd, row.status === 'charged-reservation' ? (row.actual_api_usd ?? 0) : 0),
+    );
+    if (!Number.isFinite(conservativeChargeUsd) || conservativeChargeUsd <= 0) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-ZERO-AMOUNT',
+        `Refusing recovery: reservation ${row.id} has non-positive reserved_api_usd (${String(row.reserved_api_usd)})`,
+      );
+    }
+    const existingCharge = this.db
+      .query('SELECT id FROM policy_refusal_charges WHERE reservation_id = ?')
+      .get(row.id);
+    if (existingCharge) {
+      throw new Stage0IntegrityError(
+        'HE-STAGE0-RECOVERY-ALREADY-USED',
+        `Refusing recovery: reservation ${row.id} already recorded in policy_refusal_charges`,
+      );
+    }
+    return {
+      meta,
+      row,
+      policyCode: classified.policy_code,
+      provider: classified.provider,
+      conservativeChargeUsd,
+    };
+  }
+
+  /**
+   * Single-use audited recovery of a Stage-0 guard database halted by an
+   * authenticated provider policy refusal. Permanently reclassifies the full
+   * reservation into conservative_refusal_charge_usd (distinct from confirmed
+   * settled_api_usd), terminates ONLY the affected case, records an immutable
+   * unique audit latch, clears stopped=0, and NEVER unlocks STAGE0_PAID_CALLS_LOCKED.
+   */
+  recoverStoppedPolicyRefusal(input: RecoverStage0PolicyRefusalInput): RecoverStage0PolicyRefusalResult {
+    return this.withImmediateTx(() => {
+      const { meta, row, policyCode, provider, conservativeChargeUsd } =
+        this.validatePolicyRefusalRecoveryPreconditions(input);
+      const beforeTotals = this.computeTotalsTx();
+      const recoveredAt = nowIso();
+      const token = input.recoveryToken.trim();
+      const actualVmUsd = roundMicroUsd(row.actual_vm_usd ?? row.reserved_vm_usd);
+      const originalStopCode = meta.stop_code!;
+      const originalStopReason = meta.stop_reason ?? '';
+
+      this.db.query(`
+        UPDATE reservations
+        SET actual_api_usd = 0, actual_vm_usd = ?, actual_total_usd = ?,
+            status = 'charged-reservation', settled_at = COALESCE(settled_at, ?)
+        WHERE id = ?
+      `).run(actualVmUsd, actualVmUsd, recoveredAt, row.id);
+
+      if (row.status === 'reserved' && row.ledger_entry_id) {
+        this.budgetRun.settle(row.ledger_entry_id, null);
+      }
+
+      this.db.query(`
+        INSERT INTO policy_refusal_charges (
+          id, reservation_id, case_id, model_id, provider, policy_code, amount_usd, reason, source, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'audited_single_use_recovery', ?)
+      `).run(
+        `prc-${randomUUID()}`,
+        row.id,
+        row.case_id,
+        row.model_id,
+        provider,
+        policyCode,
+        conservativeChargeUsd,
+        originalStopReason.slice(0, 400),
+        recoveredAt,
+      );
+
+      this.db.query(`
+        INSERT OR IGNORE INTO terminated_cases (
+          case_id, reason_code, policy_code, reservation_id, conservative_charge_usd, reason, terminated_at
+        ) VALUES (?, 'HE-STAGE0-CASE-POLICY-REFUSED', ?, ?, ?, ?, ?)
+      `).run(row.case_id, policyCode, row.id, conservativeChargeUsd, originalStopReason.slice(0, 400), recoveredAt);
+
+      this.db.query(`
+        INSERT INTO recovery_audit (
+          recovery_token, reservation_id, case_id, original_stop_code, original_stop_reason,
+          policy_code, conservative_refusal_charge_usd, evidence_path, evidence_sha256, recovered_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        token,
+        row.id,
+        row.case_id,
+        originalStopCode,
+        originalStopReason,
+        policyCode,
+        conservativeChargeUsd,
+        input.evidencePath,
+        input.evidenceSha256.toLowerCase(),
+        recoveredAt,
+      );
+
+      const totals = this.computeTotalsTx();
+      const netConversionDelta = roundMicroUsd(totals.totalCommittedUsd - beforeTotals.totalCommittedUsd);
+      if (Math.abs(netConversionDelta) > FLOAT_EPS) {
+        throw new Stage0IntegrityError(
+          'HE-STAGE0-RECOVERY-DOUBLE-COUNT',
+          `Zero-double-count invariant violated on Stage-0 recovery: net_conversion_committed_delta_usd=${netConversionDelta.toFixed(6)}`,
+        );
+      }
+      if (totals.totalCommittedUsd > meta.hard_ceiling_usd + FLOAT_EPS) {
+        throw new Stage0BudgetExceededError(
+          'HE-STAGE0-CEILING',
+          `Refusing recovery: reconciled total ($${totals.totalCommittedUsd.toFixed(6)}) exceeds ceiling ($${meta.hard_ceiling_usd.toFixed(2)})`,
+        );
+      }
+
+      this.db.query(`
+        UPDATE meta
+        SET stopped = 0, stop_code = NULL, stop_reason = NULL, stopped_at = NULL, stop_trigger_id = NULL, updated_at = ?
+        WHERE id = 1
+      `).run(recoveredAt);
+
+      return {
+        run_id: meta.run_id,
+        case_id: row.case_id,
+        reservation_id: row.id,
+        recovery_token: token,
+        original_stop_code: originalStopCode,
+        original_stop_reason: originalStopReason,
+        policy_code: policyCode,
+        conservative_refusal_charge_usd: conservativeChargeUsd,
+        settled_api_usd: totals.settledApiUsd,
+        total_committed_before_usd: beforeTotals.totalCommittedUsd,
+        total_committed_usd: totals.totalCommittedUsd,
+        net_conversion_committed_delta_usd: netConversionDelta,
+        evidence_path: input.evidencePath,
+        evidence_sha256: input.evidenceSha256.toLowerCase(),
+        stopped: false,
+        paid_calls_locked: STAGE0_PAID_CALLS_LOCKED,
+        recovered_at: recoveredAt,
+      };
+    });
+  }
+
+  /**
    * Read a complete, deterministic JSON snapshot of budget state, open reservations,
    * per-case ceilings, permanent STOPPED latch, and ledger integrity.
    */
@@ -1462,6 +1834,17 @@ export class Stage0CostEnforcer {
       ) ORDER BY case_id
     `).all() as Array<{ case_id: string }>;
 
+    const termRows = this.db
+      .query('SELECT case_id, reason_code, policy_code, reservation_id, conservative_charge_usd, reason, terminated_at FROM terminated_cases ORDER BY case_id')
+      .all() as TerminatedCaseSnapshot[];
+    const terminatedCases: Record<string, TerminatedCaseSnapshot> = {};
+    for (const tr of termRows) {
+      terminatedCases[tr.case_id] = {
+        ...tr,
+        conservative_charge_usd: roundMicroUsd(tr.conservative_charge_usd),
+      };
+    }
+
     const cases: Record<string, CaseBudgetSnapshot> = {};
     let activeCaseCount = 0;
     for (const { case_id } of caseRows) {
@@ -1475,11 +1858,13 @@ export class Stage0CostEnforcer {
         turns_count: c.turnsCount,
         retries_count: c.retriesCount,
         settled_usd: c.settledUsd,
+        conservative_refusal_charge_usd: c.conservativeRefusalChargeUsd,
         unresolved_usd: c.unresolvedUsd,
         overhead_usd: c.overheadUsd,
         unknown_liability_usd: c.unknownLiabilityUsd,
         committed_usd: c.committedUsd,
         remaining_usd: roundMicroUsd(Math.max(0, capUsd - c.committedUsd)),
+        ...(terminatedCases[case_id] ? { terminated_policy_refusal: true } : {}),
       };
     }
 
@@ -1511,6 +1896,7 @@ export class Stage0CostEnforcer {
       allowed_models: JSON.parse(meta.allowed_models_json) as string[],
       wire_effort: meta.wire_effort,
       settled_api_usd: totals.settledApiUsd,
+      conservative_refusal_charge_usd: totals.conservativeRefusalChargeUsd,
       unresolved_reservations_usd: roundMicroUsd(totals.unresolvedApiUsd + totals.unresolvedResVmUsd),
       vm_overhead_usd: roundMicroUsd(totals.settledResVmUsd + totals.directVmOverheadUsd),
       unknown_cost_liability_usd: totals.unknownLiabilityUsd,
@@ -1520,6 +1906,7 @@ export class Stage0CostEnforcer {
       open_reservations_count: totals.openReservationsCount,
       total_reservations_count: totals.totalReservationsCount,
       cases,
+      terminated_cases: terminatedCases,
       pricing_table_file: meta.pricing_table_file,
       pricing_table_sha256: meta.pricing_table_sha256,
       ledger_verified: ledgerCheck.ok,
