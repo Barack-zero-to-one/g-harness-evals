@@ -2327,17 +2327,32 @@ let upstreamReceived = 0;
 const mockUpstream = createHttpServer((_req, res) => {
   upstreamReceived++;
   res.writeHead(200, { 'content-type': 'text/event-stream' });
-  res.end([
-    'event: message_start',
-    'data: {"type":"message_start","message":{"usage":{"input_tokens":1500,"output_tokens":1,"cache_creation_input_tokens":2000,"cache_read_input_tokens":50000}}}',
-    '',
-    'event: message_delta',
-    'data: {"type":"message_delta","usage":{"output_tokens":120,"input_tokens":null,"cache_read_input_tokens":null,"cache_creation_input_tokens":null}}',
-    '',
-    'event: message_stop',
-    'data: {"type":"message_stop"}',
-    '',
-  ].join('\\n'));
+  if (upstreamReceived === 1) {
+    res.end([
+      'event: message_start',
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":1500,"output_tokens":1,"cache_creation_input_tokens":2000,"cache_read_input_tokens":50000}}}',
+      '',
+      'event: message_delta',
+      'data: {"type":"message_delta","usage":{"output_tokens":120,"input_tokens":null,"cache_read_input_tokens":null,"cache_creation_input_tokens":null}}',
+      '',
+      'event: message_stop',
+      'data: {"type":"message_stop"}',
+      '',
+    ].join('\\n'));
+  } else {
+    // Second live call returns ambiguous/missing-usage SSE (no output_tokens in message_start or message_delta) -> must fail closed & latch STOPPED!
+    res.end([
+      'event: message_start',
+      'data: {"type":"message_start","message":{"usage":{"input_tokens":500}}}',
+      '',
+      'event: message_delta',
+      'data: {"type":"message_delta","usage":{"input_tokens":null}}',
+      '',
+      'event: message_stop',
+      'data: {"type":"message_stop"}',
+      '',
+    ].join('\\n'));
+  }
 });
 await new Promise<void>((res) => mockUpstream.listen(0, '127.0.0.1', () => res()));
 const port = (mockUpstream.address() as { port: number }).port;
@@ -2414,11 +2429,14 @@ const reqBody = JSON.stringify({ model: 'claude-opus-5-5', max_tokens: 16384, st
 const shortResp = await sendPost(sockShort, '/slot-live-01/anthropic/v1/messages', reqBody);
 await shortBridge.stop();
 
-// Valid >=16-char token on launchLiveStage0Proxy succeeds end-to-end in live mode!
+// Valid >=16-char token on launchLiveStage0Proxy (with full actual adapterEnv) succeeds end-to-end in live mode:
+// UDS socket bind -> pre-call SQLite reservation -> mock loopback upstream -> null-safe SSE settlement -> ledger reconciliation,
+// followed by an ambiguous/missing-usage SSE fail-closed control latching permanent STOPPED!
 const sockOk = join(workDir, 'live-ok.sock');
 const liveBridge = await launchLiveStage0Proxy(
   {
     socketPath: sockOk,
+    upstreamHost: '127.0.0.1',
     upstreamPort: port,
     slotId: 'slot-live-01',
     enforcement: {
@@ -2427,12 +2445,31 @@ const liveBridge = await launchLiveStage0Proxy(
       allowOfflineLoopbackMock: false,
       authorizationToken: 'valid-live-auth-token-0123456789',
     },
+    adapterEnv: {
+      HE_THINKING_LEVEL: 'high',
+      HE_MAX_OUTPUT_TOKENS: '16384',
+      HE_MODEL_NAME: 'claude-opus-5-5',
+      HE_TIME_BUDGET_S: '300',
+      HE_REQUIRE_CLEAN_WORKSPACE: '1',
+      HE_PROXY_UNIX_SOCKET: '/run/he-proxy/proxy.sock',
+      HE_MODEL_BASE_URL: 'http://uds-proxy/slot-live-01/anthropic',
+    },
   },
   cleanEnv,
 );
+const socketBound = existsSync(sockOk);
 const okResp = await sendPost(sockOk, '/slot-live-01/anthropic/v1/messages', reqBody);
+const stAfterCall1 = enforcer.status();
+const auditAfterCall1 = liveBridge.auditLog()[0];
+
+// Call 2: ambiguous/missing-usage SSE must charge full worst-case reservation, reconcile ledger, and permanently latch STOPPED
+const ambigResp = await sendPost(sockOk, '/slot-live-01/anthropic/v1/messages', reqBody);
+const stAfterCall2 = enforcer.status();
+
+// Call 3: must be refused BEFORE upstream dispatch (402, upstreamReceived stays 2)
+const postStopResp = await sendPost(sockOk, '/slot-live-01/anthropic/v1/messages', reqBody);
+
 await liveBridge.stop();
-const st = enforcer.status();
 enforcer.close();
 await new Promise<void>((res) => mockUpstream.close(() => res()));
 
@@ -2442,10 +2479,23 @@ console.log(JSON.stringify({
   mockForbiddenCode,
   shortStatus: shortResp.status,
   shortHasLockedCode: shortResp.body.includes('HE-STAGE0-LOCKED'),
+  socketBound,
   okStatus: okResp.status,
+  call1Stopped: stAfterCall1.stopped,
+  call1LedgerVerified: stAfterCall1.ledger_verified,
+  call1IntegrityOk: stAfterCall1.integrity_ok,
+  call1OpenReservations: stAfterCall1.open_reservations_count,
+  call1SettledUsd: stAfterCall1.cases['BLIND-01']?.settled_usd ?? -1,
+  call1TotalCommittedUsd: stAfterCall1.total_committed_usd,
+  call1LedgerCommittedUsd: stAfterCall1.ledger_committed_usd,
+  call1AuditStatus: auditAfterCall1?.settlement_status ?? null,
+  ambigStatus: ambigResp.status,
+  call2Stopped: stAfterCall2.stopped,
+  call2StopCode: stAfterCall2.stop_code,
+  call2LedgerVerified: stAfterCall2.ledger_verified,
+  call2IntegrityOk: stAfterCall2.integrity_ok,
+  postStopStatus: postStopResp.status,
   upstreamReceived,
-  stopped: st.stopped,
-  settledUsd: st.cases['BLIND-01']?.settled_usd ?? -1,
 }));
 `,
     );
@@ -2462,10 +2512,23 @@ console.log(JSON.stringify({
       mockForbiddenCode: 'HE-STAGE0-LIVE-MOCK-FORBIDDEN',
       shortStatus: 403,
       shortHasLockedCode: true,
+      socketBound: true,
       okStatus: 200,
-      upstreamReceived: 1,
-      stopped: false,
+      call1Stopped: false,
+      call1LedgerVerified: true,
+      call1IntegrityOk: true,
+      call1OpenReservations: 0,
+      call1AuditStatus: 'reconciled',
+      ambigStatus: 200,
+      call2Stopped: true,
+      call2StopCode: 'HE-STAGE0-UNKNOWN-COST',
+      call2LedgerVerified: true,
+      call2IntegrityOk: true,
+      postStopStatus: 402,
+      upstreamReceived: 2,
     });
-    expect(out.settledUsd).toBeCloseTo(0.0284, 6);
+    expect(out.call1SettledUsd).toBeCloseTo(0.0284, 6);
+    expect(out.call1TotalCommittedUsd).toBeCloseTo(0.0284, 6);
+    expect(out.call1LedgerCommittedUsd).toBeCloseTo(0.0284, 6);
   }, 30_000);
 });
