@@ -886,44 +886,48 @@ export function verifyLedger(ledgerPath: string): VerifyReport {
   let db: Database | null = null;
   try {
     db = new Database(paths.ledger, { readonly: true, strict: true });
-    const integrity = (db.query('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>).map(r => r.integrity_check);
-    if (!(integrity.length === 1 && integrity[0] === 'ok')) problems.push(...integrity.slice(0, 20).map(x => `integrity: ${x}`));
-    const format = db.query(`SELECT value FROM ledger_meta WHERE key = 'format'`).get() as { value: string } | null;
-    if (format?.value !== LEDGER_FORMAT) problems.push(`not a ${LEDGER_FORMAT} file`);
-    for (const [table, fields] of Object.entries({
-      entries: ['reserved_usd', 'actual_usd'], runs: ['budget_usd', 'estimate_usd', 'committed_usd', 'overshoot_usd'],
-      program: ['committed_usd', 'overshoot_usd'], caps: ['program_cap_usd'],
-    })) {
-      const invalid = fields.map((f) => {
-        const nullable = f === 'estimate_usd' || f === 'actual_usd';
-        const min = f === 'committed_usd' ? -1e-9 : 0;
-        return `${nullable ? '' : `${f} IS NULL OR `}${f} NOT BETWEEN ${min} AND ${Number.MAX_VALUE}`;
-      }).join(' OR ');
-      if (db.query(`SELECT 1 FROM ${table} WHERE ${invalid} LIMIT 1`).get()) problems.push(`${table}: negative or non-finite USD amount`);
-    }
-    if (db.query("SELECT 1 FROM entries WHERE actual_usd IS NULL AND status != 'reserved' LIMIT 1").get()) problems.push('entries: settled entry has no USD amount');
-    const runs = db.query(`SELECT r.run_id, r.committed_usd AS stored, COALESCE(SUM(COALESCE(e.actual_usd, e.reserved_usd)), 0) AS summed
-      FROM runs r LEFT JOIN entries e ON e.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; stored: number; summed: number }>;
-    for (const r of runs) if (Math.abs(r.stored - r.summed) > 1e-6) problems.push(`run ${r.run_id}: stored committed $${r.stored.toFixed(6)} but its entries sum to $${r.summed.toFixed(6)}`);
-    const totals = db.query('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS committed_usd, COUNT(*) AS requests FROM entries').get() as { committed_usd: number; requests: number };
-    const program = db.query('SELECT committed_usd FROM program WHERE id = 1').get() as { committed_usd: number } | null;
-    if (!program || Math.abs(program.committed_usd - totals.committed_usd) > 1e-6) problems.push(`program total $${program?.committed_usd ?? 'missing'} differs from the entries' $${totals.committed_usd.toFixed(6)}`);
-    const orphans = (db.query('SELECT COUNT(*) AS n FROM entries WHERE run_id NOT IN (SELECT run_id FROM runs)').get() as { n: number }).n;
-    if (orphans) problems.push(`${orphans} entries name no run`);
-    const cap = db.query('SELECT program_cap_usd FROM caps ORDER BY seq DESC LIMIT 1').get() as { program_cap_usd: number } | null;
-    if (!cap) problems.push('no recorded program cap');
-    const hasExt = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lease_extensions'").get();
-    if (hasExt) {
-      const orphanExt = (db.query('SELECT COUNT(*) AS n FROM lease_extensions WHERE run_id NOT IN (SELECT run_id FROM runs)').get() as { n: number }).n;
-      if (orphanExt) problems.push(`${orphanExt} lease_extensions rows name no run`);
-      const badExt = db.query(`SELECT seq, run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd
-        FROM lease_extensions WHERE previous_budget_usd <= 0 OR committed_usd < -1e-9 OR program_cap_usd <= 0 OR (new_budget_usd - previous_budget_usd) <= 1e-9 OR new_budget_usd < committed_usd - 1e-6 OR new_budget_usd > program_cap_usd + 1e-6`).all() as Array<{ seq: number; run_id: string }>;
-      for (const e of badExt) problems.push(`lease_extensions seq ${e.seq} (${e.run_id}) has invalid bounds`);
-      const runExt = db.query(`SELECT r.run_id, r.budget_usd, MAX(x.new_budget_usd) AS max_ext
-        FROM runs r JOIN lease_extensions x ON x.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; budget_usd: number; max_ext: number }>;
-      for (const r of runExt) if (r.budget_usd + 1e-6 < r.max_ext) problems.push(`run ${r.run_id}: budget_usd $${r.budget_usd.toFixed(6)} is below recorded extension $${r.max_ext.toFixed(6)}`);
-    }
-    return { ledger: paths.ledger, ok: problems.length === 0, problems, totals: { ...totals, program_cap_usd: cap?.program_cap_usd ?? null } };
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    const snapshot = db.transaction(() => {
+      const integrity = (db!.query('PRAGMA integrity_check').all() as Array<{ integrity_check: string }>).map(r => r.integrity_check);
+      if (!(integrity.length === 1 && integrity[0] === 'ok')) problems.push(...integrity.slice(0, 20).map(x => `integrity: ${x}`));
+      const format = db!.query(`SELECT value FROM ledger_meta WHERE key = 'format'`).get() as { value: string } | null;
+      if (format?.value !== LEDGER_FORMAT) problems.push(`not a ${LEDGER_FORMAT} file`);
+      for (const [table, fields] of Object.entries({
+        entries: ['reserved_usd', 'actual_usd'], runs: ['budget_usd', 'estimate_usd', 'committed_usd', 'overshoot_usd'],
+        program: ['committed_usd', 'overshoot_usd'], caps: ['program_cap_usd'],
+      })) {
+        const invalid = fields.map((f) => {
+          const nullable = f === 'estimate_usd' || f === 'actual_usd';
+          const min = f === 'committed_usd' ? -1e-9 : 0;
+          return `${nullable ? '' : `${f} IS NULL OR `}${f} NOT BETWEEN ${min} AND ${Number.MAX_VALUE}`;
+        }).join(' OR ');
+        if (db!.query(`SELECT 1 FROM ${table} WHERE ${invalid} LIMIT 1`).get()) problems.push(`${table}: negative or non-finite USD amount`);
+      }
+      if (db!.query("SELECT 1 FROM entries WHERE actual_usd IS NULL AND status != 'reserved' LIMIT 1").get()) problems.push('entries: settled entry has no USD amount');
+      const runs = db!.query(`SELECT r.run_id, r.committed_usd AS stored, COALESCE(SUM(COALESCE(e.actual_usd, e.reserved_usd)), 0) AS summed
+        FROM runs r LEFT JOIN entries e ON e.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; stored: number; summed: number }>;
+      for (const r of runs) if (Math.abs(r.stored - r.summed) > 1e-6) problems.push(`run ${r.run_id}: stored committed $${r.stored.toFixed(6)} but its entries sum to $${r.summed.toFixed(6)}`);
+      const totals = db!.query('SELECT COALESCE(SUM(COALESCE(actual_usd, reserved_usd)), 0) AS committed_usd, COUNT(*) AS requests FROM entries').get() as { committed_usd: number; requests: number };
+      const program = db!.query('SELECT committed_usd FROM program WHERE id = 1').get() as { committed_usd: number } | null;
+      if (!program || Math.abs(program.committed_usd - totals.committed_usd) > 1e-6) problems.push(`program total $${program?.committed_usd ?? 'missing'} differs from the entries' $${totals.committed_usd.toFixed(6)}`);
+      const orphans = (db!.query('SELECT COUNT(*) AS n FROM entries WHERE run_id NOT IN (SELECT run_id FROM runs)').get() as { n: number }).n;
+      if (orphans) problems.push(`${orphans} entries name no run`);
+      const cap = db!.query('SELECT program_cap_usd FROM caps ORDER BY seq DESC LIMIT 1').get() as { program_cap_usd: number } | null;
+      if (!cap) problems.push('no recorded program cap');
+      const hasExt = db!.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lease_extensions'").get();
+      if (hasExt) {
+        const orphanExt = (db!.query('SELECT COUNT(*) AS n FROM lease_extensions WHERE run_id NOT IN (SELECT run_id FROM runs)').get() as { n: number }).n;
+        if (orphanExt) problems.push(`${orphanExt} lease_extensions rows name no run`);
+        const badExt = db!.query(`SELECT seq, run_id, previous_budget_usd, new_budget_usd, program_cap_usd, committed_usd
+          FROM lease_extensions WHERE previous_budget_usd <= 0 OR committed_usd < -1e-9 OR program_cap_usd <= 0 OR (new_budget_usd - previous_budget_usd) <= 1e-9 OR new_budget_usd < committed_usd - 1e-6 OR new_budget_usd > program_cap_usd + 1e-6`).all() as Array<{ seq: number; run_id: string }>;
+        for (const e of badExt) problems.push(`lease_extensions seq ${e.seq} (${e.run_id}) has invalid bounds`);
+        const runExt = db!.query(`SELECT r.run_id, r.budget_usd, MAX(x.new_budget_usd) AS max_ext
+          FROM runs r JOIN lease_extensions x ON x.run_id = r.run_id GROUP BY r.run_id`).all() as Array<{ run_id: string; budget_usd: number; max_ext: number }>;
+        for (const r of runExt) if (r.budget_usd + 1e-6 < r.max_ext) problems.push(`run ${r.run_id}: budget_usd $${r.budget_usd.toFixed(6)} is below recorded extension $${r.max_ext.toFixed(6)}`);
+      }
+      return { totals, cap };
+    })();
+    return { ledger: paths.ledger, ok: problems.length === 0, problems, totals: { ...snapshot.totals, program_cap_usd: snapshot.cap?.program_cap_usd ?? null } };
   } catch (error) {
     problems.push(`${(error as { code?: string }).code ?? 'error'}: ${(error as Error).message}`);
     return { ledger: paths.ledger, ok: false, problems, totals: null };
