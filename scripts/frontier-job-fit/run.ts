@@ -1,17 +1,19 @@
 #!/usr/bin/env bun
 // Runs docs/benchmarks/2026-12-frontier-job-fit: the 15 blocks of plan.ts in order, under one $40 limit.
+//   bun scripts/frontier-job-fit/run.ts --create --out <dir> --commit <approved 40-character commit>     once, before the first start; runs nothing
 //   bun scripts/frontier-job-fit/run.ts --out <dir> --commit <approved 40-character commit>
-//   bun scripts/frontier-job-fit/run.ts --out <dir> --fake [--only <text in the block name>] [--lock <file>]     no keys: a fake model server
+//   bun scripts/frontier-job-fit/run.ts [--create] --out <dir> --fake [--only <text in the block name>] [--lock <file>]     no keys: a fake model server
 //   bun scripts/frontier-job-fit/run.ts --out <dir> --report
 // Before each block it adds up what every earlier block spent, by their ledgers, and gives the block's metering proxy a lease of what
 // is left, so no request can pass the limit. It starts no block whose projected cost, or whose first requests, do not fit. After batch
 // 1 it applies the stop rule to each kind of work. <out>/blocks.json lists every started block. Run again with the same --out, it goes
-// on after the last started block and never repeats one. One run at a time holds the study's lock file, ~/.frontier-job-fit.lock for a
-// paid run, which also keeps the study to one folder. A block that was cut off is closed first, so a worker left over from it can
+// on after the last started block and never repeats one. --create makes the study's lock file, ~/.frontier-job-fit.lock for a paid
+// run, and blocks.json, once and for one folder. A start holds that lock file and never makes either: if one is missing or empty, it
+// refuses, because the study may have spent money already. A block that was cut off is closed first, so a worker left over from it can
 // spend nothing more.
 import { Database } from 'bun:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { closeRun, initLedger, readLedgerRunKeySpends, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
@@ -209,15 +211,25 @@ async function runBlock(b: Block, dir: string, lease: number, fake: boolean): Pr
     ...(fake ? ['anthropic', 'openai', 'google'].flatMap((p) => ['--capture-upstream', `${p}=http://127.0.0.1:${FAKE_PORT}${p === 'google' ? '/google' : ''}`]) : [])]);
 }
 
-/** Holds the study until this process ends, or throws when another run holds it. A paid study also keeps to the first folder it was given. */
-export function hold(path: string, out: string): Database {
+/** Creates the study's lock file for one folder, which must be empty. Refuses when the file is there already. */
+export function create(path: string, out: string) {
+  if (existsSync(path)) throw new Error(`${path} is there already; a study is created once`);
+  if (existsSync(out) && readdirSync(out).length) throw new Error(`${out} is not empty; a study starts in an empty folder`);
   const db = new Database(path, { create: true });
+  try { db.transaction(() => { db.exec('CREATE TABLE study (out TEXT NOT NULL)'); db.query('INSERT INTO study VALUES (?)').run(out); }).exclusive(); } finally { db.close(); }
+}
+
+/** Holds the study until this process ends. Throws when it was not created, is held by another run, or belongs to another folder. Never creates it. */
+export function hold(path: string, out: string): Database {
+  const lost = () => new Error(`${path} is missing or empty; nothing started, because the study may have spent money already`);
+  if (!existsSync(path)) throw lost();
+  const db = new Database(path, { readwrite: true, create: false });
   try {
-    db.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE; CREATE TABLE IF NOT EXISTS study (out TEXT)');
+    db.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE');
+    if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'study'").get()) throw lost();
     const first = (db.query('SELECT out FROM study').get() as { out: string } | null)?.out;
-    if (first && first !== out) throw new Error(`the study already runs in ${first}; it has one limit, so it has one folder`);
-    if (!first) db.query('INSERT INTO study VALUES (?)').run(out);
-    db.exec('COMMIT; BEGIN EXCLUSIVE');
+    if (!first) throw lost();
+    if (first !== out) throw new Error(`the study runs in ${first}; it has one limit, so it has one folder`);
     return db;
   } catch (e) {
     db.close();
@@ -255,9 +267,17 @@ async function main(argv: string[]) {
   if ((only || flag('--lock')) && !fake) throw new Error('--only and --lock are for --fake');
   const problem = fake ? null : commitProblem(flag('--commit'));
   if (problem) { console.error(problem); return 2; }
-  mkdirSync(out, { recursive: true });
-  const held = hold(fake ? resolve(flag('--lock') ?? join(out, 'study.lock')) : join(homedir(), '.frontier-job-fit.lock'), out);
-  const s: State = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { schema_version: 1, commit: flag('--commit') ?? null, fake, blocks: [], gate: {}, stopped: null };
+  const lock = fake ? resolve(flag('--lock') ?? `${out}.lock`) : join(homedir(), '.frontier-job-fit.lock');
+  if (argv.includes('--create')) {
+    create(lock, out);
+    mkdirSync(out, { recursive: true });
+    writeFileSync(file, JSON.stringify({ schema_version: 1, commit: flag('--commit') ?? null, fake, blocks: [], gate: {}, stopped: null } satisfies State, null, 1) + '\n');
+    console.log(`created the study in ${out}; nothing has run`);
+    return 0;
+  }
+  const held = hold(lock, out);
+  if (!existsSync(file)) throw new Error(`${file} is missing; nothing started, because the study may have spent money already`);
+  const s = JSON.parse(readFileSync(file, 'utf8')) as State;
   if (s.fake !== fake || (!fake && s.commit !== flag('--commit'))) throw new Error(`${file} belongs to another run`);
   const save = () => { writeFileSync(file + '.tmp', JSON.stringify(s, null, 1) + '\n'); renameSync(file + '.tmp', file); };
   const say = (line: string) => console.log(`${new Date().toISOString()} study: ${line}`);

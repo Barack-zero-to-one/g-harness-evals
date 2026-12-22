@@ -14,7 +14,7 @@ import { BLOCKS, NAMES, type Block } from './plan.ts';
 import { disputed, type Reading, type Readings } from './results.ts';
 import type { Run, State } from './run.ts';
 
-const PRODUCTS = 'gpt[-\\s]?\\d[\\w.-]*|astra|gemini[-\\s]?cli|gemini(?:[-\\s]?[\\d.]+)?(?:[-\\s](?:neon|carbon|pro|flash|nano)[\\w.-]*)?|neon|claude[-\\s]?code|(?:claude[-\\s])?(?:opus|sonnet|haiku)(?:[-\\s]\\d[\\d.-]*\\d|[-\\s]\\d)?|claude|codex|openclaw|pi[-\\s]coding[-\\s]agent';
+const PRODUCTS = 'gpt[-\\s]?\\d[\\w.-]*(?:\\sastra)?|astra|gemini[-\\s]?cli|gemini(?:[-\\s]?[\\d.]+)?(?:[-\\s](?:neon|carbon|pro|flash|nano)[\\w.-]*)?|neon|claude[-\\s]?code|(?:claude[-\\s])?(?:opus|sonnet|haiku)(?:[-\\s]\\d[\\d.-]*\\d|[-\\s]\\d)?|claude|codex|openclaw|pi[-\\s]coding[-\\s]agent';
 const MAKERS = 'openai|anthropic|google|deepmind';
 /** Replaces model and harness names. Makers' names are replaced in what the assistant says, not in code, where a project may use them. */
 export function mask(text: string, makers = true): string {

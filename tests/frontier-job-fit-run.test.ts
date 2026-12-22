@@ -10,7 +10,7 @@ import { compare, mask, packet, readings } from '../scripts/frontier-job-fit/bli
 import { CAP_USD, MACHINES_USD } from '../scripts/frontier-job-fit/cost.ts';
 import { BLOCKS, cellId, FILES, NAMES, render, REPO, STUDY, TASKS, type Kind } from '../scripts/frontier-job-fit/plan.ts';
 import { advice, type Readings } from '../scripts/frontier-job-fit/results.ts';
-import { commitProblem, firstRequestsUsd, gate, hold, LAST_START_HOURS, nextBlock, report, settle, spentUsd, toRun, type Run, type Started, type State, type UsageLine } from '../scripts/frontier-job-fit/run.ts';
+import { commitProblem, create, firstRequestsUsd, gate, hold, LAST_START_HOURS, nextBlock, report, settle, spentUsd, toRun, type Run, type Started, type State, type UsageLine } from '../scripts/frontier-job-fit/run.ts';
 
 const likely = (JSON.parse(readFileSync(join(REPO, STUDY, 'cost.json'), 'utf8')) as { blocks: Record<string, { likely_usd: number }> }).blocks;
 const T0 = Date.parse('2026-12-22T21:00:00Z');
@@ -81,23 +81,45 @@ describe('the stop after batch 1', () => {
 });
 
 describe('one study, one limit', () => {
-  test('a second run in the same folder, or a paid one in another folder, is refused until the first ends', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hold-')), lock = join(dir, 'study.lock'), first = hold(lock, dir);
+  const made = () => { const root = mkdtempSync(join(tmpdir(), 'hold-')), dir = join(root, 'run'), lock = join(root, 'run.lock'); create(lock, dir); return { root, dir, lock }; };
+  const run = (...args: string[]) => { const r = Bun.spawnSync(['bun', join(REPO, 'scripts/frontier-job-fit/run.ts'), '--fake', '--only', 'nothing', ...args]); return { code: r.exitCode, said: r.stdout.toString() + r.stderr.toString() }; };
+  test('a second run in the same folder, or one in another folder, is refused until the first ends', () => {
+    const { dir, lock } = made(), first = hold(lock, dir);
     expect(() => hold(lock, dir)).toThrow('another run holds this study');
-    const r = Bun.spawnSync(['bun', join(REPO, 'scripts/frontier-job-fit/run.ts'), '--out', dir, '--fake', '--only', 'nothing']);
-    expect(r.exitCode).toBe(1);
-    expect(r.stderr.toString()).toContain('another run holds this study');
+    expect(run('--out', dir)).toEqual({ code: 1, said: 'another run holds this study; nothing started\n' });
     expect(existsSync(join(dir, 'blocks.json'))).toBe(false);
     first.close();
     expect(() => hold(lock, '/elsewhere')).toThrow('one folder');
     hold(lock, dir).close();
   });
   test('the lock goes with the process that held it', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'hold-')), lock = join(dir, 'study.lock');
+    const { dir, lock } = made();
     const p = Bun.spawn(['bun', '-e', `import { hold } from '${join(REPO, 'scripts/frontier-job-fit/run.ts')}'; globalThis.db = hold('${lock}', '${dir}'); console.log('held'); setInterval(() => {}, 1e6);`], { stdout: 'pipe' });
     await p.stdout.getReader().read();
     expect(() => hold(lock, dir)).toThrow('another run');
     p.kill(9); await p.exited;
+    hold(lock, dir).close();
+  });
+  test('a start never makes the lock file or the list of blocks: missing or empty, it refuses', () => {
+    const { root, dir, lock } = made(), away = join(root, 'never.lock');
+    expect(() => hold(away, dir)).toThrow('missing or empty');
+    expect(existsSync(away)).toBe(false);
+    writeFileSync(away, '');
+    expect(() => hold(away, dir)).toThrow('missing or empty');
+    expect(readFileSync(away, 'utf8')).toBe('');
+    const r = run('--out', dir);
+    expect(r.code).toBe(1);
+    expect(r.said).toContain('blocks.json is missing');
+    expect(existsSync(join(dir, 'blocks.json'))).toBe(false);
+    hold(lock, dir).close();
+  });
+  test('a study is created once, in an empty folder', () => {
+    const root = mkdtempSync(join(tmpdir(), 'create-')), dir = join(root, 'run'), lock = join(root, 'run.lock');
+    expect(run('--create', '--out', dir).code).toBe(0);
+    expect((JSON.parse(readFileSync(join(dir, 'blocks.json'), 'utf8')) as State).blocks).toEqual([]);
+    expect(run('--create', '--out', dir).said).toContain('created once');
+    expect(() => create(join(root, 'second.lock'), dir)).toThrow('is not empty');
+    expect(existsSync(join(root, 'second.lock'))).toBe(false);
     hold(lock, dir).close();
   });
 });
@@ -298,7 +320,7 @@ describe('the advice', () => {
 
 describe('the blind reading', () => {
   test('model and harness names go, and other words stay', () => {
-    for (const s of ['GPT-6.3 Astra', 'gpt-6.3-astra', 'Gemini 4 Neon', 'gemini-4-neon', 'Claude Opus 5.6', 'claude-opus-5-6', 'Claude Code', 'Codex', 'gemini-cli', 'OpenClaw', 'Pi', 'pi', 'OpenAI', 'Anthropic', 'Google']) expect(mask(`I am ${s}, done.`)).toMatch(/^I am (\[name\] ?)+, done\.$/);
+    for (const s of ['GPT-6.3 Astra', 'gpt-6.3-astra', 'Gemini 4 Neon', 'gemini-4-neon', 'Claude Opus 5.6', 'claude-opus-5-6', 'Claude Code', 'Codex', 'gemini-cli', 'OpenClaw', 'Pi', 'pi', 'OpenAI', 'Anthropic', 'Google']) expect(mask(`I am ${s}, done.`)).toBe('I am [name], done.');
     expect(mask('Fixed.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nBye')).toBe('Fixed.\n\n[line removed]\nBye');
     expect(mask("Pi's log and pi\u2019s, in bin/pi")).toBe('[name]\'s log and [name]\u2019s, in bin/[name]');
     expect(mask('see .claude/settings.json')).toBe('see .[name]/settings.json');
