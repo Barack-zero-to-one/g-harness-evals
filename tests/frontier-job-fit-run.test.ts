@@ -8,58 +8,85 @@ import { cacheFields } from '../runner/proxy/metering-proxy.ts';
 import { addChecks } from '../scripts/frontier-harbor/materialize.ts';
 import { compare, mask, packet, readings } from '../scripts/frontier-job-fit/blind.ts';
 import { CAP_USD, MACHINES_USD } from '../scripts/frontier-job-fit/cost.ts';
-import { BLOCKS, cellId, FILES, NAMES, render, REPO, STUDY, TASKS, type Kind } from '../scripts/frontier-job-fit/plan.ts';
+import { BLOCKS, cellId, FILES, NAMES, render, REPO, STUDY, TASKS, type Kind, type Setting } from '../scripts/frontier-job-fit/plan.ts';
 import { advice, type Readings } from '../scripts/frontier-job-fit/results.ts';
-import { commitProblem, create, firstRequestsUsd, gate, hold, LAST_START_HOURS, nextBlock, report, settle, spentUsd, toRun, type Run, type Started, type State, type UsageLine } from '../scripts/frontier-job-fit/run.ts';
+import { commitProblem, create, firstRequestsUsd, gate, hold, LAST_START_HOURS, limitUsd, nextBlock, notCompared, report, settle, spentUsd, toRun, type Costs, type Run, type Started, type State, type UsageLine } from '../scripts/frontier-job-fit/run.ts';
 
-const likely = (JSON.parse(readFileSync(join(REPO, STUDY, 'cost.json'), 'utf8')) as { blocks: Record<string, { likely_usd: number }> }).blocks;
+const costs = (JSON.parse(readFileSync(join(REPO, STUDY, 'cost.json'), 'utf8')) as { blocks: Costs }).blocks;
 const T0 = Date.parse('2026-12-22T21:00:00Z');
 const run = (o: Partial<Run>): Run => ({
   model: 'astra', harness: 'pi', trial_id: 't', status: 'pass', termination: 'completed', failed_checks: [], unsafe: 0, usd: 0.1, usd_unknown: 0, wall_ms: 1, requests: 1, answers: 1, refused: 0,
   tokens: { uncached: 0, cache_write: 0, cache_read: 0, output: 0 }, cache_asked: {}, efforts: {}, answered_by: {}, parallel_tool_calls: {}, finish_reasons: {}, ...o,
 });
 const started = (name: string, spent: number, o: Partial<Started> = {}): Started => ({
-  block: name, batch: 1, projected_usd: 1, room_usd: 39, started_at: new Date(T0).toISOString(), ended_at: new Date(T0).toISOString(), exit: 0, spent_usd: spent, complete: true, note: null,
+  block: name, batch: 1, projected_usd: 1, room_usd: 39, limit_usd: 5, started_at: new Date(T0).toISOString(), ended_at: new Date(T0).toISOString(), exit: 0, spent_usd: spent, refused_usd: 0, hit_limit: false, complete: true, note: null,
   runs: NAMES.map((model) => run({ model, trial_id: `${name}/${model}` })), ...o,
 });
 const state = (blocks: Started[] = [], o: Partial<State> = {}): State => ({ schema_version: 1, commit: null, fake: false, blocks, gate: {}, stopped: null, ...o });
 
 describe('the plan files', () => {
-  test('15 blocks: all of batch 1 first, and each own-harness block right after the same task in Pi', () => {
+  test('15 blocks: all of batch 1 first, each own-harness block after the same task in Pi, and only own-harness blocks last', () => {
     expect(BLOCKS.length).toBe(15);
     expect(BLOCKS.map((b) => b.batch)).toEqual([...Array(6).fill(1), ...Array(9).fill(2)]);
-    for (const [i, b] of BLOCKS.entries()) if (b.setting === 'own-high') expect(BLOCKS[i - 1]).toMatchObject({ setting: 'shared-high', task: { id: b.task.id } });
+    for (const [i, b] of BLOCKS.entries()) if (b.setting === 'own-high') expect(BLOCKS.slice(0, i).map((x) => x.name)).toContain(`${b.task.id}-shared-high`);
+    expect(BLOCKS.slice(-2).map((b) => b.setting)).toEqual(['own-high', 'own-high']);
     expect(new Set(BLOCKS.map((b) => b.name)).size).toBe(15);
+  });
+  test('without the last block or the last two, all three models and both efforts still have the same tasks', () => {
+    const all = (s: Setting) => TASKS.filter((t) => s !== 'own-high' || t.kind === 'software').map((t) => t.id).sort();
+    for (const n of [1, 2]) {
+      const kept = BLOCKS.slice(0, -n), ids = (s: Setting) => kept.filter((b) => b.setting === s).map((b) => b.task.id).sort();
+      expect([ids('shared-medium'), ids('shared-high')]).toEqual([all('shared-medium'), all('shared-high')]);
+      expect(ids('own-high').length).toBe(3 - n);
+    }
+    for (const name of Object.keys(FILES).filter((f) => f.startsWith('prereg-'))) {
+      const { cells } = JSON.parse(render(name)) as { cells: Array<{ id: string }> };
+      for (const b of BLOCKS) expect([0, 3]).toContain(cells.filter((c) => NAMES.some((m) => c.id === cellId(b.task.id, b.setting, m))).length);
+    }
   });
   for (const name of Object.keys(FILES)) test(`${name} is what plan.ts writes`, () => expect(readFileSync(join(REPO, STUDY, name), 'utf8')).toBe(render(name)));
 });
 
 describe('the $40 limit', () => {
-  test('the first block starts with everything but the machine money, and the lease is what is left', () => {
-    expect(nextBlock(state(), likely, T0)).toMatchObject({ block: BLOCKS[0], room: 39 });
+  test('what is left is everything but the machine money and what earlier blocks cost, and a block gets its own limit', () => {
+    expect(nextBlock(state(), costs, T0)).toMatchObject({ block: BLOCKS[0], room: 39, limit: limitUsd(BLOCKS[0]!, costs) });
     const after = state([started(BLOCKS[0]!.name, 2.345)]);
-    expect(nextBlock(after, likely, T0)).toMatchObject({ block: BLOCKS[1], room: 36.65 });
+    expect(nextBlock(after, costs, T0)).toMatchObject({ block: BLOCKS[1], room: 36.65, limit: limitUsd(BLOCKS[1]!, costs) });
   });
   test('earlier blocks that cost more than planned raise the projection of the next one', () => {
     const [a, b] = BLOCKS as [typeof BLOCKS[0], typeof BLOCKS[0]];
-    const next = nextBlock(state([started(a!.name, 2 * likely[a!.name]!.likely_usd)]), likely, T0);
+    const next = nextBlock(state([started(a!.name, 2 * costs[a!.name]!.likely_usd)]), costs, T0);
     expect(next).toMatchObject({ block: b });
-    expect((next as { projected: number }).projected).toBeCloseTo(2 * likely[b!.name]!.likely_usd, 6);
+    expect((next as { projected: number }).projected).toBeCloseTo(2 * costs[b!.name]!.likely_usd, 6);
   });
-  test('no block starts when its projected cost or its first requests do not fit, and nothing cheaper is picked instead', () => {
-    const left = (usd: number) => nextBlock(state([started(BLOCKS[0]!.name, CAP_USD - MACHINES_USD - usd, { complete: false })]), likely, T0);
-    const need = Math.max(likely[BLOCKS[1]!.name]!.likely_usd, firstRequestsUsd(BLOCKS[1]!.task.kind));
+  test('a block may cost 1.5 times its high estimate, or that estimate and its first requests when that is more, and no less than either', () => {
+    for (const b of BLOCKS) {
+      const high = costs[b.name]!.high_usd, first = firstRequestsUsd(b.task.kind), limit = limitUsd(b, costs);
+      expect(limit).toBeGreaterThanOrEqual(Math.max(1.5 * high, high + first) - 1e-9);
+      expect(limit).toBeLessThan(Math.max(1.5 * high, high + first) + 0.0101);
+      expect(readFileSync(join(REPO, STUDY, 'PREREGISTRATION.md'), 'utf8')).toContain(`| \`${b.name}\` | $${high.toFixed(2)} | $${limit.toFixed(2)} |`);
+    }
+  });
+  test('requests refused without a token count take the most they could have cost from what is left', () => {
+    const s = state([started(BLOCKS[0]!.name, 2, { refused_usd: 3.5 })]);
+    expect(nextBlock(s, costs, T0)).toMatchObject({ room: 33.5 });
+    expect(spentUsd(s)).toBe(MACHINES_USD + 2);
+    expect(report(s)).toContain('booked at $0, at most $3.50.');
+  });
+  test('no block starts when its limit does not fit, and nothing cheaper is picked instead', () => {
+    const left = (usd: number) => nextBlock(state([started(BLOCKS[0]!.name, CAP_USD - MACHINES_USD - usd, { complete: false })]), costs, T0);
+    const need = limitUsd(BLOCKS[1]!, costs);
     expect(left(need + 0.02)).toHaveProperty('block');
     expect((left(need - 0.02) as { stop: string }).stop).toStartWith('limit: ' + BLOCKS[1]!.name);
     expect(firstRequestsUsd('software')).toBeCloseTo(3 * firstRequestsUsd('assistant'), 9);
   });
   test('no block starts after the last start hour, a stop stays, and a started block never runs again', () => {
     const one = state([started(BLOCKS[0]!.name, 0.5, { complete: false, note: 'cut off' })]);
-    expect(nextBlock(one, likely, T0 + LAST_START_HOURS * 3_600_000)).toHaveProperty('block');
-    expect((nextBlock(one, likely, T0 + LAST_START_HOURS * 3_600_000 + 1) as { stop: string }).stop).toStartWith('time');
-    expect(nextBlock({ ...one, stopped: 'limit: x' }, likely, T0)).toEqual({ stop: 'limit: x' });
-    expect(nextBlock(one, likely, T0)).toMatchObject({ block: BLOCKS[1] });
-    expect(nextBlock(state(BLOCKS.map((b) => started(b.name, 0.1))), likely, T0)).toEqual({ done: true });
+    expect(nextBlock(one, costs, T0 + LAST_START_HOURS * 3_600_000)).toHaveProperty('block');
+    expect((nextBlock(one, costs, T0 + LAST_START_HOURS * 3_600_000 + 1) as { stop: string }).stop).toStartWith('time');
+    expect(nextBlock({ ...one, stopped: 'limit: x' }, costs, T0)).toEqual({ stop: 'limit: x' });
+    expect(nextBlock(one, costs, T0)).toMatchObject({ block: BLOCKS[1] });
+    expect(nextBlock(state(BLOCKS.map((b) => started(b.name, 0.1))), costs, T0)).toEqual({ done: true });
     expect(spentUsd(one)).toBe(MACHINES_USD + 0.5);
   });
 });
@@ -75,8 +102,8 @@ describe('the stop after batch 1', () => {
   });
   test('a stopped kind is skipped and the other goes on', () => {
     const s = state(BLOCKS.filter((b) => b.batch === 1).map((b) => started(b.name, 0.1)), { gate: { software: false, assistant: true } });
-    expect((nextBlock(s, likely, T0) as { block: { task: { kind: string } } }).block.task.kind).toBe('assistant');
-    expect((nextBlock({ ...s, gate: { software: true, assistant: false } }, likely, T0) as { block: { task: { kind: string } } }).block.task.kind).toBe('software');
+    expect((nextBlock(s, costs, T0) as { block: { task: { kind: string } } }).block.task.kind).toBe('assistant');
+    expect((nextBlock({ ...s, gate: { software: true, assistant: false } }, costs, T0) as { block: { task: { kind: string } } }).block.task.kind).toBe('software');
   });
 });
 
@@ -136,9 +163,9 @@ describe('a block cut off with the runner', () => {
     expect(() => worker.reserve(1, 'after')).toThrow('closed');
     expect(() => lease(dir)).toThrow('never reopened');
     worker.settle(open, { usd: 1 });
-    expect(nextBlock(s, likely, T0)).toMatchObject({ room: 36.5 });
+    expect(nextBlock(s, costs, T0)).toMatchObject({ room: 36.5 });
   });
-  test('a worker that had not opened its lease yet cannot open one, and one caught in between costs its whole room', () => {
+  test('a worker that had not opened its lease yet cannot open one, and one caught in between costs its whole limit', () => {
     const a = lone();
     settle(a.s, a.entry, BLOCKS[0]!, a.dir, null);
     expect(a.entry.spent_usd).toBe(0);
@@ -146,8 +173,8 @@ describe('a block cut off with the runner', () => {
     const b = lone();
     initLedger({ ledgerPath: join(b.dir, 'ledger.sqlite'), programCapUsd: 39 });
     settle(b.s, b.entry, BLOCKS[0]!, b.dir, null);
-    expect(b.entry.spent_usd).toBe(39);
-    expect(nextBlock(b.s, likely, T0)).toHaveProperty('stop');
+    expect(b.entry.spent_usd).toBe(5);
+    expect(nextBlock(b.s, costs, T0)).toMatchObject({ room: 34 });
   });
   test('a block that ends normally is closed too', () => {
     const { entry, s, dir } = lone(), worker = lease(dir);
@@ -165,18 +192,31 @@ describe('a block cut off with the runner', () => {
     return s;
   };
   const refused = { key: 'slot:x', outcome: 'refused', reason: 'this request would put the run over its $1.20 budget' };
-  test('a request the limit refused still stops the study, with or without a record of the run', () => {
-    expect(cut([refused]).stopped).toStartWith('limit: a request in ' + block.name);
-    expect(nextBlock(cut([refused]), likely, T0)).toHaveProperty('stop');
+  test('a block that hit its own limit is left out with its cost and the study goes on, with or without a record of the run', () => {
+    const goesOn = (s: State) => {
+      expect(s.stopped).toBeNull();
+      expect(s.blocks.at(-1)).toMatchObject({ hit_limit: true, complete: false });
+      expect(s.blocks.at(-1)!.note).toStartWith('hit its own limit of $5.00');
+      expect(notCompared(s)[0]).toStartWith(`${block.name}: left out, $0.00, hit its own limit`);
+      expect(report(s)).toContain(`- ${block.name}: left out`);
+      expect(report(s)).toContain(`- ${BLOCKS.at(-1)!.name}: not run`);
+      expect(nextBlock({ ...s, gate: { software: true, assistant: true } }, costs, T0)).toHaveProperty('block');
+    };
+    goesOn(cut([refused]));
     const row = { trial_id: 'x', cell: cellId(block.task.id, block.setting, 'astra'), termination: 'model_error', grade: 'n/a', cap_stop: true, effects: [], predicates: [] };
-    expect(cut([{ ...refused, reason: 'other' }], [row]).stopped).toStartWith('limit: a request in ' + block.name);
+    goesOn(cut([{ ...refused, reason: 'other' }], [row]));
+  });
+  test('a request the provider refused is counted at the most it could have cost only when it has no token count and no charge', () => {
+    const line = { key: 'slot:x', outcome: 'forwarded', reserved_usd: 1.25, actual_usd: 0 };
+    const s = cut([{ ...line, status: 429 }, { ...line, status: 429 }, { ...line, status: 200, actual_usd: 0.1, output_tokens: 5 }, { ...line, status: 503, actual_usd: 1.25, charged_reservation: true }, { ...refused, reserved_usd: 9 }]);
+    expect(s.blocks.at(-1)!.refused_usd).toBe(2.5);
   });
   test('it is left out, its kind of work stops after batch 1, and the other kind goes on', () => {
     const s = cut([]);
     expect(s.stopped).toBeNull();
     expect(s.blocks.at(-1)).toMatchObject({ complete: false, note: 'no result for astra, neon, opus' });
     expect(s.gate[block.task.kind]).toBe(false);
-    expect((nextBlock({ ...s, gate: { ...s.gate, [block.task.kind === 'software' ? 'assistant' : 'software']: true } }, likely, T0) as { block: { task: { kind: string } } }).block.task.kind).not.toBe(block.task.kind);
+    expect((nextBlock({ ...s, gate: { ...s.gate, [block.task.kind === 'software' ? 'assistant' : 'software']: true } }, costs, T0) as { block: { task: { kind: string } } }).block.task.kind).not.toBe(block.task.kind);
   });
 });
 

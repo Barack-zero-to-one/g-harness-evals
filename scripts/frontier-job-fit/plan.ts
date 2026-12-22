@@ -40,10 +40,15 @@ export const harnessOf = (kind: Kind, setting: Setting, model: ModelName) => (se
 
 const block = (task: Task, setting: Setting): Block => ({ name: `${task.id}-${setting}`, batch: setting === 'shared-medium' ? 1 : 2, setting, effort: effortOf(setting), task });
 const shuffled = (seed: string) => sharedOrder(TASKS.map((t) => t.id), seed).map((id) => TASKS.find((t) => t.id === id)!);
-/** Batch 1, then batch 2, each in its own seeded task order. A software task's block in the makers' own harnesses follows its Pi block. */
+const high = shuffled(SEED + '/batch2'), [early, feature, bug] = high.filter((t) => t.kind === 'software') as [Task, Task, Task];
+/** Batch 1, then batch 2, each in its own seeded task order, but with what the study can best do without at the end: the makers' own
+ *  harnesses on the two GitHub tasks, the easier one last. Every Pi and OpenClaw block comes before those two, so losing them leaves
+ *  medium against high effort whole, and leaves the makers' own harnesses compared with Pi on the tasks that have both. */
 export const BLOCKS: readonly Block[] = [
   ...shuffled(SEED + '/batch1').map((t) => block(t, 'shared-medium')),
-  ...shuffled(SEED + '/batch2').flatMap((t) => [block(t, 'shared-high'), ...(t.kind === 'software' ? [block(t, 'own-high')] : [])]),
+  block(early, 'shared-high'), block(early, 'own-high'),
+  ...high.filter((t) => t.kind === 'assistant').map((t) => block(t, 'shared-high')),
+  block(feature, 'shared-high'), block(bug, 'shared-high'), block(bug, 'own-high'), block(feature, 'own-high'),
 ];
 
 const SETTINGS: Setting[] = ['shared-medium', 'shared-high', 'own-high'];

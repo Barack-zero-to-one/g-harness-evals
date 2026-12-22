@@ -17,7 +17,8 @@ This is a small early study. It can find a large, steady difference. It cannot s
 - **Models:** `openai:gpt-6.3-astra`, `google:gemini-4-neon`, `anthropic:claude-opus-5-6`. Every model gets the same tasks, efforts, time limits, output limit and scoring, one run each. That is 45 runs.
 - **Not tested: assistant work in each maker's own harness.** Its 9 runs would take the high cost estimate to about $45, over the $40 limit. So this study cannot say how the assistant results would change outside OpenClaw.
 - **Harness versions:** Pi 1.5.0, OpenClaw 2026.12.10, Codex 0.165.0, Gemini CLI 0.68.0, Claude Code 2.1.312.
-- **Block:** the three models on one task in one setting. Tasks run in a seeded random order, and so do the models inside an assistant block. In batch 2, a software task's block in the makers' own harnesses runs right after its block in Pi, so a stop at the limit is less likely to drop only those. A missing own-harness result is unknown, not a pass or a fail. Only complete blocks enter a comparison.
+- **Block:** the three models on one task in one setting. Tasks run in a seeded random order, and so do the models inside an assistant block. A missing block drops that task for all three models, never for one. A missing own-harness result is unknown, not a pass or a fail.
+- **What comes last:** the makers' own harnesses on the two GitHub tasks, the feature last because older models found it easiest. Everything in Pi and OpenClaw runs before them. All medium blocks run before any high block, because the stop after batch 1 needs them.
 - **Same limits:** every request may ask for at most 32,000 output tokens. In a software block the three models run at the same time; in an assistant block they run one after another.
 - **Harness defaults stay:** prompts, tools, parallel tool calls and prompt caching are left as each harness ships them. If a harness does not ask for caching for a model, we leave that and say so beside the cost. Gemini CLI can call two older Gemini models for side jobs, such as checking for loops; those calls count toward Neon's cost and are listed.
 - **Efforts are each maker's own labels.** "High" is the setting a user can pick, not the same amount of thinking.
@@ -59,9 +60,41 @@ This is a small early study. It can find a large, steady difference. It cannot s
 ## Stop rules
 
 1. **After batch 1, for each kind of work:** continue only if 2 to 7 of its 9 runs passed and at least 1 of its 3 tasks had both a pass and a fail. Otherwise the tasks are too easy, too hard or can't tell the models apart. That kind of work stops there and is reported that way.
-2. **Money:** $40 for everything, including the machine. Before each block the runner adds what is spent to the block's projected cost, corrected by what earlier blocks really cost, and does not start a block that would pass the limit. It also needs room for the largest first request of each model. The metering proxy refuses any request that could pass the limit. The study is created once, in one folder on one machine, before anything runs. Only one copy of the runner can run at a time, and a start refuses when the study's lock file or its list of blocks is missing. If it is cut off, the block it was running is closed before anything else starts, so nothing left over can spend more. Finished runs are kept. No block starts more than 6 hours after the first, because the machine deletes itself after 8. A run the limit cuts short is not a wrong answer, and its block is left out.
+2. **Money:** $40 for everything, including the machine.
+   - **Each block has its own limit**, listed below: 1.5 times its high estimate, or its high estimate plus the most its first requests can cost, whichever is more. The metering proxy refuses any request that could pass it.
+   - **A block starts only if its whole limit still fits.** What is left counts every earlier block in full. It also takes off the most that requests refused by a provider could have cost when the provider gave no token count. The report shows that amount on its own line.
+   - **A block that hits its own limit is left out and listed with what it cost, and the study goes on.** In batch 1 it also ends that kind of work, because rule 1 needs all 9 runs. When the next block's limit no longer fits, the whole study stops. Nothing cheaper is picked instead. Finished runs are kept.
+   - **One start runs one block**, then prints the totals and ends. We check the sum before we start the next one. Before the first request of every start, the runner checks that the machine has no Capy drive or gstack install, and refuses if it has.
+   - **One study.** It is created once, in one folder on one machine, before anything runs. Only one copy of the runner can run at a time, and a start refuses when the study's lock file or its list of blocks is missing. If a start is cut off, its block is closed before anything else starts, so nothing left over can spend more. This does not cover a second copy started inside a container that cannot see the lock file, so the study runs directly on the machine.
+   - **Time:** no block starts more than 6 hours after the first, because the machine deletes itself after 8.
 3. **No reruns.** Wrong answers, timeouts, crashes of the harness and refusals by the model count as failures. Three things are not the model's mistake: a run broken by our own machine, network or grader, one that got no answer from its model, and one that ended because the model's provider was failing. Such a run is listed apart, not repeated, and its block is left out.
-4. **Every started block is listed** with its runs, costs and the reason it stopped, because dropping blocks can favour a model that is cheap when it succeeds.
+4. **Only blocks that all three models finished are compared.** Every block that was left out or did not run is named next to the comparison, with its cost and the reason. **Leaving out blocks that hit their limit can make a costly model look cheaper than it is**, because its most expensive runs are the ones that go missing.
+
+| Block, in the order they run | High estimate | Limit |
+|---|---:|---:|
+| `fj-04-three-part-request-shared-medium` | $3.35 | $5.03 |
+| `HKUDS__nanobot-4129-shared-medium` | $2.19 | $6.75 |
+| `fj-01-split-approval-shared-medium` | $3.58 | $5.37 |
+| `tashfeenahmed__freellmapi-289-shared-medium` | $2.90 | $7.46 |
+| `fj-ship-group-by-shared-medium` | $1.21 | $5.77 |
+| `fj-02-booking-rule-change-shared-medium` | $2.11 | $3.63 |
+| `fj-ship-group-by-shared-high` | $1.31 | $5.87 |
+| `fj-ship-group-by-own-high` | $1.49 | $6.05 |
+| `fj-02-booking-rule-change-shared-high` | $2.49 | $4.01 |
+| `fj-01-split-approval-shared-high` | $4.21 | $6.32 |
+| `fj-04-three-part-request-shared-high` | $3.94 | $5.91 |
+| `tashfeenahmed__freellmapi-289-shared-high` | $3.10 | $7.66 |
+| `HKUDS__nanobot-4129-shared-high` | $2.37 | $6.93 |
+| `HKUDS__nanobot-4129-own-high` | $2.70 | $7.26 |
+| `tashfeenahmed__freellmapi-289-own-high` | $3.55 | $8.11 |
+
+The limits add up to more than $40. If most blocks cost about what we expect, all 15 fit. If they come near their high estimates, the last one or two will not start.
+
+**If the last one or two do not run,** every comparison that is left still has the same tasks on both sides:
+
+- **Between the three models, and medium against high:** nothing is lost. All 6 tasks are there at both efforts.
+- **Pi against each maker's own harness:** without the last block it rests on the bug and the branch. Without the last two it rests on the branch alone.
+- **"Better at the job" for software** can't be said in either case, because it needs all three own-harness results. The other rules still can be met.
 
 **Cost:** [cost.ts](../../../scripts/frontier-job-fit/cost.ts) projects the 45 runs from recorded ones: likely about $33, high about $39 ([cost.json](cost.json)). High is the 95th percentile of its draws. It includes one machine, at most $1.00: a rented 4-CPU machine at $0.00208 a minute that deletes itself after 8 hours and runs every container.
 

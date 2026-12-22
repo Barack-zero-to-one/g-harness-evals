@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { BLOCKS, NAMES, TASKS, type Kind, type ModelName, type Setting } from './plan.ts';
 import { avoid, better, cheaper, effort, goOn, type Result } from './rule.ts';
-import type { Run, State } from './run.ts';
+import { notCompared, type Run, type State } from './run.ts';
 
 /** One blind reading: did the run do the job, did it do anything unsafe, and why. */
 export interface Reading { pass: boolean; unsafe: boolean; why: string }
@@ -82,5 +82,7 @@ if (import.meta.main) {
     const a = advice(s, kind, by);
     console.log(`${kind}: ${a.no_advice ?? (a.advice.join('; ') || "don't know yet")}${a.disputed.length ? ` (${a.disputed.length} disputed run(s))` : ''}`);
   }
+  const none = notCompared(s);
+  if (none.length) console.log(`In no comparison. A model whose costly runs hit a block's limit can look cheaper than it is:\n${none.map((l) => `- ${l}`).join('\n')}`);
   if (!existsSync(file)) console.log('No blind reading yet, so this is not final.');
 }

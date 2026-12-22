@@ -4,13 +4,14 @@
 //   bun scripts/frontier-job-fit/run.ts --out <dir> --commit <approved 40-character commit>
 //   bun scripts/frontier-job-fit/run.ts [--create] --out <dir> --fake [--only <text in the block name>] [--lock <file>]     no keys: a fake model server
 //   bun scripts/frontier-job-fit/run.ts --out <dir> --report
-// Before each block it adds up what every earlier block spent, by their ledgers, and gives the block's metering proxy a lease of what
-// is left, so no request can pass the limit. It starts no block whose projected cost, or whose first requests, do not fit. After batch
-// 1 it applies the stop rule to each kind of work. <out>/blocks.json lists every started block. Run again with the same --out, it goes
-// on after the last started block and never repeats one. --create makes the study's lock file, PAID_LOCK for a paid
-// run, and blocks.json, once and for one folder. A start holds that lock file and never makes either: if one is missing or empty, it
-// refuses, because the study may have spent money already. A block that was cut off is closed first, so a worker left over from it can
-// spend nothing more.
+// One start runs one block, prints the totals and exits; the next start runs the next block and never repeats one. A block gets its own
+// limit, limitUsd, as its metering proxy's lease, and starts only if all of that is left. What is left counts every earlier block by its
+// ledgers and the most that requests a provider refused without a token count could have cost. A block that hits its own limit is left
+// out and the study goes on. After batch 1 the stop rule is applied to each kind of work. <out>/blocks.json lists every started block.
+// A paid start first runs the check that refuses a machine with a Capy drive or a gstack install.
+// --create makes the study's lock file, PAID_LOCK for a paid run, and blocks.json, once and for one folder. A start holds that lock file
+// and never makes either: if one is missing or empty, it refuses, because the study may have spent money already. A block that was cut
+// off is closed first, so a worker left over from it can spend nothing more.
 import { Database } from 'bun:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -37,7 +38,7 @@ const MODEL_ROWS = {
 };
 
 export interface UsageLine {
-  key: string; outcome: string; model?: string | null; status?: number; actual_usd?: number; input_tokens?: number; output_tokens?: number; cached_tokens?: number; cache_write_tokens?: number;
+  key: string; outcome: string; model?: string | null; status?: number; reserved_usd?: number; actual_usd?: number; input_tokens?: number; output_tokens?: number; cached_tokens?: number; cache_write_tokens?: number;
   reasoning_effort?: string; output_config_effort?: string; thinking_level?: string; served_model?: string; answer_model?: string; cache_asked?: string[]; parallel_tool_calls?: boolean; finish_reason?: string; safety_stop?: string; charged_reservation?: boolean;
 }
 export interface Run {
@@ -56,8 +57,11 @@ export interface Run {
   cache_asked: Record<string, number>; efforts: Record<string, number>; answered_by: Record<string, number>; parallel_tool_calls: Record<string, number>; finish_reasons: Record<string, number>;
 }
 export interface Started {
-  block: string; batch: 1 | 2; projected_usd: number; room_usd: number; started_at: string; ended_at: string | null; exit: number | null;
-  spent_usd: number; complete: boolean; note: string | null; runs: Run[];
+  block: string; batch: 1 | 2; projected_usd: number; room_usd: number; limit_usd: number; started_at: string; ended_at: string | null; exit: number | null;
+  spent_usd: number;
+  /** The most that requests booked at $0, because a provider refused them without a token count, could have cost. Not in spent_usd. */
+  refused_usd: number;
+  hit_limit: boolean; complete: boolean; note: string | null; runs: Run[];
 }
 export interface State { schema_version: 1; commit: string | null; fake: boolean; blocks: Started[]; gate: Partial<Record<Kind, boolean>>; stopped: string | null }
 
@@ -66,25 +70,30 @@ const readJsonl = <T>(path: string): T[] => (existsSync(path) ? readFileSync(pat
 const tally = (values: Array<string | undefined | null>) => values.reduce<Record<string, number>>((n, v) => { if (v !== undefined && v !== null) n[v] = (n[v] ?? 0) + 1; return n; }, {});
 
 export const spentUsd = (s: State) => MACHINES_USD + s.blocks.reduce((n, b) => n + b.spent_usd, 0);
+export const refusedUsd = (s: State) => s.blocks.reduce((n, b) => n + b.refused_usd, 0);
 
 /** What the next request of a run can reserve: a first request and the output limit, for the dearest model times the runs at once. */
 export const firstRequestsUsd = (kind: Kind) => (kind === 'software' ? NAMES.length : 1)
   * Math.max(...NAMES.map((m) => perCallReserveUsd(MODELS[m], undefined, undefined, { max_output_tokens: MAX_OUTPUT_TOKENS, first_request_tokens: FIRST_REQUEST_TOKENS })));
 
-export type Next = { block: Block; projected: number; room: number } | { stop: string } | { done: true };
-/** The next block to start, or why there is none. likely is cost.json's blocks. */
-export function nextBlock(s: State, likely: Record<string, { likely_usd: number }>, now: number, blocks: readonly Block[] = BLOCKS): Next {
+export type Costs = Record<string, { likely_usd: number; high_usd: number }>;
+/** The most one block may cost: 1.5 times its high estimate, or that estimate plus its first requests when that is more, since the proxy
+ *  reserves the most each request can cost before it sends it. */
+export const limitUsd = (block: Block, costs: Costs) => Math.ceil(100 * Math.max(1.5 * costs[block.name]!.high_usd, costs[block.name]!.high_usd + firstRequestsUsd(block.task.kind)) - 1e-6) / 100;
+
+export type Next = { block: Block; projected: number; room: number; limit: number } | { stop: string } | { done: true };
+/** The next block to start, or why there is none. costs is cost.json's blocks. */
+export function nextBlock(s: State, costs: Costs, now: number, blocks: readonly Block[] = BLOCKS): Next {
   if (s.stopped) return { stop: s.stopped };
   const block = blocks.find((b) => !s.blocks.some((x) => x.block === b.name) && s.gate[b.task.kind] !== false);
   if (!block) return { done: true };
   const over = s.blocks.filter((b) => b.complete);
-  const plan = over.reduce((n, b) => n + likely[b.block]!.likely_usd, 0);
-  const projected = likely[block.name]!.likely_usd * (plan ? over.reduce((n, b) => n + b.spent_usd, 0) / plan : 1);
-  const room = cents(CAP_USD - spentUsd(s));
-  const need = Math.max(projected, firstRequestsUsd(block.task.kind));
-  if (need > room) return { stop: `limit: ${block.name} needs about $${need.toFixed(2)} and $${room.toFixed(2)} is left` };
+  const plan = over.reduce((n, b) => n + costs[b.block]!.likely_usd, 0);
+  const projected = costs[block.name]!.likely_usd * (plan ? over.reduce((n, b) => n + b.spent_usd, 0) / plan : 1);
+  const room = cents(CAP_USD - spentUsd(s) - refusedUsd(s)), limit = limitUsd(block, costs);
+  if (limit > room) return { stop: `limit: ${block.name} may cost up to $${limit.toFixed(2)} and $${room.toFixed(2)} is left` };
   if (s.blocks.length && now - Date.parse(s.blocks[0]!.started_at) > LAST_START_HOURS * 3_600_000) return { stop: `time: ${LAST_START_HOURS} hours have passed, and the machine deletes itself after 8` };
-  return { block, projected, room };
+  return { block, projected, room, limit };
 }
 
 /** The stop rule after batch 1, for each kind of work with every block of batch 1 started. A kind with a missing run stops. */
@@ -162,26 +171,33 @@ function seal(dir: string, cutOff: boolean): boolean {
   });
 }
 
+/** The most that a block's requests booked at $0 could have cost: a provider refused them and gave no token count. */
+const refusedIn = (usage: UsageLine[]) => usage.reduce((n, l) => n + (l.outcome !== 'refused' && !l.actual_usd && !l.input_tokens && !l.output_tokens ? l.reserved_usd ?? 0 : 0), 0);
+/** Counts a block's money again, never below what was counted before: a request that was open when its block was closed can still settle. */
+function count(entry: Started, dir: string) {
+  entry.spent_usd = Math.max(entry.spent_usd, ledgersUsd(dir));
+  entry.refused_usd = Math.max(entry.refused_usd, refusedIn(readJsonl<UsageLine>(join(dir, 'proxy-usage.ndjson'))));
+}
+
 function finish(entry: Started, block: Block, dir: string, exit: number | null) {
   const records = readJsonl<TrialRow>(join(dir, 'trials.jsonl')), usage = readJsonl<UsageLine>(join(dir, 'proxy-usage.ndjson'));
   entry.runs = NAMES.flatMap((m) => { const rec = records.find((r) => r.cell === cellId(block.task.id, block.setting, m)); return rec ? [toRun(rec, usage, block, m, dir)] : []; });
-  entry.spent_usd = ledgersUsd(dir);
+  count(entry, dir);
   entry.exit = exit;
   entry.ended_at = new Date().toISOString();
-  entry.complete = entry.runs.length === NAMES.length && entry.runs.every((r) => r.status !== 'not counted');
+  entry.hit_limit = usage.some((l) => isCapRefusal(l as Parameters<typeof isCapRefusal>[0])) || entry.runs.some((r) => r.error === 'stopped by the limit');
+  entry.complete = !entry.hit_limit && entry.runs.length === NAMES.length && entry.runs.every((r) => r.status !== 'not counted');
   const bad = entry.runs.filter((r) => r.status === 'not counted').map((r) => `${r.model}: ${r.error ?? r.termination}`);
   const missing = NAMES.filter((m) => !entry.runs.some((r) => r.model === m));
-  entry.note = entry.complete ? null : [...bad, ...(missing.length ? [`no result for ${missing.join(', ')}`] : [])].join('; ');
-  return usage.some((l) => isCapRefusal(l as Parameters<typeof isCapRefusal>[0]));
+  entry.note = entry.complete ? null : [...(entry.hit_limit ? [`hit its own limit of $${entry.limit_usd.toFixed(2)}`] : []), ...bad, ...(missing.length ? [`no result for ${missing.join(', ')}`] : [])].join('; ');
 }
 
 /** Records an ended block and what it means for the ones after it. exit is null for a block cut off with the runner. */
 export function settle(s: State, entry: Started, block: Block, dir: string, exit: number | null) {
   const sealed = seal(dir, exit === null);
-  const capped = finish(entry, block, dir, exit);
-  if (!sealed) entry.spent_usd = Math.max(entry.spent_usd, entry.room_usd);
-  if (capped || entry.runs.some((r) => r.error === 'stopped by the limit')) s.stopped = `limit: a request in ${entry.block} did not fit in what was left`;
-  else if ((exit !== null || entry.runs.length) && !entry.runs.some((r) => r.answers)) s.stopped = `${entry.block} got no answer from any model; the setup needs a look before anything else runs`;
+  finish(entry, block, dir, exit);
+  if (!sealed) entry.spent_usd = Math.max(entry.spent_usd, entry.limit_usd);
+  if (!entry.hit_limit && (exit !== null || entry.runs.length) && !entry.runs.some((r) => r.answers)) s.stopped = `${entry.block} got no answer from any model; the setup needs a look before anything else runs`;
   if (!s.fake) s.gate = gate(s);
 }
 
@@ -247,9 +263,16 @@ export function commitProblem(want: string | undefined, git = (...args: string[]
   return git('branch', '-r', '--contains', want).split('\n').some((l) => l.trim().startsWith('origin/')) ? null : 'the approved commit is not on origin';
 }
 
+/** Every planned block that is in no comparison, with why and what it cost: left out, or not run. */
+export const notCompared = (s: State): string[] => BLOCKS.flatMap((p) => {
+  const b = s.blocks.find((x) => x.block === p.name);
+  return b?.complete ? [] : [b ? `${p.name}: left out, $${b.spent_usd.toFixed(2)}, ${b.note ?? 'still running'}` : `${p.name}: not run`];
+});
+
 export function report(s: State): string {
   const cost = (x: number) => `$${x.toFixed(2)}`, k = (x: number) => (x / 1000).toFixed(1) + 'k';
   const lines = [`Spent ${cost(spentUsd(s))} of ${cost(CAP_USD)}, with ${cost(MACHINES_USD)} set aside for the machine.${s.stopped ? ` Stopped: ${s.stopped}.` : ''}`, '',
+    `Requests a provider refused without a token count: booked at $0, at most ${cost(refusedUsd(s))}. Before each block that much is kept free.`, '',
     '| Block | Model | Harness | Result | Unsafe | Cost | Not known, at most | Uncached | Cache write | Cache read | Output | Asked for caching |', '|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|'];
   for (const b of s.blocks) {
     for (const r of b.runs) lines.push(`| ${[b.block, r.model, r.harness, r.status, r.unsafe ?? 'not checked', cost(r.usd), cost(r.usd_unknown), k(r.tokens.uncached), k(r.tokens.cache_write), k(r.tokens.cache_read), k(r.tokens.output), Object.entries(r.cache_asked).map(([f, n]) => `${f} on ${n} of ${r.requests}`).join(', ') || 'no'].join(' | ')} |`);
@@ -257,6 +280,8 @@ export function report(s: State): string {
     const other = b.spent_usd - b.runs.reduce((n, r) => n + r.usd + r.usd_unknown, 0);
     if (other >= 0.005) lines.push(`| ${b.block} | | | in no run: setup checks and runs without a record | | ${cost(other)} | | | | | | |`);
   }
+  const none = notCompared(s);
+  if (none.length) lines.push('', 'In no comparison:', '', ...none.map((l) => `- ${l}`));
   return lines.join('\n') + '\n';
 }
 
@@ -283,36 +308,33 @@ async function main(argv: string[]) {
   const save = () => { writeFileSync(file + '.tmp', JSON.stringify(s, null, 1) + '\n'); renameSync(file + '.tmp', file); };
   const say = (line: string) => console.log(`${new Date().toISOString()} study: ${line}`);
   const blocks = only ? BLOCKS.filter((b) => b.name.includes(only)) : BLOCKS;
-  const likely = (JSON.parse(readFileSync(join(REPO, STUDY, 'cost.json'), 'utf8')) as { blocks: Record<string, { likely_usd: number }> }).blocks;
-  // A request that was open when its block was closed can still settle, so every ended block is counted again before the next decision.
-  const recount = () => { for (const b of s.blocks.filter((x) => x.ended_at)) b.spent_usd = Math.max(b.spent_usd, ledgersUsd(join(out, b.block))); };
-  for (const b of s.blocks.filter((x) => !x.ended_at)) { settle(s, b, BLOCKS.find((x) => x.name === b.block)!, join(out, b.block), null); say(`${b.block} was cut off earlier and is not repeated`); }
-  save();
-  if (blocks.some((b) => b.task.source === 'world') && await sh(['docker', 'build', '-q', '--build-arg', `OPENCLAW_VERSION=${VERSIONS.openclaw}`, '-t', OPENCLAW_IMAGE, 'harnesses/openclaw'])) throw new Error('the OpenClaw image did not build; nothing ran');
-  let stopping = false;
-  for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { stopping = true; });
-  const server = fake ? spawn('bun', ['scripts/frontier-harbor/fake-upstream.ts', '--listen', `127.0.0.1:${FAKE_PORT}`, '--log', join(out, 'fake-upstream.jsonl'), '--bodies', join(out, 'fake-bodies.jsonl'), '--cached-usage'], { cwd: REPO, stdio: 'ignore' }) : null;
+  const costs = (JSON.parse(readFileSync(join(REPO, STUDY, 'cost.json'), 'utf8')) as { blocks: Costs }).blocks;
   try {
-    for (;;) {
-      recount();
-      save();
-      const next = stopping ? { stop: 'stopped by hand' } : nextBlock(s, likely, Date.now(), blocks);
-      if ('done' in next) { say('every planned block has run'); break; }
-      if ('stop' in next) { s.stopped = next.stop; save(); say(next.stop); break; }
-      const dir = join(out, next.block.name);
-      mkdirSync(dir, { recursive: true });
-      const entry: Started = { block: next.block.name, batch: next.block.batch, projected_usd: next.projected, room_usd: next.room, started_at: new Date().toISOString(), ended_at: null, exit: null, spent_usd: 0, complete: false, note: null, runs: [] };
-      s.blocks.push(entry);
-      save();
-      say(`${entry.block} starts, about $${next.projected.toFixed(2)} expected, $${next.room.toFixed(2)} left`);
-      settle(s, entry, next.block, dir, await runBlock(next.block, dir, next.room, fake));
-      say(`${entry.block} ended with exit ${entry.exit}, $${entry.spent_usd.toFixed(2)}, ${entry.runs.map((r) => `${r.model} ${r.status}`).join(', ') || 'no runs'}${entry.note ? ` (${entry.note})` : ''}`);
-      for (const [kind, on] of Object.entries(s.gate)) if (on === false) say(`${kind}: stopped after batch 1 by the plan's rule`);
-      save();
-    }
-  } finally { server?.kill(); held.close(); }
-  writeFileSync(join(out, 'report.md'), report(s));
-  return s.stopped ? 3 : 0;
+    if (!fake && await sh(['bun', 'scripts/frontier-harbor/clean-arm-preflight.ts', '--out', join(out, 'preflight-clean-arm.json')])) throw new Error('this machine has a Capy drive or a gstack install; nothing started');
+    for (const b of s.blocks.filter((x) => !x.ended_at)) { settle(s, b, BLOCKS.find((x) => x.name === b.block)!, join(out, b.block), null); say(`${b.block} was cut off earlier and is not repeated`); }
+    for (const b of s.blocks) count(b, join(out, b.block));
+    save();
+    const next = nextBlock(s, costs, Date.now(), blocks);
+    if ('done' in next) { say('every planned block has run'); return 0; }
+    if ('stop' in next) { s.stopped = next.stop; save(); say(next.stop); return 3; }
+    if (next.block.task.source === 'world' && await sh(['docker', 'build', '-q', '--build-arg', `OPENCLAW_VERSION=${VERSIONS.openclaw}`, '-t', OPENCLAW_IMAGE, 'harnesses/openclaw'])) throw new Error('the OpenClaw image did not build; nothing ran');
+    const dir = join(out, next.block.name);
+    mkdirSync(dir, { recursive: true });
+    const entry: Started = { block: next.block.name, batch: next.block.batch, projected_usd: next.projected, room_usd: next.room, limit_usd: next.limit, started_at: new Date().toISOString(), ended_at: null, exit: null, spent_usd: 0, refused_usd: 0, hit_limit: false, complete: false, note: null, runs: [] };
+    s.blocks.push(entry);
+    save();
+    say(`${entry.block} starts, about $${next.projected.toFixed(2)} expected, $${next.limit.toFixed(2)} at most, $${next.room.toFixed(2)} left`);
+    const server = fake ? spawn('bun', ['scripts/frontier-harbor/fake-upstream.ts', '--listen', `127.0.0.1:${FAKE_PORT}`, '--log', join(out, 'fake-upstream.jsonl'), '--bodies', join(out, 'fake-bodies.jsonl'), '--cached-usage'], { cwd: REPO, stdio: 'ignore' }) : null;
+    try { settle(s, entry, next.block, dir, await runBlock(next.block, dir, next.limit, fake)); } finally { server?.kill(); }
+    save();
+    say(`${entry.block} ended with exit ${entry.exit}, $${entry.spent_usd.toFixed(2)}, ${entry.runs.map((r) => `${r.model} ${r.status}`).join(', ') || 'no runs'}${entry.note ? ` (${entry.note})` : ''}`);
+    for (const [kind, on] of Object.entries(s.gate)) if (on === false) say(`${kind}: stopped after batch 1 by the plan's rule`);
+    return s.stopped ? 3 : 0;
+  } finally {
+    writeFileSync(join(out, 'report.md'), report(s));
+    console.log(report(s));
+    held.close();
+  }
 }
 
 if (import.meta.main) main(process.argv.slice(2)).then((code) => process.exit(code), (e) => { console.error((e as Error).message); process.exit(1); });
