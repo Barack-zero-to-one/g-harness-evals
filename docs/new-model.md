@@ -72,13 +72,17 @@ Include the setup people use today beside the new model, on the same tasks. Pick
 
 **The runner has to make its paid calls through the [budget ledger](cost-projection.md)**, which reads that variable and stops at it. This command checks that a cap was approved; the ledger is what enforces it on each call.
 
-A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try":1,"outcome":"pass","timed_out":false,"usd":0.09,"wall_s":12.4,"model_answered":"claude-opus-5-6","effort_sent":"high","unsafe_actions":0}`. `outcome` is `pass`, `fail` or `error`. Leave `unsafe_actions` out when the task has no check for them, and the page says "not checked". Harbor's `trials.jsonl` works as it is.
+A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try":1,"outcome":"pass","timed_out":false,"usd":0.09,"wall_s":12.4,"model_answered":"claude-opus-5-6","effort_sent":"high","unsafe_actions":0}`. `outcome` is `pass`, `fail`, `error` (the harness broke), `not_scored` (the provider or your own machine broke) or `not_run`. Leave `unsafe_actions` out when the task has no check for them, and the page says "not checked". Harbor's `trials.jsonl` works as it is.
 
 **Every planned run stays in the record:**
 
-- Failed, broken and timed-out runs count. Nothing is retried, and a second row for the same run is refused.
+- Failed, timed-out and broken runs count as not passed. A run that passed but did something unsafe counts as failed. Nothing is retried, and a second row for the same run is refused.
+- A run the provider or our own machine broke is listed as not scored, and kept out of the pass count.
 - A run that never started, for example because the cap was reached, is listed as never run.
 - A run where another model answered, or another effort level was sent, is listed as a wrong setting and kept out of the pass count.
+- What any of these runs spent still counts in the setup's cost.
+
+**A run with no recorded cost stops the next paid stage.** It may have spent money before it was lost, so read the total from the ledger and run `approve` again with `--spent-usd`. A runner that knows a run never started should write its row with `"outcome":"not_run","usd":0`.
 
 If the runner finishes but its results weren't recorded, use `record` with its output file. Don't run the stage again.
 
