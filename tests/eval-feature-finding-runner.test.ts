@@ -814,6 +814,15 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(statSync(goodOut).mode & 0o777).toBe(0o600);
     expect(statSync(dirname(goodOut)).mode & 0o777).toBe(0o700);
     expect(assertPrivateTarget(goodOut, 'file', ROOT)).toBe(goodOut);
+
+    // Existing shared parent directory keeps its original permissions untouched.
+    const existingParent = fresh('existing-shared-parent');
+    mkdirSync(existingParent, { recursive: true, mode: 0o755 });
+    const beforeMode = statSync(existingParent).mode & 0o777;
+    const sharedOut = join(existingParent, 'weekly.json');
+    writePrivateAtomic(sharedOut, '{"ok":true}\n', ROOT);
+    expect(statSync(sharedOut).mode & 0o777).toBe(0o600);
+    expect(statSync(existingParent).mode & 0o777).toBe(beforeMode);
   });
 
   test('DiscoveryStore enforces 0700/0600 permissions and single-file DELETE journal mode with no WAL/SHM sidecars', () => {
@@ -861,7 +870,12 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     const r2 = runMaintenance({ store: s, roots: [root], now: tue + 3_600_000, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
     expect(r2.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'already_exported_this_week' });
 
-    // Next ISO week writes a new weekly digest.
+    // When consumer is disabled, weekly export is skipped so un-drained invalidations are never exported as fresh.
+    const rDisabled = runMaintenance({ store: s, roots: [root], now: nextMon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => false });
+    expect(rDisabled.drained?.disabled).toBe(true);
+    expect(rDisabled.weekly).toMatchObject({ ran: false, week: '2026-W53', skipped_reason: 'consumer_disabled' });
+
+    // Once re-enabled, next ISO week writes latest.json and 2026-W53.json cleanly.
     const r3 = runMaintenance({ store: s, roots: [root], now: nextMon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
     expect(r3.weekly).toMatchObject({ ran: true, week: '2026-W53', findings: 1, skipped_reason: null });
   });

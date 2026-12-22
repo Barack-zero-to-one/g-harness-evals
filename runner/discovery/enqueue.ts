@@ -58,25 +58,28 @@ export function assertPrivateTarget(target: string, kind: 'directory' | 'file', 
   return abs;
 }
 
-/** Write a private file atomically (0700 parent, 0600 file, fsync + rename), refusing symlinks and paths inside the checkout. */
+/** Write a private file atomically (0700 on newly created parent, 0600 file, fsync + rename), refusing symlinks and paths inside the checkout. */
 export function writePrivateAtomic(filePath: string, content: string, repo = REPO): string {
   const abs = assertPrivateTarget(filePath, 'file', repo);
   const parent = assertPrivateTarget(dirname(abs), 'directory', repo);
-  mkdirSync(parent, { recursive: true, mode: 0o700 });
-  chmodSync(parent, 0o700);
+  const parentExisted = existsSync(parent);
+  if (!parentExisted) {
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    chmodSync(parent, 0o700);
+  }
   const tmp = join(parent, `.tmp.${process.pid}.${randomBytes(6).toString('hex')}`);
   const fd = openSync(tmp, 'wx', 0o600);
+  let closed = false;
   try {
     writeSync(fd, content, undefined, 'utf8');
     fsyncSync(fd);
-  } finally {
     closeSync(fd);
-  }
-  try {
+    closed = true;
     chmodSync(tmp, 0o600);
     renameSync(tmp, abs);
     chmodSync(abs, 0o600);
   } catch (err) {
+    if (!closed) { try { closeSync(fd); } catch { /* ignore */ } }
     rmSync(tmp, { force: true });
     throw err;
   }

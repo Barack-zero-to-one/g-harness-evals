@@ -80,14 +80,18 @@ export function runMaintenance(o: MaintenanceOptions): MaintenanceResult {
     weekly.skipped_reason = existsSync(weekPath) ? 'already_exported_this_week' : 'before_weekly_day';
   } else if (o.dryRun) {
     weekly.skipped_reason = 'dry_run';
+  } else if (!enabled() || drained?.disabled) {
+    weekly.skipped_reason = 'consumer_disabled';
   } else {
     const handoff = weeklyHandoff(o.store, policyOf(), scope, audience, now);
     if (!handoff) {
       weekly.skipped_reason = 'audience_or_policy_unavailable';
     } else {
       const payload = JSON.stringify(handoff, null, 1) + '\n';
-      writePrivateAtomic(weekPath, payload);
+      // Write latest.json before <YYYY-Www>.json so <YYYY-Www>.json acts as the atomic commit marker for the week:
+      // if interrupted between writes, the next tick sees !<YYYY-Www>.json and repairs both files cleanly.
       writePrivateAtomic(latestPath, payload);
+      writePrivateAtomic(weekPath, payload);
       weekly.ran = true;
       weekly.sha256 = handoff.sha256;
       weekly.findings = handoff.findings.length;
@@ -130,7 +134,7 @@ if (import.meta.main) {
   }
   const repo = resolve(import.meta.dir, '..', '..');
   const dir = stateDir();
-  const store = new DiscoveryStore(dir);
+  const store = new DiscoveryStore(dir, () => now);
   try {
     const out = runMaintenance({
       store,
