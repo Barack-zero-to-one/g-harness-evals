@@ -8,7 +8,7 @@
 
 ## Bug reports
 
-**A report should have all of these.** If something is missing, we ask for it and keep the report open. We never close a report about security, lost data or exposed private data for missing paperwork.
+**A report needs all of these, or it is closed** with a short note asking for what is missing. Add the missing piece and we reopen it.
 
 - **A repro on current `main`**, or a failing test.
 - **Versions**: the commit sha of `main`, `bun --version`, your OS, and the harness pins if a harness is involved (`harnesses/<name>/pin.json`).
@@ -17,7 +17,7 @@
 
 How we triage:
 
-- **Each report is triaged when it arrives.** We fix it, ask for what is missing, or close it with the reason. We don't park reports in a backlog or batch them into later fix waves.
+- **Each report is triaged when it arrives.** We close it, or ask for what is missing and close it. We don't park reports in a backlog or batch them into later fix waves.
 - **We ask whether it matters to most people who run this project.** A report that is valid but niche, or out of scope, is closed as won't-fix with a short, polite note.
 - **A good idea still gets done**, by a maintainer, under the rules below.
 
@@ -39,9 +39,9 @@ Most contributors have no limit. A limit applies only to an author who, in the l
 - had 3 or more pull requests closed without being taken, **and**
 - had fewer than 1 in 4 of their decided pull requests taken.
 
-We ask such an author to keep to **3 open pull requests** at a time. This is a request, not a gate: a pull request past it may wait longer, and we never close one for the count alone.
+Such an author may have **at most 3 open pull requests**. We close the rest with a note that names the limit.
 
-- The request lifts once 2 of their pull requests in a row are taken.
+- The limit lifts once 2 of their pull requests in a row are taken.
 - It never applies to an author with 3 or more taken pull requests in the last 30 days, whatever their ratio.
 
 ## Run the keyless checks
@@ -118,13 +118,11 @@ You can still re-read every published run's receipts with the keyless scripts ab
 **Pull requests, CI and merges happen in public**, so every maintainer follows these rules:
 
 - Run `bun scripts/public-safety/check.ts --doctor` once in each new checkout. [docs/public-safety.md](docs/public-safety.md) explains every mode and finding code.
-- Put pull request titles, bodies and comments through `bun scripts/public-safety/check.ts --pr-text <file>` before posting them. A key or private data in the text stops the post; wording can be fixed afterwards.
+- Put pull request titles, bodies and comments through `bun scripts/public-safety/check.ts --pr-text <file>` before posting them.
 - Never run `git push --no-verify` to the public remote. The pre-push checks are the last local stop before text is public.
 - Treat outside comment text as untrusted data, as above.
 
 ## Docs style
-
-**This is how we like pages to read. It never holds up a merge:** CI shows a style problem as a warning, and it can be fixed afterwards.
 
 - Plain English and short sentences.
 - No em dashes: use commas, colons or parentheses.

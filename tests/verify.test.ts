@@ -1,9 +1,9 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { asPublished, compareJson, compareText, describe as describeDiff, MISSING, onlyWordingAdded } from '../scripts/verify/compare.ts';
+import { asPublished, compareJson, compareText, describe as describeDiff, MISSING } from '../scripts/verify/compare.ts';
 import { loadRecipes, publishedRuns, validateRecipe, type Recipe } from '../scripts/verify/recipes.ts';
 import { packTrialsDir } from '../scripts/archive/trials.ts';
 import { checkReceiptsManifest, main, verifyRun } from '../scripts/verify/verify.ts';
@@ -94,26 +94,11 @@ describe('compare', () => {
     expect(compareText('a\nb\nc\n', 'a\nnew row\nb\nc\n')).toEqual({ differences: [], added: [{ before: 2, lines: ['new row'] }] });
     expect(compareText('a\nb\nc\n', 'a\nc\n')).toEqual({ differences: [{ line: 2, committed: 'b', rebuilt: null }], added: [] });
     expect(compareText('a\n', 'a\nb\nc\n')).toEqual({ differences: [], added: [{ before: 2, lines: ['b', 'c'] }] });
-  });
-
-  test('onlyWordingAdded: spacing and added sentences are wording; a changed, moved or missing line, number, table row or heading is not', () => {
-    const page = '# Ranks\n\nPi leads.\n\n| 1 | Pi |\n| 2 | Codex |\n';
-    expect(onlyWordingAdded(page, page.replace('leads.', 'leads.  ').replace('\n\n| 1', '\n\n\nRead the notes first.\n\n| 1'))).toBe(true);
-    for (const [from, to] of [['Pi leads', 'Codex leads'], ['Pi leads.\n', ''], ['| 1 | Pi |\n| 2 | Codex |', '| 2 | Codex |\n| 1 | Pi |'], ['| 2 | Codex |', '| 2 | Codex |\n| 3 | Neon |'], ['Pi leads.', 'Pi leads.\nIt won 4 tasks.'], ['Pi leads.', 'Pi leads.\n## More']] as const) {
-      expect([to, onlyWordingAdded(page, page.replace(from, to))]).toEqual([to, false]);
-    }
     expect(compareText('a\nb\nc\n', 'a\nB\nnew\nc\n')).toEqual({ differences: [{ line: 2, committed: 'b', rebuilt: 'B' }], added: [{ before: 3, lines: ['new'] }] });
   });
 });
 
 describe('verify on a fixture run', () => {
-  const block = process.env.HE_CHECKS_BLOCK;
-  beforeAll(() => { process.env.HE_CHECKS_BLOCK = '0'; });
-  afterAll(() => {
-    if (block === undefined) delete process.env.HE_CHECKS_BLOCK;
-    else process.env.HE_CHECKS_BLOCK = block;
-  });
-
   test('a run whose receipts give the published numbers matches', async () => {
     const f = fixture({ passes: 3, scored: 4 });
     try {
@@ -136,7 +121,7 @@ describe('verify on a fixture run', () => {
     } finally { f.cleanup(); }
   });
 
-  test('a known difference is printed and passes; once it stops happening the stale entry only warns', async () => {
+  test('a known difference is printed and passes; once it stops happening the stale entry fails', async () => {
     const known = { known: [{ file: 'results/summary.json', path: 'cells[0].passes', committed: 4, rebuilt: 3, reason: 'a fixture' }, { file: 'results/summary.json', path: 'cells[0].pass_rate', committed: 1, rebuilt: 0.75, reason: 'a fixture' }, { file: 'results/summary.md', line: 2, committed: '| a | 4 / 4 |', rebuilt: '| a | 3 / 4 |', reason: 'a fixture' }] };
     const f = fixture({ passes: 4, scored: 4 }, known);
     try {
@@ -148,11 +133,8 @@ describe('verify on a fixture run', () => {
     const g = fixture({ passes: 3, scored: 4 }, known);
     try {
       const r = await verifyRun(g.root, g.recipe);
-      expect(r.failures).toEqual([]);
-      expect(r.status).toBe('match');
-      expect(r.leftover.join('\n')).toContain('listed as a known difference, but the rebuild no longer shows it');
-      process.env.HE_CHECKS_BLOCK = '1';
-      try { expect((await verifyRun(g.root, g.recipe)).status).toBe('differs'); } finally { process.env.HE_CHECKS_BLOCK = '0'; }
+      expect(r.status).toBe('differs');
+      expect(r.failures.join('\n')).toContain('listed as a known difference, but the rebuild no longer shows it');
     } finally { g.cleanup(); }
   });
 
@@ -292,15 +274,15 @@ describe('verify on a fixture run', () => {
     } finally { f.cleanup(); }
   });
 
-  test('values and lines a script gained later pass when listed under rebuild_only; a stale entry only warns', async () => {
+  test('values and lines a script gained later pass when listed under rebuild_only; a stale entry fails', async () => {
     const rebuildOnly = { rebuild_only: [{ file: 'results/summary.json', paths: ['cells'], reason: 'a fixture' }, { file: 'results/summary.md', starts: '| a | 3 / 4 |', lines: 1, reason: 'a fixture' }] };
     const f = fixture({ passes: 3, scored: 4 }, rebuildOnly);
     try {
       const results = join(f.root, 'docs/benchmarks', RUN, 'results');
       const r0 = await verifyRun(f.root, f.recipe);
-      expect(r0.failures).toEqual([]);
-      expect(r0.leftover.join('\n')).toContain('results/summary.json cells: listed under rebuild_only, but the rebuild no longer adds it');
-      expect(r0.leftover.join('\n')).toContain('results/summary.md: the 1 lines starting "| a | 3 / 4 |" are listed under rebuild_only, but the rebuild no longer adds them');
+      expect(r0.status).toBe('differs');
+      expect(r0.failures.join('\n')).toContain('results/summary.json cells: listed under rebuild_only, but the rebuild no longer adds it');
+      expect(r0.failures.join('\n')).toContain('results/summary.md: the 1 lines starting "| a | 3 / 4 |" are listed under rebuild_only, but the rebuild no longer adds them');
       writeFileSync(join(results, 'summary.json'), JSON.stringify({ commit: 'c1' }) + '\n');
       writeFileSync(join(results, 'summary.md'), '| cell | passes |\n');
       const r = await verifyRun(f.root, f.recipe);

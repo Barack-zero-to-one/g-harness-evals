@@ -136,14 +136,6 @@ export function compareText(committed: string, rebuilt: string): { differences: 
   return { differences, added };
 }
 
-/** True when a published page differs from its rebuild only in blank lines, spaces at line ends, or sentences the rebuild
- *  adds: every published line is still there and in order, and no added line has a digit, a table cell or a heading. */
-export function onlyWordingAdded(published: string, rebuilt: string): boolean {
-  const lines = (s: string) => s.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean).join('\n');
-  const { differences, added } = compareText(lines(published), lines(rebuilt));
-  return !differences.length && added.every((b) => b.lines.every((l) => !/\d|\||^\s{0,3}#/.test(l)));
-}
-
 const clip = (s: string) => (s.length > 160 ? s.slice(0, 157) + '...' : s);
 
 export function describeLine(file: string, d: LineDifference): string {

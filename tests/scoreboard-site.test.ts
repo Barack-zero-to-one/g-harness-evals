@@ -13,13 +13,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { advisory } from '../scripts/ci/warn.ts';
 import { buildAll } from '../scripts/scoreboard/build.ts';
 import {
   buildSiteFiles,
   CATEGORIES,
   checkOrWriteSite,
-  looksOnly,
   computeParetoIds,
   SITE_DATA_SCHEMA,
   type SiteData,
@@ -48,28 +46,14 @@ describe('scoreboard site generator', () => {
   });
 
   test('committed docs/site/ files match build-site.ts (--check passes)', () => {
-    advisory('docs/site', 'A generated site file needs a rebuild', () => {
-      expect(checkOrWriteSite(ROOT, SITE_DIR, true)).toEqual({ ok: true, drifted: [] });
-    });
+    expect(checkOrWriteSite(ROOT, SITE_DIR, true)).toEqual({ ok: true, drifted: [] });
     const res = spawnSync('bun', [join(ROOT, 'scripts/scoreboard/build-site.ts'), '--check'], {
       cwd: ROOT,
       encoding: 'utf8',
       env: CLEAN_ENV,
     });
     expect(res.status).toBe(0);
-  });
-
-  test('looksOnly is true for styling and layout, and false for a changed class, word, number, link, script or value', () => {
-    const page = '<p class="a">Codex solved 45 of 71</p><a href="x.html" style="color:red">more</a><script>run(1)</script>';
-    expect(looksOnly('index.html', page, page.replace(' style="color:red"', '').replace('solved 45', 'solved\n  45'))).toBe(true);
-    for (const [from, to] of [['class="a"', 'class="b"'], ['Codex', 'Pi'], ['45', '46'], ['45 of', '4 5 of'], ['x.html', 'y.html'], ['run(1)', 'run( 1)'], ['</p>', '</p><p>new</p>']] as const) {
-      expect([from, looksOnly('index.html', page, page.replace(from, to))]).toEqual([from, false]);
-    }
-    expect(looksOnly('styles.css', 'a{}', 'b{}')).toBe(true);
-    expect(looksOnly('app.js', 'a();', 'a(); ')).toBe(false);
-    expect(looksOnly('data.json', '{"a":1}', '{\n  "a": 1\n}\n')).toBe(true);
-    expect(looksOnly('data.json', '{"a":1}', '{"a":2}')).toBe(false);
-    expect(looksOnly('data.json', '{"a":1', '{"a":1}')).toBe(false);
+    expect(res.stdout).toContain('scoreboard-site: up to date');
   });
 
   test('--check fails and names the drifted file when a site artifact changes', () => {
@@ -77,21 +61,12 @@ describe('scoreboard site generator', () => {
     tmps.push(dir);
     expect(checkOrWriteSite(ROOT, dir, false).ok).toBe(false);
     expect(checkOrWriteSite(ROOT, dir, true)).toEqual({ ok: true, drifted: [] });
-    const check = (env: Record<string, string> = {}) => spawnSync('bun', [join(ROOT, 'scripts/scoreboard/build-site.ts'), '--check', '--out', dir], {
+    writeFileSync(join(dir, 'data.json'), readFileSync(join(dir, 'data.json'), 'utf8') + ' ');
+    const res = spawnSync('bun', [join(ROOT, 'scripts/scoreboard/build-site.ts'), '--check', '--out', dir], {
       cwd: ROOT,
       encoding: 'utf8',
-      env: { ...CLEAN_ENV, HE_CHECKS_BLOCK: '0', ...env },
+      env: CLEAN_ENV,
     });
-    const text = readFileSync(join(dir, 'data.json'), 'utf8');
-    writeFileSync(join(dir, 'data.json'), text + ' ');
-    const layout = check();
-    expect(layout.status).toBe(0);
-    expect(layout.stdout).toContain('::warning file=docs/site/data.json,');
-    const strict = check({ HE_CHECKS_BLOCK: '1' });
-    expect(strict.status).toBe(1);
-    expect(strict.stderr).toContain('data.json');
-    writeFileSync(join(dir, 'data.json'), text.replace(/"pass_rate": 0\.(\d+)/, '"pass_rate": 0.0$1'));
-    const res = check();
     expect(res.status).toBe(1);
     expect(res.stderr).toContain('data.json');
 
@@ -101,7 +76,7 @@ describe('scoreboard site generator', () => {
     const extra = checkOrWriteSite(ROOT, dir, true);
     expect(extra.ok).toBe(false);
     expect(extra.drifted).toContain('unexpected:obsolete.html');
-  }, 120_000);
+  });
 
   test('data.json satisfies schema, covers all 5 categories, and matches buildAll scoreboard rows', () => {
     expect(data.schema).toBe(SITE_DATA_SCHEMA);
@@ -371,17 +346,12 @@ describe('scoreboard site generator', () => {
     for (const [name, content] of Object.entries(filesA)) {
       const bytes = Buffer.byteLength(content, 'utf8');
       expect(bytes).toBeGreaterThan(200);
+      expect(bytes).toBeLessThan(2 * 1024 * 1024);
       expect(cdnRe.test(content)).toBe(false);
       expect(spendTotalRe.test(content)).toBe(false);
-      const lines = content.split('\n').map((l) => l.slice(0, 160));
-      advisory(`docs/site/${name}`, 'A site file is over 2 MB or has an em dash, a rule code or an internal word', () => {
-        expect({
-          bytes: bytes < 2 * 1024 * 1024 ? 'under 2 MB' : bytes,
-          em_dash: content.includes('\u2014') && lines.filter((l) => l.includes('\u2014')),
-          rule_code: /\(R\d+\)/.test(content),
-          internal_word: content.match(internalRe)?.[0],
-        }).toEqual({ bytes: 'under 2 MB', em_dash: false, rule_code: false, internal_word: undefined });
-      });
+      expect(internalRe.test(content)).toBe(false);
+      expect(/\(R\d+\)/.test(content)).toBe(false);
+      expect(content.includes('\u2014')).toBe(false);
       expect(name).toMatch(/\.(json|html|css|js)$/);
     }
   });

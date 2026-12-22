@@ -4,7 +4,6 @@ import { expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { advisory } from '../scripts/ci/warn.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 
@@ -12,10 +11,9 @@ test('VERSION, package.json and the newest CHANGELOG.md section name the same re
   const version = readFileSync(join(ROOT, 'VERSION'), 'utf8').trim();
   expect(version).toMatch(/^\d+\.\d+\.\d+$/);
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as { version: string };
+  expect(pkg.version).toBe(version);
   const heading = readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8').match(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})$/m);
-  advisory('VERSION', 'The release version differs between VERSION, package.json and CHANGELOG.md', () => {
-    expect({ 'package.json': pkg.version, 'CHANGELOG.md': heading?.[1] }).toEqual({ 'package.json': version, 'CHANGELOG.md': version });
-  });
+  expect(heading?.[1]).toBe(version);
 });
 
 // Value: protects=a pregate key gstack added in a later release comes with a ship-policy floor at that release, so a crew
@@ -28,9 +26,7 @@ test('pregate timeout_s comes with a gstack floor of 1.91.364.0 or later', () =>
   const floor = (JSON.parse(readFileSync(join(ROOT, '.gstack', 'ship-policy.json'), 'utf8')) as { min_gstack_version: string }).min_gstack_version.split('.').map(Number);
   const release = [1, 91, 364, 0];
   const firstDiff = release.findIndex((n, i) => (floor[i] ?? 0) !== n);
-  advisory('.gstack/ship-policy.json', 'min_gstack_version is older than a key in pregate.json needs', () => {
-    expect({ floor: floor.join('.'), needed: release.join('.'), ok: firstDiff === -1 || (floor[firstDiff] ?? 0) > release[firstDiff] }).toMatchObject({ ok: true });
-  });
+  expect(firstDiff === -1 || (floor[firstDiff] ?? 0) > release[firstDiff]).toBe(true);
 });
 
 // Value: protects=ship_lanes_from and run_profiles (gstack 1.94.0.0, CI carry) come with a ship-policy floor at 1.94.4.0
@@ -44,9 +40,7 @@ test('pregate CI carry keys come with a gstack floor of 1.94.4.0 or later', () =
   const floor = (JSON.parse(readFileSync(join(ROOT, '.gstack', 'ship-policy.json'), 'utf8')) as { min_gstack_version: string }).min_gstack_version.split('.').map(Number);
   const release = [1, 94, 4, 0];
   const firstDiff = release.findIndex((n, i) => (floor[i] ?? 0) !== n);
-  advisory('.gstack/ship-policy.json', 'min_gstack_version is older than a key in pregate.json needs', () => {
-    expect({ floor: floor.join('.'), needed: release.join('.'), ok: firstDiff === -1 || (floor[firstDiff] ?? 0) > release[firstDiff] }).toMatchObject({ ok: true });
-  });
+  expect(firstDiff === -1 || (floor[firstDiff] ?? 0) > release[firstDiff]).toBe(true);
 });
 
 // Value: protects=a run_profiles entry's tree_log_step (gstack 1.102.1.0, the CI log fallback for a missing checks-tree
@@ -65,9 +59,7 @@ test('pregate tree_log_step comes with a gstack floor of 1.102.1.0 or later and 
   const floor = (JSON.parse(readFileSync(join(ROOT, '.gstack', 'ship-policy.json'), 'utf8')) as { min_gstack_version: string }).min_gstack_version.split('.').map(Number);
   const release = [1, 102, 1, 0];
   const firstDiff = release.findIndex((n, i) => (floor[i] ?? 0) !== n);
-  advisory('.gstack/ship-policy.json', 'min_gstack_version is older than a key in pregate.json needs', () => {
-    expect({ floor: floor.join('.'), needed: release.join('.'), ok: firstDiff === -1 || (floor[firstDiff] ?? 0) > release[firstDiff] }).toMatchObject({ ok: true });
-  });
+  expect(firstDiff === -1 || (floor[firstDiff] ?? 0) > release[firstDiff]).toBe(true);
   for (const p of profiles) {
     const workflow = Bun.YAML.parse(readFileSync(join(ROOT, '.github', 'workflows', p.workflow), 'utf8')) as { jobs: Record<string, { steps?: { name?: string; run?: string }[] }> };
     const hits = p.jobs.flatMap((job) => (workflow.jobs[job]?.steps ?? []).filter((s) => s.name === p.tree_log_step));
@@ -89,7 +81,5 @@ test('no Markdown page but CHANGELOG.md names the current release', () => {
   const escaped = version.replace(/\./g, '\\.');
   const stamp = new RegExp(`(?:\\bv|harness-evals )${escaped}(?![0-9])`);
   const offenders = files.filter((f) => stamp.test(readFileSync(join(ROOT, f), 'utf8')));
-  advisory(offenders[0] ?? 'VERSION', 'A page other than CHANGELOG.md names the current release', () => {
-    expect(offenders).toEqual([]);
-  });
+  expect(offenders).toEqual([]);
 });

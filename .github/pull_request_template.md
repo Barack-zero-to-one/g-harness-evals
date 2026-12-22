@@ -22,8 +22,6 @@
 
 ## Keyless checks run
 
-<!-- Helpful, not required: CI runs these too, and an empty box never blocks a merge. -->
-
 - [ ] `bun install --frozen-lockfile`
 - [ ] `bun test ./tests/`
 - [ ] `bunx tsc --noEmit`

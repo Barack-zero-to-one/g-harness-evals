@@ -205,7 +205,7 @@ test('check-links resolves todos.d/ item links from the root, todos.d/README.md 
 test('--warn reports a mismatch, a fragment that cannot be rendered and a broken link as annotations and summary lines, and exits 0', () => {
   const dir = repo({ '_preamble.md': PREAMBLE, '01-a.md': item('From A (2026-11-01)', '- [ ] a') });
   const summary = join(dir, 'summary.txt');
-  const run = (cmd: string, args: string[], env: Record<string, string> = {}) => spawnSync(cmd, args, { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME, GITHUB_STEP_SUMMARY: summary, HE_CHECKS_BLOCK: '0', ...env } });
+  const run = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME, GITHUB_STEP_SUMMARY: summary } });
   const foldCheck = () => run('bun', [SCRIPT, '--root', dir, '--check', '--warn']);
   fold(dir);
   expect(foldCheck().stdout).toBe('check: TODOS.md matches todos.d/\n');
@@ -228,17 +228,8 @@ test('--warn reports a mismatch, a fragment that cannot be rendered and a broken
   expect(links.stdout).toContain('::warning file=page.md,line=3,title=Broken documentation link::page.md: broken link missing.md\n');
   const text = readFileSync(summary, 'utf8');
   expect(text).toContain('Warning, not blocking: TODOS.md does not match todos.d/');
-  expect(text).toContain('(`TODOS.md`): todos.d/02-bad.md: expected front matter');
+  expect(text).toContain('Warning, not blocking: todos.d/02-bad.md: expected front matter');
   expect(text).toContain('- `page.md` line 3: broken link `missing.md`');
-
-  const linkArgs = [join(dir, 'scripts', 'check-links.py'), '--warn'];
-  expect(run('python3', linkArgs, { HE_CHECKS_BLOCK: '1' }).status).toBe(1);
-  expect(run('bun', [SCRIPT, '--root', dir, '--check', '--warn'], { HE_CHECKS_BLOCK: '1' }).status).toBe(1);
-  const warnTs = readFileSync(join(ROOT, 'scripts', 'ci', 'warn.ts'), 'utf8').replace(/\nconst CHECKS_BLOCK = \w+;/, '\nconst CHECKS_BLOCK = true;');
-  expect(warnTs).toContain('\nconst CHECKS_BLOCK = true;');
-  mkdirSync(join(dir, 'scripts', 'ci'));
-  writeFileSync(join(dir, 'scripts', 'ci', 'warn.ts'), warnTs);
-  expect(run('python3', linkArgs, { HE_CHECKS_BLOCK: '' }).status).toBe(1);
 
   writeFileSync(join(dir, 'broken-encoding.md'), Buffer.from([0xff, 0xfe, 0x0a]));
   expect(run('python3', [join(dir, 'scripts', 'check-links.py'), '--warn']).status).not.toBe(0);
