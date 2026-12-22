@@ -83,6 +83,10 @@ Superseded on 2026-11-02 by the export plan in the status note at the top. The 2
 
 ## Changelog
 
+### 2026-12-22: broken links warn instead of failing the audit
+
+"Run the audit" now says broken links are only a warning, and that the audit still fails when the link check cannot run. Why: a broken link can be fixed after publishing. Token shapes, harness-owned files and private references still fail it.
+
 ### 2026-11-04: plain names for internal roles
 
 Mentions of the project's coordinating agent, its private drive and its agent threads now use those plain names instead of internal role names. No number, link or claim changes. Why: the page is published, and the public export blocks internal role names in prose.
