@@ -1,0 +1,32 @@
+--- a/nanobot/session/manager.py
++++ b/nanobot/session/manager.py
+@@ -324,12 +324,13 @@
+         before_last_consolidated = self.last_consolidated
+         before_count = len(before)
+         self.retain_recent_legal_suffix(limit)
+-        dropped_count = before_count - len(self.messages)
++        kept_ids = {id(m) for m in self.messages}
++        dropped = [m for m in before if id(m) not in kept_ids]
++        dropped_count = len(dropped)
+         if dropped_count <= 0:
+             return
+ 
+-        dropped = before[:dropped_count]
+-        already_consolidated = min(before_last_consolidated, dropped_count)
++        already_consolidated = sum(1 for m in before[:before_last_consolidated] if id(m) not in kept_ids)
+         archive_chunk = dropped[already_consolidated:]
+         if archive_chunk and on_archive:
+             on_archive(archive_chunk)
+--- a/nanobot/agent/memory.py
++++ b/nanobot/agent/memory.py
+@@ -809,8 +809,8 @@
+             )
+             probe.retain_recent_legal_suffix(max_suffix)
+             kept = probe.messages
+-            cut = len(tail) - len(kept)
+-            archive_msgs = tail[:cut]
++            kept_ids = {id(m) for m in kept}
++            archive_msgs = [m for m in tail if id(m) not in kept_ids]
+ 
+             if not archive_msgs and not kept:
+                 session.updated_at = datetime.now()

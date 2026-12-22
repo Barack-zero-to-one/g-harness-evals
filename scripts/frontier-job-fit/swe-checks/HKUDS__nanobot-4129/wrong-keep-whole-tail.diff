@@ -1,0 +1,20 @@
+--- a/nanobot/session/manager.py
++++ b/nanobot/session/manager.py
+@@ -292,7 +292,7 @@
+                 None,
+             )
+             if latest_user is not None:
+-                retained = list(self.messages[latest_user: latest_user + max_messages])
++                retained = list(self.messages[latest_user:])
+ 
+         # Mirror get_history(): avoid persisting orphan tool results at the front.
+         start = find_legal_message_start(retained)
+@@ -300,7 +300,7 @@
+             retained = retained[start:]
+ 
+         # Hard-cap guarantee: never keep more than max_messages.
+-        if len(retained) > max_messages:
++        if first_user is not None and len(retained) > max_messages:
+             retained = retained[-max_messages:]
+             start = find_legal_message_start(retained)
+             if start:

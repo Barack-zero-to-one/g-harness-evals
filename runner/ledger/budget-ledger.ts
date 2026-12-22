@@ -2742,8 +2742,9 @@ export function sseIncomplete(text: string): string | null {
  * Route every fetch to a paid host through the ledger: price, reserve, send,
  * then reconcile from the response usage. A refused reservation rejects the
  * fetch with BudgetExceededError before anything is sent. One guard at a time.
+ * With chargeRefusals an answer without usage is charged its reservation, never $0.
  */
-export function installPaidRequestGuard(run: BudgetRun, options: { fetchImpl?: typeof fetch } = {}): PaidRequestGuard {
+export function installPaidRequestGuard(run: BudgetRun, options: { fetchImpl?: typeof fetch; chargeRefusals?: boolean } = {}): PaidRequestGuard {
   if (active) throw new Error('a paid-request guard is already installed in this process');
   const previous = globalThis.fetch;
   const send = options.fetchImpl ?? (previous === delegatingFetch ? baseFetch : previous);
@@ -2755,7 +2756,7 @@ export function installPaidRequestGuard(run: BudgetRun, options: { fetchImpl?: t
     const { text, error } = await readBody(response.clone().body);
     const parsed = jsonOrNull(text);
     // An error answer the provider does not bill settles at $0 when it carries no usage, as the metering proxy does (unbilledAnswer).
-    const rejected = !error && unbilledAnswer(price.provider, response.status, parsed, text) ? { usd: 0, input_tokens: 0, output_tokens: 0 } : null;
+    const rejected = !error && !options.chargeRefusals && unbilledAnswer(price.provider, response.status, parsed, text) ? { usd: 0, input_tokens: 0, output_tokens: 0 } : null;
     if ((response.headers.get('content-type') ?? '').includes('event-stream')) {
       // A streamed response is read to its end (the caller still gets the whole stream) and settled from its usage events; one that ended before its final usage is charged the larger of its reservation and the partial usage it reported.
       const gemini = price.provider === 'gemini';

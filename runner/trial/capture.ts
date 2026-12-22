@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { RunnerError } from '../errors.ts';
 
 export const CAPTURE_RUN_PREFIX = 'anatomy-capture-';
-export const CAPTURE_PROVIDERS = ['anthropic', 'openai'] as const;
+export const CAPTURE_PROVIDERS = ['anthropic', 'openai', 'google'] as const;
 export type CaptureProvider = (typeof CAPTURE_PROVIDERS)[number];
 
 /** The only provider key values a capture proxy ever sees. Neither is a real key shape. */
@@ -28,7 +28,7 @@ export interface CaptureConfig {
 
 /** What run-summary.json records under "capture": the same fields as the CAPTURE: line. */
 export interface CaptureSummary {
-  upstream: Record<CaptureProvider, string | null>;
+  upstream: Record<'anthropic' | 'openai', string | null> & { google?: string };
   dns: string | null;
   keys: 'dummy';
 }
@@ -44,7 +44,7 @@ export function parseCaptureOptions(o: { runId: string; upstream: string[]; dns?
   for (const kv of o.upstream) {
     const eq = kv.indexOf('=');
     const [prov, url] = eq > 0 ? [kv.slice(0, eq), kv.slice(eq + 1)] : [kv, ''];
-    if (!(CAPTURE_PROVIDERS as readonly string[]).includes(prov)) fail(`--capture-upstream wants anthropic=<url> or openai=<url> (got ${kv})`, 'name the provider anthropic or openai');
+    if (!(CAPTURE_PROVIDERS as readonly string[]).includes(prov)) fail(`--capture-upstream wants anthropic=<url> or openai=<url> or google=<url> (got ${kv})`, 'name the provider anthropic, openai or google');
     if (!/^https?:\/\/[^/\s]+/.test(url) || !URL.canParse(url)) fail(`--capture-upstream ${prov} needs an http or https URL (got ${url || 'nothing'})`, `pass ${prov}=http://<host>:<port> of the fake model server`);
     if (upstream[prov as CaptureProvider]) fail(`--capture-upstream names ${prov} twice`, `pass one ${prov}=<url>`);
     upstream[prov as CaptureProvider] = url.replace(/\/$/, '');
@@ -57,19 +57,19 @@ export function parseCaptureOptions(o: { runId: string; upstream: string[]; dns?
 }
 
 /** The proxy process environment in capture mode, built from scratch: PATH and HOME from `parent`, dummy provider keys. */
-export function captureProxyEnv(parent: Record<string, string | undefined> = process.env): Record<string, string> {
+export function captureProxyEnv(parent: Record<string, string | undefined> = process.env, google = false): Record<string, string> {
   const env: Record<string, string> = {};
   for (const k of ['PATH', 'HOME'] as const) if (parent[k] !== undefined) env[k] = parent[k]!;
-  return { ...env, ...CAPTURE_DUMMY_KEYS };
+  return { ...env, ...CAPTURE_DUMMY_KEYS, ...(google ? { GEMINI_API_KEY: 'gemini-capture-dummy' } : {}) };
 }
 
 export function captureSummary(c: CaptureConfig): CaptureSummary {
-  return { upstream: { anthropic: c.upstream.anthropic ?? null, openai: c.upstream.openai ?? null }, dns: c.dns, keys: 'dummy' };
+  return { upstream: { anthropic: c.upstream.anthropic ?? null, openai: c.upstream.openai ?? null, ...(c.upstream.google ? { google: c.upstream.google } : {}) }, dns: c.dns, keys: 'dummy' };
 }
 
 export function captureLine(c: CaptureConfig): string {
   const s = captureSummary(c);
-  return `CAPTURE: upstream anthropic=${s.upstream.anthropic ?? 'none'} openai=${s.upstream.openai ?? 'none'} dns=${s.dns ?? 'none'} keys=dummy`;
+  return `CAPTURE: upstream anthropic=${s.upstream.anthropic ?? 'none'} openai=${s.upstream.openai ?? 'none'}${s.upstream.google ? ` google=${s.upstream.google}` : ''} dns=${s.dns ?? 'none'} keys=dummy`;
 }
 
 /** The CAPTURE: line naming the harnesses --capture-dns does not reach, or null when it reaches all of them (or is unset). */

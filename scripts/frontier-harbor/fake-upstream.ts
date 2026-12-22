@@ -42,7 +42,7 @@
 // requested dimensions, 1536 by default), for gbrain's embeddings through the proxy's openai route.
 //
 //   bun scripts/frontier-harbor/fake-upstream.ts --listen 127.0.0.1:8799 --log <requests.jsonl> [--bodies <bodies.jsonl>]
-//       [--canary-env FAKE_UPSTREAM_CANARY] [--tool-call [--fake-run]]
+//       [--canary-env FAKE_UPSTREAM_CANARY] [--tool-call [--fake-run]] [--cached-usage]
 import { appendFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { chatBody, chatStream, DEEPSEEK_REPLAY_ERROR, errorBody, replayedAssistants } from '../../tests/fixtures/openrouter/fake-openrouter.ts';
@@ -50,6 +50,13 @@ import { GEMINI_HOUSEKEEPING_MODELS, OPENROUTER_MODELS, type OpenRouterPin } fro
 
 const TEXT = 'Fake upstream reply: this is a keyless install check, so I am stopping here.\n\n```bash\necho COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT\n```';
 const REASONING = 'The install check wants a short answer.';
+
+/** With --cached-usage every Anthropic, Responses and Gemini answer reports the same 32,120 input tokens in its provider's own
+ *  fields: 120 fresh, 2,000 written to the cache (Gemini has no such field, so there they are fresh) and 30,000 read from it. */
+let CACHED = false;
+const ANTHROPIC_USAGE = () => (CACHED ? { input_tokens: 120, output_tokens: 350, cache_read_input_tokens: 30_000, cache_creation_input_tokens: 2000 } : { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 });
+const OPENAI_USAGE = () => (CACHED ? { input_tokens: 32_120, output_tokens: 350, total_tokens: 32_470, input_tokens_details: { cached_tokens: 30_000, cache_write_tokens: 2000 }, output_tokens_details: { reasoning_tokens: 50 } }
+  : { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } });
 
 export function sse(events: Array<[string | null, unknown]>): Response {
   const body = events.map(([e, d]) => (e ? 'event: ' + e + '\n' : '') + 'data: ' + (typeof d === 'string' ? d : JSON.stringify(d)) + '\n\n').join('');
@@ -175,7 +182,7 @@ function toolReply(path: string, body: Record<string, any>, n: number, tool: { n
   const args = SHELL_TOOLS[name]!(command);
   const json = JSON.stringify(args);
   if (path.endsWith('/v1/messages')) {
-    const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const usage = ANTHROPIC_USAGE();
     const id = 'msg_fake_' + n;
     const use = { type: 'tool_use', id: 'toolu_fake_' + n, name, input: args };
     if (!stream) return Response.json({ id, type: 'message', role: 'assistant', model, content: [use], stop_reason: 'tool_use', stop_sequence: null, usage });
@@ -184,7 +191,7 @@ function toolReply(path: string, body: Record<string, any>, n: number, tool: { n
       ['content_block_start', { type: 'content_block_start', index: 0, content_block: { ...use, input: {} } }],
       ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: json } }],
       ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-      ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 5 } }],
+      ['message_delta', { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }],
       ['message_stop', { type: 'message_stop' }],
     ]);
   }
@@ -193,7 +200,7 @@ function toolReply(path: string, body: Record<string, any>, n: number, tool: { n
     const item: Record<string, unknown> = tool.custom
       ? { type: 'custom_tool_call', id: 'ctc_fake_' + n, call_id: 'call_fake_' + n, name, input: codexExecSource(command), status: 'completed' }
       : { type: 'function_call', id: 'fc_fake_' + n, call_id: 'call_fake_' + n, name, arguments: json, status: 'completed' };
-    const response = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'completed', model, output: [item], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } };
+    const response = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'completed', model, output: [item], usage: OPENAI_USAGE() };
     if (!stream) return Response.json(response);
     const pending = { ...response, status: 'in_progress', output: [], usage: null };
     return sse([
@@ -242,7 +249,7 @@ function googleReply(path: string, body: Record<string, any>, stream: boolean): 
   const parts = contents.flatMap((c) => (Array.isArray(c?.parts) ? c.parts.map((p: any) => ({ role: c.role, part: p })) : []));
   if (parts.some(({ role, part }) => role === 'model' && part?.functionCall && !part.thoughtSignature && !part.thought_signature))
     return Response.json({ error: { code: 400, message: GEMINI_SIGNATURE_ERROR, status: 'INVALID_ARGUMENT' } }, { status: 400 });
-  const usage = { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 4, totalTokenCount: 19, cachedContentTokenCount: 0 };
+  const usage = CACHED ? { promptTokenCount: 32_120, candidatesTokenCount: 300, thoughtsTokenCount: 50, totalTokenCount: 32_470, cachedContentTokenCount: 30_000 } : { promptTokenCount: 10, candidatesTokenCount: 5, thoughtsTokenCount: 4, totalTokenCount: 19, cachedContentTokenCount: 0 };
   const fn = (Array.isArray(body.tools) ? body.tools : []).flatMap((t: any) => t?.functionDeclarations ?? t?.function_declarations ?? [])[0];
   const answered = parts.some(({ part }) => part?.functionResponse || part?.function_response);
   const safety = JSON.stringify(body).includes(SAFETY_MARKER);
@@ -431,7 +438,7 @@ export function reply(path: string, body: Record<string, any>, n: number, opts: 
   const called = tool ? toolReply(path, body, n, tool, opts.fakeRun ?? PROBE_COMMAND) : null;
   if (called) return called;
   if (path.endsWith('/v1/messages')) {
-    const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+    const usage = ANTHROPIC_USAGE();
     const id = 'msg_fake_' + n;
     if (!stream) return Response.json({ id, type: 'message', role: 'assistant', model, content: [{ type: 'text', text: TEXT }], stop_reason: 'end_turn', stop_sequence: null, usage });
     return sse([
@@ -439,7 +446,7 @@ export function reply(path: string, body: Record<string, any>, n: number, opts: 
       ['content_block_start', { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }],
       ['content_block_delta', { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: TEXT } }],
       ['content_block_stop', { type: 'content_block_stop', index: 0 }],
-      ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } }],
+      ['message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: usage.output_tokens } }],
       ['message_stop', { type: 'message_stop' }],
     ]);
   }
@@ -453,7 +460,7 @@ export function reply(path: string, body: Record<string, any>, n: number, opts: 
       : tool
         ? { type: 'function_call', id: 'fc_fake_' + n, call_id: 'call_fake_' + n, ...ns, name: tool.name, arguments: JSON.stringify(placeholderArgs(tool.parameters)), status: 'completed' }
         : { type: 'message', id: 'msg_fake_' + n, status: 'completed', role: 'assistant', content: [{ type: 'output_text', text: TEXT, annotations: [] }] };
-    const response = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'completed', model, output: [item], usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } } };
+    const response = { id, object: 'response', created_at: Math.floor(Date.now() / 1000), status: 'completed', model, output: [item], usage: OPENAI_USAGE() };
     if (!stream) return Response.json(response);
     const pending = { ...response, status: 'in_progress', output: [], usage: null };
     const events: Array<[string, Record<string, unknown>]> = tool?.kind === 'custom'
@@ -513,6 +520,7 @@ if (import.meta.main) {
   const bodies = flag('--bodies');
   const canary = flag('--canary-env') ? process.env[flag('--canary-env')!] ?? null : null;
   const toolCall = argv.includes('--tool-call');
+  CACHED = argv.includes('--cached-usage');
   const fakeRun = argv.includes('--fake-run');
   let n = 0;
   Bun.serve({ hostname: host, port: Number(port), async fetch(req) {

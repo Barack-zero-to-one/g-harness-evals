@@ -295,7 +295,21 @@ def model_spec(model: str, context: dict[str, Any] | None = None) -> dict[str, A
     if model not in PIN["models"]:
         raise ValueError(f"model {model} is not in scripts/frontier-harbor/pin.json models ({', '.join(PIN['models'])})")
     provider, name = model.split(":", 1)
-    return cx.limits({**PIN["models"][model], "id": model, "name": name, "provider": provider}, context)
+    row = {**PIN["models"][model], "id": model, "name": name, "provider": provider}
+    if MAX_OUTPUT is not None:
+        row["max_output_tokens"] = min(row["max_output_tokens"], MAX_OUTPUT)
+    return cx.limits(row, context)
+
+
+MAX_OUTPUT: int | None = None
+
+
+def use_max_output(tokens: int) -> None:
+    """Runs this process's cell with a lower output cap per request than the model's own (the plan's limits.max_output_tokens)."""
+    global MAX_OUTPUT
+    if not isinstance(tokens, int) or tokens < 1:
+        raise ValueError(f"max_output_tokens must be a positive integer, not {tokens!r}")
+    MAX_OUTPUT = tokens
 
 
 def check_cell(harness: str, model: str) -> dict[str, Any]:
@@ -1735,10 +1749,17 @@ if __name__ == "__main__":
             sys.exit("--effort needs a level")
         effort = args[at + 1]
         del args[at:at + 2]
+    max_output = None
+    if "--max-output-tokens" in args:
+        at = args.index("--max-output-tokens")
+        max_output = int(args[at + 1])
+        del args[at:at + 2]
     if len(args) not in (4, 5):
-        sys.exit("usage: frontier_settings.py <harness> <provider:model> <base url> <token> [<gstack option JSON>] [--effort <level>]  (prints render() as JSON)")
+        sys.exit("usage: frontier_settings.py <harness> <provider:model> <base url> <token> [<gstack option JSON>] [--effort <level>] [--max-output-tokens <n>]  (prints render() as JSON)")
     import frontier_settings as fs
 
     if effort is not None:
         fs.use_effort(args[0], args[1], effort)
+    if max_output is not None:
+        fs.use_max_output(max_output)
     print(json.dumps(fs.render(*args[:4], json.loads(args[4]) if len(args) == 5 else None), indent=2))

@@ -82,6 +82,8 @@ export interface RunProxyOptions {
   routeTexts?: RouteTexts;
   /** internal-task: the proxy's --log-sections, from the cells' log_sections; start() refuses a proxy whose status disagrees. */
   logSections?: boolean;
+  /** The proxy's --charge-refusals. */
+  chargeRefusals?: boolean;
   startTimeoutMs?: number;
   /** Start the proxy with --ablation-log <runDir>/ablation.ndjson so trial slots can be bound with a layer map. */
   ablationLog?: boolean;
@@ -101,7 +103,7 @@ export const trialToken = (trialId: string) => `${trialKey(trialId)}.${randomByt
 /** The proxy process environment: `opts.env` (default this process's), or in capture mode one built from scratch with
  *  only PATH, HOME and the dummy provider keys. */
 export function proxyProcessEnv(opts: Pick<RunProxyOptions, 'env' | 'capture'>, parent: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
-  return opts.capture ? captureProxyEnv(opts.env ?? parent) : (opts.env ?? parent);
+  return opts.capture ? captureProxyEnv(opts.env ?? parent, opts.capture.upstream.google !== undefined) : (opts.env ?? parent);
 }
 
 /** A trial id as a path segment and a container name: letters, digits, dot, underscore, dash. */
@@ -146,7 +148,7 @@ export class RunProxy {
     const usageLog = join(opts.runDir, 'proxy-usage.ndjson');
     const args = [process.execPath, join('runner', 'proxy', 'metering-proxy.ts'), '--listen', `${host}:0`, '--port-file', portFile,
       '--budget-ledger', opts.ledgerPath, '--lease-usd', String(opts.leaseUsd), '--run-id', opts.runId,
-      '--usage-log', usageLog, '--control-token', controlToken];
+      '--usage-log', usageLog, '--control-token', controlToken, '--request-facts'];
     if (opts.allowModels.length) args.push('--allow-models', opts.allowModels.join(','));
     if (opts.maxOutputTokens !== undefined && opts.maxOutputTokens !== null) args.push('--max-output-tokens', String(opts.maxOutputTokens));
     if (opts.reservationWaitMs !== undefined && opts.reservationWaitMs !== null) args.push('--reservation-wait-ms', String(opts.reservationWaitMs));
@@ -156,6 +158,7 @@ export class RunProxy {
     const ablationLog = opts.ablationLog ? join(opts.runDir, 'ablation.ndjson') : null;
     if (ablationLog) args.push('--ablation-log', ablationLog);
     if (opts.logSections) args.push('--log-sections');
+    if (opts.chargeRefusals) args.push('--charge-refusals');
     for (const [provider, url] of Object.entries({ ...opts.upstream, ...opts.capture?.upstream })) args.push('--upstream', `${provider}=${url}`);
     if (opts.routeTexts) {
       const file = join(opts.runDir, 'route-texts.json');

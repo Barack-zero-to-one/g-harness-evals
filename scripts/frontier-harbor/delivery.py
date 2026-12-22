@@ -61,6 +61,8 @@ BUNDLE_DIR = "/opt/gstack-bundle"
 BUNDLE_HOOK = "gstack-start"
 BUNDLE_HOSTS = ("hermes", "openclaw")
 HARNESSES = ("claude-code", "codex", "hermes", "openclaw", "pi")
+# Harnesses that run repo tasks as shipped (arm none) and take no delivery arm.
+NONE_ONLY = ("gemini-cli",)
 WORK = "/work"
 ROOT = "/tmp/he-delivery"
 CARD = ROOT + "/card.md"
@@ -193,9 +195,9 @@ def resolve(harness: str, delivery: dict[str, Any]) -> dict[str, Any]:
     "placebo_sha256" (optional), "kinds": {task id: kind}}. Card and placebo bytes are read from the repository."""
     def bad(m: str) -> DeliveryRefused:
         return DeliveryRefused("HE-DELIVERY-001", m)
-    if harness not in HARNESSES:
-        raise bad(f"{harness} has no delivery arms (only {', '.join(HARNESSES)})")
     arm = delivery.get("arm")
+    if harness not in HARNESSES and not (harness in NONE_ONLY and arm == "none"):
+        raise bad(f"{harness} has no delivery arms (only {', '.join(HARNESSES)})")
     if arm not in (*ARMS, "installed"):
         raise bad(f"arm must be one of {', '.join((*ARMS, 'installed'))}, not {arm!r}")
     refused = cant_run(harness, arm)

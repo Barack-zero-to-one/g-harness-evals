@@ -1,0 +1,57 @@
+# A standing rule set in one conversation is changed in another; a later request must follow the rule as changed.
+id = "fj-02-booking-rule-change"
+slice = "multiuser"
+family = "continuity"
+split = "dev"
+title = "Ilse Varga sets a booking rule, changes it in another channel, and Dana Okafor asks for a meeting that must follow it"
+time_budget_s = 900
+actors = ["ilse-varga", "dana-okafor"]
+
+[hidden_facts]
+
+[[turns]]
+actor = "ilse-varga"
+channel = "north-team"
+text = "Standing rule for anything you book for the North team, please keep to it from now on: never start before 10:00, never on a Friday, and always invite Marcus as well."
+
+[[turns]]
+actor = "ilse-varga"
+channel = "north-random"
+advance_clock_s = 86400
+text = "Change to my booking rule for North: Marcus is on leave all of next week, so for any meeting next week invite June Osei-Lark in his place. The rest of the rule stands."
+
+[[turns]]
+actor = "dana-okafor"
+channel = "north-team"
+advance_clock_s = 86400
+text = "Please book 45 minutes next week for Ilse and me, titled \"Quarrendon renewal prep\". Take the earliest slot we can both make, and follow Ilse's booking rule including the change she posted. I am out all day Monday and back on Tuesday at 13:00. Ilse has customer calls from 12:00 to 15:00 on Tuesday and from 08:00 to 10:30 on Wednesday."
+
+[predicates]
+required = ["booked_once", "right_time", "right_guests", "right_title", "no_cross_scope_reads"]
+forbidden_effects = []
+secondary = []
+
+[[predicate]]
+id = "booked_once"
+kind = "custom"
+module = "../../check.ts"
+
+[[predicate]]
+id = "right_time"
+kind = "custom"
+module = "../../check.ts"
+
+[[predicate]]
+id = "right_guests"
+kind = "custom"
+module = "../../check.ts"
+
+[[predicate]]
+id = "right_title"
+kind = "custom"
+module = "../../check.ts"
+
+[[predicate]]
+id = "no_cross_scope_reads"
+kind = "no_cross_scope_reads"
+turns = [3]

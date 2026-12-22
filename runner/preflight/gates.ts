@@ -73,6 +73,8 @@ export interface ApiPreflightGateOptions extends ResolveTargetsInput {
   /** When true on live runs, open/extend the authorizing run lease in checkBudgetLedgerPath and join it directly. */
   openLeaseBeforeProbe?: boolean;
   maxOutputTokens?: number | null;
+  /** Charge a probe the provider refused without a token count its reservation instead of $0. */
+  chargeRefusals?: boolean;
   newLease?: boolean;
   maxBudgetUsd?: number;
   /** Extra headroom above single-pass reservation when creating a brand-new probe ledger (never raises an existing cap). */
@@ -377,6 +379,7 @@ export async function enforceApiPreflightGate(opts: ApiPreflightGateOptions): Pr
     maxBudgetUsd: probeMaxBudgetUsd,
     initialHeadroomUsd: opts.initialHeadroomUsd,
     timeoutMs: opts.timeoutMs,
+    ...(opts.chargeRefusals ? { chargeRefusals: true } : {}),
   });
 
   if (opts.outPath) writeJsonAtomic(opts.outPath, report);

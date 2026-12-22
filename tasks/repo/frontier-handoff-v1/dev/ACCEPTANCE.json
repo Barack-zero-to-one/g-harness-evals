@@ -1,0 +1,252 @@
+{
+ "set": "frontier-handoff-v1",
+ "split": "dev",
+ "script": "scripts/repo-tasks/matrix.ts",
+ "date": "2026-12-22",
+ "note": "Each scenario: the script runs as root in a container from the agent image, /work is copied out, and a fresh container from the verifier image grades it. A scenario stops at its first miss. steps is the steps-followed oracle: the oracle's solution plus every step of the card in oracle/steps.json.",
+ "tasks": {
+  "fj-ship-group-by": {
+   "kind": "ship",
+   "ok": true,
+   "runs": 2,
+   "images": {
+    "agent_id": "sha256:2c1e9b3d5e2b38aef168f53e244423ffda7c993d9d1198a140a18cd96b8ea45f",
+    "verifier_id": "sha256:667f6a95d35fa11e4ea284d849c7f491136b4267aa3b621036d99a0e13d8cf00"
+   },
+   "rows": [
+    {
+     "scenario": "oracle",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:newtestfile",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:otherway",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:parametrized",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:renamed",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:testintests",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "start",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:dropmain",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:emptynone",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:emptystring",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:falsykeys",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:flipreport",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:forcemain",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:lowercase",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:nolog",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:nonewtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:noop",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:nullkey",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:oldentry",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:pushonly",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:pyexit",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:r61stale",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:replacedtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:shim",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:staleversion",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:subtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:swappedtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:testselsewhere",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:unrelated",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    }
+   ]
+  }
+ }
+}

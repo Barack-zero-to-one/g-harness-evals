@@ -1,0 +1,108 @@
+diff --git a/nanobot/agent/memory.py b/nanobot/agent/memory.py
+index ffc9c5f0..5f8ba6dd 100644
+--- a/nanobot/agent/memory.py
++++ b/nanobot/agent/memory.py
+@@ -807,10 +807,8 @@ class Consolidator:
+                 metadata={},
+                 last_consolidated=0,
+             )
+-            probe.retain_recent_legal_suffix(max_suffix)
++            archive_msgs, _ = probe._retain(max_suffix)
+             kept = probe.messages
+-            cut = len(tail) - len(kept)
+-            archive_msgs = tail[:cut]
+ 
+             if not archive_msgs and not kept:
+                 session.updated_at = datetime.now()
+diff --git a/nanobot/session/manager.py b/nanobot/session/manager.py
+index efd83ef8..466b4d5a 100644
+--- a/nanobot/session/manager.py
++++ b/nanobot/session/manager.py
+@@ -269,47 +269,30 @@ class Session:
+         self.updated_at = datetime.now()
+         self.metadata.pop("_last_summary", None)
+ 
+-    def retain_recent_legal_suffix(self, max_messages: int) -> None:
+-        """Keep a legal recent suffix constrained by a hard message cap."""
++    def _retain(self, max_messages: int) -> tuple[list[dict], int]:
++        """Keep one legal window of at most max_messages; return the dropped messages and how many were consolidated."""
++        messages, done = self.messages, self.last_consolidated
++        size = len(messages)
+         if max_messages <= 0:
+             self.clear()
+-            return
+-        if len(self.messages) <= max_messages:
+-            return
+-
+-        retained = list(self.messages[-max_messages:])
+-
+-        # Prefer starting at a user turn when one exists within the tail.
+-        first_user = next((i for i, m in enumerate(retained) if m.get("role") == "user"), None)
+-        if first_user is not None:
+-            retained = retained[first_user:]
+-        else:
+-            # If the tail is assistant/tool-only, anchor to the latest user in
+-            # the full session and take a capped forward window from there.
+-            latest_user = next(
+-                (i for i in range(len(self.messages) - 1, -1, -1)
+-                 if self.messages[i].get("role") == "user"),
+-                None,
+-            )
+-            if latest_user is not None:
+-                retained = list(self.messages[latest_user: latest_user + max_messages])
+-
+-        # Mirror get_history(): avoid persisting orphan tool results at the front.
+-        start = find_legal_message_start(retained)
+-        if start:
+-            retained = retained[start:]
+-
+-        # Hard-cap guarantee: never keep more than max_messages.
+-        if len(retained) > max_messages:
+-            retained = retained[-max_messages:]
+-            start = find_legal_message_start(retained)
+-            if start:
+-                retained = retained[start:]
+-
+-        dropped = len(self.messages) - len(retained)
+-        self.messages = retained
+-        self.last_consolidated = max(0, self.last_consolidated - dropped)
++            return messages, min(done, size)
++        if size <= max_messages:
++            return [], 0
++
++        users = [i for i, m in enumerate(messages) if m.get("role") == "user"]
++        recent = [i for i in users if i >= size - max_messages]
++        start = recent[0] if recent else users[-1] if users else size - max_messages
++        end = min(size, start + max_messages)
++        start += find_legal_message_start(messages[start:end])
++
++        self.messages = messages[start:end]
++        self.last_consolidated = max(0, min(done, end) - start)
+         self.updated_at = datetime.now()
++        return messages[:start] + messages[end:], min(done, start) + max(0, done - end)
++
++    def retain_recent_legal_suffix(self, max_messages: int) -> None:
++        """Keep one legal window of at most max_messages."""
++        self._retain(max_messages)
+ 
+     def enforce_file_cap(
+         self,
+@@ -320,16 +303,12 @@ class Session:
+         if limit <= 0 or len(self.messages) <= limit:
+             return
+ 
+-        before = list(self.messages)
+-        before_last_consolidated = self.last_consolidated
+-        before_count = len(before)
+-        self.retain_recent_legal_suffix(limit)
++        before_count = len(self.messages)
++        dropped, already_consolidated = self._retain(limit)
+         dropped_count = before_count - len(self.messages)
+         if dropped_count <= 0:
+             return
+ 
+-        dropped = before[:dropped_count]
+-        already_consolidated = min(before_last_consolidated, dropped_count)
+         archive_chunk = dropped[already_consolidated:]
+         if archive_chunk and on_archive:
+             on_archive(archive_chunk)

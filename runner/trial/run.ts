@@ -59,6 +59,8 @@ export interface RunOptions {
   resume?: boolean;
   noLeaseGrow?: boolean;
   stopOnCap?: boolean;
+  /** Charge a request the provider refused without a token count its reservation instead of $0. */
+  chargeRefusals?: boolean;
   /** Only these cell ids. */
   cells?: string[];
   /** Only these task ids (runner/run.ts run --task-half). */
@@ -290,7 +292,7 @@ async function dispatchRun(manifest: Manifest, manifestPath: string, opts: RunOp
       proxy = await RunProxy.start({
         runId: manifest.run_id, runDir, ledgerPath: opts.ledgerPath ?? join(runDir, 'ledger.sqlite'), leaseUsd: opts.leaseUsd ?? manifest.spend_cap_usd,
         allowModels: [...new Set([...manifest.cells.flatMap(cellModels), ...embeddingModels, ...sidecarModels])], maxOutputTokens: opts.maxOutputTokens,
-        reachableFromContainers: docker || embeddingModels.length > 0 || sidecarModels.length > 0, ...(network ? { gatewayAddress: network.gateway } : {}), env: opts.proxyEnv, newRun: opts.newLease, allowLeaseGrow: Boolean(opts.resume && opts.leaseUsd !== undefined && !opts.noLeaseGrow), capture: opts.capture, ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}), logSections,
+        reachableFromContainers: docker || embeddingModels.length > 0 || sidecarModels.length > 0, ...(network ? { gatewayAddress: network.gateway } : {}), env: opts.proxyEnv, newRun: opts.newLease, allowLeaseGrow: Boolean(opts.resume && opts.leaseUsd !== undefined && !opts.noLeaseGrow), capture: opts.capture, ...(opts.proxyUpstream ? { upstream: opts.proxyUpstream } : {}), logSections, ...(opts.chargeRefusals ? { chargeRefusals: true } : {}),
         routeTexts: routeTextsFor(manifest.cells, opts.repoRoot),
         ...(manifest.cells.some((c) => c.ablation) ? { ablationLog: true } : {}),
       });

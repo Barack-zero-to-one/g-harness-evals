@@ -180,6 +180,24 @@ case "${HE_MODEL_BASE_URL%/}" in
   *) log "HE_MODEL_BASE_URL $HE_MODEL_BASE_URL does not end in /anthropic, /openai, /particle, /openrouter, /google or /xai: refusing to fall back to Anthropic"; exit 2 ;;
 esac
 [ "$install_mode" = 1 ] || [ -e "$OPENCLAW_CONFIG_PATH" ] || cp "$config_template" "$OPENCLAW_CONFIG_PATH"
+# HE_EFFORT sets the thinking level of the config and of every turn; unset, the template's level stays. HE_MODEL_ROWS is JSON,
+# model name to the fields of its OpenClaw model row, for a model or a limit the template does not cover. Both unset, the config
+# and the turn command are as before.
+thinking=()
+if [ -n "${HE_EFFORT:-}${HE_MODEL_ROWS:-}" ]; then
+  [ "$install_mode" = 0 ] || { log "HE_EFFORT and HE_MODEL_ROWS are not applied in install mode"; exit 2; }
+  [ -z "${HE_EFFORT:-}" ] || thinking=(--thinking "$HE_EFFORT")
+  settings=$(node -e '
+    const [provider, model, effort, rows] = process.argv.slice(1);
+    const row = rows ? JSON.parse(rows)[model] : undefined;
+    process.stdout.write(JSON.stringify([
+      ...(effort ? [{ path: "agents.defaults.thinkingDefault", value: effort }] : []),
+      ...(row ? [{ path: "models.providers." + provider + ".models", value: [{ id: model, name: model, ...row }] }] : []),
+    ]));
+  ' "$provider" "$HE_MODEL_NAME" "${HE_EFFORT:-}" "${HE_MODEL_ROWS:-}") || { log "HE_MODEL_ROWS is not valid JSON"; exit 2; }
+  [ "$settings" = "[]" ] || openclaw config set --replace --batch-json "$settings" >> "$HE_LOG_DIR/adapter.log" 2>&1 || { log "openclaw config set refused $settings"; exit 2; }
+  log "effort=${HE_EFFORT:-template} settings=$settings"
+fi
 # Install mode: the template with the token from HE_MODEL_API_KEY_FILE in place of its one ${HE_MODEL_API_KEY}, written once; a
 # config the agent or gbrain already changed is kept as it is.
 if [ "$install_mode" = 1 ]; then
@@ -1002,6 +1020,7 @@ serve_turn() {
     --message-file "$prompt" \
     --model "$provider/$HE_MODEL_NAME" \
     --timeout "$budget" \
+    ${thinking[@]+"${thinking[@]}"} \
     --json > "$envelope" 2>> "$err"
   code=$?
   set -e

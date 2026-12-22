@@ -4,7 +4,7 @@
 // own order).
 //
 //   bun scripts/frontier-harbor/materialize.ts tb21 --src <terminal-bench-2-1 checkout> --out <run root> [--ids a,b]
-//   bun scripts/frontier-harbor/materialize.ts swerebench --src <dataset dir> --out <run root> [--ids a,b]
+//   bun scripts/frontier-harbor/materialize.ts swerebench --src <dataset dir> --out <run root> [--ids a,b] [--checks <dir>]
 //   bun scripts/frontier-harbor/materialize.ts repo --src <dir of a repo task split> --out <run root> [--ids a,b] [--split dev]
 //   bun scripts/frontier-harbor/materialize.ts digests --src <terminal-bench-2-1 checkout>
 //   bun scripts/frontier-harbor/materialize.ts order
@@ -34,7 +34,7 @@
 // digests prints the source digest, the tree digest and the image of every pinned task, for a reviewed pin change.
 // order prints the shared order: the pinned task ids sorted by sha256("<seed>\0<id>"), the seed from pin.json.
 // Only digests and order print task ids, and they read public pinned data only.
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { basename, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { RunnerError } from '../../runner/errors.ts';
@@ -387,7 +387,21 @@ export function verifierEnv(toml: string, pin: SourcePin, id: string): string {
   return toml.replace(/^\[verifier\.env\]\s*$/m, (h) => h + '\n' + Object.entries(env).map(([k, v]) => k + ' = ' + JSON.stringify(v)).join('\n'));
 }
 
-export function materializeSwerebench(o: { src: string; out: string; ids?: string[]; pin?: SourcePin }) {
+/** The run's extra tests on one task: checks/test.sh in place of the task's own test.sh, which it runs as task-tests.sh before
+ *  extra/run.sh. checks/<id>/clarification.md is added to the instruction and image.dockerfile to the image, where they exist. */
+export function addChecks(dest: string, checks: string, id: string) {
+  const extra = join(checks, id, 'extra');
+  if (!existsSync(join(extra, 'run.sh'))) fail('task ' + id + ' has no extra/run.sh in ' + checks);
+  const tests = join(dest, 'tests');
+  renameSync(join(tests, 'test.sh'), join(tests, 'task-tests.sh'));
+  cpSync(join(checks, 'test.sh'), join(tests, 'test.sh'));
+  cpSync(extra, join(tests, 'extra'), { recursive: true });
+  for (const [from, to] of [['clarification.md', 'instruction.md'], ['image.dockerfile', 'environment/Dockerfile']] as const) {
+    if (existsSync(join(checks, id, from))) appendFileSync(join(dest, to), '\n' + readFileSync(join(checks, id, from), 'utf8'));
+  }
+}
+
+export function materializeSwerebench(o: { src: string; out: string; ids?: string[]; pin?: SourcePin; checks?: string }) {
   const pin = o.pin ?? loadSourcePin();
   const nested = join(o.src, pin.source.dataset.split('/').at(-1)!);
   const root = existsSync(nested) ? nested : o.src;
@@ -412,6 +426,7 @@ export function materializeSwerebench(o: { src: string; out: string; ids?: strin
     cpSync(src, dest, { recursive: true });
     writeFileSync(join(dest, 'environment', 'Dockerfile'), dockerfile);
     writeFileSync(join(dest, 'task.toml'), toml);
+    if (o.checks) addChecks(dest, o.checks, id);
     entries[id] = { source_digest: source, digest: treeDigest(dest), image: pinned[id]!.image.replace(/:[^/:]+$/, '') + '@' + pinned[id]!.image_digest };
   }
   const tree = treeOf(Object.fromEntries(ids.map((id) => [id, entries[id]!.source_digest])));
@@ -550,7 +565,7 @@ if (import.meta.main) {
       console.log('materialized ' + r.ids.length + ' repo task(s) into ' + out + '/tasks, tree ' + r.tree);
     } else if (cmd === 'swerebench') {
       const out = resolve(need('--out'));
-      const r = materializeSwerebench({ src: resolve(need('--src')), out, ids: flag('--ids')?.split(',').filter(Boolean) });
+      const r = materializeSwerebench({ src: resolve(need('--src')), out, ids: flag('--ids')?.split(',').filter(Boolean), checks: flag('--checks') });
       console.log('materialized ' + r.ids.length + ' SWE-rebench July 2026 task(s) into ' + out + '/tasks, tree ' + r.tree);
     } else if (cmd === 'digests') {
       const ids = (flag('--ids') ?? '').split(',').filter(Boolean);
