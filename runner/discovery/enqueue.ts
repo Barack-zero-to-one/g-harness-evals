@@ -4,16 +4,14 @@
 //
 // HARNESS_DISCOVERY: "on" (the default), "enqueue-only" (events are kept, no worker starts; the rollback switch) or "off".
 // HARNESS_DISCOVERY_DIR: the live private state directory on local disk (default $XDG_STATE_HOME or ~/.local/state/harness-evals/discovery; never inside the checkout or on a synced drive).
-// With the default directory and a mounted project drive, each withdrawal or correction also leaves a record there for the nightly job (changes.ts).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { recordChange, type Results } from './changes.ts';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
 import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
-import { DiscoveryStore, type Revision } from './store.ts';
+import { DiscoveryStore } from './store.ts';
 
 export const SCOPE = 'org-internal';
 export const PRODUCERS = { runner: 'g-harness-evals-runner', corrections: 'g-harness-evals-corrections', reconcile: 'g-harness-evals-reconcile' } as const;
@@ -93,22 +91,7 @@ export function writePrivateAtomic(filePath: string, content: string | Uint8Arra
   return abs;
 }
 
-export function mountedProjectDrive(home: string): string | null {
-  const drives = join(home, '.capy', 'drive');
-  if (!existsSync(drives) || lstatSync(drives).isSymbolicLink()) return null;
-  for (const name of readdirSync(drives).sort()) {
-    if (!/^project-(?!user-)/.test(name)) continue;
-    const candidate = join(drives, name);
-    try {
-      const st = lstatSync(candidate);
-      if (st.isDirectory() && !st.isSymbolicLink()) return candidate;
-    } catch { /* skip unreadable entry */ }
-  }
-  return null;
-}
-
 export const discoveryMode = (): 'on' | 'enqueue-only' | 'off' => { const m = process.env.HARNESS_DISCOVERY; return m === 'off' || m === 'enqueue-only' ? m : 'on'; };
-
 export function stateDir(env: NodeJS.ProcessEnv = process.env, home = homedir(), repo = REPO): string {
   const explicit = env.HARNESS_DISCOVERY_DIR?.trim();
   const abs = assertPrivateTarget(explicit || join(env.XDG_STATE_HOME || join(home, '.local', 'state'), 'harness-evals', 'discovery'), 'directory', repo);
@@ -122,18 +105,12 @@ export function stateDir(env: NodeJS.ProcessEnv = process.env, home = homedir(),
 }
 export const codeSha = (): string => { const r = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: REPO, encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : 'unversioned'; };
 
-/** The persistent half of the rollback switch. With a shared folder, off is written there alone, so on from any machine undoes it for all. */
-export function setConsumer(enabled: boolean, dir = stateDir(), shared: string | null = null): void {
-  if (!enabled) { writePrivateAtomic(join(shared ?? dir, DISABLED), ''); return; }
-  for (const d of [dir, shared]) if (d) rmSync(assertPrivateTarget(join(d, DISABLED), 'file'), { force: true });
+/** The persistent half of the rollback switch, for a machine whose nightly job has its own environment. */
+export function setConsumer(enabled: boolean, dir = stateDir()): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (enabled) rmSync(join(dir, DISABLED), { force: true }); else writeFileSync(join(dir, DISABLED), '');
 }
-/** The project drive's discovery folder, which holds the switch, the change records and the nightly job's files; null with an explicit state directory or no drive. */
-export function sharedDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | null {
-  if (env.HARNESS_DISCOVERY_SHARED) return env.HARNESS_DISCOVERY_SHARED;
-  const drive = env.HARNESS_DISCOVERY_DIR?.trim() ? null : mountedProjectDrive(home);
-  return drive ? join(drive, 'discovery') : null;
-}
-export const consumerEnabled = (dir: string, shared = sharedDir()): boolean => discoveryMode() === 'on' && ![dir, shared].some((d) => d !== null && existsSync(join(d, DISABLED)));
+export const consumerEnabled = (dir: string): boolean => discoveryMode() === 'on' && !existsSync(join(dir, DISABLED));
 
 export interface EnqueueOptions {
   kind: TriggerKind;
@@ -146,8 +123,7 @@ export interface EnqueueOptions {
   now?: number;
   code?: string;
 }
-/** saved: whether the project drive holds the record of a withdrawal or correction, which is how the nightly job learns of it; null when none was due or there is no drive. */
-export interface Enqueued { event_id: string; duplicate: boolean; run_id: string; revision: string; evidence_digest: string; saved?: boolean | null }
+export interface Enqueued { event_id: string; duplicate: boolean; run_id: string; revision: string; evidence_digest: string }
 
 export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   const dir = resolve(resultsDir);
@@ -170,20 +146,11 @@ export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   return { ...o.store.enqueue(envelope), run_id, revision: rev.revision, evidence_digest: envelope.evidence_digest };
 }
 
-/** What a change record says of a run: the results on disk now, or the registry's when they are gone, with every trial the run ever held here. */
-function changedResults(dir: string, rev: Revision, store: DiscoveryStore): Results {
-  let r: Results = { run_id: rev.run_id, base: rev.base, trials: JSON.parse(rev.trials) as string[], evidence_digest: rev.evidence_digest, traces: rev.traces };
-  try { const m = readManifest(dir), d = runDigests(dir); if (m && d) r = { ...r, ...runContents(dir, m), evidence_digest: d.evidence }; } catch { /* a torn file: the registry's reading stands */ }
-  return { ...r, trials: [...r.trials, ...store.trialsEver(rev.scope, rev.suite, rev.run_id)] };
-}
-
 /** Start the worker and leave it. It gets the paths it needs and no provider key. */
-export function startWorker(dir: string, shared: string | null = null): void {
+export function startWorker(dir: string): void {
   const env: Record<string, string> = {};
   for (const k of ['PATH', 'HOME', 'XDG_STATE_HOME', 'HARNESS_DISCOVERY', 'HARNESS_DISCOVERY_POLICY', 'HARNESS_DISCOVERY_SKILL']) if (process.env[k]) env[k] = process.env[k]!;
-  const child = spawn(process.execPath, ['--no-install', join(import.meta.dir, 'worker.ts'), 'drain', '--autonomous'], { cwd: REPO, env: { ...env, HARNESS_DISCOVERY_DIR: dir, ...(shared ? { HARNESS_DISCOVERY_SHARED: shared } : {}) }, detached: true, stdio: 'ignore' });
-  child.on('error', () => {});
-  child.unref();
+  spawn(process.execPath, ['--no-install', join(import.meta.dir, 'worker.ts'), 'drain', '--autonomous'], { cwd: REPO, env: { ...env, HARNESS_DISCOVERY_DIR: dir }, detached: true, stdio: 'ignore' }).unref();
 }
 
 /** Enqueue and start the worker, for a caller whose own work is already done and must not be put at risk. */
@@ -192,21 +159,12 @@ export function notifyDiscovery(resultsDir: string, o: Omit<EnqueueOptions, 'sto
   try {
     const dir = stateDir();
     const store = new DiscoveryStore(dir);
-    const shared = sharedDir(), told = o.kind === 'invalidation' || o.kind === 'correction';
-    let e: Enqueued, saved: boolean | null = null;
-    try {
-      e = enqueueRun(resultsDir, { ...o, store });
-      const rev = store.latestRevision(SCOPE, SUITE, e.run_id)!;
-      if (shared && told) try {
-        log(`discovery: recorded for the nightly job in ${recordChange(join(shared, 'changes'), changedResults(resolve(resultsDir), rev, store), { kind: o.kind === 'invalidation' ? 'withdrawn' : 'current', producer: o.producer, reason: o.reason })}`);
-        saved = true;
-      } catch (err) { saved = false; log(`discovery: the change record was not saved (${err instanceof Error ? err.message : String(err)})`); }
-    } finally { store.close(); }
+    let e: Enqueued;
+    try { e = enqueueRun(resultsDir, { ...o, store }); } finally { store.close(); }
     const consumer = consumerEnabled(dir);
-    if (consumer) startWorker(dir, shared);
+    if (consumer) startWorker(dir);
     log(`discovery: ${o.kind} of ${e.run_id} ${e.duplicate ? 'already queued' : 'queued'} as ${e.revision}${consumer ? '' : ' (consumer off; the event is kept)'}`);
-    if (saved !== true && told) log(`discovery: the nightly job does not know of this ${o.kind}, because no record of it is on a project drive`);
-    return { ...e, saved };
+    return e;
   } catch (err) {
     log(`discovery: not queued (${err instanceof Error ? err.message : String(err)}); the results are unchanged${o.kind === 'invalidation' ? ', and the run is not withdrawn' : ' and scripts/discovery/reconcile-nightly.ts finds the run again'}`);
     return null;

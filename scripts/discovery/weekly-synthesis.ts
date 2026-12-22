@@ -13,7 +13,7 @@ import { DiscoveryStore } from '../../runner/discovery/store.ts';
 
 const FIELDS = ['kind', 'status', 'state', 'support_count', 'suites', 'counts', 'affected_pins', 'expected', 'alternatives', 'proposed_change', 'falsifying_control', 'synthetic_disproof', 'red_green_regression', 'owner', 'next_decision', 'stable_id_components'] as const;
 
-export interface Handoff { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
+export interface Handoff { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; note?: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
 
 /** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */
 const runsOf = (f: Record<string, unknown>) => new Set((f.observed as Array<{ suite: string; run_id: string }>).map((o) => `${o.suite}|${o.run_id.split(':')[0]}`)).size;
@@ -29,19 +29,15 @@ export function isoWeekKey(nowMs: number): string {
   return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now()): Handoff | null {
+/** note: what the reader has to know about where the findings came from. */
+export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now(), note?: string): Handoff | null {
   if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return null;
   const findings = store.view(scope, audience, policy).filter((v) => v.kind === 'upsert' && v.payload).map((v) => ({ id: v.finding_id, version: v.version, f: JSON.parse(v.payload!) as Record<string, unknown> }))
     .filter((v) => v.f.state === 'active')
     .map((v) => ({ canonical_finding_id: v.id, version: v.version, recurring: runsOf(v.f) >= 2, ...Object.fromEntries(FIELDS.map((k) => [k, v.f[k]])) }))
     .sort((a, b) => Number(b.recurring) - Number(a.recurring) || (a.canonical_finding_id < b.canonical_finding_id ? -1 : 1));
-  const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), findings };
+  const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), ...(note ? { note } : {}), findings };
   return { ...body, sha256: sha256(canonicalJson(body)) };
-}
-/** The same handoff without some of its findings. */
-export function without(h: Handoff, gone: (findingId: string) => boolean): Handoff {
-  const { sha256: _old, ...body } = h, kept = { ...body, findings: h.findings.filter((f) => !gone(f.canonical_finding_id)) };
-  return { ...kept, sha256: sha256(canonicalJson(kept)) };
 }
 
 if (import.meta.main) {

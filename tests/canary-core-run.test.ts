@@ -11,7 +11,7 @@
 // seam=stub suites and a bare remote; no_claim=the real rigs (scripts/canary/gstack and gbrain have their own tests).
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -456,45 +456,27 @@ describe('run.sh end to end with stub suites', () => {
 });
 
 describe('the discovery maintenance call at the end of a nightly run', () => {
-  test('it gets the discovery folder on the drive and the results on main, not the pinned ones, and its failure changes neither the exit code nor the receipts; off, no drive or no lock skips it', () => {
+  test('it gets the discovery folder on the drive and a scratch folder that is removed, and its failure changes neither the exit code nor the receipts; off, no drive or no lock skips it', () => {
     const r = rig();
     expect(baseline(r).code).toBe(0);
-    const seen = join(r.base, 'maintain.args');
+    const seen = join(r.base, 'maintain.calls');
     mkdirSync(join(r.repo, 'scripts/discovery'), { recursive: true });
-    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), `require('fs').appendFileSync(${JSON.stringify(seen)}, JSON.stringify([...process.argv.slice(2), ...(() => { try { return require('fs').readdirSync(process.argv.at(-1)).sort(); } catch { return ['no such folder']; } })()]) + '\\n'); process.exit(1);\n`);
-    // main moved on after the commit this checkout is pinned at.
-    const origin = join(r.base, 'origin'), g = (cwd: string, ...a: string[]) => sh(['git', '-C', cwd, ...a], r.base, r.env), results = join(r.base, 'work/discovery-results');
-    g(r.base, 'clone', '-q', r.repo, origin);
-    g(origin, 'checkout', '-q', '-B', 'main');
-    mkdirSync(join(origin, 'docs/benchmarks/merged-later'), { recursive: true });
-    writeFileSync(join(origin, 'docs/benchmarks/merged-later/manifest.json'), '{}');
-    g(origin, 'add', '-A');
-    g(origin, 'commit', '-q', '-m', 'a run merged later');
-    g(r.repo, 'remote', 'add', 'origin', origin);
-    const pinned = g(r.repo, 'rev-parse', 'HEAD');
-    const args = () => (existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as string[]) : []);
+    // A job that is killed leaves its scratch folder behind.
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), `const fs = require('fs'), tmp = require('os').tmpdir(); fs.writeFileSync(tmp + '/left', ''); fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), tmp }) + '\\n'); process.kill(process.pid, 'SIGKILL');\n`);
+    const calls = () => (existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; tmp: string }) : []);
     const real = (id: string, now: string, extra: Record<string, string> = {}, drive = ['--drive-dir', join(r.base, 'drive')]) => r.run(['--local', '--prereg-ref', 'main', '--run-id', id, '--now', now, ...drive], extra);
     expect(nightly(r, 'move', '2026-11-10T09:00:00Z').code).toBe(0);
     const quiet = nightly(r, 'n0', '2026-11-10T21:00:00Z'), before = r.history().length;
-    expect([quiet.code, args()]).toEqual([0, []]);
-    // Left by a job that was cut short.
-    const stale = () => mkdirSync(join(results, 'docs/benchmarks/stale'), { recursive: true });
-    stale();
+    expect([quiet.code, calls()]).toEqual([0, []]);
     const n1 = real('n1', '2026-11-11T09:00:00Z');
     expect([n1.code, n1.out]).toEqual([quiet.code, quiet.out]);
-    expect(n1.err).toContain('discovery maintenance exited 1 (non-fatal');
-    const call = ['--shared', join(r.base, 'drive/discovery'), '--root', join(results, 'docs/benchmarks')];
-    expect(args()).toEqual([[...call, ...readdirSync(join(origin, 'docs/benchmarks')).sort()]]);
-    expect([args()[0]!.includes('merged-later'), existsSync(join(r.repo, 'docs/benchmarks/merged-later')), g(r.repo, 'rev-parse', 'HEAD') === pinned, g(r.repo, 'branch', '-r'), existsSync(results)]).toEqual([true, false, true, '', false]);
+    expect(n1.err).toContain('discovery maintenance exited 137 (non-fatal');
+    expect(calls()).toEqual([{ args: ['--shared', join(r.base, 'drive/discovery')], tmp: join(r.base, 'work/n1/discovery') }]);
+    expect([existsSync(join(r.base, 'work/n1/discovery')), existsSync(join(r.base, 'work/n1/out/discovery.log'))]).toEqual([false, true]);
     expect(r.history().length).toBe(before + 1);
     expect(real('n2', '2026-11-12T09:00:00Z', { HARNESS_DISCOVERY: 'off' }).code).toBe(0);
     expect(real('n3', '2026-11-13T09:00:00Z', {}, []).code).toBe(0);
     expect(real('n4', '2026-11-14T09:00:00Z', { CANARY_RECEIPTS_REMOTE: join(r.base, 'missing.git') }).code).toBe(30);
-    expect(args()).toHaveLength(1);
-    // Results that cannot be fetched: the job is still called, and finds none rather than old ones.
-    g(r.repo, 'remote', 'set-url', 'origin', join(r.base, 'missing.git'));
-    stale();
-    expect(real('n5', '2026-11-15T09:00:00Z').code).toBe(0);
-    expect(args()[1]).toEqual([...call, 'no such folder']);
+    expect(calls()).toHaveLength(1);
   }, 120_000);
 });

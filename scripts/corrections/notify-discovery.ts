@@ -7,7 +7,7 @@
 //   bun scripts/corrections/notify-discovery.ts --results <dir> --kind invalidation --reason "<why the results are withdrawn>"
 //   bun scripts/corrections/notify-discovery.ts --results <dir> --kind retrospective
 //
-// Exit codes: 0 queued (or discovery is off); 1 not queued, or queued here but not saved where the nightly job reads it (run it again); 2 on a usage error.
+// Exit codes: 0 queued (or discovery is off); 1 not queued; 2 on a usage error.
 import { PRODUCERS, discoveryMode, notifyDiscovery } from '../../runner/discovery/enqueue.ts';
 
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? undefined : process.argv[i + 1]; };
@@ -17,4 +17,4 @@ if (!results || (kind !== 'correction' && kind !== 'invalidation' && kind !== 'r
   process.exit(2);
 }
 const queued = notifyDiscovery(results, { kind, producer: PRODUCERS.corrections, supersedes: kind === 'correction', reason }, (line) => console.log(line));
-process.exit(discoveryMode() === 'off' || (queued && queued.saved !== false) ? 0 : 1);
+process.exit(queued || discoveryMode() === 'off' ? 0 : 1);
