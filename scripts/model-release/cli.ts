@@ -11,7 +11,8 @@ export const USAGE = `usage: bun scripts/model-release/cli.ts <command> <provide
   announce <model> --source <url>                   start the model's study, or find the one it already has
   plan <model> --file <plan.json> [--record-unsupported]
                                                     check the plan and freeze it
-  approve <model> --cap-usd <n> --by <name>         record who approved the spending cap
+  approve <model> --cap-usd <n> --by <name> [--spent-usd <n>]
+                                                    record who approved the spending cap, and what the ledger says is spent
   run <model> --stage quick|full                    run a stage under what is left of the cap (this is the only paid step)
   record <model> --stage quick|full --from <file>   record a stage whose runner finished but was not recorded
   replay <model> --stage quick|full --from <file> --of <where the results came from>
@@ -74,7 +75,7 @@ export function main(argv: string[]): number {
       for (const u of plan.unsupported) say(`unsupported, will not run: ${u.id}: ${u.reason}`);
       break;
     }
-    case 'approve': approve(release, Number(need('--cap-usd')), need('--by'), at); say('approval recorded'); break;
+    case 'approve': approve(release, Number(need('--cap-usd')), need('--by'), at, flags.has('--spent-usd') ? Number(flags.get('--spent-usd')) : undefined); say('approval recorded'); break;
     case 'run': { const r = runStage(release, stage(), at); exit = r.exit; say(counts(r.rows)); break; }
     case 'record': say(counts(recordStage(release, stage(), readFileSync(need('--from'), 'utf8'), { at }))); break;
     case 'replay': say(counts(recordStage(release, stage(), readFileSync(need('--from'), 'utf8'), { at, replayOf: need('--of') }))); break;

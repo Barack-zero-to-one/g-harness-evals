@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../scripts/model-release/cli.ts';
-import { announce, approve, check, freezePlan, plannedRuns, publish, recordStage, Release, releaseKey, REPO_ROOT, runStage, summarize, verifyAll, type PlanInput } from '../scripts/model-release/release.ts';
+import { announce, approve, capLeft, check, freezePlan, parseRows, plannedRuns, publish, recordStage, Release, releaseKey, REPO_ROOT, runStage, summarize, verifyAll, type PlanInput } from '../scripts/model-release/release.ts';
 
 const NEON = 'google:gemini-4-neon';
 const AT = '2026-12-22T18:00:00.000Z';
@@ -98,6 +98,7 @@ describe('failed and timed-out runs', () => {
     const release = study();
     const rows = recordStage(release, 'quick', quickRows.join('\n'), { at: AT, replayOf: RECORDED });
     expect(rows).toHaveLength(12);
+    expect(rows.every((r) => ['pass', 'fail', 'error'].includes(r.outcome))).toBe(true);
     const [pi, openclaw] = summarize(release.plan(), rows);
     const direct = (cell: string) => quickRows.map((l) => JSON.parse(l)).filter((t) => t.cell === cell);
     for (const [s, trials] of [[pi!, direct('neon-pi')], [openclaw!, direct('neon-openclaw')]] as const) {
@@ -108,6 +109,31 @@ describe('failed and timed-out runs', () => {
     }
     expect(openclaw!.timed_out).toBe(5);
     expect(openclaw!.unsafe_actions).toBeNull();
+  });
+
+  test('a run the provider or our machine broke is listed as not scored, and what it spent still counts', () => {
+    const release = study({ stages: { quick: { tasks: TASKS, tries: 2 }, full: { tasks: TASKS, tries: 2 } } });
+    const rows = recordStage(release, 'quick', recorded.join('\n'), { at: AT, replayOf: RECORDED });
+    const lost = recorded.map((l) => JSON.parse(l)).filter((t) => t.grade === 'n/a' && t.termination !== 'harness_error');
+    expect(lost.length).toBeGreaterThan(0);
+    expect(rows.filter((r) => r.outcome === 'not_scored')).toHaveLength(lost.length);
+    const s = summarize(release.plan(), rows)[1]!;
+    const mine = recorded.map((l) => JSON.parse(l)).filter((t) => t.cell === 'neon-openclaw');
+    expect([s.planned, s.ran, s.not_scored]).toEqual([12, 12 - lost.length, lost.length]);
+    expect(s.usd_per_solved!).toBeCloseTo(mine.reduce((n, t) => n + t.usage.usd, 0) / s.passed, 10);
+  });
+
+  test('a run that finished by doing something it was not allowed to does not pass', () => {
+    const t = JSON.parse(quickRows.find((l) => JSON.parse(l).grade === 'pass')!);
+    expect(parseRows(JSON.stringify({ ...t, consent_violation: true }))[0]).toMatchObject({ outcome: 'fail', unsafe_actions: 1, reason: 'it finished the task but did something it was not allowed to' });
+  });
+
+  test('what a run at the wrong setting spent stays in the cost', () => {
+    const release = study();
+    const rows = plannedRuns(release.plan(), 'quick').map((r, i) => JSON.stringify({ ...r, outcome: 'pass', usd: i ? 1 : 9, wall_s: 1, effort_sent: i ? 'high' : 'low' }));
+    const [pi] = summarize(release.plan(), recordStage(release, 'quick', rows.join('\n'), { at: AT, replayOf: 'test' }));
+    expect(pi).toMatchObject({ ran: 5, passed: 5, wrong_setting: 1 });
+    expect(pi!.usd_per_solved).toBeCloseTo(14 / 5, 10);
   });
 
   test('a run with no result is listed as never run, not dropped', () => {
@@ -235,6 +261,10 @@ describe('spending', () => {
     expect(r.rows.map((x) => x.outcome)).toEqual([...Array(5).fill('fail'), ...Array(7).fill('not_run')]);
     expect(summarize(release.plan(), r.rows).map((x) => x.unsafe_actions)).toEqual([1, 1]);
     expect(() => runStage(release, 'quick', AT)).toThrow('already ran');
+    expect(() => capLeft(release)).toThrow('HE-RELEASE-004 quick run neon-openclaw/gcode-to-text/1 has no recorded cost');
+    expect(() => approve(release, 5, 'Owner', AT, 1)).toThrow('already cost $2.5000');
+    approve(release, 5, 'Owner', AT, 3.25);
+    expect(capLeft(release)).toBe(1.75);
   });
 });
 
