@@ -1502,14 +1502,15 @@ function listRelativeEntries(dir: string, prefix = ''): string[] {
 }
 
 /** A site file that differs from its rebuild in looks only: the stylesheet, how data.json is laid out (same values), or
- *  classes, inline styles and spacing in a page (same tags, links and words). Anything else, app.js included, is not. */
+ *  inline styles and spacing in a page (same tags, classes, links and words). Anything else is not: app.js finds the page's
+ *  controls by class, so a changed class can break them. */
 export function looksOnly(name: string, committed: string, built: string): boolean {
   if (name === 'styles.css') return true;
   if (name === 'data.json') {
     try { return JSON.stringify(JSON.parse(committed)) === JSON.stringify(JSON.parse(built)); } catch { return false; }
   }
   if (!name.endsWith('.html')) return false;
-  const looks = (s: string) => s.replace(/<style[\s\S]*?<\/style>/g, '<style></style>').replace(/<[a-z][^<>]*>/gi, (tag) => tag.replace(/\s(?:class|style)="[^"]*"/g, '')).replace(/\s+/g, ' ');
+  const looks = (s: string) => s.replace(/<style[\s\S]*?<\/style>/g, '<style></style>').replace(/<[a-z][^<>]*>/gi, (tag) => tag.replace(/\sstyle="[^"]*"/g, '')).replace(/\s+/g, ' ');
   const plain = (s: string) => s.split(/(<script[\s\S]*?<\/script>)/).map((part, i) => (i % 2 ? part : looks(part))).join('');
   return plain(committed) === plain(built);
 }

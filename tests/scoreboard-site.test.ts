@@ -59,10 +59,10 @@ describe('scoreboard site generator', () => {
     expect(res.status).toBe(0);
   });
 
-  test('looksOnly is true for styling and layout, and false for a changed word, number, link, script or value', () => {
+  test('looksOnly is true for styling and layout, and false for a changed class, word, number, link, script or value', () => {
     const page = '<p class="a">Codex solved 45 of 71</p><a href="x.html" style="color:red">more</a><script>run(1)</script>';
-    expect(looksOnly('index.html', page, page.replace('class="a"', 'class="b"').replace(' style="color:red"', '').replace('solved 45', 'solved\n  45'))).toBe(true);
-    for (const [from, to] of [['Codex', 'Pi'], ['45', '46'], ['45 of', '4 5 of'], ['x.html', 'y.html'], ['run(1)', 'run( 1)'], ['</p>', '</p><p>new</p>']] as const) {
+    expect(looksOnly('index.html', page, page.replace(' style="color:red"', '').replace('solved 45', 'solved\n  45'))).toBe(true);
+    for (const [from, to] of [['class="a"', 'class="b"'], ['Codex', 'Pi'], ['45', '46'], ['45 of', '4 5 of'], ['x.html', 'y.html'], ['run(1)', 'run( 1)'], ['</p>', '</p><p>new</p>']] as const) {
       expect([from, looksOnly('index.html', page, page.replace(from, to))]).toEqual([from, false]);
     }
     expect(looksOnly('styles.css', 'a{}', 'b{}')).toBe(true);
