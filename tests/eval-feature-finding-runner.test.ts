@@ -1188,6 +1188,23 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     }
   });
 
+  test('a run corrected back while its original results are not here is listed until they return', () => {
+    for (const away of ['gone', 'still the corrected copy']) {
+      const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('away', { dir: join(root, 'results') }), original = readFileSync(join(dir, 'trials.jsonl'), 'utf8'), mine = copyOf(dir);
+      night(drive, root, MON);
+      edit(mine);
+      tell(drive, a, mine, correction);
+      expect(night(drive, root, MON + DAY).changes).toMatchObject({ withdrawn: 1, awaiting: ['away'] });
+      writeFileSync(join(mine, 'trials.jsonl'), original);
+      tell(drive, a, mine, correction);
+      if (away === 'gone') renameSync(dir, join(drive, 'kept')); else edit(dir);
+      expect(night(drive, root, MON + 2 * DAY).changes).toMatchObject({ restored: 1, awaiting: ['away'] });
+      expect(night(drive, root, MON + 3 * DAY).changes).toMatchObject({ restored: 0, awaiting: ['away'] });
+      if (away === 'gone') renameSync(join(drive, 'kept'), dir); else writeFileSync(join(dir, 'trials.jsonl'), original);
+      expect(night(drive, root, MON + 7 * DAY)).toMatchObject({ changes: { awaiting: [] }, weekly: { ran: true, findings: 1 }, problems: [] });
+    }
+  });
+
   test('a correction undone while analysis was off is not lost to the withdrawal still waiting', () => {
     const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('paused-undo', { dir: join(root, 'results') }), original = readFileSync(join(dir, 'trials.jsonl'), 'utf8'), mine = copyOf(dir);
     night(drive, root, MON);

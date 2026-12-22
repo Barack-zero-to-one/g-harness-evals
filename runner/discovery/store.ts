@@ -387,6 +387,10 @@ export class DiscoveryStore {
     return !!this.claim(claimKeyOf(r.scope, r.suite, r.run_id, r.revision))?.invalidated
       || !!this.one("SELECT 1 FROM events WHERE state='pending' AND json_extract(envelope,'$.trigger_kind')='invalidation' AND json_extract(envelope,'$.scope')=? AND json_extract(envelope,'$.suite')=? AND json_extract(envelope,'$.run_id')=? AND json_extract(envelope,'$.authoritative_revision')=?", r.scope, r.suite, r.run_id, r.revision);
   }
+  /** Whether this revision's own results were ever found. A restored one has no event until they are. */
+  found(r: Revision): boolean {
+    return !!this.one("SELECT 1 FROM events WHERE json_extract(envelope,'$.scope')=? AND json_extract(envelope,'$.suite')=? AND json_extract(envelope,'$.run_id')=? AND json_extract(envelope,'$.authoritative_revision')=? AND json_extract(envelope,'$.evidence_digest')=?", r.scope, r.suite, r.run_id, r.revision, r.evidence_digest);
+  }
   /** Count a withdrawn revision's results again, as the run's next revision: a withdrawal is never undone in place. */
   restore(r: Revision, code: string): void {
     this.tx(() => {

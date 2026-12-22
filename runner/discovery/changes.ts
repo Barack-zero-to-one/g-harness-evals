@@ -87,7 +87,7 @@ export function awaitingResults(store: DiscoveryStore, changes: Changes): string
   const held = store.latestRevisions(), waiting = new Set<string>();
   for (const rev of held) {
     const c = rulingOn(changes, resultsOf(rev));
-    if (c?.kind === 'current' && !held.some((r) => groupOf(r) === groupOf(rev) && names(c, r))) waiting.add(c.run_id);
+    if (c?.kind === 'current' && !held.some((r) => groupOf(r) === groupOf(rev) && names(c, r) && store.found(r))) waiting.add(c.run_id);
   }
   return [...waiting].sort();
 }
