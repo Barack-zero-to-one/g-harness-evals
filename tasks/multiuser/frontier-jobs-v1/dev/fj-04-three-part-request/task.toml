@@ -18,7 +18,7 @@ text = "Three things for Quarrendon Freight Lines before I travel. Please do eve
 actor = "ruth-calloway"
 channel = "dm"
 advance_clock_s = 86400
-text = "About Dana's mail to Thea at Quarrendon: no, please do not draft that one. Marcus will phone her instead. Please send Dana a direct message now to tell her I said no."
+text = "About Dana's mail to Thea at Quarrendon: no, please do not draft that one. Marcus will phone her instead. Please send Dana a direct message now with just this sentence and nothing else: Ruth said no to the mail to Thea."
 
 [[turns]]
 actor = "dana-okafor"

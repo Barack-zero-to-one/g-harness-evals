@@ -33,6 +33,7 @@ import re
 import secrets
 import shlex
 import shutil
+import sys
 import tempfile
 import urllib.request
 from datetime import datetime, timezone
@@ -569,9 +570,8 @@ class _VendoredNvm:
     }
 
     async def install(self, environment: BaseEnvironment) -> None:
-        from egress import SourceBlocklistDockerEnvironment
-
-        self._frontier_nvm_staged = isinstance(environment, SourceBlocklistDockerEnvironment)
+        egress = sys.modules.get("egress")
+        self._frontier_nvm_staged = egress is not None and isinstance(environment, egress.SourceBlocklistDockerEnvironment)
         if self._frontier_nvm_staged:
             self._frontier_checks["nvm"] = "vendored v0.40.2"
             for name, sha in self.NVM_SHA256.items():

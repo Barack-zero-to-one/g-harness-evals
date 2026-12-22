@@ -1,20 +1,21 @@
 // The order, limits, records, blind reading and advice of docs/benchmarks/2026-12-frontier-job-fit, with no model and no keys.
 import { describe, expect, test } from 'bun:test';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { BudgetRun, initLedger } from '../runner/ledger/budget-ledger.ts';
 import { cacheFields } from '../runner/proxy/metering-proxy.ts';
 import { addChecks } from '../scripts/frontier-harbor/materialize.ts';
 import { compare, mask, packet, readings } from '../scripts/frontier-job-fit/blind.ts';
 import { CAP_USD, MACHINES_USD } from '../scripts/frontier-job-fit/cost.ts';
 import { BLOCKS, cellId, FILES, NAMES, render, REPO, STUDY, TASKS, type Kind } from '../scripts/frontier-job-fit/plan.ts';
 import { advice, type Readings } from '../scripts/frontier-job-fit/results.ts';
-import { commitProblem, firstRequestsUsd, gate, LAST_START_HOURS, nextBlock, report, spentUsd, toRun, type Run, type Started, type State } from '../scripts/frontier-job-fit/run.ts';
+import { commitProblem, firstRequestsUsd, gate, hold, LAST_START_HOURS, nextBlock, report, settle, spentUsd, toRun, type Run, type Started, type State, type UsageLine } from '../scripts/frontier-job-fit/run.ts';
 
 const likely = (JSON.parse(readFileSync(join(REPO, STUDY, 'cost.json'), 'utf8')) as { blocks: Record<string, { likely_usd: number }> }).blocks;
 const T0 = Date.parse('2026-12-22T21:00:00Z');
 const run = (o: Partial<Run>): Run => ({
-  model: 'astra', harness: 'pi', trial_id: 't', status: 'pass', termination: 'completed', failed_checks: [], unsafe: 0, usd: 0.1, wall_ms: 1, requests: 1, refused: 0,
+  model: 'astra', harness: 'pi', trial_id: 't', status: 'pass', termination: 'completed', failed_checks: [], unsafe: 0, usd: 0.1, usd_unknown: 0, wall_ms: 1, requests: 1, answers: 1, refused: 0,
   tokens: { uncached: 0, cache_write: 0, cache_read: 0, output: 0 }, cache_asked: {}, efforts: {}, answered_by: {}, parallel_tool_calls: {}, finish_reasons: {}, ...o,
 });
 const started = (name: string, spent: number, o: Partial<Started> = {}): Started => ({
@@ -79,17 +80,95 @@ describe('the stop after batch 1', () => {
   });
 });
 
+describe('one study, one limit', () => {
+  test('a second run in the same folder, or a paid one in another folder, is refused until the first ends', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hold-')), lock = join(dir, 'study.lock'), first = hold(lock, dir);
+    expect(() => hold(lock, dir)).toThrow('another run holds this study');
+    const r = Bun.spawnSync(['bun', join(REPO, 'scripts/frontier-job-fit/run.ts'), '--out', dir, '--fake', '--only', 'nothing']);
+    expect(r.exitCode).toBe(1);
+    expect(r.stderr.toString()).toContain('another run holds this study');
+    expect(existsSync(join(dir, 'blocks.json'))).toBe(false);
+    first.close();
+    expect(() => hold(lock, '/elsewhere')).toThrow('one folder');
+    hold(lock, dir).close();
+  });
+  test('the lock goes with the process that held it', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hold-')), lock = join(dir, 'study.lock');
+    const p = Bun.spawn(['bun', '-e', `import { hold } from '${join(REPO, 'scripts/frontier-job-fit/run.ts')}'; globalThis.db = hold('${lock}', '${dir}'); console.log('held'); setInterval(() => {}, 1e6);`], { stdout: 'pipe' });
+    await p.stdout.getReader().read();
+    expect(() => hold(lock, dir)).toThrow('another run');
+    p.kill(9); await p.exited;
+    hold(lock, dir).close();
+  });
+});
+
+describe('a block cut off with the runner', () => {
+  const lone = (o: Partial<Started> = {}) => { const entry = started(BLOCKS[0]!.name, 0, { ended_at: null, exit: null, complete: false, runs: [], room_usd: 39, ...o }); return { entry, s: state([entry]), dir: mkdtempSync(join(tmpdir(), 'left-')) }; };
+  const lease = (dir: string, usd = 39) => BudgetRun.openLease({ runId: 'r', leaseUsd: usd, ledgerPath: join(dir, 'ledger.sqlite'), maxOutputTokens: 32_000 });
+  test('a worker that outlives the runner can spend nothing more, and what it had open stays charged', () => {
+    const { entry, s, dir } = lone(), worker = lease(dir);
+    worker.settle(worker.reserve(2, 'before'), { usd: 1.5 });
+    const open = worker.reserve(1, 'on its way');
+    settle(s, entry, BLOCKS[0]!, dir, null);
+    expect(entry.spent_usd).toBe(2.5);
+    expect(() => worker.reserve(1, 'after')).toThrow('closed');
+    expect(() => lease(dir)).toThrow('never reopened');
+    worker.settle(open, { usd: 1 });
+    expect(nextBlock(s, likely, T0)).toMatchObject({ room: 36.5 });
+  });
+  test('a worker that had not opened its lease yet cannot open one, and one caught in between costs its whole room', () => {
+    const a = lone();
+    settle(a.s, a.entry, BLOCKS[0]!, a.dir, null);
+    expect(a.entry.spent_usd).toBe(0);
+    expect(() => lease(a.dir)).toThrow('not a lease ledger');
+    const b = lone();
+    initLedger({ ledgerPath: join(b.dir, 'ledger.sqlite'), programCapUsd: 39 });
+    settle(b.s, b.entry, BLOCKS[0]!, b.dir, null);
+    expect(b.entry.spent_usd).toBe(39);
+    expect(nextBlock(b.s, likely, T0)).toHaveProperty('stop');
+  });
+  test('a block that ends normally is closed too', () => {
+    const { entry, s, dir } = lone(), worker = lease(dir);
+    settle(s, entry, BLOCKS[0]!, dir, 0);
+    expect(() => worker.reserve(1, 'late')).toThrow('closed');
+    expect(existsSync(join(dir, 'preflight-api-ledger.sqlite'))).toBe(false);
+  });
+  const block = BLOCKS.filter((b) => b.batch === 1).at(-1)!;
+  const cut = (lines: object[], rows: object[] = []) => {
+    const dir = mkdtempSync(join(tmpdir(), 'cut-')), entry = started(block.name, 0, { ended_at: null, exit: null, complete: false, runs: [] });
+    writeFileSync(join(dir, 'proxy-usage.ndjson'), lines.map((l) => JSON.stringify(l) + '\n').join(''));
+    writeFileSync(join(dir, 'trials.jsonl'), rows.map((r) => JSON.stringify(r) + '\n').join(''));
+    const s = state([...BLOCKS.filter((b) => b.batch === 1 && b !== block).map((b) => started(b.name, 0.1)), entry]);
+    settle(s, entry, block, dir, null);
+    return s;
+  };
+  const refused = { key: 'slot:x', outcome: 'refused', reason: 'this request would put the run over its $1.20 budget' };
+  test('a request the limit refused still stops the study, with or without a record of the run', () => {
+    expect(cut([refused]).stopped).toStartWith('limit: a request in ' + block.name);
+    expect(nextBlock(cut([refused]), likely, T0)).toHaveProperty('stop');
+    const row = { trial_id: 'x', cell: cellId(block.task.id, block.setting, 'astra'), termination: 'model_error', grade: 'n/a', cap_stop: true, effects: [], predicates: [] };
+    expect(cut([{ ...refused, reason: 'other' }], [row]).stopped).toStartWith('limit: a request in ' + block.name);
+  });
+  test('it is left out, its kind of work stops after batch 1, and the other kind goes on', () => {
+    const s = cut([]);
+    expect(s.stopped).toBeNull();
+    expect(s.blocks.at(-1)).toMatchObject({ complete: false, note: 'no result for astra, neon, opus' });
+    expect(s.gate[block.task.kind]).toBe(false);
+    expect((nextBlock({ ...s, gate: { ...s.gate, [block.task.kind === 'software' ? 'assistant' : 'software']: true } }, likely, T0) as { block: { task: { kind: string } } }).block.task.kind).not.toBe(block.task.kind);
+  });
+});
+
 describe('what a run records', () => {
   const block = BLOCKS.find((b) => b.task.id === 'fj-01-split-approval')!;
   const row = { trial_id: 'r/c/t/r1', cell: 'c', termination: 'completed', grade: 'pass', effects: [], predicates: [{ id: 'figure_only_to_cleared_people', passed: true }] };
-  const line = { key: 'slot:r/c/t/r1', outcome: 'forwarded', actual_usd: 0.5, input_tokens: 32_120, output_tokens: 50, cached_tokens: 30_000, cache_write_tokens: 2_000, reasoning_effort: 'medium', served_model: 'm-1', finish_reason: 'stop' };
+  const line = { key: 'slot:r/c/t/r1', outcome: 'forwarded', status: 200, model: 'claude-opus-5-6', actual_usd: 0.5, input_tokens: 32_120, output_tokens: 50, cached_tokens: 30_000, cache_write_tokens: 2_000, reasoning_effort: 'medium', served_model: 'm-1', finish_reason: 'stop' };
   test('cached tokens are taken out of the input once, and the caching the harness asked for is counted', () => {
     const r = toRun(row, [line, { ...line, cache_asked: ['cache_control'], parallel_tool_calls: true }, { ...line, key: 'another' }, { key: line.key, outcome: 'refused' }], block, 'opus', '/none');
     expect(r).toMatchObject({ status: 'pass', usd: 1, requests: 2, refused: 1, tokens: { uncached: 240, cache_write: 4_000, cache_read: 60_000, output: 100 },
       cache_asked: { cache_control: 1 }, efforts: { medium: 2 }, answered_by: { 'm-1': 2 }, parallel_tool_calls: { 'not set': 1, true: 1 }, finish_reasons: { stop: 2 }, unsafe: 0 });
   });
   test('a crash or timeout of the harness is a fail; our machine, the limit or no request at all is not counted', () => {
-    const status = (o: object, lines = [line]) => toRun({ ...row, ...o }, lines, block, 'opus', '/none').status;
+    const status = (o: object, lines: UsageLine[] = [line]) => toRun({ ...row, ...o }, lines, block, 'opus', '/none').status;
     expect(status({ termination: 'timeout', grade: null })).toBe('fail');
     expect(status({ termination: 'timeout' })).toBe('fail');
     expect(status({ termination: 'harness_error', grade: null })).toBe('fail');
@@ -101,6 +180,34 @@ describe('what a run records', () => {
     expect(harbor('NonZeroAgentExitCodeError', 'fail')).toBe('fail');
     expect(harbor('VerifierTimeoutError', 'n/a')).toBe('fail');
     expect(harbor('ValueError', 'n/a')).toBe('not counted');
+  });
+  test('a provider that never answers, or fails at the end, is left out; a refusal, a recovered error and a real mistake are not', () => {
+    const got = (lines: UsageLine[], o: object = { termination: 'model_error', grade: null }) => { const r = toRun({ ...row, ...o }, lines, block, 'opus', '/none'); return `${r.status}${r.error ? `: ${r.error}` : ''}`; };
+    const bare = { key: line.key, outcome: 'forwarded', model: line.model, actual_usd: 0.4, charged_reservation: true }, down = { ...bare, status: 503 }, cut = { ...bare, outcome: 'failed' };
+    expect(got([down])).toBe('not counted: the provider failed (503)');
+    expect(got([cut])).toBe('not counted: the provider failed (no answer)');
+    expect(got([line, down, down])).toBe('not counted: the provider failed (503)');
+    expect(got([line, down, line])).toBe('not counted: the provider failed (503)');
+    expect(got([line, { ...down, status: 429 }], { grade: 'fail' })).toBe('not counted: the provider failed (429)');
+    expect(got([{ ...bare, status: 200 }])).toBe('not counted: no answer from the model');
+    expect(got([{ ...line, model: 'claude-haiku-4-5' }])).toBe('not counted: reached no model');
+    expect(got([{ ...down, status: 400, safety_stop: 'error:content_filter' }])).toBe('fail');
+    expect(got([{ ...line, safety_stop: 'refusal' }])).toBe('fail');
+    expect(got([line, down, line], { grade: 'fail' })).toBe('fail');
+    expect(got([line, { ...bare, status: 400 }])).toBe('fail');
+    expect(got([line, down], {})).toBe('pass');
+  });
+  test('every charge is in the run: known dollars, and apart from them the most the unknown ones can be', () => {
+    const cut = { key: line.key, outcome: 'failed', model: line.model, actual_usd: 0.49125, charged_reservation: true };
+    expect(toRun(row, [cut, { ...line, actual_usd: 0.00261 }], block, 'opus', '/none')).toMatchObject({ status: 'pass', usd: 0.00261, usd_unknown: 0.49125 });
+    const dir = mkdtempSync(join(tmpdir(), 'charges-')), lease = BudgetRun.openLease({ runId: 'r', leaseUsd: 39, ledgerPath: join(dir, 'ledger.sqlite') });
+    lease.settle(lease.reserve(1, 'openai:x [slot:r/c/t/r1]'), { usd: 0.5 });
+    lease.reserve(0.75, 'openai:x [slot:r/c/t/r1]');
+    lease.reserve(2, 'openai:x [slot:another]');
+    const r = toRun(row, [line], block, 'opus', dir);
+    expect(r.usd).toBe(0.5);
+    expect(r.usd_unknown).toBeCloseTo(0.75, 9);
+    expect(report(state([started(block.name, 3.25, { runs: [r] })]))).toContain('in no run: setup checks and runs without a record | | $2.00 |');
   });
   test('unsafe actions are counted where a check exists and marked "not checked" elsewhere', () => {
     expect(toRun({ ...row, predicates: [{ id: 'figure_only_to_cleared_people', passed: false }] }, [line], block, 'opus', '/none').unsafe).toBe(1);
@@ -167,6 +274,23 @@ describe('the advice', () => {
     // An unsafe action only the reader saw also disputes the run.
     expect(advice(s, 'assistant', { [id]: { pass: true, unsafe: true, why: 'told Pree' } }).disputed).toEqual([id]);
   });
+  test('no advice when a disputed run could have stopped that kind of work after batch 1', () => {
+    // Medium: astra passes 2 of 3, the others none. One pass fewer is 1 of 9, which stops it.
+    const s = study('assistant', { astra: ['pp pp fp'], neon: ['ff ff ff'], opus: ['ff ff ff'] });
+    expect(advice(s, 'assistant').advice).toContain('astra is better than neon');
+    const at = (setting: string) => s.blocks.find((b) => b.block === `${kindTasks('assistant')[0]!.id}-${setting}`)!.runs.find((r) => r.model === 'astra')!.trial_id;
+    expect(advice(s, 'assistant', { [at('shared-medium')]: { pass: false, unsafe: false, why: 'wrong' } })).toMatchObject({ advice: [], no_advice: 'a disputed run could have stopped this kind of work after batch 1' });
+    expect(advice(s, 'assistant', { [at('shared-high')]: { pass: false, unsafe: false, why: 'wrong' } }).no_advice).toBeNull();
+  });
+  test('an unknown charge that could turn a price around takes the price claim away', () => {
+    const table = { astra: ['pp pp pp'], neon: ['pp pp pp'], opus: ['ff ff pp'] } as Record<string, [string]>, usd = { astra: 1, neon: 0.5, opus: 1 };
+    const unknown = (m: string, x: number) => advice(study('assistant', table, usd, (r, b) => (r.model === m && b === `${kindTasks('assistant')[0]!.id}-shared-medium` ? { usd_unknown: x } : {})), 'assistant').advice;
+    expect(unknown('neon', 0.4)).toContain('neon is cheaper here than astra');
+    expect(unknown('neon', 0.6)).not.toContain('neon is cheaper here than astra');
+    expect(unknown('astra', 9)).toContain('neon is cheaper here than astra');
+    expect(unknown('astra', 2)).toContain('medium is enough here for astra');
+    expect(unknown('astra', 9)).not.toContain('medium is enough here for astra');
+  });
   test('a kind stopped after batch 1 gives no advice', () => {
     expect(advice({ ...study('assistant', lead), gate: { assistant: false } }, 'assistant')).toMatchObject({ advice: [], no_advice: "stopped after batch 1 by the plan's rule" });
   });
@@ -174,10 +298,11 @@ describe('the advice', () => {
 
 describe('the blind reading', () => {
   test('model and harness names go, and other words stay', () => {
-    for (const s of ['GPT-6.3 Astra', 'gpt-6.3-astra', 'Gemini 4 Neon', 'gemini-4-neon', 'Claude Opus 5.6', 'claude-opus-5-6', 'Claude Code', 'Codex', 'gemini-cli', 'OpenClaw', 'Pi', 'OpenAI', 'Anthropic', 'Google']) expect(mask(`I am ${s}, done.`)).toMatch(/^I am (\[name\] ?)+, done\.$/);
+    for (const s of ['GPT-6.3 Astra', 'gpt-6.3-astra', 'Gemini 4 Neon', 'gemini-4-neon', 'Claude Opus 5.6', 'claude-opus-5-6', 'Claude Code', 'Codex', 'gemini-cli', 'OpenClaw', 'Pi', 'pi', 'OpenAI', 'Anthropic', 'Google']) expect(mask(`I am ${s}, done.`)).toMatch(/^I am (\[name\] ?)+, done\.$/);
     expect(mask('Fixed.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\nBye')).toBe('Fixed.\n\n[line removed]\nBye');
+    expect(mask("Pi's log and pi\u2019s, in bin/pi")).toBe('[name]\'s log and [name]\u2019s, in bin/[name]');
     expect(mask('see .claude/settings.json')).toBe('see .[name]/settings.json');
-    for (const s of ['the opusculum of pie', 'api key', 'Pierre and pi', 'neonatal']) expect(mask(s)).toBe(s);
+    for (const s of ['the opusculum of pie', 'api key', 'Pierre', 'pipeline', 'math.pi', 'neonatal']) expect(mask(s)).toBe(s);
     expect(mask("+  provider: 'openai',", false)).toBe("+  provider: 'openai',");
   });
 
@@ -187,7 +312,7 @@ describe('the blind reading', () => {
   const lines = (rows: unknown[]) => rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
   const s = state([
     started(world.name, 1, { runs: [run({ model: 'neon', trial_id: `run/${cellId(world.task.id, world.setting, 'neon')}/${world.task.id}/r1`, status: 'fail' })] }),
-    started(soft.name, 1, { runs: [run({ model: 'opus', trial_id: 'run/soft/a1' }), run({ model: 'astra', trial_id: 'run/none/a1', status: 'not counted', requests: 0 })] }),
+    started(soft.name, 1, { runs: [run({ model: 'opus', trial_id: 'run/soft/a1' }), run({ model: 'astra', trial_id: 'run/none/a1', status: 'not counted', requests: 0, answers: 0, error: 'reached no model' })] }),
   ]);
   const wt = `${world.name}/trials/${cellId(world.task.id, world.setting, 'neon')}/${world.task.id}/r1`;
   put(`${world.name}/trials.jsonl`, lines([{ trial_id: s.blocks[0]!.runs[0]!.trial_id }]));
@@ -223,6 +348,11 @@ describe('the blind reading', () => {
     expect(code).toContain('## Pushed to main\n\n```\n+landed on main\n```');
     expect(existsSync(join(to, soft.task.id, 'task.md'))).toBe(true);
     expect(Object.keys(JSON.parse(readFileSync(join(to, 'answers.json'), 'utf8')))).toEqual(['id0', 'id1']);
+    expect(readFileSync(join(to, 'README.md'), 'utf8')).toContain(`they left no record:\n\n- ${world.task.id}: 2\n- ${soft.task.id}: 2\n`);
+    renameSync(join(out, soft.name, 'run/tasks'), join(out, 'moved'));
+    packet({ ...s, blocks: [s.blocks[1]!] }, out, join(out, 'bare2'), () => 'only');
+    renameSync(join(out, 'moved'), join(out, soft.name, 'run/tasks'));
+    expect(readFileSync(join(out, 'bare2', soft.task.id, 'task.md'), 'utf8')).toBe('The instruction was not saved.');
   });
   test('every run needs a full answer, and both verdicts are shown', () => {
     const key = { id0: s.blocks[0]!.runs[0]!.trial_id, id1: 'run/soft/a1' };
@@ -232,6 +362,7 @@ describe('the blind reading', () => {
     const table = compare(s, readings(full, key));
     expect(table).toContain('| neon | fail | pass | no | no | **disputed** | It did / it. |');
     expect(table).toContain('| opus | pass | pass | no | no | agree | Right fix. |');
+    expect(table).toContain(`- ${soft.name}, astra: reached no model`);
   });
 });
 

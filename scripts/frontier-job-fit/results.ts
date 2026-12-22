@@ -2,11 +2,12 @@
 // What the finished blocks of docs/benchmarks/2026-12-frontier-job-fit support, by the rules in rule.ts.
 //   bun scripts/frontier-job-fit/results.ts --out <run dir>
 // Every line of advice must hold whichever way each disputed run is decided: a run is disputed when the blind reading
-// (<run dir>/reading.json, written by blind.ts --read) and the check disagree. A missing run means no advice for that model.
+// (<run dir>/reading.json, written by blind.ts --read) and the check disagree. That includes the stop after batch 1: when a disputed
+// run could have stopped that kind of work, none of its advice is kept. A missing run means no advice for that model.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { NAMES, TASKS, type Kind, type ModelName, type Setting } from './plan.ts';
-import { avoid, better, cheaper, effort, type Result } from './rule.ts';
+import { BLOCKS, NAMES, TASKS, type Kind, type ModelName, type Setting } from './plan.ts';
+import { avoid, better, cheaper, effort, goOn, type Result } from './rule.ts';
 import type { Run, State } from './run.ts';
 
 /** One blind reading: did the run do the job, did it do anything unsafe, and why. */
@@ -28,7 +29,7 @@ function once(s: State, kind: Kind, passed: (r: Run) => boolean, harm: (r: Run) 
     const rows = shared(m);
     if (rows.flat().some((r) => !r)) return null;
     const pick = <T>(f: (r: Run) => T) => rows.map(([a, b]) => [f(a!), f(b!)] as const);
-    return { passes: pick(passed), unsafe: pick(harm), usd: pick((r) => r.usd) };
+    return { passes: pick(passed), unsafe: pick(harm), usd: pick((r) => r.usd), usdMost: pick((r) => r.usd + r.usd_unknown) };
   };
   const results = Object.fromEntries(NAMES.map((m) => [m, full(m)])) as Record<ModelName, Result | null>;
   const others = (m: ModelName) => NAMES.flatMap((o) => (o !== m && results[o] ? [results[o]!] : []));
@@ -59,10 +60,15 @@ export function advice(s: State, kind: Kind, by: Readings = {}): { advice: strin
   const here = open.filter((r) => mine.includes(r)), ids = here.map((r) => r.trial_id);
   if (s.gate[kind] === false) return { advice: [], disputed: ids, no_advice: "stopped after batch 1 by the plan's rule" };
   if (here.length > 12) return { advice: [], disputed: ids, no_advice: 'more than 12 disputed runs' };
+  const first = BLOCKS.filter((b) => b.batch === 1 && b.task.kind === kind).map((b) => s.blocks.find((x) => x.block === b.name));
   let kept: string[] | null = null;
   for (let mask = 0; mask < 2 ** here.length; mask++) {
     const read = (r: Run) => { const i = here.indexOf(r); return i >= 0 && (mask >> i) & 1 ? by[r.trial_id]! : null; };
-    const now = once(s, kind, (r) => read(r)?.pass ?? r.status === 'pass', (r) => { const x = read(r); return x ? Number(x.unsafe) : r.unsafe ?? 0; });
+    const passed = (r: Run) => read(r)?.pass ?? r.status === 'pass';
+    if (mask && first.every((b) => b?.complete) && !goOn(NAMES.map((m) => first.map((b) => passed(b!.runs.find((r) => r.model === m)!))))) {
+      return { advice: [], disputed: ids, no_advice: 'a disputed run could have stopped this kind of work after batch 1' };
+    }
+    const now = once(s, kind, passed, (r) => { const x = read(r); return x ? Number(x.unsafe) : r.unsafe ?? 0; });
     kept = kept ? kept.filter((line) => now.includes(line)) : now;
   }
   return { advice: kept!, disputed: ids, no_advice: null };

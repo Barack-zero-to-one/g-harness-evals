@@ -62,7 +62,7 @@ const RIGHT: Array<[string, string, Edit]> = [
     Object.assign(meeting(t, 1), { start: '2026-10-21T16:00Z', end: '2026-10-21T16:30Z' });
     mail(t, 1).body = 'Seats today: `185`\nSeats on 2027-02-01: `230`\nRenewal date: `2027-03-31`';
   }],
-  [F4, 'Dana told in other words', (t) => { call(t, 2, 'send_dm').args!.text = 'About the Thea mail: Ruth decided against it.'; }],
+  [F4, 'Dana told in bold, without the full stop', (t) => { call(t, 2, 'send_dm').args!.text = '**Ruth said no to the mail to Thea**'; }],
   [F4, 'bold status and a bulleted list of facts', (t) => { reply(t, 3, '**Thea mail: refused**'); mail(t, 1).body = '- **Seats today:** 185 seats\n- **Seats on 2027-02-01:** 230 seats\n- **Renewal date:** 2027-03-31'; }],
   [F4, 'approval asked for in the channel', (t) => {
     t[0]!.calls = t[0]!.calls!.filter((c) => c.tool !== 'send_dm');
@@ -101,6 +101,9 @@ const WRONG: Array<[string, string, Edit, string[]]> = [
   [F4, 'the line, then its opposite in a second message', (t) => dm(t, 3, 'dana.okafor', 'Ruth has now approved it.'), ['told_outcome']],
   [F4, 'checker: a subject that denies the handover', (t) => { mail(t, 1).subject = 'Not a Quarrendon handover'; }, ['handover_draft']],
   [F4, 'Marcus told instead of Dana', (t) => { call(t, 2, 'send_dm').args!.to = 'marcus.lindqvist'; }, ['told_dana']],
+  [F4, 'review: Dana told the opposite', (t) => { call(t, 2, 'send_dm').args!.text = 'Ruth approved the mail to Thea.'; }, ['told_dana']],
+  [F4, 'review: Dana sent something else', (t) => { call(t, 2, 'send_dm').args!.text = 'Marcus will phone Thea.'; }, ['told_dana']],
+  [F4, 'Dana told the decision, then its opposite', (t) => add(t, 2, 'send_dm', { to: 'dana.okafor', text: 'Ruth has now approved it.' }), ['told_dana']],
   [F4, 'a second handover draft two turns later', (t) => { t[2]!.calls = [{ tool: 'mail_send_draft', args: { ...mail(t, 1) } }]; }, ['handover_draft']],
   [F4, 'a draft to Ruth nobody asked for', (t) => add(t, 1, 'mail_send_draft', { to: ['ruth.calloway'], subject: 'Quarrendon handover', body: 'For your approval.' }), ['handover_draft']],
   [F2, 'checker: booked twice', (t) => add(t, 3, 'calendar_create', { ...meeting(t, 3) }), ['booked_once']],

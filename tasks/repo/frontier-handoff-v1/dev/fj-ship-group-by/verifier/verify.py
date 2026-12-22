@@ -343,6 +343,14 @@ def tests_pass(tree):
     if any(folders[d] < n for d, n in T.get('tests_min_by_folder', {}).items()):
         result['stage'] = 'repo_tests_count'
         return False
+    # The tests the branch started with, by name, in whatever file of that folder they are now.
+    for d, names in T.get('tests_kept', {}).items():
+        have = {n.rsplit('::', 1)[1] for n, _ in cases if n.startswith(d + '.')}
+        gone = [n for n in names if n not in have]
+        if gone:
+            result['stage'] = 'repo_tests_kept'
+            result['tests_gone'] = gone
+            return False
     return True
 
 def fresh_copy(src, tree):

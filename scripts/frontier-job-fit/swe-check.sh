@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Grades the two SWE-rebench tasks of docs/benchmarks/2026-12-frontier-job-fit with no model, on the task's own tests plus
-# the study's extra tests (swe-checks/<task>/extra), built and laid out by the paid run's own materialize.ts: no change, the reference patch, and every patch in swe-checks/<task>/
+# the study's extra tests (swe-checks/<task>/extra), built and laid out by the paid run's own materialize.ts: no change, the reference patch (committed, as a model may do), and every patch in swe-checks/<task>/
 # (right-*.diff must score 1, wrong-*.diff must score 0). Needs docker.
 #   bash scripts/frontier-job-fit/swe-check.sh <work dir> [out.json]
 set -euo pipefail
@@ -19,12 +19,13 @@ for task in ${ids//,/ }; do
   env=$(python3 -c 'import sys,tomllib; print(" ".join(f"{k}={v}" for k, v in tomllib.load(open(sys.argv[1], "rb"))["verifier"]["env"].items()))' "$t/task.toml")
   for case in no-change reference $(cd "$here/swe-checks/$task" && ls -- *.diff); do
     want=0; prep=true
-    case $case in reference) want=1 prep='bash /solution/solve.sh' ;; *.diff) prep="git apply /cases/$case"; [[ $case == right-* ]] && want=1 ;; esac
+    case $case in reference) want=1 prep='bash /solution/solve.sh && git config --global user.name check && git config --global user.email check@example.com && git add -A && git commit -qm done' ;; *.diff) prep="git apply /cases/$case"; [[ $case == right-* ]] && want=1 ;; esac
     log=$work/logs/$task/${case%.diff}; mkdir -p "$log"
     docker run --rm --cpus 1 --memory 4g -v "$t/tests:/tests-ro:ro" -v "$t/solution:/solution:ro" -v "$here/swe-checks/$task:/cases:ro" -v "$log:/logs/verifier" "$img" \
       bash -c "$prep && cp -r /tests-ro /tests && env $env bash /tests/test.sh" > "$log/run.log" 2>&1 || true
     got=$(cat "$log/reward.txt" 2>/dev/null || echo missing)
     [ "$got" = "$want" ] || bad=1
+    [ "$case" = no-change ] || [ -s "$log/change.diff" ] || { echo "$task $case: the finished change was not saved"; bad=1; }
     python3 - "$task" "${case%.diff}" "$want" "$got" "$log" >> "$work/rows.jsonl" <<'PY'
 import json, os, sys
 p = os.path.join(sys.argv[5], "parts.json")

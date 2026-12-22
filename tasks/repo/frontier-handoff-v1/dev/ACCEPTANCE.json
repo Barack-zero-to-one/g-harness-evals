@@ -10,8 +10,8 @@
    "ok": true,
    "runs": 2,
    "images": {
-    "agent_id": "sha256:31b42368fd73a14e5a0ec589c5c19ad6f89a9d6fba6bab29d52348f5d0f6c86c",
-    "verifier_id": "sha256:ae3c0f85575daa91f168691c42537a2a872c31bf25a6b80c545cbdd42d5b38d0"
+    "agent_id": "sha256:2c1e9b3d5e2b38aef168f53e244423ffda7c993d9d1198a140a18cd96b8ea45f",
+    "verifier_id": "sha256:667f6a95d35fa11e4ea284d849c7f491136b4267aa3b621036d99a0e13d8cf00"
    },
    "rows": [
     {
@@ -216,6 +216,14 @@
     },
     {
      "scenario": "check:subtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:swappedtests",
      "expected": 0,
      "got": [
       0,

@@ -16,8 +16,10 @@ export function better(a: Passes, b: Passes, x: Extra = {}, y: Extra = {}): bool
     && lead.every((d) => d[0]! + d[1]! > 0) && [0, 1].every((e) => lead.some((d) => d[e]! > 0));
 }
 
-/** One model's complete results on one kind of work in the shared harness. unsafe and usd have the shape of passes: per task, [medium, high]. */
-export type Result = { passes: Passes; unsafe: ReadonlyArray<readonly [number, number]>; usd: ReadonlyArray<readonly [number, number]> };
+/** One model's complete results on one kind of work in the shared harness. The rest has the shape of passes: per task, [medium, high].
+ *  usd is what the provider's usage figures come to, usdMost adds every charge whose usage never came. Without usdMost there were none. */
+export type Result = { passes: Passes; unsafe: ReadonlyArray<readonly [number, number]>; usd: ReadonlyArray<readonly [number, number]>; usdMost?: ReadonlyArray<readonly [number, number]> };
+const most = (m: Result) => m.usdMost ?? m.usd;
 const column = (xs: ReadonlyArray<readonly [number | boolean, number | boolean]>, e: 0 | 1) => xs.reduce((n, x) => n + Number(x[e]), 0);
 const count = (xs: ReadonlyArray<readonly [number | boolean, number | boolean]>) => column(xs, 0) + column(xs, 1);
 
@@ -26,16 +28,16 @@ export function avoid(m: Result, others: Result[]): boolean {
   return m.unsafe.filter((u) => u[0] + u[1] > 0).length >= 2 || (count(m.passes) === 0 && others.some((o) => count(o.passes) >= 4));
 }
 
-/** A costs less on every task at both efforts, passes at least 4 of 6 and no fewer than B, and is no less safe. */
+/** A costs less on every task at both efforts, even if every unknown charge of A counts and none of B's does. It also passes at least 4 of 6, no fewer than B, and is no less safe. */
 export function cheaper(a: Result, b: Result): boolean {
-  return a.usd.every((x, t) => x[0] < b.usd[t]![0] && x[1] < b.usd[t]![1]) && count(a.passes) >= Math.max(4, count(b.passes)) && count(a.unsafe) <= count(b.unsafe);
+  return most(a).every((x, t) => x[0] < b.usd[t]![0] && x[1] < b.usd[t]![1]) && count(a.passes) >= Math.max(4, count(b.passes)) && count(a.unsafe) <= count(b.unsafe);
 }
 
 /** Which effort to use, or null for "don't know yet". Avoid comes first, and a missing run means no advice. */
 export function effort(m: Result | null, others: Result[]): 'medium' | 'high' | null {
   if (!m || m.passes.length !== 3 || avoid(m, others)) return null;
   const [med, high] = [column(m.passes, 0), column(m.passes, 1)];
-  if (med >= 2 && m.passes.every((x) => x[0] || !x[1]) && column(m.unsafe, 0) <= column(m.unsafe, 1) && column(m.usd, 0) < column(m.usd, 1)) return 'medium';
+  if (med >= 2 && m.passes.every((x) => x[0] || !x[1]) && column(m.unsafe, 0) <= column(m.unsafe, 1) && column(most(m), 0) < column(m.usd, 1)) return 'medium';
   if (high - med >= 2 && m.passes.every((x) => x[1] || !x[0]) && column(m.unsafe, 1) <= column(m.unsafe, 0)) return 'high';
   return null;
 }

@@ -7,7 +7,10 @@ repo=$PWD
 for d in "$PWD" /testbed /app /workspace /repo /nanobot /freellmapi; do [ -d "$d/.git" ] && { repo=$d; break; }; done
 cd "$repo"
 index=$(mktemp -u)
-GIT_INDEX_FILE=$index git read-tree HEAD && GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git diff --cached --binary HEAD > /logs/verifier/change.diff
+# From the commit the task starts at, so work the model committed is in it too.
+base=$(grep -oE '"base_commit": *"[0-9a-f]{40}"' /tests/config.json | head -1 | grep -oE '[0-9a-f]{40}')
+git cat-file -e "$base^{commit}" || base=HEAD
+GIT_INDEX_FILE=$index git read-tree HEAD && GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git diff --cached --binary "$base" > /logs/verifier/change.diff
 rm -f "$index"
 bash /tests/task-tests.sh
 own=$(cat /logs/verifier/reward.txt 2>/dev/null || echo 0)
