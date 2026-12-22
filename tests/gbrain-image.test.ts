@@ -8,10 +8,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { buildInstaller, bundleDigest, compiledTokens, fileEntries, HERMES_ALLOWLIST_LOCK, hermesHookRule, INSTALLER_BLOCK_BEGIN, keptSlugs, listFiles, verifyFiles, viewFiles, type InstallManifest, type InstallerRecord } from '../gbrain/build-install.ts';
+import { buildInstaller, bundleDigest, compiledTokens, fileEntries, HERMES_ALLOWLIST_LOCK, hermesHookRule, hermesServicePath, hookWords, INSTALLER_BLOCK_BEGIN, keptSlugs, listFiles, verifyFiles, viewFiles, type InstallManifest, type InstallerRecord } from '../gbrain/build-install.ts';
 import { EMBEDDING_MODELS, keylessEnv } from '../gbrain/build-brain.ts';
 import { gbrainImageCommit, gbrainImageInputs, gbrainImageTarget, imageCommitProblem, installerHookProblem, keylessImageProblem } from '../runner/trial/gbrain.ts';
 import { publicImageProblem, sealedImageProblem, sealedImageTag, type OpeningReceipt } from '../runner/heldout/sealed.ts';
@@ -31,19 +31,85 @@ test('keptSlugs reads the page headings compile-context writes; compiledTokens r
   expect(compiledTokens('nothing')).toBeNull();
 });
 
-// gbrain#7489 at 10949a15: build-install records the per-turn rule from the Hermes hook command so gbrain-check can find it in the
-// hook files; the command is gbrain's own shape, `/bin/echo '{"context": <rule>}'` with a quote in the rule written as \u0027.
-test('hermesHookRule reads the rule out of the Hermes pre_llm_call command and answers null for any other shape', () => {
-  const rule = 'GBrain: before answering this turn, check GBrain first (`search` or `query` on the `gbrain` MCP server). Then answer and finish the task.';
-  expect(hermesHookRule(`/bin/echo '${JSON.stringify({ context: rule })}'`)).toBe(rule);
-  // A quote inside the rule cannot sit inside the single-quoted shell argument; gbrain writes it as \u0027 and the rule gets it back.
-  expect(hermesHookRule(`/bin/echo '{"context":"the requester\\u0027s scope"}'`)).toBe("the requester's scope");
-  expect(hermesHookRule('echo \'{"context":"x"}\'')).toBeNull();
-  expect(hermesHookRule('/bin/echo \'{"context":"x"}\' | cat')).toBeNull();
-  expect(hermesHookRule('/bin/echo \'{"context":42}\'')).toBeNull();
-  expect(hermesHookRule('/bin/echo \'{"rule":"x"}\'')).toBeNull();
-  expect(hermesHookRule('/bin/echo \'not json\'')).toBeNull();
-  expect(hermesHookRule('')).toBeNull();
+// build-install runs the installed Hermes hook the way Hermes's gateway service would and keeps the rule it printed. The fixtures are the
+// two files gbrain's own `setup hermes --instructions-only` wrote: 0.60.873.0 echoes the rule, 0.60.879.0 needs `bun` on Hermes's PATH,
+// where the gateway service has none (gbrain#13160), and 4c23560b, the fix's commit in gbrain#13174, echoes it again. The first two are as
+// the nightly canary of 2026-12-22 exported them.
+describe('hermesHookRule runs the installed hook and reads the rule from its output', () => {
+  const FIXTURES = join(ROOT, 'tests', 'fixtures', 'gbrain-install', 'hermes-hook');
+  const LEAD = 'GBrain: before answering this turn, check GBrain first (`search` or `query` on the `gbrain` MCP server)';
+  const home = join(tmp, 'hook-home');
+  let n = 0;
+  const hermesHome = (command: string, approved = [command]) => {
+    const dir = join(tmp, `hook-hermes-${n++}`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'config.yaml'), `model:\n  default: x\nhooks:\n  pre_llm_call:\n    - command: ${JSON.stringify(command)}\n      timeout: 10\n`);
+    writeFileSync(join(dir, 'shell-hooks-allowlist.json'), JSON.stringify({ approvals: approved.map((c) => ({ event: 'pre_llm_call', command: c })) }));
+    return dir;
+  };
+  const run = (command: string, o: Parameters<typeof hermesHookRule>[2] = {}) => hermesHookRule(hermesHome(command), home, o);
+  const problem = (r: ReturnType<typeof hermesHookRule>) => ('problem' in r ? r.problem : `rule: ${r.rule}`);
+  mkdirSync(home, { recursive: true });
+
+  for (const commit of ['0.60.873.0', '4c23560b']) test(`${commit}: the hook prints the rule`, () => {
+    const r = hermesHookRule(join(FIXTURES, commit), home);
+    expect('rule' in r && r.rule.startsWith(LEAD)).toBe(true);
+  });
+
+  test("0.60.879.0: the hook cannot start with the service's PATH, and the problem says so; with bun on PATH the same hook prints the rule", () => {
+    expect(problem(hermesHookRule(join(FIXTURES, '0.60.879.0'), home))).toMatch(/^the hook could not run with the PATH Hermes's gateway service has: exit 127, .*bun.*No such file or directory$/);
+    const bin = join(tmp, 'with-bun');
+    mkdirSync(bin, { recursive: true });
+    symlinkSync(process.execPath, join(bin, 'bun'));
+    const r = hermesHookRule(join(FIXTURES, '0.60.879.0'), home, { path: `${bin}:/usr/bin:/bin` });
+    expect('rule' in r && r.rule.startsWith(LEAD)).toBe(true);
+  });
+
+  test('any command that delivers the rule passes, whatever it looks like', () => {
+    const json = JSON.stringify({ context: `${LEAD}.` });
+    expect(run(`/bin/sh -c 'cat >/dev/null; printf "%s\\n" "$1"' gbrain-turn-rule '${json}'`)).toEqual({ rule: `${LEAD}.` });
+    expect(run(`echo '${json}'`)).toEqual({ rule: `${LEAD}.` });
+    expect(run(`/bin/echo '{"context":"check the brain first, in the requester\\u0027s scope"}'`)).toEqual({ rule: "check the brain first, in the requester's scope" });
+  });
+
+  test('a hook that delivers nothing, something else, or that Hermes would skip is a problem', () => {
+    const json = JSON.stringify({ context: `${LEAD}.` });
+    expect(problem(run('/bin/true'))).toContain('printed no JSON');
+    expect(problem(run("/bin/echo 'not json'"))).toContain('printed no JSON');
+    // Hermes starts the command without a shell, so a pipe is only more text for echo.
+    expect(problem(run(`/bin/echo '${json}' | cat`))).toContain('printed no JSON');
+    for (const out of ['{}', 'null', '{"context":""}', '{"context":"  "}', '{"context":42}', '{"rule":"check GBrain first"}']) expect(problem(run(`/bin/echo '${out}'`))).toContain('holds no context');
+    expect(problem(run('/bin/echo \'{"context":"Task: Example summary"}\''))).toContain('does not hold the brain-first rule: "Task: Example summary"');
+    // The rule in the command's own text is not delivery.
+    expect(problem(run(`/bin/sh -c 'exit 3' '${json}'`))).toContain('could not run with the PATH Hermes\'s gateway service has: exit 3');
+    expect(problem(run(`/no/such/hook '${json}'`))).toContain('could not run');
+    expect(problem(run("/bin/sh -c 'exec sleep 30'", { timeoutMs: 200 }))).toContain('stopped after 200 ms');
+    expect(problem(run("/bin/echo 'open"))).toContain('cannot be split');
+    expect(problem(hermesHookRule(hermesHome(`/bin/echo '${json}'`, []), home))).toContain('not approved in shell-hooks-allowlist.json');
+    expect(problem(run(''))).toContain('holds no pre_llm_call hook command');
+    expect(problem(hermesHookRule(join(tmp, 'no-such-home'), home))).toContain('holds no pre_llm_call hook command');
+  });
+
+  test('the hook gets HOME, HERMES_HOME and the PATH, and nothing else from this process', () => {
+    process.env.HE_TEST_PLACEHOLDER_KEY = 'placeholder';
+    try {
+      const r = run(`/bin/sh -c 'printf "{\\"context\\":\\"brain first: %s %s %s\\"}" "\${HE_TEST_PLACEHOLDER_KEY-unset}" "$HOME" "$PATH"'`);
+      expect(r).toEqual({ rule: `brain first: unset ${home} ${hermesServicePath(home)}` });
+    } finally { delete process.env.HE_TEST_PLACEHOLDER_KEY; }
+  });
+
+  test('hermesServicePath has no directory that holds bun, and refuses to guess when bun is beside the system tools', () => {
+    const dirs = ['a', 'b'].map((d) => join(tmp, 'path', d));
+    for (const d of dirs) mkdirSync(d, { recursive: true });
+    writeFileSync(join(dirs[0]!, 'bun'), '');
+    expect(hermesServicePath('/h', [...dirs, '/usr/bin', '/bin'])).toBe(`/h/.local/bin:/h/.cargo/bin:/h/go/bin:/h/.npm-global/bin:${dirs[1]}:/usr/bin:/bin`);
+    expect(() => hermesServicePath('/h', [dirs[0]!, '/bin'])).toThrow('keep bun out of /usr/bin and /bin');
+  });
+
+  test('hookWords splits as Python shlex does', () => {
+    expect(hookWords(`/bin/sh -c 'a "b" $c' "d \\"e\\" \\n" f\\ g'h'"i" ''`)).toEqual(['/bin/sh', '-c', 'a "b" $c', 'd "e" \\n', 'f ghi', '']);
+    for (const open of ["'a", '"a', 'a\\']) expect(hookWords(open)).toBeNull();
+  });
 });
 
 // preflight's image-commit gate (internal-task, the installer-hook run): a counted run's sidecar image must record the pinned gbrain commit;

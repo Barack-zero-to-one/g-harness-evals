@@ -344,6 +344,12 @@ describe('keyless assertions', () => {
     hermesOnly.bundle!.files.push({ path: 'hermes/installer/home/SOUL.md', sha256: '2'.repeat(64), bytes: 1677 });
     hermesOnly.installer = [{ ...view('hermes', 'home/SOUL.md', '2'.repeat(64), true), hook: { files: ['home/config.yaml', 'home/shell-hooks-allowlist.json'], action: 'write', rule_files: [], commands: 0 } }];
     expect(keylessAssertions(hermesOnly).failures).toEqual(['HE-GBRAIN-008 installer=hermes per-turn hook files: expected a hook file holding the rule text, actual none of home/config.yaml, home/shell-hooks-allowlist.json (/scratch/hermes-installer/dev)']);
+    // A hook that gave no rule when the image build ran it fails with the reason, and only once.
+    const why = "the hook could not run with the PATH Hermes's gateway service has: exit 127, /usr/bin/env: 'bun': No such file or directory";
+    hermesOnly.installer[0]!.hook = { ...hermesOnly.installer[0]!.hook!, problem: why };
+    const unstartable = keylessAssertions(hermesOnly);
+    expect(unstartable.failures).toEqual([`HE-GBRAIN-008 installer=hermes per-turn hook, run as Hermes runs it: expected the installed hook prints the brain-first rule, actual ${why} (/scratch/hermes-installer/dev/home/config.yaml)`]);
+    expect(unstartable.passed.some((l) => l.includes('installer=hermes per-turn hook'))).toBe(false);
     const absent = healthyEvidence();
     absent.installer = [{ harness: 'openclaw', available: false, reason: 'gbrain setup openclaw --instructions-only exited 1: unknown harness openclaw', dir: '/scratch/openclaw-installer/dev', manifest: null, error: null, block_present: null }];
     const a = keylessAssertions(absent);

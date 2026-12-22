@@ -1,0 +1,1 @@
+- `scripts/gbrain-check.ts` now judges gbrain's Hermes per-turn hook by running it with the PATH Hermes's gateway service has and reading the rule from its output, instead of parsing one command form. gbrain 0.60.873.0 passes. gbrain 0.60.879.0 still fails, now with the real reason: its hook needs Bun, which that PATH does not have, so it exits 127 and no turn gets the rule.
