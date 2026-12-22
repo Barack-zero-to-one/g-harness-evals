@@ -7,7 +7,7 @@
 //   bun runner/discovery/worker.ts show [<run id>]  the discovery records
 //   bun runner/discovery/worker.ts consumer on|off  the rollback switch; off keeps every pending event
 //
-// Exit codes: 0; 1 when a job failed for good or was refused; 2 on a usage error.
+// Exit codes: 0; 1 when a job failed for good or was refused, or show has no readable policy; 2 on a usage error.
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -43,8 +43,6 @@ export interface DrainOptions {
   autonomous?: boolean;
 }
 export interface DrainResult { disabled: boolean; events: string[]; jobs: string[]; delivered: number }
-
-const NOTHING_SEEN = { record: { measured: 0, complete: false }, trace: { measured: 0, complete: false } };
 
 export function drain(o: DrainOptions): DrainResult {
   const { store } = o, policyOf = o.policy ?? loadPolicy, now = o.now ?? Date.now;
@@ -82,7 +80,7 @@ export function drain(o: DrainOptions): DrainResult {
       if (gap) {
         const planned = manifest?.trials.length ?? 0;
         const coverage: Coverage = { eligible_trials: planned, inspected_traces: 0, missing_evidence: planned, status: 'no_evidence', stopped_or_censored: false };
-        return store.commit(job, { outcome: 'unknown', verdict_after: null, contributions: [], channels: NOTHING_SEEN, seen: [], policy: policyOf(), receipt, record: { ...base, coverage, urgent_flags: [], findings: [], triage_items: [], evidence_gaps: [gap] } });
+        return store.commit(job, { outcome: 'unknown', verdict_after: null, contributions: [], seen: [], policy: policyOf(), receipt, record: { ...base, coverage, urgent_flags: [], findings: [], triage_items: [], evidence_gaps: [gap] } });
       }
       const run = blindRun(dir, manifest!, true);
       const out = (o.analyst ?? analyze)(run);
@@ -95,7 +93,7 @@ export function drain(o: DrainOptions): DrainResult {
       };
       const after = runDigests(dir)?.verdict ?? 'gone';
       const record: RunDiscoveryRecord = { ...base, coverage, urgent_flags: out.urgent_flags, findings: contributions.map((c) => c.body), triage_items: [], evidence_gaps: out.evidence_gaps };
-      return store.commit(job, { outcome: seen ? 'completed' : 'unknown', verdict_after: after, contributions, channels: out.channels, seen: out.seen, record, policy, receipt });
+      return store.commit(job, { outcome: seen ? 'completed' : 'unknown', verdict_after: after, contributions, seen: out.seen, record, policy, receipt });
     } catch (e) {
       // The class of the error only: a parser's message can quote the file it read.
       const name = e instanceof Error ? e.name : 'unknown error';
@@ -125,6 +123,7 @@ if (import.meta.main) {
   const [cmd, arg] = process.argv.slice(2);
   if (cmd === 'consumer' && (arg === 'on' || arg === 'off')) { setConsumer(arg === 'on'); console.log(`discovery consumer ${arg}`); process.exit(0); }
   if (!['drain', 'status', 'show'].includes(cmd ?? '')) { console.error('usage: bun runner/discovery/worker.ts drain | status | show [<run id>] | consumer on|off'); process.exit(2); }
+  if (cmd === 'show' && !loadPolicy().available) { console.error('discovery: no readable policy, so no record is shown; fix: HARNESS_DISCOVERY_POLICY'); process.exit(1); }
   const store = new DiscoveryStore(stateDir());
   if (cmd === 'drain') console.log(JSON.stringify(drain({ store, autonomous: process.argv.includes('--autonomous') })));
   if (cmd === 'show') for (const r of store.records()) { const body = JSON.parse(r.body) as RunDiscoveryRecord; if (!arg || body.run_id === arg) console.log(JSON.stringify(body, null, 2)); }

@@ -94,7 +94,7 @@ function readCalls(dir: string): BlindTrial['calls'] {
     .map((e) => ({ key: sha256(`${e.tool}|${e.args_digest}|${e.outcome}`).slice(0, 16), read: e.kind === 'read' }));
 }
 
-const trialDir = (resultsDir: string, id: string) => join(resultsDir, 'trials', ...id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-')));
+const trialDir = (resultsDir: string, id: string) => join(resultsDir, 'trials', ...id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^\.+$/, '-')));
 
 export function runContents(resultsDir: string, manifest: RunManifest): RunContents {
   if (isWithheld(manifest)) return { base: manifest.run_id, trials: [], traces: 'withheld' };

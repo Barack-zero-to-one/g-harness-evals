@@ -8,7 +8,7 @@
 // useful, or that a model-backed analyst would agree.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -99,6 +99,19 @@ describe('the runner hook', () => {
     expect(r.evidence_gaps[0]).toBe('2 of 14 planned trials have no record: unknown, not zero');
     expect(s.receipts()[0]!.trigger_kind).toBe('early_stop');
   });
+  test('executeRun reports a run that broke after a new trial as stopped, and says nothing when it broke before one', async () => {
+    const { executeRun } = await import('../runner/trial/run.ts');
+    const broken = async (recorded: boolean) => {
+      const dir = wasteful(undefined, { planned: 14 }), m = manifestOf(dir), seen: unknown[] = [];
+      m.cells.push({ id: 'never', harness: 'openclaw', model: 'anthropic:model-a', slice: 'gbrain-install', split: 'dev', repetitions: 1, harness_mode: 'scripted', ceiling: { input_tokens: 1, output_tokens: 1 }, install: { tag: 'v0', commit: 'f'.repeat(40) } } as unknown as Manifest['cells'][number]);
+      const file = join(dir, 'trials.jsonl');
+      const installLsRemote = () => { if (recorded) writeFileSync(file, readFileSync(file, 'utf8') + '{}\n'); throw new Error('broke'); };
+      await expect(executeRun(m, join(dir, 'manifest.json'), { ...opts, installLsRemote, onTerminal: (_d, state) => { seen.push(state); } })).rejects.toThrow('broke');
+      return seen;
+    };
+    expect(await broken(true)).toEqual([{ stopped: true, new_trials: true }]);
+    expect(await broken(false)).toEqual([]);
+  });
   test('a partial invocation that is no stop queues nothing, and a fault in discovery reaches the run as one log line', async () => {
     const lines: string[] = [];
     await withEnv(fresh('state'), 'enqueue-only', () => notifyTerminal(wasteful(undefined, { planned: 14 }), { stopped: false, new_trials: true }, (l) => lines.push(l)));
@@ -182,6 +195,14 @@ describe('one record per run', () => {
     expect(q.existing_digest).not.toBe(q.conflicting_digest);
     expect(s.finding(EFFORT)).toMatchObject({ state: 'active', version: 1 });
   });
+  test('results that moved before they were read are read where they are now', () => {
+    const root = fresh('root'), s = store(), old = wasteful('moved', { dir: join(root, 'worktree', 'results', 'moved') }), now = join(root, 'checkout', 'results', 'moved');
+    put(s, old);
+    mkdirSync(dirname(now), { recursive: true });
+    renameSync(old, now);
+    put(s, now);
+    expect(work(s).jobs).toEqual(['committed']);
+  });
   test('a correction supersedes its predecessor, in either order of arrival, and never counts beside it', () => {
     const s = store(), dir = wasteful('corrected');
     put(s, dir);
@@ -229,7 +250,7 @@ describe('leases, generations and support', () => {
     clock.t += 60_000;
     expect(work(s).jobs).toEqual(['committed']);
     expect(s.job(dead.job_id)!.fence).toBe(dead.fence + 1);
-    const late = s.commit(dead, { outcome: 'completed', verdict_after: null, contributions: [], channels: { record: { measured: 99, complete: true }, trace: { measured: 99, complete: true } }, seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: 'x', adapter_version: 'x', autonomous: false } });
+    const late = s.commit(dead, { outcome: 'completed', verdict_after: null, contributions: [], seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: 'x', adapter_version: 'x', autonomous: false } });
     expect(late).toBe('fenced_out');
     expect(s.finding(EFFORT)!.support_count).toBe(1);
 
@@ -279,7 +300,7 @@ describe('leases, generations and support', () => {
     const old = s.lease()!;
     s.backfill(s.latestRevision(SCOPE, SUITE, run_id)!, generationOf('new'), new Date(clock.t + 86_400_000).toISOString());
     expect(work(s).jobs).toEqual(['committed']);
-    expect(s.commit(old, { outcome: 'completed', verdict_after: null, contributions: [], channels: { record: { measured: 99, complete: true }, trace: { measured: 99, complete: true } }, seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: 'x', adapter_version: 'x', autonomous: false } })).toBe('superseded_generation');
+    expect(s.commit(old, { outcome: 'completed', verdict_after: null, contributions: [], seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: 'x', adapter_version: 'x', autonomous: false } })).toBe('superseded_generation');
     expect(s.finding(EFFORT)!.support_count).toBe(1);
   });
   test('an older generation queued again after a newer one changes nothing, and a newer one still lands after an older one finished', () => {
@@ -295,8 +316,8 @@ describe('leases, generations and support', () => {
     const newer = s.lease()!;
     s.backfill(rev, generationOf('harness-adapter-1.1.0'), later);
     expect(work(s, { adapterVersion: 'harness-adapter-1.1.0' }).jobs).toEqual(['committed']);
-    const c = record(s).findings[0]!, channels = { record: { measured: 12, complete: true }, trace: { measured: 0, complete: false } };
-    expect(s.commit(newer, { outcome: 'completed', verdict_after: null, contributions: [{ channel: 'record', basis: [], body: { ...c, analysis_generation: newer.generation } }], channels, seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: SKILL_SHA256, adapter_version: 'x', autonomous: false } })).toBe('committed');
+    const c = record(s).findings[0]!;
+    expect(s.commit(newer, { outcome: 'completed', verdict_after: null, contributions: [{ channel: 'record', basis: [], body: { ...c, analysis_generation: newer.generation } }], seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: SKILL_SHA256, adapter_version: 'x', autonomous: false } })).toBe('committed');
     expect(s.finding(EFFORT)!.supporting_keys).toEqual([expect.stringContaining('harness-adapter-1.2.0')]);
   });
   test('generations compare as numbers, by skill and then adapter, and not at all without one', () => {
@@ -327,6 +348,30 @@ describe('leases, generations and support', () => {
     work(s, { analyst: (run) => ({ ...analyze(run), proposals: [] }) });
     expect(states()).toEqual({ alpha: 'active', beta: 'retracted' });
   });
+  test('a finding that rests on cache counts outlives a reading with no cache counts, and goes with a reading that has them', () => {
+    const s = store(), arms = (cached: number | null) => ({ alpha: tasks(6, { requests: 6, cached: cached as number }) }), dir = makeRun({ runId: 'uncached', arms: arms(0) }), fix = { kind: 'correction', producer: PRODUCERS.corrections, supersedes: true } as const;
+    const correct = (cached: number | null) => {
+      makeRun({ runId: 'uncached', dir, arms: arms(cached) });
+      if (cached === null) writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8').replace(/"cached_tokens":\d+/g, '"cached_tokens":null'));
+      put(s, dir, fix);
+      work(s);
+      return s.findings().map((f) => f.state);
+    };
+    put(s, dir);
+    work(s);
+    expect(s.findings().map((f) => f.state)).toEqual(['active']);
+    expect(correct(null)).toEqual(['active']);
+    expect(correct(6000)).toEqual(['retracted']);
+  });
+  test('trials a correction removed hold nothing back', () => {
+    const s = store(), dir = wasteful('trimmed');
+    put(s, dir);
+    work(s);
+    makeRun({ runId: 'trimmed', dir, arms: { beta: tasks(6, { requests: 4 }) } });
+    put(s, dir, { kind: 'correction', producer: PRODUCERS.corrections, supersedes: true });
+    work(s);
+    expect(s.finding(EFFORT)!.state).toBe('retracted');
+  });
   test('a corrected tool-call log is a new revision; a log that was only compressed is not', () => {
     const s = store(), dir = quiet('logs', { calls: ['a', 'a', 'a'] }), fix = { kind: 'correction', producer: PRODUCERS.corrections, supersedes: true } as const;
     put(s, dir);
@@ -355,7 +400,7 @@ describe('leases, generations and support', () => {
     s.accept(s.pendingEvents()[0]!, policy(), generationOf());
     const job = s.lease()!, body = record(s).findings[0]!;
     const theirs: NewContribution = { channel: 'record', basis: [], body: { ...body, suite, run_id: 'other', authoritative_revision: rev.revision } };
-    expect(s.commit(job, { outcome: 'completed', verdict_after: rev.verdict_digest, contributions: [theirs], channels: { record: { measured: 12, complete: true }, trace: { measured: 0, complete: false } }, seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: SKILL_SHA256, adapter_version: 'x', autonomous: false } })).toBe('committed');
+    expect(s.commit(job, { outcome: 'completed', verdict_after: rev.verdict_digest, contributions: [theirs], seen: [], record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: SKILL_SHA256, adapter_version: 'x', autonomous: false } })).toBe('committed');
     look();
     work(s);
     expect(weeklyHandoff(s, policy(), SCOPE, 'factory-evals', 0)!.findings[0]).toMatchObject({ recurring: true, suites: ['g-harness-evals', 'gbrain-evals'].sort() });
@@ -407,6 +452,37 @@ describe('who may read', () => {
     expect(s.db.query("SELECT COUNT(*) n FROM views WHERE audience='harness-evals'").get()).toEqual({ n: 0 });
     expect(weeklyHandoff(s, less, SCOPE, 'harness-evals')).toBeNull();
   });
+  test('a deny pattern added later hides a stored finding at the next read and stops its undelivered message', () => {
+    const s = store(), deny = policy(undefined, { deny_patterns: ['shared tasks'] });
+    put(s, wasteful());
+    let k = 0;
+    work(s, { enabled: () => ++k < 4 });
+    expect(s.outbox().map((o) => o.state).sort()).toEqual(['delivered', 'pending']);
+    work(s, { policy: () => deny });
+    expect(s.outbox().map((o) => [o.state, o.payload === null]).sort()).toEqual([['cancelled', true], ['delivered', false]]);
+    for (const a of ['factory-evals', 'harness-evals']) expect(s.view(SCOPE, a, deny)).toEqual([]);
+    expect(weeklyHandoff(s, deny, SCOPE, 'factory-evals', 0)!.findings).toEqual([]);
+  });
+  test('the show command prints no record without a readable policy', () => {
+    const state = fresh('state'), s = store(state);
+    put(s, wasteful());
+    work(s);
+    const show = (extra: Record<string, string>) => spawnSync(process.execPath, ['--no-install', join(ROOT, 'runner', 'discovery', 'worker.ts'), 'show'], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: tmp, HARNESS_DISCOVERY_DIR: state, ...extra } });
+    expect(show({}).stdout).toContain(EFFORT);
+    expect(show({ HARNESS_DISCOVERY_POLICY: join(tmp, 'absent.json') })).toMatchObject({ status: 1, stdout: '' });
+  });
+  test('an audience that was removed and is back gets its findings back', () => {
+    const s = store();
+    put(s, wasteful());
+    work(s);
+    work(s, { policy: () => policy(['factory-evals']) });
+    expect(s.view(SCOPE, 'harness-evals', policy())).toEqual([]);
+    work(s);
+    expect(s.view(SCOPE, 'harness-evals', policy())).toEqual([expect.objectContaining({ finding_id: EFFORT, kind: 'upsert' })]);
+    const versions = s.finding(EFFORT)!.version;
+    work(s);
+    expect(s.finding(EFFORT)!.version).toBe(versions);
+  });
   test('with no readable policy nothing is claimed, committed, delivered or shown, and nothing is lost', () => {
     const s = store();
     put(s, wasteful());
@@ -441,6 +517,25 @@ describe('who may read', () => {
 });
 
 describe('what counts as evidence', () => {
+  test('grades that change while a run is being read refuse the commit, and nothing is stored', () => {
+    const s = store(), dir = wasteful();
+    put(s, dir);
+    const out = work(s, { analyst: (run) => { writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8').replace('"pass"', '"fail"')); return analyze(run); } });
+    expect(out.jobs).toEqual(['verdict_changed_since_claim']);
+    expect([s.jobs()[0]!.state, s.records(), s.findings()]).toEqual(['refused', [], []]);
+  });
+  test('a leaked key is flagged by code and count, and no other runner code is', () => {
+    const run = (error: string) => { const d = makeRun({ arms: { alpha: tasks(2, { requests: 1, error }) } }); return analyze(blindRun(d, readManifest(d)!, true)).urgent_flags; };
+    expect(run('HE-CURSOR-003 key in a file')).toEqual([{ code: 'HE-CURSOR-003', trials: 2 }]);
+    expect(run('HE-OTHER-001 something else')).toEqual([]);
+  });
+  test('a trial id cannot name a log outside the results', () => {
+    const dir = makeRun({ runId: 'climb', arms: { alpha: tasks(1, { requests: 1 }) } }), outside = join(dir, '..', 'climb-outside');
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, 'events.jsonl'), '{"via":"mcp","kind":"read","tool":"a"}\n');
+    for (const f of ['manifest.json', 'trials.jsonl']) writeFileSync(join(dir, f), readFileSync(join(dir, f), 'utf8').replaceAll('climb/alpha-cell/t0/r1', 'climb/../../climb-outside'));
+    expect(blindRun(dir, readManifest(dir)!, true).trials[0]!.calls).toBeNull();
+  });
   test('no measurement is unknown; every trace read and nothing found is a true zero', () => {
     const s = store();
     put(s, makeRun({ arms: { alpha: tasks(6, { requests: 1, usage: null }) } }));
@@ -561,6 +656,20 @@ describe('the switch, the nightly check and the corrections command', () => {
     expect(s.finding(EFFORT)).toMatchObject({ support_count: 0, state: 'retracted' });
     expect(again('after')).toEqual(['covered_by_another_reading']);
   });
+  test('a run can be withdrawn after its directory is gone, and a copy of its trials does not bring the finding back', () => {
+    const root = fresh('root'), s = store(), dir = wasteful('gone', { dir: join(root, 'results', 'gone') }), copy = wasteful('gone', { dir: join(root, 'elsewhere') });
+    put(s, dir);
+    work(s);
+    rmSync(dir, { recursive: true });
+    const withdrawn = { kind: 'invalidation', producer: PRODUCERS.corrections, reason: 'withdrawn' } as const;
+    expect(() => put(s, join(root, 'never'), withdrawn)).toThrow('no readable manifest.json');
+    put(s, dir, withdrawn);
+    work(s);
+    expect(s.finding(EFFORT)!.state).toBe('retracted');
+    put(s, copy);
+    expect(work(s).jobs).toEqual(['covered_by_another_reading']);
+    expect(s.finding(EFFORT)!.state).toBe('retracted');
+  });
   test('withdrawing a merged run that was never analysed withdraws its shards', () => {
     const root = join(fresh('root'), 'results'), s = store(), shard = wasteful('unread-merge', { dir: join(root, 'shards', 's01') });
     put(s, shard);
@@ -569,6 +678,8 @@ describe('the switch, the nightly check and the corrections command', () => {
     put(s, merged, { kind: 'invalidation', producer: PRODUCERS.corrections, reason: 'withdrawn' });
     work(s);
     expect(s.finding(EFFORT)!.state).toBe('retracted');
+    s.backfill(s.latestRevision(SCOPE, SUITE, 'unread-merge:shards:s01')!, generationOf('next'), new Date(clock.t + 86_400_000).toISOString());
+    expect(work(s).jobs).toEqual(['covered_by_another_reading']);
   });
   test('a regrade that moves no grade is still the run\'s next revision, so the nightly check sees no unexplained change', () => {
     const state = fresh('state'), root = fresh('root'), dir = join(root, 'results'), sample = join(ROOT, 'tests', 'fixtures', 'regrade', 'sample'), s = store(state);

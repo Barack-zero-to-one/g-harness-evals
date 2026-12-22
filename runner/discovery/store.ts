@@ -6,7 +6,7 @@
 // evidence digest -> a job per (claim, digest, generation) under a fenced lease -> contributions, findings and outbox rows in one commit
 // -> an audience's view.
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson, claimKeyOf, compareGenerations, contributionKeyOf, contributionProblem, envelopeProblem, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from './contract.ts';
 import type { RunContents, RunDigests } from './evidence.ts';
@@ -22,7 +22,6 @@ export interface Finding { finding_id: string; scope: string; version: number; s
 export interface OutboxRow { id: number; finding_id: string; scope: string; version: number; audience: string; kind: 'upsert' | 'tombstone'; field_versions: string; payload: string | null; payload_hash: string | null; state: 'pending' | 'delivered' | 'cancelled'; created_at: string }
 /** basis: the measurements the finding rests on (analyst.ts). */
 export interface NewContribution { body: FindingContribution; channel: 'record' | 'trace'; basis: string[] }
-export type Channels = Record<'record' | 'trace', { measured: number; complete: boolean }>;
 
 interface Support { key: string; finding_id: string; channel: 'record' | 'trace'; basis: string }
 
@@ -72,7 +71,12 @@ export class DiscoveryStore {
   registerRevision(r: { scope: string; suite: SuiteId; run_id: string; results_dir: string; digests: RunDigests; contents: RunContents; supersedes: boolean; code: string }): Revision {
     return this.tx(() => {
       const last = this.latestRevision(r.scope, r.suite, r.run_id);
-      if (last && ((last.evidence_digest === r.digests.evidence && last.traces === r.contents.traces) || !r.supersedes)) return last;
+      if (last && ((last.evidence_digest === r.digests.evidence && last.traces === r.contents.traces) || !r.supersedes)) {
+        // The same results, moved since they were registered: read them where they are now.
+        if (last.evidence_digest !== r.digests.evidence || existsSync(join(last.results_dir, 'manifest.json'))) return last;
+        this.run('UPDATE revisions SET results_dir=? WHERE scope=? AND suite=? AND run_id=? AND seq=?', r.results_dir, r.scope, r.suite, r.run_id, last.seq);
+        return this.latestRevision(r.scope, r.suite, r.run_id)!;
+      }
       const seq = (last?.seq ?? 0) + 1;
       this.run('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', r.scope, r.suite, r.run_id, seq, `r${seq}.${r.code}`, r.digests.manifest, r.digests.evidence, r.digests.verdict, r.results_dir, iso(this.now()), r.contents.base, JSON.stringify(r.contents.trials), r.contents.traces);
       return this.latestRevision(r.scope, r.suite, r.run_id)!;
@@ -80,6 +84,10 @@ export class DiscoveryStore {
   }
   latestRevision(scope: string, suite: SuiteId, runId: string): Revision | null {
     return this.one<Revision>('SELECT * FROM revisions WHERE scope=? AND suite=? AND run_id=? ORDER BY seq DESC LIMIT 1', scope, suite, runId);
+  }
+  /** The run last registered from a results directory, for a withdrawal after the directory is gone. */
+  runAt(resultsDir: string): string | null {
+    return this.one<{ run_id: string }>('SELECT run_id FROM revisions WHERE results_dir=? ORDER BY created_at DESC, seq DESC LIMIT 1', resultsDir)?.run_id ?? null;
   }
   /** Store an event as it came, checked only when it is read. Delivering the same one twice stores it once. */
   enqueue(envelope: unknown): { event_id: string; duplicate: boolean } {
@@ -167,11 +175,11 @@ export class DiscoveryStore {
     return others.filter((o) => { const ids = JSON.parse(o.trials) as string[]; return ids.length > 0 && ids.every((t) => trials.has(t)); })
       .flatMap((o) => this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE claim_key=?', o.claim_key));
   }
-  /** Whether another reading already counts all of this revision's trials, or was withdrawn with these and more in it. */
+  /** Whether another reading already counts all of this revision's trials, or was withdrawn with them in it. */
   private coveredElsewhere(r: Revision): boolean {
     const ids = JSON.parse(r.trials) as string[];
-    return ids.length > 0 && this.all<{ trials: string; invalidated: string | null }>('SELECT o.trials, k.invalidated FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (k.active_job IS NOT NULL OR k.invalidated IS NOT NULL)', r.scope, r.suite, r.base, r.run_id)
-      .some((o) => { const theirs = new Set(JSON.parse(o.trials) as string[]); return (!o.invalidated || theirs.size > ids.length) && ids.every((t) => theirs.has(t)); });
+    return ids.length > 0 && this.all<{ trials: string }>('SELECT o.trials FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (k.active_job IS NOT NULL OR k.invalidated IS NOT NULL)', r.scope, r.suite, r.base, r.run_id)
+      .some((o) => { const theirs = new Set(JSON.parse(o.trials) as string[]); return ids.every((t) => theirs.has(t)); });
   }
 
   /** An attempt that threw: back to the queue, or failed for good after MAX_ATTEMPTS. */
@@ -188,7 +196,7 @@ export class DiscoveryStore {
 
   /** Commit one analysis. outcome "unknown" stores the record and changes no finding. A completed analysis replaces this run's earlier
    *  support, whatever generation, revision or shard gave it, except support resting on a measurement the new analysis did not have. */
-  commit(job: Job, a: { outcome: 'completed' | 'unknown'; verdict_after: string | null; contributions: NewContribution[]; channels: Channels; seen: string[]; record: RunDiscoveryRecord; policy: Policy; receipt: { code_sha: string; skill_sha256: string; adapter_version: string; autonomous: boolean } }): string {
+  commit(job: Job, a: { outcome: 'completed' | 'unknown'; verdict_after: string | null; contributions: NewContribution[]; seen: string[]; record: RunDiscoveryRecord; policy: Policy; receipt: { code_sha: string; skill_sha256: string; adapter_version: string; autonomous: boolean } }): string {
     return this.tx(() => {
       const j = this.job(job.job_id);
       if (!j || j.state !== 'leased' || j.fence !== job.fence) return 'fenced_out';
@@ -215,8 +223,9 @@ export class DiscoveryStore {
       this.run('INSERT INTO records VALUES (?,?,?,?,?,?)', j.job_id, c.claim_key, j.generation, body, sha256(body), iso(this.now()));
       if (a.outcome === 'unknown') return end('unknown', 'unknown');
       const prior = [...this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE scope=? AND suite=? AND run_id=?', c.scope, c.suite, c.run_id), ...this.supportWithin(rev)];
-      const fresh = new Set(a.contributions.map((n) => n.body.canonical_finding_id)), seen = new Set(a.seen);
-      for (const p of prior) if (fresh.has(p.finding_id) || a.channels[p.channel].complete || (JSON.parse(p.basis) as string[]).every((m) => seen.has(m))) this.run('DELETE FROM contributions WHERE key=?', p.key);
+      const fresh = new Set(a.contributions.map((n) => n.body.canonical_finding_id)), seen = new Set(a.seen), trials = new Set(JSON.parse(rev.trials) as string[]);
+      // A trial the revision no longer has was removed on purpose, so it holds nothing back.
+      for (const p of prior) if (fresh.has(p.finding_id) || (JSON.parse(p.basis) as string[]).every((m) => seen.has(m) || !trials.has(m.slice(m.indexOf(':') + 1)))) this.run('DELETE FROM contributions WHERE key=?', p.key);
       for (const n of a.contributions) this.run('INSERT INTO contributions VALUES (?,?,?,?,?,?,?,?,?,?)', contributionKeyOf(c.claim_key, j.generation, n.body.canonical_finding_id), c.claim_key, c.scope, c.suite, c.run_id, n.body.canonical_finding_id, j.job_id, n.channel, JSON.stringify(n.basis), JSON.stringify(n.body));
       this.run('UPDATE claims SET active_job=? WHERE claim_key=?', j.job_id, c.claim_key);
       this.recompute([...prior.map((p) => p.finding_id), ...fresh], a.policy);
@@ -283,7 +292,11 @@ export class DiscoveryStore {
         this.run('DELETE FROM acl WHERE scope=? AND audience=?', old.scope, old.audience);
         this.recompute(held.filter((id) => this.finding(id)!.state !== 'retracted'), policy);
       }
-      for (const [scope, s] of policy.scopes) for (const a of s.audiences) this.run('INSERT OR IGNORE INTO acl VALUES (?,?)', scope, a);
+      for (const [scope, s] of policy.scopes) {
+        const added = [...s.audiences].filter((a) => this.run('INSERT OR IGNORE INTO acl VALUES (?,?)', scope, a) > 0);
+        // An audience that was removed and is back gets the findings it had been cleared for.
+        if (added.length) this.recompute(this.findings().filter((f) => f.scope === scope && f.state !== 'retracted').map((f) => f.finding_id), policy);
+      }
       return { revoked, cancelled };
     });
   }
@@ -295,16 +308,17 @@ export class DiscoveryStore {
       const o = this.one<OutboxRow>('SELECT * FROM outbox WHERE id=?', id)!;
       if (o.state === 'cancelled') return 'cancelled';
       if (!policy.available) return 'authorization_unavailable';
-      if (!policy.scopes.get(o.scope)?.audiences.has(o.audience)) { this.run("UPDATE outbox SET state='cancelled', payload=NULL WHERE id=?", id); return 'cancelled'; }
+      if (!policy.scopes.get(o.scope)?.audiences.has(o.audience) || (o.payload !== null && policy.deny.some((d) => d.test(o.payload!)))) { this.run("UPDATE outbox SET state='cancelled', payload=NULL WHERE id=?", id); return 'cancelled'; }
       const changed = this.run('INSERT INTO views VALUES (?,?,?,?,?,?) ON CONFLICT(scope, audience, finding_id) DO UPDATE SET version=excluded.version, kind=excluded.kind, payload=excluded.payload WHERE excluded.version > views.version', o.scope, o.audience, o.finding_id, o.version, o.kind, o.payload);
       this.run("UPDATE outbox SET state='delivered' WHERE id=?", id);
       return changed ? 'applied' : 'stale';
     });
   }
-  /** What an audience may read now. The policy is checked at the read, so a removal counts before the next worker runs. */
+  /** What an audience may read now. The policy is checked at the read, so a removed audience or a new deny pattern counts before the next worker runs. */
   view(scope: string, audience: string, policy: Policy): Array<{ finding_id: string; version: number; kind: string; payload: string | null }> {
     if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return [];
-    return this.all('SELECT finding_id, version, kind, payload FROM views WHERE scope=? AND audience=? ORDER BY finding_id', scope, audience);
+    return this.all<{ finding_id: string; version: number; kind: string; payload: string | null }>('SELECT finding_id, version, kind, payload FROM views WHERE scope=? AND audience=? ORDER BY finding_id', scope, audience)
+      .filter((v) => v.payload === null || !policy.deny.some((d) => d.test(v.payload!)));
   }
 
   // ---- reading the state ----
