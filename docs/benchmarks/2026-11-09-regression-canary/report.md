@@ -48,9 +48,9 @@
 
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
-| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 85 to 83 (4 tasks worse, 2 better, p 0.34) | 84 to 86 (2 worse, 2 better, p 0.69) |
+| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 84 to 81 (5 tasks worse, 1 better, p 0.11) | 84 to 86 (2 worse, 2 better, p 0.69) |
 | Cost per task, new over previous (90% interval) | 0.92 (0.88 to 0.96) | 0.97 (0.94 to 1.00) |
-| Plain arm passes (of 90) | 84 | 88 |
+| Plain arm passes (of 90) | 82 | 88 |
 | Trials that loaded a gstack skill, previous / new | 0 of 101 / 0 of 102 | 40 of 102 / 29 of 102 |
 | Flip rate, release arms | 8.9% | 5.6% |
 | False alarms, of 6 same-release pairs | 0 | 2 |
@@ -67,9 +67,9 @@ All six cells (each model's plain, previous and new arm) ran at once, one lane e
 
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
-| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 85 to 82 (3 tasks worse, 2 better, p 0.50) | 85 to 87 (1 worse, 3 better, p 0.94) |
+| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 83 to 81 (3 tasks worse, 3 better, p 0.66) | 85 to 87 (1 worse, 3 better, p 0.94) |
 | Cost per task, new over previous (90% interval) | 0.89 (0.80 to 0.98) | 0.97 (0.94 to 1.00) |
-| Plain arm passes (of 90) | 83 | 88 |
+| Plain arm passes (of 90) | 82 | 88 |
 | Trials that loaded a gstack skill, previous / new | 0 of 102 / 0 of 102 | 35 of 102 / 39 of 102 |
 | Flip rate, release arms | 5.6% | 4.4% |
 | False alarms, of 6 same-release pairs | 0 | 0 |

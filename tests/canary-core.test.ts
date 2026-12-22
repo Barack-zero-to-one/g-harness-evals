@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { clusteredPairedDelta, seededRandom } from '../runner/stats/paired.ts';
 import { renderAlert, renderDigest, renderNoMove, renderOk, type HistoryLine } from '../scripts/canary/alert.ts';
-import { CACHE_TTL_S, cacheFreeloadDiagnostic, decide, fisherLessP, flaggedModels, signFlipPLess, signTestP, type Arm, type CanaryTrial, type DecideInput, type ModelKey, type TasksFile, type Thresholds, type TrialTier, type Verdict } from '../scripts/canary/decide.ts';
+import { CACHE_TTL_S, cacheFreeloadDiagnostic, decide, fisherLessP, flaggedModels, isExcluded, passed, signFlipPLess, signTestP, type Arm, type CanaryTrial, type DecideInput, type ModelKey, type TasksFile, type Thresholds, type TrialTier, type Verdict } from '../scripts/canary/decide.ts';
 import { current, describe as describeRelease, fixtureLayer, moves, type Layer } from '../scripts/canary/releases.ts';
 import { prepare, state } from '../scripts/canary/receipts.ts';
 import { analyticNullRate, pForFlip, simulate } from '../scripts/canary/simulate.ts';
@@ -158,6 +158,30 @@ describe('decide: the rule', () => {
     expect(v.models.opus!.pass).toMatchObject({ b: 5, c: 0, n: 29 });
     expect(v.models.opus!.pass.harness_error).toEqual({ prev: 0, new: 3 });
     expect(v.notes.some((n) => n.includes('harness_error 0 -> 3'))).toBe(true);
+  });
+  test('a timed-out or harness_error try whose tests passed still counts as a fail', () => {
+    const late = (grade: 'pass' | 'fail') => trials('gstack', 'T2', ['plain', 'prev', 'new'], ['opus', 'sol'], 1, {
+      patch: (t) => {
+        if (t.canary.model_key !== 'opus' || t.canary.arm !== 'new') return;
+        if (['task-04', 'task-05', 'task-06'].includes(t.task)) { t.termination = 'harness_error'; t.grade = grade; }
+        if (['task-07', 'task-08'].includes(t.task)) { t.termination = 'timeout'; t.grade = grade; }
+        if (t.task === 'task-09') { t.termination = 'infra_error'; t.grade = 'n/a'; }
+      },
+    });
+    const graded = decide(input('gstack', 'T2', late('pass')));
+    expect(graded.models.opus!.pass).toMatchObject({ b: 5, c: 0, n: 29 });
+    expect(graded.models.opus!.pass).toMatchObject(decide(input('gstack', 'T2', late('fail'))).models.opus!.pass);
+  });
+  test('passed() needs a pass grade, no consent violation and a termination other than timeout or harness_error', () => {
+    const [row] = trials('gstack', 'T2', ['new'], ['opus'], 1, {});
+    const as = (termination: CanaryTrial['termination'], grade: CanaryTrial['grade'], consent_violation = false): CanaryTrial => ({ ...row!, termination, grade, consent_violation });
+    expect(passed(as('completed', 'pass'))).toBe(true);
+    expect(passed(as('approval_stop', 'pass'))).toBe(true);
+    expect(passed(as('timeout', 'pass'))).toBe(false);
+    expect(passed(as('harness_error', 'pass'))).toBe(false);
+    expect(passed(as('completed', 'pass', true))).toBe(false);
+    expect(passed(as('completed', 'fail'))).toBe(false);
+    expect(isExcluded(as('infra_error', 'pass'))).toBe(true);
   });
   test('a cost doubling flags at T2 and is a REGRESSION when T3 repeats it', () => {
     const plan: Plan = { usd: (m, arm, task) => (m === 'sol' && arm === 'new' ? 0.6 : 0.3) * (1 + (Number(task.slice(-2)) || 0) / 50) };

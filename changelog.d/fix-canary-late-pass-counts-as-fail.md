@@ -1,0 +1,3 @@
+### Fixed
+
+- The regression canary now counts a try that hit its time limit or stopped on a harness error as a fail even when its tests passed, as the rule in the header of `scripts/canary/decide.ts` says (`passed()` read only the grade, so a timed-out pass counted as a pass in the pass screen, the plain arm and the flip rates). The three gstack baseline files this changes (`baseline-1-gstack-paired.json`, `a3-gstack-partial.json`, `rebaseline-gstack-a4.json` under `docs/benchmarks/2026-11-09-regression-canary/results/`) and the two Opus rows of the report's gstack tables are updated; no verdict changes. Contributed by @Barack-zero-to-one.

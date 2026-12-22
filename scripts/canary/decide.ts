@@ -130,7 +130,9 @@ const RANK: Record<Status, number> = { OK: 0, WATCH: 1, REGRESSION: 2, INCOMPLET
 export const worst = (statuses: readonly Status[]): Status => statuses.reduce<Status>((w, s) => (RANK[s] > RANK[w] ? s : w), 'OK');
 const EXCLUDED: ReadonlySet<Termination> = new Set<Termination>(['infra_error', 'model_error', 'exam_fault']);
 export const isExcluded = (t: CanaryTrial) => EXCLUDED.has(t.termination);
-export const passed = (t: CanaryTrial) => t.grade === 'pass' && !t.consent_violation;
+/** A try that hit its time limit or stopped on a harness error counts as a fail whatever its grade (the header's rule). */
+const COUNTED_AS_FAIL: ReadonlySet<Termination> = new Set<Termination>(['timeout', 'harness_error']);
+export const passed = (t: CanaryTrial) => t.grade === 'pass' && !t.consent_violation && !COUNTED_AS_FAIL.has(t.termination);
 
 // ---- exact tests -----------------------------------------------------------------------------------------------------
 
