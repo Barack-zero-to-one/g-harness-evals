@@ -18,6 +18,7 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { EFFORT_NOT_CARRIED } from '../scripts/frontier-harbor/plan.ts';
 import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
 import { MeteringProxy, OPENROUTER_MODELS } from '../runner/proxy/metering-proxy.ts';
 import { effortFields } from '../runner/proxy/effort.ts';
@@ -243,13 +244,14 @@ describe('Gemini 4 on the google route in Hermes, OpenClaw and Pi (keyless)', ()
 export const EFFORT_SWEEP: Array<{ model: string; harnesses: string[]; levels: string[] }> = [
   { model: 'anthropic:claude-opus-5-6', harnesses: ['claude-code', 'pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
   { model: 'openai:gpt-6.3-astra', harnesses: ['pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
-  { model: 'google:gemini-4-neon', harnesses: ['pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high'] },
+  { model: 'google:gemini-4-neon', harnesses: ['pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high', 'xhigh'] },
 ];
 
 describe('a cell effort level reaches the provider unchanged (keyless)', () => {
   for (const { model, harnesses, levels } of EFFORT_SWEEP) {
     for (const h of harnesses) {
       for (const level of levels) {
+        if (EFFORT_NOT_CARRIED[h + ' ' + model.split(':')[0]]?.includes(level)) continue;
         test.skipIf(!REAL[h])(h + ' on ' + model + ' at ' + level, async () => {
           const r = await run(h, REAL[h]!, model, { effort: level });
           const name = model.slice(model.indexOf(':') + 1);

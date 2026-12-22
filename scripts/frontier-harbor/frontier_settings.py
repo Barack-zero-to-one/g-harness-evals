@@ -30,10 +30,10 @@ PIN = json.loads((HERE / "pin.json").read_text())
 EFFORT = PIN["effort"]["level"]
 EFFORT_LEVELS = json.loads((REPO / "runner/proxy/effort-levels.json").read_text())["models"]
 # The harnesses a cell may run at an effort other than pin.json's, and the levels each one's own setting can carry to a
-# provider. Pi's Gemini row maps xhigh to nothing, and Hermes and OpenClaw have not been seen sending it, so a Gemini cell at
-# xhigh is refused on all three instead of running at whatever level the harness falls back to.
+# provider without error or change. Run against a stand-in provider on 2026-12-22, Hermes sent OpenAI xhigh when told max, Pi sent
+# Gemini high when told xhigh, and Hermes and OpenClaw did not complete a Gemini run at xhigh. Those cells are refused.
 EFFORT_HARNESSES = ("claude-code", "codex", "hermes", "openclaw", "pi", "gemini-cli", "qm")
-EFFORT_NOT_CARRIED = {("pi", "google"): ("xhigh", "max"), ("hermes", "google"): ("xhigh", "max"), ("openclaw", "google"): ("xhigh", "max")}
+EFFORT_NOT_CARRIED = {("hermes", "openai"): ("max",), ("pi", "google"): ("xhigh", "max"), ("hermes", "google"): ("xhigh", "max"), ("openclaw", "google"): ("xhigh", "max")}
 HARNESSES = ("claude-code", "codex", "hermes", "openclaw", "pi", "mini-swe-agent", "dsh", "cursor", "gemini-cli", "grok-build", "muse-code", "qm")
 CLAUDE_MODEL_VARS = (
     "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
