@@ -110,7 +110,7 @@ describe('the gate', () => {
   });
 
   const frontierSpec = (cells: string[], extra: Partial<FrontierSpec> = {}): FrontierSpec => ({
-    run_id: RUN, seed: 7, draws: 2000, primary_pairs: { m: cells.length - 1 },
+    run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, primary_pairs: { m: cells.length - 1 },
     models: [{ id: 'm', label: 'Opus 5.5', home: cells[0]! }], cells: cells.map((id) => ({ id, model: 'm', harness: id.split('-')[1]!, attempts: 2 })), ...extra,
   });
 
@@ -157,7 +157,7 @@ describe('the gate', () => {
   });
 
   const matrixSpec = (o: Partial<MatrixSpec> = {}): MatrixSpec => ({
-    run_id: RUN, seed: 7, draws: 2000, primary_family_size: 1, cells: [{ id: 'aa-opus' }, { id: 'bb-opus' }], primary: [{ id: 'p1', a: 'aa-opus', b: 'bb-opus' }], ...o,
+    run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, primary_family_size: 1, cells: [{ id: 'aa-opus' }, { id: 'bb-opus' }], primary: [{ id: 'p1', a: 'aa-opus', b: 'bb-opus' }], ...o,
   });
   const matrix = (records: TrialRecord[], spec: MatrixSpec) => analyzeMatrix({ manifest: manifestFor(records), records, eventsOf: () => null, usageRows: null }, spec);
 

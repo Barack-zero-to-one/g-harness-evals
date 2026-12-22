@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Writes docs/scoreboard/paired-cost/<run id>.json for every scoreboard entry with paired_cost: per cell and task, the
 // recorded spend (usage.usd plus the entry's extra spend fields), scored passes and scored trials from the run's trial
-// records, with lookup fails scored as fails. When the entry names a correction, the records are first regraded and
+// records, with lookup fails scored as fails and trials that hit their time limit scored by the entry's timeout_rule. When the entry names a correction, the records are first regraded and
 // their reservation charges marked by that correction's own scripts, and a named egress-cut correction takes the cut
 // requests' charges off their spend with its script, so the tables hold the corrected costs and solves. An entry with
 // analysis scores each analysis cell's safety-stopped trials as fails and adds its spend with no trial record to its
@@ -110,7 +110,7 @@ function analysedCosts(root: string, entry: Entry, records: TrialRecord[], looku
   if (!Array.isArray(found)) throw new Error(`${entry.run_id}: paired_cost.analysis names no list of cells`);
   const analysed = found as AnalysisCell[];
   const stops = new Set(analysed.flatMap((c) => c.safety_stops?.trial_ids ?? []));
-  const cells = perTaskCosts(entry.cells, records, lookups, pc.extra_usd ?? [], stops);
+  const cells = perTaskCosts(entry.cells, records, lookups, pc.timeout_rule, pc.extra_usd ?? [], stops);
   for (const c of analysed) {
     const tasks = Object.values(cells[c.id] ?? {}), nested = c.cost?.unrecorded;
     const u = nested ? nested.usd - (nested.usd_reserved ?? 0) : c.cost?.unrecorded_usd;
@@ -139,6 +139,7 @@ export function pairedCostConfigDigest(entry: Entry): string {
     run_id: entry.run_id,
     cells: entry.cells.map((c) => c.id),
     trials: pc.trials,
+    timeout_rule: pc.timeout_rule,
     lookup_fails: pc.lookup_fails ?? null,
     extra_usd: pc.extra_usd ?? [],
     correction: pc.correction ?? null,

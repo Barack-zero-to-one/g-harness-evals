@@ -121,7 +121,7 @@ describe('amendment 6: Hermes thinking-only truncation recovery', () => {
     const hermes = tasks.map((t, i) => (i === 0 ? record({ name: 'x' + i, task: t, reward: 1 }) : record({ name: 'x' + i, task: t, reward: i % 2, infra: null })));
     const records: TrialRecord[] = [...home, ...hermes];
     const before = JSON.stringify(records);
-    const spec: FrontierSpec = { run_id: RUN, seed: 7, draws: 2000, min_paired_tasks: 2, truncation_recovery: 'amendment-6',
+    const spec: FrontierSpec = { run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, min_paired_tasks: 2, truncation_recovery: 'amendment-6',
       models: [{ id: 'carbon', home: 'carbon-cli' }],
       cells: [{ id: 'carbon-cli', model: 'carbon', harness: 'gemini-cli', attempts: 1 }, { id: 'carbon-hermes', model: 'carbon', harness: 'hermes', attempts: 1 }] };
     const usage = [...trial3('x0'), ...['x1', 'x2', 'x3'].map((k) => line(k, 'high', 'STOP'))];
@@ -142,7 +142,7 @@ describe('amendment 6: Hermes thinking-only truncation recovery', () => {
     writeFileSync(join(results, 's01.proxy-usage.ndjson'), trial3('c1').map((l) => JSON.stringify(l)).join('\n') + '\n');
     writeCapture(results, records[1]!, recoveryBodies);
     const spec = join(tmp, 'spec.json');
-    writeFileSync(spec, JSON.stringify({ run_id: RUN, draws: 1000, min_paired_tasks: 2, truncation_recovery: 'amendment-6', models: [{ id: 'carbon', home: 'carbon-cli' }],
+    writeFileSync(spec, JSON.stringify({ run_id: RUN, timeout_rule: 'verifier_decides', draws: 1000, min_paired_tasks: 2, truncation_recovery: 'amendment-6', models: [{ id: 'carbon', home: 'carbon-cli' }],
       cells: [{ id: 'carbon-cli', model: 'carbon', harness: 'gemini-cli', attempts: 1 }, { id: 'carbon-hermes', model: 'carbon', harness: 'hermes', attempts: 1 }] }));
     const run = spawnSync('bun', ['scripts/frontier-harbor/analyze.ts', '--results', results, '--spec', spec], { cwd: ROOT, encoding: 'utf8', env: { HOME: process.env.HOME, PATH: process.env.PATH } });
     expect(run.status).toBe(0);

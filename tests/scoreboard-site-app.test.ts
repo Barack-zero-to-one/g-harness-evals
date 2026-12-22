@@ -246,6 +246,11 @@ describe('site browser script', () => {
     expect(p.el('rows-body').innerHTML).not.toMatch(/Rank 1/i);
 
     p.setHash('#compare=frontier-harness-2026-11&row=opus-cc');
+    expect(p.el('detail').innerHTML).toContain('Lowest cost per solve');
+    expect(p.el('detail').innerHTML).not.toContain('Lowest cost per solve (shared)');
+    expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
+
+    p.setHash('#compare=frontier-shootout-2026-11-tb&row=opus-claude-code');
     expect(p.el('detail').innerHTML).toContain('Lowest cost per solve (shared)');
     expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
   });

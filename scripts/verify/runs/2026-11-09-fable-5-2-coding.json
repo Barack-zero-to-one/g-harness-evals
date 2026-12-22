@@ -6,6 +6,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/merged/trials.jsonl",
         "--out",
@@ -20,6 +22,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/merged/trials.jsonl",
         "--tasks",
@@ -36,6 +40,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/analysis-matched/trials-r2h2.jsonl",
         "--out",
@@ -50,6 +56,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/merged/trials-full.jsonl",
         "--out",
@@ -64,6 +72,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/merged/trials-full.jsonl",
         "--tasks",
@@ -80,6 +90,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/merged/trials-full.jsonl",
         "--tasks",
@@ -96,6 +108,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/merged/trials-full.jsonl",
         "--tasks",
@@ -112,6 +126,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/analysis-full-nocut/trials-full-nocut.jsonl",
         "--out",
@@ -126,6 +142,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/analysis-full-nocut15/trials-full-nocut15.jsonl",
         "--out",
@@ -140,6 +158,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/analysis-full-norefusal/trials-full-norefusal.jsonl",
         "--out",
@@ -154,6 +174,8 @@
       "cmd": [
         "bun",
         "scripts/frontier-harbor/compare-models.ts",
+        "--timeout-rule",
+        "fail",
         "--trials",
         "{run}/results/analysis-full-nostop/trials-full-nostop.jsonl",
         "--out",

@@ -2187,7 +2187,7 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       '    script = wk.collect_script("gemini-cli", r, str(logs / ".launch"))',
       '    script = script.replace("L=/logs/agent/week", f"L={logs}").replace("/root", str(home)).replace("sleep 2", "sleep 0").replace("/logs/agent", str(logs))',
       '    res = subprocess.run(["bash", "-c", script], env={"PATH": os.environ["PATH"], "OPENAI_API_KEY": "tok-1", "OPENAI_BASE_URL": "http://127.0.0.1:9999/openai/v1"}, text=True, capture_output=True)',
-      '    assert res.returncode == 0, (mode, res.stdout, res.stderr)',
+      '    assert res.returncode == (wk.ARCHIVE_FAILED_EXIT if mode == "busy-exhausted" else 0), (mode, res.returncode, res.stdout, res.stderr)',
       '    arch_log = (logs / "gbrain-archive-after.log").read_text()',
       '    stats_txt = (logs / "gbrain-stats-after.txt").read_text()',
       '    if mode == "retry-ok":',
@@ -2269,6 +2269,74 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), retryStub, oldStub, busyStub]);
     expect(r.code, r.out).toBe(0);
     expect(r.out.trim()).toBe('ok');
+  });
+
+  test('a failed post-ticket gbrain archive fails the attempt as HE-WEEK-015 with its exit code recorded; a passing one completes clean', () => {
+    const stub = join(makeTmp('gbrain-archive-rc-'), 'gbrain.sh');
+    writeFileSync(stub, [
+      '#!/usr/bin/env bash',
+      'if [ "$1 $2 $3" = "transcripts archive --help" ]; then [ "__HELP_RC__" = 0 ] || { echo "__HELP_OUT__"; exit __HELP_RC__; }; echo "gbrain transcripts archive run [--embed] [--quiet-minutes N]"; exit 0; fi',
+      '[ "$1" = "--version" ] && exit 0',
+      'if [ "$1 $2 $3" = "transcripts archive run" ]; then printf "archive stub, no newline"; exit __RUN_RC__; fi',
+      'if [ "$1" = "stats" ]; then echo "Embedded: 0"; exit 0; fi',
+    ].join('\n') + '\n');
+    const py = [
+      'import asyncio, json, os, subprocess, sys, tempfile, types',
+      'from pathlib import Path',
+      'sys.path.insert(0, sys.argv[1])',
+      'sys.path.insert(0, sys.argv[2])',
+      'import agents, week_arms as wk',
+      'out = {}',
+      'def collect(name, arm, run_rc, help_rc=0, help_out="", pgid=None):',
+      '  with tempfile.TemporaryDirectory() as td:',
+      '    home, logs, repo, host = (Path(td) / d for d in ("home", "logs", "repo", "host"))',
+      '    for d in (home / ".local/bin", logs / "week", repo, host): d.mkdir(parents=True)',
+      '    gbin = home / ".local/bin/gbrain"',
+      '    gbin.write_text(Path(sys.argv[3]).read_text().replace("__RUN_RC__", str(run_rc)).replace("__HELP_RC__", str(help_rc)).replace("__HELP_OUT__", help_out)); gbin.chmod(0o755)',
+      '    if pgid is not None: (logs / "week/agent.pgid").write_text(pgid)',
+      '    class Env:',
+      '      async def exec(self, command, env=None, timeout_sec=None):',
+      '        command = command.replace("/logs/agent", str(logs)).replace("/root", str(home)).replace("sleep 2", "sleep 0").replace(" 5.0 2.0 ", " 0.2 0.5 ")',
+      '        r = subprocess.run(["bash", "-c", command], env={"PATH": os.environ["PATH"], **(env or {})}, text=True, capture_output=True)',
+      '        return types.SimpleNamespace(return_code=r.returncode, stdout=r.stdout, stderr=r.stderr)',
+      '    a = agents.FrontierClaudeCode.__new__(agents.FrontierClaudeCode)',
+      '    a.logs_dir = host; a._frontier_week = {**wk.stand_in("claude-code", arm, 1), "repo": str(repo)}',
+      '    a._frontier_week_record = {}; a._frontier_week_env = {}',
+      '    a._frontier_checks = {}; a._frontier_delivery = None; a._frontier_delivery_record = {}; a._frontier_context = None; a._frontier_context_record = {}; a._frontier_model = "anthropic:claude-opus-5-5"; a._frontier_cell = "c"; a._frontier_attempt = 1; a._frontier_gstack = None; a._frontier_gstack_release = None; a._frontier_url = None',
+      '    err = None',
+      '    try: asyncio.run(a._frontier_week_collect(Env()))',
+      '    except wk.WeekRefused as e: err = str(e)',
+      '    week = json.loads((host / "harness_settings.json").read_text())["week"]',
+      '    out[name] = {"error": err, **{k: week.get(k) for k in ("agent_teardown_exit", "gbrain_archive", "gbrain_archive_exit", "collect_error")}}',
+      'collect("ok", "gbrain", 0)',
+      'collect("failed", "gbrain", 3)',
+      'collect("failed-both", "both", 1)',
+      'collect("binary-dead", "gbrain", 0, help_rc=137)',
+      'collect("help-failed", "gbrain", 0, help_rc=1, help_out="cannot open config")',
+      'collect("help-silent", "gbrain", 0, help_rc=2)',
+      'collect("no-archive-command", "gbrain", 0, help_rc=2, help_out="Usage: gbrain transcripts recent")',
+      'collect("teardown", "gbrain", 3, pgid="not-a-pid")',
+      'collect("plain", "plain", 3)',
+      'print(json.dumps(out))',
+    ].join('\n');
+    const r = sh(['python3', '-c', py, join(REPO, 'tests/fixtures/frontier-delivery/stub'), join(REPO, 'scripts/frontier-harbor'), stub]);
+    expect(r.code, r.out).toBe(0);
+    const out = JSON.parse(r.out) as Record<string, { error: string | null; agent_teardown_exit: number; gbrain_archive: string | null; gbrain_archive_exit: number | null; collect_error: string | null }>;
+
+    expect(out.ok).toEqual({ error: null, agent_teardown_exit: 0, gbrain_archive: 'archive_exit=0', gbrain_archive_exit: 0, collect_error: null });
+    expect(out['no-archive-command']).toEqual({ error: null, agent_teardown_exit: 0, gbrain_archive: 'archive_skipped=unsupported_flags', gbrain_archive_exit: null, collect_error: null });
+    expect(out.plain).toEqual({ error: null, agent_teardown_exit: 0, gbrain_archive: null, gbrain_archive_exit: null, collect_error: null });
+    for (const [name, rc] of [['failed', 3], ['failed-both', 1], ['binary-dead', 137], ['help-failed', 1], ['help-silent', 2]] as const) {
+      const got = out[name]!;
+      expect(got, name).toMatchObject({ agent_teardown_exit: 0, gbrain_archive: 'archive_exit=' + rc, gbrain_archive_exit: rc });
+      expect(got.error, name).toStartWith('HE-WEEK-015 post-ticket gbrain archive failed (archive_exit=' + rc + ')');
+      expect(got.collect_error, name).toStartWith('HE-WEEK-015');
+      const cls = classify(grade(), 'w-t1', 'WeekRefused: ' + got.error, 0);
+      expect(cls, name).toEqual({ status: 'infra_error', stop_code: 'HE-WEEK-015' });
+      expect(attemptIsFinal(cls), name).toBe(false);
+    }
+    expect(out.teardown).toMatchObject({ agent_teardown_exit: 1, gbrain_archive: 'archive_exit=skipped_teardown_failed', gbrain_archive_exit: null });
+    expect(out.teardown!.error).toStartWith('HE-WEEK-007');
   });
 
   test('uncounted-only --allow-unpinned-gbrain-bundle enforces pin gate, resume lock, binary sha256, and week-gbrain-bundle.sh --binary', () => {

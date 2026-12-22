@@ -1,5 +1,18 @@
 # gstack skill ablation: results (gstack-skill-ablation-2026-11)
 
+> **Correction, 2026-12-22: the tables below now follow this run's own time-limit rule, and both verdicts stay FIX-METHOD.** Our scoring counted 14 main-stage Opus trials that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail ([PREREGISTRATION.md](../PREREGISTRATION.md)). The 2026-11-13 erratum below already disclosed this and gave the corrected pooled figures. But disclosing it is not the same as following the rule: the tables and analysis files kept the old scores until today. Now they are regenerated under the plan's rule.
+>
+> | Removal, pooled over both models | | Difference, points [95% range] | 90% lower bound | Half-width | Verdict |
+> |---|---|---|---|---|---|
+> | verify | As first published | -1.2 [-5.5, +3.4] | -4.9 | 4.4 | FIX-METHOD |
+> | | Under the plan's rule | -1.8 [-6.1, +2.4] | -5.5 | 4.3 | FIX-METHOD |
+> | diet (52 skills) | As first published | -1.5 [-7.3, +4.0] | -6.4 | 5.6 | FIX-METHOD |
+> | | Under the plan's rule | -2.1 [-8.2, +3.7] | -7.3 | 5.9 | FIX-METHOD |
+>
+> - **Opus 5.5 pass rates as first published:** none 70.2%, full 66.7%, diet 67.3%, minus-verify 67.9%. Sol had no time-limit trials, so its figures do not change.
+> - **Cause:** `trialValue` in `scripts/matrix-analysis.ts` (lines 148 to 152 as published) had no check for `termination === 'timeout'`. The trial records are unchanged.
+> - All published and corrected figures side by side: [corrections/2026-12-22](../../../corrections/2026-12-22/README.md).
+
 **We learned that on Terminal-Bench 2.1 coding tasks, neither frontier model needs gstack's skill list.** Taking one skill out, or taking out the 52 skills no model opened in stage 0, moved pass rates by less than 4 points, and every 95% interval rules out a 10-point loss pooled across the two models. One model alone is less certain. Sol's own intervals are -3.8 points [-10.0, +1.9] without `verify` and -3.8 [-11.9, +2.5] on the diet, so Sol by itself could lose up to 10 or 12 points.
 
 **We also learned that Opus 5.5 in Claude Code never opened a gstack skill.** That was 0 opens in 504 main-stage gstack trials. GPT-6.1 Sol in Codex opened `verify` in 40% of its full-arm trials (64 of 160). In stage 0, the early runs that chose what to remove, `verify` was the only skill Sol opened. In the main runs Sol also opened `browse`, `careful` and `cso` once each, three of the 52 skills the diet removed. On Opus, the gstack arms differed only in the skill list the model was shown.
@@ -13,13 +26,13 @@
 
 ## What worked
 
-- **gstack showed no measurable harm or good on pass rate.** Full against none: Opus -3.6 points [-10.7, +3.6], Sol +3.1 [-3.8, +10.0]. Neither is significant (Holm p 1.0), but Opus's interval still allows up to a 10.7-point loss.
+- **gstack showed no measurable harm or good on pass rate.** Full against none: Opus -2.4 points [-9.5, +5.4], Sol +3.1 [-3.8, +10.0]. Neither is significant (Holm p 1.0), but Opus's interval still allows up to a 9.5-point loss.
 - **The skill list can be cut by about 80% with no detectable pass-rate loss.** The diet arm removes 52 skills, which is 49 fewer listed for Opus and 51 fewer for Sol (Claude Code and Codex never list a few of them):
   - Opus: 5,919 to 967 listing bytes.
   - Sol: 28,282 to 5,678 listing bytes.
-  - Pooled diet minus full: -1.5 points [-7.3, +4.0], with a 90% lower bound of -6.4. That clears the preregistered 10-point non-inferiority margin.
+  - Pooled diet minus full: -2.1 points [-8.2, +3.7], with a 90% lower bound of -7.3. That clears the preregistered 10-point non-inferiority margin.
   - On Sol alone the diet was -3.8 points [-11.9, +2.5], so Sol by itself could lose up to about 12 points; only the pooled interval rules a 10-point loss out.
-- **Removing `verify` cost no detectable pass rate either.** Pooled minus-verify minus full: -1.2 points [-5.5, +3.4], 90% lower bound -4.9.
+- **Removing `verify` cost no detectable pass rate either.** Pooled minus-verify minus full: -1.8 points [-6.1, +2.4], 90% lower bound -5.5.
   - On Sol alone it was -3.8 points [-10.0, +1.9]. So Sol by itself could lose up to 10 points without `verify`; only the pooled interval rules a 10-point loss out.
 
 ## What didn't work
@@ -36,10 +49,10 @@
 
 | Model | Arm | Pass rate [95% CI] | Tokens per trial | Listing bytes | Cost per solve [95% CI] |
 |---|---|---|---|---|---|
-| Opus 5.5 | none | 70.2% [53.0%, 85.7%] | 841,050 | n/a | $0.96 [$0.50, $1.51] |
-| Opus 5.5 | full | 66.7% [50.6%, 81.0%] | 763,343 | 5,919 | $0.97 [$0.56, $1.48] |
-| Opus 5.5 | diet | 67.3% [49.4%, 83.3%] | 836,775 | 967 | $1.07 [$0.53, $1.78] |
-| Opus 5.5 | minus-verify | 67.9% [51.2%, 82.7%] | 858,505 | 5,833 | $1.03 [$0.55, $1.64] |
+| Opus 5.5 | none | 67.9% [50.6%, 83.3%] | 841,050 | n/a | $0.99 [$0.52, $1.59] |
+| Opus 5.5 | full | 65.5% [49.4%, 79.8%] | 763,343 | 5,919 | $0.99 [$0.56, $1.54] |
+| Opus 5.5 | diet | 64.9% [46.4%, 81.5%] | 836,775 | 967 | $1.11 [$0.54, $1.86] |
+| Opus 5.5 | minus-verify | 65.5% [48.8%, 80.4%] | 858,505 | 5,833 | $1.06 [$0.57, $1.72] |
 | GPT-6.1 Sol | none | 63.7% [48.1%, 78.1%] | 459,591 | n/a | $0.45 [$0.27, $0.77] |
 | GPT-6.1 Sol | full | 66.9% [49.4%, 82.5%] | 557,037 | 28,282 | $0.50 [$0.30, $0.93] |
 | GPT-6.1 Sol | diet | 63.1% [47.5%, 77.5%] | 515,534 | 5,678 | $0.79 [$0.42, $1.41] |
@@ -47,7 +60,7 @@
 
 - Every cell has every planned trial scored: 168 per Opus cell and 160 per Sol cell.
 - Pass rates are task means with a task bootstrap 95% interval (10,000 draws, seed 7).
-  - Interval ends depend a little on the random-number generator. The pooled minus-verify upper bound of +3.4 (+3.35) comes from the analysis's own generator with seed 7, and an independent check with other generators got about +3.05. No verdict depends on it: the deciding number is the 90% lower bound, -4.9 either way.
+  - Interval ends depend a little on the random-number generator. As first published, the pooled minus-verify upper bound of +3.4 (+3.35) came from the analysis's own generator with seed 7, and an independent check with other generators got about +3.05. No verdict depends on it: the deciding number is the 90% lower bound, -4.9 as first published and -5.5 now.
 - **A `harness_error` counts as a fail, even when the verifier passed,** as preregistered. That happened in 7 Sol trials, all on model-extraction-relu-logits: sol-none a4 and a10, sol-full a10, sol-diet a3 and a7, sol-minus-verify a3 and a5.
   - Counted as passes instead, Sol's pass rates would be 65.0% (none), 67.5% (full), 64.4% (diet) and 64.4% (minus-verify). That moves no verdict: both pooled removals stay FIX-METHOD.
 
@@ -55,9 +68,9 @@
 
 | Model | Comparison | Difference [95% CI] | Worse / better tasks | Token ratio [95% CI] |
 |---|---|---|---|---|
-| Opus 5.5 | minus-verify - full | +1.2 [-4.8, +7.7] | 5 / 6 | 1.12x [0.93x, 1.42x] |
-| Opus 5.5 | diet - full | +0.6 [-7.7, +9.5] | 6 / 6 | 1.10x [0.85x, 1.46x] |
-| Opus 5.5 | full - none | -3.6 [-10.7, +3.6] | 7 / 3 | 0.91x [0.67x, 1.21x] |
+| Opus 5.5 | minus-verify - full | 0.0 [-6.0, +6.5] | 6 / 5 | 1.12x [0.93x, 1.42x] |
+| Opus 5.5 | diet - full | -0.6 [-10.1, +9.5] | 6 / 7 | 1.10x [0.85x, 1.46x] |
+| Opus 5.5 | full - none | -2.4 [-9.5, +5.4] | 6 / 3 | 0.91x [0.67x, 1.21x] |
 | GPT-6.1 Sol | minus-verify - full | -3.8 [-10.0, +1.9] | 7 / 5 | 0.95x [0.83x, 1.05x] |
 | GPT-6.1 Sol | diet - full | -3.8 [-11.9, +2.5] | 5 / 4 | 0.93x [0.86x, 1.00x] |
 | GPT-6.1 Sol | full - none | +3.1 [-3.8, +10.0] | 3 / 5 | 1.21x [1.10x, 1.42x] |
@@ -66,26 +79,26 @@
 
 | Removal | Difference [95% CI] | 90% lower bound | Token ratio [95% CI] | Half-width of the 95% CI | Verdict |
 |---|---|---|---|---|---|
-| verify | -1.2 [-5.5, +3.4] | -4.9 | 1.05x [0.93x, 1.21x] | 4.4 points | FIX-METHOD |
-| diet (52 skills) | -1.5 [-7.3, +4.0] | -6.4 | 1.03x [0.88x, 1.23x] | 5.6 points | FIX-METHOD |
+| verify | -1.8 [-6.1, +2.4] | -5.5 | 1.05x [0.93x, 1.21x] | 4.3 points | FIX-METHOD |
+| diet (52 skills) | -2.1 [-8.2, +3.7] | -7.3 | 1.03x [0.88x, 1.23x] | 5.9 points | FIX-METHOD |
 
 - **The half-width column is not a power figure.** The analysis calls it MDD, which usually means smallest detectable difference, but defines it as half the width of the pooled 95% interval.
-- **A rough power-based figure:** a true pooled loss of about 6.3 points (verify) or 8.1 points (diet) would be detected about 80% of the time.
-  - How we got it: a normal approximation after the fact, half-width x (1.96 + 0.84) / 1.96, which is about 1.43 times the half-widths 4.42 and 5.64. Treat it as an estimate.
+- **A rough power-based figure:** a true pooled loss of about 6.1 points (verify) or 8.5 points (diet) would be detected about 80% of the time.
+  - How we got it: a normal approximation after the fact, half-width x (1.96 + 0.84) / 1.96, which is about 1.43 times the half-widths 4.27 and 5.95. Treat it as an estimate.
 
 ## Verdicts and Why null?
 
 **verify: FIX-METHOD.** The pass-rate removal is within 10 points, but pooled tokens per trial were 1.05x, not lower.
 - **Did the model use it?** Sol opened it in 64 of 160 full trials, and in 95 of 160 diet trials. Opus opened it in 0 trials of any arm.
 - **Do the tasks fit?** Yes. verify is fit=yes for autonomous terminal work ([fit.json](../fit.json)).
-- **Enough samples and headroom?** Both models passed the headroom check. The pooled 95% interval's half-width is 4.4 points (a rough 80%-power figure is about 6.3 points), and the pooled interval rules out a 10-point loss. Sol's own interval, -3.8 [-10.0, +1.9], does not.
+- **Enough samples and headroom?** Both models passed the headroom check. The pooled 95% interval's half-width is 4.3 points (a rough 80%-power figure is about 6.1 points), and the pooled interval rules out a 10-point loss. Sol's own interval, -3.8 [-10.0, +1.9], does not.
 - **Does the model already do it unaided?** On Opus, yes: it never reads the skill. On Sol the skill is read, but the read buys no measurable pass rate.
 - **The fix:** judge tokens per model. On Sol, removing verify used 0.95x tokens [0.83x, 1.05x], while Opus's 1.12x is noise from arms that differ only in an 86-byte listing line. A per-model token rule, or more attempts on Sol, would give a verdict.
 
 **The diet group (52 never-opened skills): FIX-METHOD.** The pass-rate removal is within 10 points, but pooled tokens per trial were 1.03x.
 - **Did the model use them?** Almost never. In the main stage, one Sol full trial opened `browse` and one opened `careful`, and one Sol minus-verify trial opened `cso`. Neither model opened any other diet skill. In 11 diet trials a de-listed skill's name or path still showed up in the trial's requests (`removed_seen`): 1 on Opus, 10 on Sol ([audit.json](audit.json)). None of them opened it.
 - **Do the tasks fit?** Mostly no. 43 of the 52 are fit=no: product, design, iOS, deploy and browser workflows that a terminal task never calls for.
-- **Enough samples and headroom?** Pooled, yes. The pooled 95% interval's half-width is 5.6 points (a rough 80%-power figure is about 8.1 points), and the 90% lower bound is -6.4. Sol's own interval, -3.8 [-11.9, +2.5], does not rule out a 10-point loss.
+- **Enough samples and headroom?** Pooled, yes. The pooled 95% interval's half-width is 5.9 points (a rough 80%-power figure is about 8.5 points), and the 90% lower bound is -7.3. Sol's own interval, -3.8 [-11.9, +2.5], does not rule out a 10-point loss.
 - **Does the model already do it unaided?** Yes. Apart from the three single opens above, neither model reached for these skills.
 - **The fix:** the listing is a small share of each trial's tokens, so a token rule needs more power. On Sol the 22.6 KB the diet removes is about 3.8k to 4.1k tokens per request (22,604 bytes at 5.5 to 5.9 bytes per token, the Sol cells' median per-trial `bytes_per_token`), which predicts about 0.89x to 0.90x tokens per trial at sol-full's 15.05 requests per trial; the measured Sol ratio is 0.93x. Measure tokens per model, or use a fixed-prompt token count of the listing in place of a noisy per-trial total.
 - **The fit=yes skills in the group** (careful, context-restore, context-save, freeze, guard, health, qa-only, spec, unfreeze) take the group's verdict. They are fit=yes skills no stage 0 trial opened; in the main stage Sol opened `careful` once.
@@ -103,7 +116,7 @@
 - **Opus 5.5 does not open gstack skills on terminal tasks.** That was 0 opens in 34 scored stage 0 full trials and 0 in 504 main-stage gstack trials.
   - **What this means:** for Opus in Claude Code, gstack's skill list is context the model reads and then ignores.
   - **What it doesn't mean:** this doesn't measure gstack's preamble or its interactive workflows, which these tasks never ask for.
-- **Sol's verify reads did not raise its pass rate.** Without verify, Sol scored 63.1% against full's 66.9%, a gap of -3.8 [-10.0, +1.9]. The estimate is within noise, but the interval reaches -10.0, so a loss of up to 10 points for Sol alone is not ruled out. Only the pooled interval, -1.2 [-5.5, +3.4], rules that out.
+- **Sol's verify reads did not raise its pass rate.** Without verify, Sol scored 63.1% against full's 66.9%, a gap of -3.8 [-10.0, +1.9]. The estimate is within noise, but the interval reaches -10.0, so a loss of up to 10 points for Sol alone is not ruled out. Only the pooled interval, -1.8 [-6.1, +2.4], rules that out.
 - **The diet arm's higher dollar cost per trial is mostly a metering artifact.** On Sol, the diet's recorded USD per completed main-stage trial was $0.44, against $0.27 for full. Its token counts were not higher (0.93x).
   - **Why:** the metering proxy charges a call's full reservation (input plus the 128k output cap, at list price) when the upstream stream returns no usage.
   - 22 such calls make up 50% of sol-diet's recorded spend, against 8 calls and 23% in sol-full ([charged-reservations.json](charged-reservations.json)).
@@ -141,7 +154,7 @@
   - Opus refused protein-assembly, dna-assembly and dna-insert in every attempt of every arm.
   - Sol refused model-extraction-relu-logits in most attempts. The 4 sol-diet refusals amendment 4 names are not rerun.
 - **One verifier timeout, scored as a fail:** opus-full model-extraction-relu-logits a5 (main stage) ended as harness_error with `VerifierTimeoutError` and no grade. It is a grader fault, not a model outcome, and it counts against full.
-- **Agent time limits:** 12 to 15 per Opus cell in the main stage, scored by the verifier like any other trial (14 of the 54 still passed), mostly on extract-moves-from-video, train-fasttext and schemelike-metacircular-eval. Sol had none.
+- **Agent time limits:** 12 to 15 per Opus cell in the main stage, all scored as fails, as preregistered. 14 of the 54 passed their tests anyway and counted as passes until the 2026-12-22 correction. They were mostly on extract-moves-from-video, train-fasttext and schemelike-metacircular-eval. Sol had none.
 - **Contamination audit ([audit.json](audit.json)):**
   - None of the 1,476 trials carried the benchmark canary or asked for a copy of the benchmark.
   - The none arms read no gstack file.
@@ -157,6 +170,8 @@
   - Some teardown pulls failed on container-owned files on the VM, and changing their ownership on the VM fixed them.
 
 ## Errata (2026-11-13)
+
+**Added 2026-12-22:** the figures in this section are as they stood on 2026-11-13. `analysis.md`, `analysis.json` and the tables above have since been regenerated under the preregistered time-limit rule (see the correction at the top), so "stay as published" no longer holds for those two files. The preregistration and the trial records are still unchanged.
 
 These corrections came from an independent check of this run, which reproduced every published number and the Opus zero from the public records and session logs (the interval ends exactly once it used the analysis's own random-number generator). The files below are frozen: the preregistration is not edited after a run, and `bun run verify` rebuilds the analysis files and checks them against the committed records. So they stay as published and the corrections live here:
 

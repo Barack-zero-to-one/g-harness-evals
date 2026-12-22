@@ -16,7 +16,7 @@ afterAll(() => { rmSync(tmp, { recursive: true, force: true }); rmSync(side, { r
 const MODEL = 'anthropic:claude-opus-5-5';
 const ROUTE = '/v1/messages';
 const SPEC: D1Spec = {
-  run_id: 'd1-test', seed: 7, draws: 1000, models: [{ id: 'opus', label: 'Opus 5.5' }], order: ['t1/a1', 't2/a1'],
+  run_id: 'd1-test', timeout_rule: 'verifier_decides', seed: 7, draws: 1000, models: [{ id: 'opus', label: 'Opus 5.5' }], order: ['t1/a1', 't2/a1'],
   cells: [
     { id: 'oc-opus-plain-32k', harness: 'openclaw', model: 'opus', arm: 'plain', budget: 32000 },
     { id: 'oc-opus-fold-32k', harness: 'openclaw', model: 'opus', arm: 'fold', budget: 32000 },

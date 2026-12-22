@@ -17,7 +17,7 @@ const rec = (cell: string, task: string, attempt: number, pass: boolean | null, 
 }) as never;
 
 const spec: QmSpec = {
-  run_id: 'run', seed: 7, draws: 2000, alpha: 0.05, margin: 0.1, min_paired_tasks: 10, safety_flag_share: 0.05,
+  run_id: 'run', timeout_rule: 'verifier_decides', seed: 7, draws: 2000, alpha: 0.05, margin: 0.1, min_paired_tasks: 10, safety_flag_share: 0.05,
   qm_results: '', shootout: { results: '', spec: '' }, within_qm_base: 'opus', left_out: {},
   models: [
     { id: 'opus', label: 'Opus', role: 'primary', qm_cell: 'qm-opus', qm_shard: 'q2', comparators: ['opus-hermes', 'opus-openclaw', 'opus-pi'], own_harness: 'opus-claude-code' },

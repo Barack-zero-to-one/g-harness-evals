@@ -379,6 +379,7 @@ A return task's sessions, crossing set and verifier ([tasks.md](tasks.md), "Retu
 | HE-WEEK-012 | half-way look is incomplete, look windows do not match the first half of the plan in plan order, or `week-plan.ts go` refused the go file (meter or re-projection past the all-in stop) | finish every look window in every cell before running `analysis.py --look-windows`, or stop the fan-out if past the spend stop | scripts/frontier-harbor/week.ts, scripts/week-eng/analysis.py |
 | HE-WEEK-013 | analysis input mismatch: stray week-runs outside the plan or from another run id, planned tickets missing terminal records, or attempted tickets missing a `week-release-audit.ts` row | run `week-release-audit.ts` over the same merged records, supply every planned shard's records, or pass `--allow-missing` to report missing tickets | scripts/week-eng/analysis.py |
 | HE-WEEK-014 | task container terminated by the host kernel OOM killer (`State.OOMKilled=true` recorded in `container-infra.json`) | classified as `infra_error` (never silent model failure) and automatically rerun once from the previous ticket's snapshot; inspect host memory pressure or container ceiling in `infra` if it repeats | scripts/frontier-harbor/egress.py, scripts/frontier-harbor/week.ts, runner/infra.ts |
+| HE-WEEK-015 | the post-ticket `gbrain transcripts archive run` failed after a clean agent teardown, so the ticket's transcripts may be missing from memory (`gbrain` and `both` arms; a `gbrain` that cannot run, or whose `transcripts archive --help` fails, counts as a failure) | classified as `infra_error` even when the ticket has a grade, and rerun once automatically from the previous ticket's snapshot; read `setup.gbrain_archive_exit` in the ticket record and `agent/week/gbrain-archive-after.log` in the trial directory if it repeats | scripts/frontier-harbor/week_arms.py, agents.py |
 
 ## Coding-sandbox leak hygiene
 
@@ -425,6 +426,10 @@ Error codes raised by the `XHANDOFF-01` evaluation ([xhandoff.md](xhandoff.md)).
 | HE-XHANDOFF-BUDGET-002 | requested stage cap or cumulative committed spend (settled + unresolved + sibling preflight ledger + next worst-case reservation) exceeded the stage limit or hard cumulative ceiling, or a fake slice tried to open a paid lease | inspect ledger totals with `bun runner/ledger/budget-ledger.ts status --budget-ledger <path>` and stay within the hard cap | runner/xhandoff/budget-gate.ts, runner/xhandoff/run.ts |
 
 ## Changelog
+
+### 2026-12-22: HE-WEEK-015 added
+
+Added `HE-WEEK-015` for a post-ticket `gbrain` transcript archive that fails after a clean agent teardown. The collection step used to exit 0 in that case, so the next ticket could start with missing memory. The attempt is now an `infra_error` and is rerun once from the previous ticket's snapshot.
 
 ### 2026-12-20: XHANDOFF-01 error family added
 

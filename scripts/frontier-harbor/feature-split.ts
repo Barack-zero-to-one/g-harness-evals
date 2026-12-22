@@ -5,7 +5,8 @@
 //   bun scripts/frontier-harbor/feature-split.ts --trials <trials.jsonl> --labels <labels.json> [--tasks <ids>] --out <dir>
 //
 // Scoring is scripts/matrix-analysis.ts trialValue (a pass is grade pass with no consent violation, harness_error is a
-// fail, model_error, infra_error and exam_fault are excluded). A task's arm value is its pass share over its scored
+// fail, model_error, infra_error and exam_fault are excluded; a trial that hit its time limit keeps its grade, as that
+// run's plan has each task's own tests decide). A task's arm value is its pass share over its scored
 // attempts, and a task is paired when both arms have a scored attempt. Per group (diagnosis, pointed, all): each arm's pass
 // rate with a task bootstrap interval, the paired difference Fable 5.2 minus Opus 5.5 (runner/stats/paired.ts
 // clusteredPairedDelta, one cluster per task) with its 80% minimum detectable difference, each arm's cost per solve, the
@@ -91,7 +92,7 @@ export function analyze(trials: readonly TrialRecord[], labels: Record<string, {
     arm.usd.set(t.task, (arm.usd.get(t.task) ?? 0) + (reserved ? Math.max(charged - reserved, 0) : charged));
     arm.reserved += reserved;
     if (t.termination === 'timeout') arm.timeouts++;
-    const v = trialValue(t);
+    const v = trialValue(t, 'verifier_decides');
     if (v === null) { arm.excluded++; continue; }
     arm.scored.set(t.task, [...(arm.scored.get(t.task) ?? []), v]);
   }

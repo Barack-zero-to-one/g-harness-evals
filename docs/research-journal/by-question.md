@@ -58,7 +58,7 @@ Start from the engineering or research question you are trying to answer. Every 
 | 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | KEEP (Codex 0.165.0; OpenClaw 2026.12.10 & QM refreshed) |
 | 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | Scoreboard (Codex 87.8%, $0.76/solve [1.00x vs Pi]; refreshed 2026-12-13) |
 | 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | reported | Scoreboard (Pi 1.5.0 $1.16/solve [0.79x vs Gemini CLI], 74.0% pass) |
-| 2026-11-25 | [2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) | reported | CUT-CANDIDATE |
+| 2026-11-25 | [2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) | reported | FIX-METHOD |
 | 2026-11-07 | [2026-11-01-waterfall-frontier](../benchmarks/2026-11-01-waterfall-frontier/report.md) | reported | KEEP (method, dev; CC & Codex cheaper than OpenClaw) |
 | 2026-11-05 | [2026-11-04-matrix-mu](../benchmarks/2026-11-04-matrix-mu/report.md) | reported | FIX-METHOD |
 | 2026-11-03 | [2026-10-30-host-harness-pilot](../benchmarks/2026-10-30-host-harness-pilot/report.md) | reported | Appendix pilot (Haiku/Luna 4-harness baseline) |
@@ -180,7 +180,7 @@ Start from the engineering or research question you are trying to answer. Every 
 |---|---|---|---|
 | 2026-11-28 | [2026-11-21-qm-shootout-followup](../benchmarks/2026-11-21-qm-shootout-followup/README.md) | reported | Scoreboard (QM vs field on Opus 5.5 & GPT-6.2 Sol) |
 | 2026-11-27 | [2026-11-16-frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md) | reported | KEEP (Opus 5.5 coding default in third-party harnesses) |
-| 2026-11-25 | [2026-11-09-particle-swap](../benchmarks/2026-11-09-particle-swap/report.md) | reported | Scoreboard (Opus & Sol +17.7 to +19.7 pp over particle-1) |
+| 2026-11-25 | [2026-11-09-particle-swap](../benchmarks/2026-11-09-particle-swap/report.md) | reported | Scoreboard (Opus & Sol +20.3 to +23.3 pp over particle-1) |
 | 2026-11-16 | [2026-11-14-fable-diagnosis](../benchmarks/2026-11-14-fable-diagnosis/report.md) | reported | Withdraw diagnosis routing rule (Fable +6.5 pp at ~2.5x cost) |
 | 2026-11-12 | [2026-11-12-fable-5-2-coding-cc322](../benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md) | reported | KEEP (baseline) |
 | 2026-11-11 | [2026-11-09-fable-5-2-coding](../benchmarks/2026-11-09-fable-5-2-coding/report.md) | reported | KEEP (baseline) |

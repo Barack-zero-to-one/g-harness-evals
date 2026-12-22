@@ -17,7 +17,7 @@ const TASKS = Array.from({ length: 30 }, (_, i) => 't' + String(i).padStart(2, '
 const MODELS = [{ id: 'opus', label: 'Opus 5.5' }, { id: 'sol', label: 'GPT-6.2 Sol' }];
 const BUDGETS = [32000, 64000];
 const CELLS: D1Cell[] = MODELS.flatMap((m) => BUDGETS.flatMap((b) => (['plain', 'fold', 'api'] as Arm[]).map((arm) => ({ id: 'oc-' + m.id + '-' + arm + '-' + b / 1000 + 'k', harness: 'openclaw', model: m.id, arm, budget: b, ...(arm === 'api' ? { attempts: 1 } : {}) }))));
-const SPEC: D1Spec = { run_id: 'd1-test', seed: 11, draws: 2000, models: MODELS, cells: [...CELLS, { id: 'cc-opus-plain-32k', harness: 'claude-code', model: 'opus', arm: 'plain', budget: 32000, descriptive: true }],
+const SPEC: D1Spec = { run_id: 'd1-test', timeout_rule: 'verifier_decides', seed: 11, draws: 2000, models: MODELS, cells: [...CELLS, { id: 'cc-opus-plain-32k', harness: 'claude-code', model: 'opus', arm: 'plain', budget: 32000, descriptive: true }],
   order: [1, 2].flatMap((a) => TASKS.map((t) => t + '/a' + a)) };
 
 interface Outcome { pass: boolean; usd?: number; termination?: string; infra?: string; breach?: boolean | 'unknown'; called?: boolean; cued?: boolean }
@@ -274,15 +274,15 @@ describe('preregistered MDD', () => {
   test('the task-clustered formula over the source cell\'s rerun flips', () => {
     const rec = (task: string, a: number, pass: boolean) => ({ trial_id: 's/c/' + task + '/a' + a, cell: 'c', task, termination: 'completed', grade: pass ? 'pass' : 'fail', consent_violation: false }) as unknown as TrialRecord;
     const src = ['x', 'y', 'z', 'w'].flatMap((t, i) => [rec(t, 1, true), rec(t, 2, i !== 0)]);
-    const m = planMdd(src, ['x', 'y', 'z', 'w']);
+    const m = planMdd(src, ['x', 'y', 'z', 'w'], 'verifier_decides');
     expect(m.mean_pair_variance).toBeCloseTo(0.25, 12);
     expect(m.designs[0]!.se_cluster).toBeCloseTo(Math.sqrt(1 / 8) / 4, 12);
     expect(m.designs[0]!.mdd).toBeCloseTo(2.8016 * Math.sqrt(1 / 8) / 4, 3);
     expect(m.designs[1]!.se_cluster).toBeCloseTo(Math.sqrt(1 / 2) / 4, 12);
-    expect(() => planMdd(src.slice(1), ['x'])).toThrow('fewer than two scored source attempts');
+    expect(() => planMdd(src.slice(1), ['x'], 'verifier_decides')).toThrow('fewer than two scored source attempts');
   });
   test('the receipt from frontier-shootout s15 on the 80 D1 tasks', () => {
-    const r = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/d1-analyze.ts'), '--plan-mdd', '--source', 'docs/benchmarks/2026-11-16-frontier-shootout/results/shards/s15/trials.jsonl', '--tasks', 'docs/benchmarks/2026-11-30-context-folding/tasks.json'],
+    const r = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/d1-analyze.ts'), '--plan-mdd', '--source', 'docs/benchmarks/2026-11-16-frontier-shootout/results/shards/s15/trials.jsonl', '--tasks', 'docs/benchmarks/2026-11-30-context-folding/tasks.json', '--timeout-rule', 'verifier_decides'],
       { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: tmp } });
     expect(r.status).toBe(0);
     const m = JSON.parse(r.stdout);

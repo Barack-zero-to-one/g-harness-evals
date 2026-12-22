@@ -751,7 +751,7 @@ export function runAnalysis(args: {
     if (tel.timed_out !== (rec.termination === 'timeout')) {
       throw new Error(`telemetry timeout mismatch on ${rec.trial_id}: tel=${tel.timed_out} vs trial=${rec.termination}`);
     }
-    const tv = trialValue(rec);
+    const tv = trialValue(rec, 'verifier_decides');
     if (tv === null) throw new Error(`unexpected excluded termination for ${rec.trial_id}: ${rec.termination}`);
     if (!rec.usage || typeof rec.usage.usd !== 'number') {
       throw new Error(`missing usage.usd on ${rec.trial_id}`);

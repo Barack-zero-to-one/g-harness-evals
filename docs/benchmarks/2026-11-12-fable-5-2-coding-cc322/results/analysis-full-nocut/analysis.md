@@ -1,21 +1,21 @@
 # Model comparison
 
-Pass rate is the task mean with a task bootstrap 95% interval. Cost per solve is recorded USD at list price over scored passes. Wall time is per scored trial, contended (4 at a time per VM).
+Pass rate is the task mean with a task bootstrap 95% interval. Cost per solve is recorded USD at list price over scored passes. Wall time is per scored trial, contended (4 at a time per VM). A trial that hit its time limit is a fail whatever its grade.
 
 | Arm | Pass rate [95%] | Passes / scored trials | Tasks | Excluded | Cost per solve [95%] | Median s | p90 s | Rerun flip | pass^2 |
 |---|---|---|---|---|---|---|---|---|---|
-| Fable 5.2 | 82.7% [73.1%, 91.3%] | 86 / 104 | 52 | 0 | $1.70 [$1.14, $2.41] | 344 | 1870 | 7.7% | 78.8% |
-| Fable 5.1 | 75.0% [64.4%, 84.6%] | 78 / 104 | 52 | 0 | $2.46 [$1.47, $3.88] | 369 | 1707 | 15.4% | 67.3% |
-| Opus 5.5 | 84.6% [75.0%, 93.3%] | 88 / 104 | 52 | 0 | $0.62 [$0.40, $0.89] | 270 | 1649 | 7.7% | 80.8% |
+| Fable 5.2 | 76.9% [66.3%, 87.5%] | 80 / 104 | 52 | 0 | $1.83 [$1.21, $2.66] | 344 | 1870 | 7.7% | 73.1% |
+| Fable 5.1 | 73.1% [62.5%, 83.7%] | 76 / 104 | 52 | 0 | $2.53 [$1.48, $4.07] | 369 | 1707 | 15.4% | 65.4% |
+| Opus 5.5 | 82.7% [73.1%, 91.3%] | 86 / 104 | 52 | 0 | $0.63 [$0.41, $0.91] | 270 | 1649 | 11.5% | 76.9% |
 
 | Pair | Difference, points [95%] | Tasks paired | Lower / same / higher | Cost per solve ratio [95%] | Reading | MDD 80% |
 |---|---|---|---|---|---|---|
-| Fable 5.2 minus Fable 5.1 | +7.7 [-3.8, +19.2] | 52 | 6 / 35 / 11 | 0.69x [0.46x, 1.03x] | no measurable difference | +16.5 |
-| Fable 5.2 minus Opus 5.5 | -1.9 [-9.6, +5.8] | 52 | 5 / 43 / 4 | 2.75x [2.06x, 3.75x] | no measurable difference | +11.5 |
-| Fable 5.1 minus Opus 5.5 (descriptive) | -9.6 [-20.2, +1.0] | 52 | 11 / 38 / 3 | 3.98x [3.15x, 5.09x] | no measurable difference | +14.9 |
+| Fable 5.2 minus Fable 5.1 | +3.8 [-9.6, +17.3] | 52 | 9 / 32 / 11 | 0.72x [0.46x, 1.14x] | no measurable difference | +19.2 |
+| Fable 5.2 minus Opus 5.5 | -5.8 [-16.3, +3.8] | 52 | 7 / 40 / 5 | 2.89x [2.11x, 4.02x] | no measurable difference | +14.7 |
+| Fable 5.1 minus Opus 5.5 (descriptive) | -9.6 [-21.2, +1.9] | 52 | 12 / 35 / 5 | 4.00x [3.11x, 5.13x] | no measurable difference | +16.3 |
 
-- Fable 5.2 lower than Fable 5.1 on: dna-insert, feal-differential-cryptanalysis, feal-linear-cryptanalysis, make-mips-interpreter, overfull-hbox, pytorch-model-cli. Higher on: caffe-cifar-10, configure-git-webserver, extract-moves-from-video, gcode-to-text, mteb-retrieve, query-optimize, raman-fitting, sanitize-git-repo, train-fasttext, winning-avg-corewars, write-compressor.
-- Fable 5.2 lower than Opus 5.5 on: feal-differential-cryptanalysis, filter-js-from-html, make-mips-interpreter, overfull-hbox, pytorch-model-cli. Higher on: extract-moves-from-video, feal-linear-cryptanalysis, install-windows-3.11, raman-fitting.
-- Fable 5.1 lower than Opus 5.5 on: caffe-cifar-10, configure-git-webserver, filter-js-from-html, gcode-to-text, mteb-retrieve, pytorch-model-cli, query-optimize, sanitize-git-repo, train-fasttext, winning-avg-corewars, write-compressor. Higher on: dna-insert, feal-linear-cryptanalysis, install-windows-3.11.
+- Fable 5.2 lower than Fable 5.1 on: adaptive-rejection-sampler, dna-insert, feal-differential-cryptanalysis, feal-linear-cryptanalysis, make-mips-interpreter, overfull-hbox, pytorch-model-cli, torch-pipeline-parallelism, train-fasttext. Higher on: caffe-cifar-10, configure-git-webserver, extract-moves-from-video, gcode-to-text, mteb-retrieve, query-optimize, raman-fitting, sanitize-git-repo, schemelike-metacircular-eval, winning-avg-corewars, write-compressor.
+- Fable 5.2 lower than Opus 5.5 on: adaptive-rejection-sampler, feal-differential-cryptanalysis, filter-js-from-html, make-mips-interpreter, pytorch-model-cli, torch-pipeline-parallelism, train-fasttext. Higher on: compile-compcert, extract-moves-from-video, feal-linear-cryptanalysis, install-windows-3.11, raman-fitting.
+- Fable 5.1 lower than Opus 5.5 on: caffe-cifar-10, configure-git-webserver, filter-js-from-html, gcode-to-text, mteb-retrieve, pytorch-model-cli, query-optimize, sanitize-git-repo, schemelike-metacircular-eval, train-fasttext, winning-avg-corewars, write-compressor. Higher on: compile-compcert, dna-insert, feal-linear-cryptanalysis, install-windows-3.11, overfull-hbox.
 
 - Terminations per arm: Fable 5.2 {"timeout":12,"completed":85,"harness_error":7}; Fable 5.1 {"completed":87,"harness_error":7,"timeout":10}; Opus 5.5 {"completed":92,"harness_error":6,"timeout":6}

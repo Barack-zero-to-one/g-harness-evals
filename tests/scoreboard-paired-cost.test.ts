@@ -28,9 +28,9 @@ describe('scoreboard paired cost tables', () => {
         records.push({ trial_id: `unit/${cell}/${task}/a${n}`, cell, task, model: 'm', termination: scored ? 'completed' : 'infra_error',
           grade: scored ? 'pass' : 'n/a', consent_violation: false, wall_ms: 1, usage: { usd: cell === 'a' ? 1 : i >= 10 ? 10 : Number(scored) } } as TrialRecord);
       }
-      const costs = perTaskCosts(cells, records, new Set(), []);
+      const costs = perTaskCosts(cells, records, new Set(), 'verifier_decides', []);
       for (const order of [cells, [...cells].reverse()]) {
-        const analysis = analyzeFrontier({ records, manifest: null }, { ...opts, run_id: 'unit', models: [{ id: 'm', home: order[0]!.id }], cells });
+        const analysis = analyzeFrontier({ records, manifest: null }, { ...opts, run_id: 'unit', timeout_rule: 'verifier_decides', models: [{ id: 'm', home: order[0]!.id }], cells });
         const pair = pairedCostRatios(order, costs, opts)[0]!;
         expect(pair.tasks).toBe(aligned ? 12 : 10);
         expect(pairedPassDeltas(order, costs, opts)[0]!.tasks).toBe(pair.tasks);
@@ -47,11 +47,11 @@ describe('scoreboard paired cost tables', () => {
     for (const termination of ['completed', 'infra_error', 'exam_fault', 'model_error']) {
       const r = { trial_id: 'unit/a/task/a1', task: 'task', cell: 'a', grade: 'pass', termination, consent_violation: false, usage: { usd: 1 }, wall_ms: 1 } as TrialRecord;
       const ids = new Set([r.trial_id]);
-      const a = analyzeFrontier({ records: [r], manifest: null, lookup_fails: [...ids] }, { run_id: 'unit', models: [{ id: 'm', home: 'a' }], cells });
+      const a = analyzeFrontier({ records: [r], manifest: null, lookup_fails: [...ids] }, { run_id: 'unit', timeout_rule: 'verifier_decides', models: [{ id: 'm', home: 'a' }], cells });
       const scored = termination === 'completed' ? 1 : 0;
       expect(a.cells[0]!.trials.scored).toBe(scored);
-      expect(perTaskCosts(cells, [r], ids, []).a!.task).toMatchObject({ scored, solves: 0, outcomes: scored ? '0' : '.' });
-      expect(perTaskCosts(cells, [r], ids, [], ids).a!.task).toMatchObject({ scored: 1, solves: 0, outcomes: '0' });
+      expect(perTaskCosts(cells, [r], ids, 'verifier_decides', []).a!.task).toMatchObject({ scored, solves: 0, outcomes: scored ? '0' : '.' });
+      expect(perTaskCosts(cells, [r], ids, 'verifier_decides', [], ids).a!.task).toMatchObject({ scored: 1, solves: 0, outcomes: '0' });
     }
   });
 
@@ -175,7 +175,7 @@ describe('scoreboard paired cost tables', () => {
       ]);
     }
     const piVsCc = passDeltaOf(t.pass_pairs, 'opus-pi', 'opus-cc')!;
-    expect(piVsCc.p_two_sided).toBeGreaterThan(0.05);
+    expect(piVsCc.p_two_sided).toBeLessThan(0.05);
   });
 
   test('verifyArchivedPairedCostTable recognizes /aN attempt suffixes via shared ATTEMPT_SUFFIX', () => {
@@ -248,6 +248,7 @@ describe('scoreboard paired cost tables', () => {
           cells: [{ id: 'c1', model: 'openai:gpt-6.2-sol', harness: 'codex', label: 'c1' }],
           paired_cost: {
             trials: 'results/trials.jsonl',
+            timeout_rule: 'verifier_decides',
             correction: { regrade: 'withhold-runner-replies' },
             archived_trials_tree_sha256: treeSha,
             archived_table_sha256: tableSha,
@@ -272,7 +273,7 @@ describe('scoreboard paired cost tables', () => {
     const t = tables.find((x) => x.entry.run_id === 'frontier-harness-2026-11')!;
     const records = readJson(`${dir}/results/merged/trials.jsonl`) as TrialRecord[];
     const lookups = readJson(`${dir}/results/lookup-fails.json`).trial_ids as string[];
-    expect(() => perTaskCosts(t.entry.cells, records, new Set(lookups), [])).not.toThrow();
-    expect(() => perTaskCosts(t.entry.cells, records, new Set([...lookups, `${lookups[0]}-typo`]), [])).toThrow(/lookup_fails names 1 trial\(s\) with no record: .*-typo/);
+    expect(() => perTaskCosts(t.entry.cells, records, new Set(lookups), 'fail', [])).not.toThrow();
+    expect(() => perTaskCosts(t.entry.cells, records, new Set([...lookups, `${lookups[0]}-typo`]), 'fail', [])).toThrow(/lookup_fails names 1 trial\(s\) with no record: .*-typo/);
   });
 });

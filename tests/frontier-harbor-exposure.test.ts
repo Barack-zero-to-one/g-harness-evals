@@ -386,7 +386,7 @@ describe('to-trials.ts, audit.ts and analyze.ts', () => {
       rec('opus-none', 't1', 'pass', g('none', {})), rec('opus-none', 't2', 'fail', g('none', {})),
       rec('opus-full', 't1', 'pass', g('full', { qa: 1 })), rec('opus-full', 't2', 'fail', g('full', { qa: 2, review: 1 })), rec('opus-full', 't3', 'pass', g('full', {}, 'mismatch'), 'infra_error'),
     ];
-    const spec: FrontierSpec = { run_id: 'run', seed: 7, draws: 1000, min_paired_tasks: 2, models: [{ id: 'opus', label: 'Opus 5.5', home: 'opus-none' }],
+    const spec: FrontierSpec = { run_id: 'run', timeout_rule: 'verifier_decides', seed: 7, draws: 1000, min_paired_tasks: 2, models: [{ id: 'opus', label: 'Opus 5.5', home: 'opus-none' }],
       cells: [{ id: 'opus-none', model: 'opus', harness: 'claude-code', attempts: 1 }, { id: 'opus-full', model: 'opus', harness: 'claude-code', attempts: 1 }] };
     const a = analyzeFrontier({ records, manifest: null }, spec);
     expect(a.gstack).toEqual([

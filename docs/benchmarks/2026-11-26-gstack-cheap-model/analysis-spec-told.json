@@ -1,6 +1,7 @@
 {
   "schema": "frontier-harbor-gstack-analysis/1",
   "run_id": "gstack-cheap-model-2026-11",
+  "timeout_rule": "fail",
   "seed": 7,
   "draws": 10000,
   "alpha": 0.05,

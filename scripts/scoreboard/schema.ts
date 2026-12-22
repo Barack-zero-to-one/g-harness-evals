@@ -2,6 +2,8 @@
 // run's committed results files and holds no numbers itself; validateEntry refuses any numeric value
 // except a field's unit scale.
 
+import { isTimeoutRule, TIMEOUT_RULE_PROBLEM, type TimeoutRule } from '../matrix-analysis.ts';
+
 export interface Source { file: string; path: string; scale?: number; per?: Source }
 
 export const CELL_FIELDS = ['passes', 'scored', 'pass_rate', 'pass_ci95', 'usd_per_solved', 'usd_per_solved_ci95', 'usd_per_trial', 'wall_median_s'] as const;
@@ -23,8 +25,8 @@ export const USE_CASES = [['codegen', 'Codegen'], ['personal-brain', 'Personal b
 export type UseCase = (typeof USE_CASES)[number][0];
 export interface CantRun { harness: string; model: string; reason: string }
 // Where a main entry's paired cost ratios come from: the run's committed trial records (one JSON object per line, in one
-// file or in several, such as one per shard), the
-// optional list of trial ids scored as fails whatever their grade, extra spend fields added to each record's usage.usd,
+// file or in several, such as one per shard), timeout_rule (the rule the run's plan registered for a trial that hit its
+// time limit but passed its tests, scripts/matrix-analysis.ts), the optional list of trial ids scored as fails whatever their grade, extra spend fields added to each record's usage.usd,
 // and the bootstrap seed and draw count, read from the run's own analysis file so the entry holds no numbers.
 // scripts/scoreboard/paired-cost.ts reads the trial records into docs/scoreboard/paired-cost/<run id>.json; build.ts reads that.
 // correction names a published correction the costs are taken after: regrade reruns scripts/corrections/regrade-sensitivity.ts
@@ -35,7 +37,7 @@ export interface CantRun { harness: string; model: string; reason: string }
 // and the metered spend no trial record holds, which the analysis counts in the cell's cost, is spread over the cell's
 // tasks in proportion to their recorded spend. An extra_usd field written -name is taken off instead of added.
 export interface PairedCostCorrection { label: string; link: string; regrade?: 'withhold' | 'v031' | 'both'; reservations?: 'harbor' | 'matrix'; cut?: { label: string; link: string } }
-export interface PairedCostSource { trials: string | string[]; lookup_fails?: string; extra_usd?: string[]; correction?: PairedCostCorrection; analysis?: Source; seed: Source; draws: Source; archived_table_sha256?: string; archived_trials_tree_sha256?: string; archived_config_sha256?: string }
+export interface PairedCostSource { trials: string | string[]; timeout_rule: TimeoutRule; lookup_fails?: string; extra_usd?: string[]; correction?: PairedCostCorrection; analysis?: Source; seed: Source; draws: Source; archived_table_sha256?: string; archived_trials_tree_sha256?: string; archived_config_sha256?: string }
 
 export const EFFORT_MODES = ['effort-pinned', 'shipped-default'] as const;
 export type EffortMode = (typeof EFFORT_MODES)[number];
@@ -114,6 +116,7 @@ export function validateEntry(e: unknown, where: string): Entry {
   if (pc) {
     const inRun = (f: unknown) => typeof f === 'string' && f !== '' && !f.startsWith('/') && !f.split('/').includes('..');
     if (!(Array.isArray(pc.trials) ? pc.trials.length > 0 && pc.trials.every(inRun) : inRun(pc.trials))) errors.push(`${where}: paired_cost.trials must name the run's trial records file, inside the run folder, or a list of such files`);
+    if (!isTimeoutRule(pc.timeout_rule)) errors.push(`${where}: paired_cost.${TIMEOUT_RULE_PROBLEM}`);
     if (Array.isArray(pc.trials) && pc.correction) errors.push(`${where}: paired_cost.correction needs a single trials file`);
     if (pc.lookup_fails !== undefined && !inRun(pc.lookup_fails)) errors.push(`${where}: paired_cost.lookup_fails must name a file inside the run folder`);
     if (pc.extra_usd !== undefined && (!Array.isArray(pc.extra_usd) || !pc.extra_usd.every((f) => typeof f === 'string' && /^-?[a-z_]+(\.[a-z_]+)*$/.test(f)))) errors.push(`${where}: paired_cost.extra_usd must be a list of dotted field names, each optionally after -`);

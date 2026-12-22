@@ -9,6 +9,7 @@
   "saturated_at": 0.95,
   "min_paired_tasks": 2,
   "drift_threshold": null,
+  "timeout_rule": "fail",
   "wall_time": "median over scored trials, contended (trials of a shard may overlap)",
   "cost": "recorded USD of every trial record of the cell (excluded ones included; a run a rerun replaced is not a record) over scored passes"
  },
@@ -109,6 +110,7 @@
     },
     "harness_error_as_fail": 0,
     "lookup_fails": 0,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -184,6 +186,7 @@
     },
     "harness_error_as_fail": 1,
     "lookup_fails": 1,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -259,6 +262,7 @@
     },
     "harness_error_as_fail": 0,
     "lookup_fails": 0,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -334,6 +338,7 @@
     },
     "harness_error_as_fail": 0,
     "lookup_fails": 0,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -409,6 +414,7 @@
     },
     "harness_error_as_fail": 0,
     "lookup_fails": 0,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -484,6 +490,7 @@
     },
     "harness_error_as_fail": 0,
     "lookup_fails": 1,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -559,6 +566,7 @@
     },
     "harness_error_as_fail": 1,
     "lookup_fails": 0,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },
@@ -634,6 +642,7 @@
     },
     "harness_error_as_fail": 0,
     "lookup_fails": 0,
+    "timeout_passes_as_fail": 0,
     "cap_stop": 0,
     "unstarted": []
    },

@@ -1,5 +1,6 @@
 {
  "run_id": "frontier-shootout-2026-11",
+ "timeout_rule": "verifier_decides",
  "seed": 20261116,
  "draws": 10000,
  "alpha": 0.05,

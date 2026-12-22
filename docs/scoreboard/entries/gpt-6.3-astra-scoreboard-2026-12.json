@@ -58,6 +58,7 @@
     }
   },
   "paired_cost": {
+    "timeout_rule": "verifier_decides",
     "trials": "results/merged/trials.jsonl",
     "lookup_fails": "results/lookup-fails.json",
     "extra_usd": [

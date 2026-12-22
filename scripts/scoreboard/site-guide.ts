@@ -960,11 +960,12 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
     }
     case 'frontier-harness-2026-11': {
       const behind = b.rows.filter((r) => /^behind /.test(r.call));
+      const guarded = b.rows.filter((r) => r.pass_guarded);
       return {
         ...base,
         name: 'Coding: harnesses on a fixed model',
         question: 'With the model held fixed, which harness solves more for less?',
-        answer: `Lowest cost per solved task (none clearly cheaper on the same model): ${rank1ByModel(b)}. ${behind.length ? `${behind.map(setupLabel).join(' and ')} fell clearly behind on pass rate.` : 'No harness fell clearly behind on pass rate.'}`,
+        answer: `Lowest cost per solved task (none clearly cheaper on the same model): ${rank1ByModel(b)}. ${behind.length ? `${behind.map(setupLabel).join(' and ')} fell clearly behind on pass rate.` : 'No harness fell clearly behind in the planned pass-rate tests.'}${guarded.length ? ` ${guarded.map(setupLabel).join(' and ')} costs about the same but does not share first place, because its pass rate is clearly below the leader's on the tasks both ran.` : ''}`,
         how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
         limits: gapLimit(),
       };

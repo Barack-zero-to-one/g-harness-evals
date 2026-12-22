@@ -13,7 +13,8 @@
 // The gate in matrix-analysis.ts and frontier-harbor/analyze.ts uses the same tags. The spec files listed below were
 // published before the gate existed: an analysis run with exactly that spec (sha256 of its parsed JSON) keeps the output
 // it was published with, so a re-run reproduces the committed files. Any other spec, an edited copy of one of these
-// included, gets the gate.
+// included, gets the gate. The hash leaves out timeout_rule, which says how a trial scores and was added to every spec on
+// 2026-12-22: naming the rule a run registered does not put the run under a gate that came after it.
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -30,7 +31,8 @@ export const PUBLISHED_BEFORE_HEADROOM_GATE: ReadonlyArray<{ spec: string; sha25
   { spec: 'docs/benchmarks/2026-11-07-frontier-harness/analysis-spec-extension.json', sha256: '07cc1bb4a85ae05f8def13b3f35d946f09767f1514a8d4d744a3f38347a805d7' },
 ];
 export const specSha256 = (spec: unknown) => createHash('sha256').update(JSON.stringify(spec)).digest('hex');
-export const headroomGated = (spec: unknown) => !PUBLISHED_BEFORE_HEADROOM_GATE.some((p) => p.sha256 === specSha256(spec));
+const withoutTimeoutRule = (spec: unknown) => Object.fromEntries(Object.entries(spec as object).filter(([k]) => k !== 'timeout_rule'));
+export const headroomGated = (spec: unknown) => !PUBLISHED_BEFORE_HEADROOM_GATE.some((p) => p.sha256 === specSha256(withoutTimeoutRule(spec)));
 
 const EXCLUDED = new Set(['model_error', 'infra_error', 'exam_fault']);
 
