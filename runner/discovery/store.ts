@@ -234,7 +234,7 @@ export class DiscoveryStore {
         if (p) return end('refused', p);
       }
       const body = JSON.stringify(a.record);
-      this.run('INSERT INTO records VALUES (?,?,?,?,?,?)', j.job_id, c.claim_key, j.generation, body, sha256(body), iso(this.now()));
+      this.run('INSERT OR REPLACE INTO records VALUES (?,?,?,?,?,?)', j.job_id, c.claim_key, j.generation, body, sha256(body), iso(this.now()));
       if (a.outcome === 'unknown') return end('unknown', 'unknown');
       const prior = [...this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE scope=? AND suite=? AND run_id=?', c.scope, c.suite, c.run_id), ...this.supportWithin(rev)];
       const fresh = new Set(a.contributions.map((n) => n.body.canonical_finding_id)), seen = new Set(a.seen), trials = new Set(JSON.parse(rev.trials) as string[]);
@@ -343,9 +343,27 @@ export class DiscoveryStore {
   revocations(): Array<Record<string, unknown>> { return this.all('SELECT * FROM revocations ORDER BY id'); }
   gaps(): Array<{ claim_key: string; reason: string }> { return this.all('SELECT claim_key, reason FROM gaps ORDER BY claim_key, reason'); }
   jobs(): Job[] { return this.all<Job>('SELECT * FROM jobs ORDER BY job_id'); }
+  /** Whether the run's latest revision has a completed analysis (done) or was invalidated. */
+  hasCompleted(r: Revision, generation: string): boolean {
+    const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);
+    return !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state='done'", key, generation) || !!this.claim(key)?.invalidated;
+  }
   /** Whether the run's latest revision has a finished analysis of this generation (completed, or known to be unknown). */
   analysed(r: Revision, generation: string): boolean {
-    return !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state IN ('done','unknown')", claimKeyOf(r.scope, r.suite, r.run_id, r.revision), generation) || !!this.claim(claimKeyOf(r.scope, r.suite, r.run_id, r.revision))?.invalidated;
+    return this.hasCompleted(r, generation) || !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state='unknown'", claimKeyOf(r.scope, r.suite, r.run_id, r.revision), generation);
+  }
+  /** Requeue an unknown job when matching non-withheld results are found on disk (e.g. another machine drained a shared store while results were local to the producer). */
+  requeueUnknown(r: Revision, generation: string, resultsDir: string, retentionExpiresAt: string): boolean {
+    const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);
+    return this.tx(() => {
+      const c = this.claim(key);
+      if (!c || c.invalidated) return false;
+      const changed = this.run("UPDATE jobs SET state='queued', attempts=0, last_error=NULL, lease_until=NULL, retention_expires_at=? WHERE claim_key=? AND generation=? AND state='unknown'", retentionExpiresAt, key, generation);
+      if (changed > 0 && r.results_dir !== resultsDir) {
+        this.run('UPDATE revisions SET results_dir=? WHERE scope=? AND suite=? AND run_id=? AND seq=?', resultsDir, r.scope, r.suite, r.run_id, r.seq);
+      }
+      return changed > 0;
+    });
   }
   status(): Record<string, unknown> {
     const count = (table: string, col: string) => Object.fromEntries(this.all<{ k: string; n: number }>(`SELECT ${col} k, COUNT(*) n FROM ${table} GROUP BY ${col}`).map((r) => [r.k, r.n]));

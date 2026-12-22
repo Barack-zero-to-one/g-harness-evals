@@ -985,4 +985,39 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(hashes(run2Dir)).toEqual(gradesBefore.run2);
     expect(hashes(run3Dir)).toEqual(gradesBefore.run3);
   });
+
+  test('cross-machine recovery: an unknown commit from another machine is requeued when matching results exist on disk, and drain_incomplete defers weekly export', () => {
+    const state = fresh('cross-machine-state'), root = fresh('cross-machine-root');
+    const dir = wasteful('cross-a', { dir: join(root, 'results', 'cross-a') });
+    const hidden = join(root, 'hidden-cross-a');
+    const s = store(state);
+    // Machine A queues cross-a into the shared store.
+    put(s, dir);
+    // Machine B cannot see Machine A's local path and drains -> commits as unknown.
+    renameSync(dir, hidden);
+    const mon = Date.parse('2026-12-21T09:30:00Z');
+    const fromB = runMaintenance({ store: s, roots: [join(root, 'empty')], now: mon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(fromB.drained?.jobs).toEqual(['unknown']);
+    expect(s.findings()).toHaveLength(0);
+
+    // Restore results where Machine A (or a machine with the results) can read them; reconciliation requeues the unknown job and commits it.
+    renameSync(hidden, dir);
+    // First try with skill unavailable: drain leaves job queued and defers weekly export (drain_incomplete) instead of freezing an empty week marker.
+    const state2 = fresh('defer-weekly-state'), s2 = store(state2);
+    const blocked = runMaintenance({ store: s2, roots: [root], now: mon, policy: () => policy(), skill: () => null, enabled: () => true });
+    expect(blocked.drained?.jobs).toEqual(['canonical_skill_unavailable']);
+    expect(blocked.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'drain_incomplete' });
+    expect(existsSync(blocked.weekly.path)).toBe(false);
+    // Once skill returns, same week drains and writes the weekly digest cleanly.
+    const recovered2 = runMaintenance({ store: s2, roots: [root], now: mon + 60_000, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(recovered2.drained?.jobs).toEqual(['committed']);
+    expect(recovered2.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, skipped_reason: null });
+
+    // Back on the shared store s: reconciliation requeues the prior unknown job and commits the finding cleanly.
+    const fromA = runMaintenance({ store: s, roots: [root], now: mon + 120_000, forceWeekly: true, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(fromA.reconciled.queued).toEqual(['cross-a']);
+    expect(fromA.drained?.jobs).toEqual(['committed']);
+    expect(s.finding(EFFORT)?.state).toBe('active');
+    expect(fromA.weekly).toMatchObject({ ran: true, findings: 1 });
+  });
 });

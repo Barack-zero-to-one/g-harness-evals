@@ -72,6 +72,9 @@ export function runMaintenance(o: MaintenanceOptions): MaintenanceResult {
   const reconciled = reconcile(o.store, o.roots, { limit: o.limit, dryRun: o.dryRun, backfill: o.backfill, now, ...(o.code ? { code: o.code } : {}) });
   const enabled = o.enabled ?? (() => consumerEnabled(o.store.dir));
   const drained = o.dryRun ? null : drain({ store: o.store, policy: policyOf, skill: o.skill, enabled, now: () => now, code: o.code, autonomous: true });
+  const status = o.store.status();
+  const jobCounts = (status.jobs ?? {}) as Record<string, number>;
+  const pendingJobs = (jobCounts.queued ?? 0) + (jobCounts.leased ?? 0);
 
   const due = o.forceWeekly || (!existsSync(weekPath) && isoWeekdayUtc(now) >= weeklyDay);
   const weekly: WeeklyExportResult = { ran: false, week, path: weekPath, latest_path: latestPath, sha256: null, findings: 0, recurring: 0, skipped_reason: null };
@@ -82,6 +85,8 @@ export function runMaintenance(o: MaintenanceOptions): MaintenanceResult {
     weekly.skipped_reason = 'dry_run';
   } else if (!enabled() || drained?.disabled) {
     weekly.skipped_reason = 'consumer_disabled';
+  } else if (!o.forceWeekly && pendingJobs > 0) {
+    weekly.skipped_reason = 'drain_incomplete';
   } else {
     const handoff = weeklyHandoff(o.store, policyOf(), scope, audience, now);
     if (!handoff) {
@@ -134,7 +139,8 @@ if (import.meta.main) {
   }
   const repo = resolve(import.meta.dir, '..', '..');
   const dir = stateDir();
-  const store = new DiscoveryStore(dir, () => now);
+  // Use wall clock for lease fencing so a past --now (e.g. canary start time) never mints already-expired leases.
+  const store = new DiscoveryStore(dir);
   try {
     const out = runMaintenance({
       store,

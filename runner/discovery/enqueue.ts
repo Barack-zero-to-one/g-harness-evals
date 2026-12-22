@@ -71,7 +71,12 @@ export function writePrivateAtomic(filePath: string, content: string, repo = REP
   const fd = openSync(tmp, 'wx', 0o600);
   let closed = false;
   try {
-    writeSync(fd, content, undefined, 'utf8');
+    const buf = Buffer.from(content, 'utf8');
+    for (let off = 0; off < buf.length;) {
+      const n = writeSync(fd, buf, off, buf.length - off);
+      if (n <= 0) throw new Error('short write while saving private discovery file');
+      off += n;
+    }
     fsyncSync(fd);
     closeSync(fd);
     closed = true;

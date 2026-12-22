@@ -156,11 +156,11 @@ finish() {
       printf -- '- The lease %s could not be pushed either, so this run keeps its lock and the next run stops until someone reconciles the lease from %s and removes lock.json.\n' "$ledger_name" "$ledger" >> "$out/alert.md"
     fi
   fi
-  if [ "$mode" = nightly ] && [ "$fake" -eq 0 ] && [ "${HARNESS_DISCOVERY:-on}" != off ] && [ -n "$drive" ] && [ -f "$root/scripts/discovery/maintain.ts" ]; then
-    HARNESS_DISCOVERY_DIR="${HARNESS_DISCOVERY_DIR:-$drive/discovery}" \
-      bun "$root/scripts/discovery/maintain.ts" --now "$now" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
-  fi
   if [ "$worst" != OK ]; then printf 'CANARY_ALERT_BEGIN\n'; cat "$out/alert.md"; printf 'CANARY_ALERT_END\n'; else cat "$out/alert.md"; fi
+  if [ "$mode" = nightly ] && [ "$fake" -eq 0 ] && [ "$locked" -eq 1 ] && [ "${HARNESS_DISCOVERY:-on}" != off ] && [ -n "$drive" ] && [ -f "$root/scripts/discovery/maintain.ts" ]; then
+    HARNESS_DISCOVERY_DIR="${HARNESS_DISCOVERY_DIR:-$drive/discovery}" \
+      timeout 120 bun "$root/scripts/discovery/maintain.ts" --now "$now" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
+  fi
   case $worst in BROKEN) exit 10 ;; INCOMPLETE) exit 30 ;; *) exit 0 ;; esac
 }
 

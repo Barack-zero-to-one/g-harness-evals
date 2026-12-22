@@ -15,7 +15,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SUITE, generationOf } from '../../runner/discovery/contract.ts';
 import { PRODUCERS, SCOPE, consumerEnabled, enqueueRun, startWorker, stateDir } from '../../runner/discovery/enqueue.ts';
-import { readManifest, readTrials, runDigests, runKeyOf } from '../../runner/discovery/evidence.ts';
+import { isWithheld, readManifest, readTrials, runDigests, runKeyOf } from '../../runner/discovery/evidence.ts';
 import { DiscoveryStore } from '../../runner/discovery/store.ts';
 import { drain } from '../../runner/discovery/worker.ts';
 
@@ -57,7 +57,13 @@ export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: n
       if (!recorded) continue;
       const rev = store.latestRevision(SCOPE, SUITE, id), changed = !!rev && rev.evidence_digest !== digests.evidence;
       if (changed) r.changed.push(id);
-      if (rev && !changed && store.analysed(rev, generation)) { r.analysed += 1; continue; }
+      if (rev && !changed && store.hasCompleted(rev, generation)) { r.analysed += 1; continue; }
+      if (rev && !changed && store.analysed(rev, generation)) {
+        if (isWithheld(manifest)) { r.analysed += 1; continue; }
+        if (!room()) { r.pending.push(id); continue; }
+        if (o.dryRun) { r.queued.push(id); continue; }
+        if (store.requeueUnknown(rev, generation, dir, new Date(now + 14 * 86_400_000).toISOString())) { r.queued.push(id); continue; }
+      }
       if (!room()) { r.pending.push(id); continue; }
       if (o.dryRun) { r.queued.push(id); continue; }
       if (rev && !changed && o.backfill && store.backfill(rev, generation, new Date(now + 14 * 86_400_000).toISOString())) { r.queued.push(id); continue; }
