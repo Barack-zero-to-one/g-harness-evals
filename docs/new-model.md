@@ -72,7 +72,7 @@ Include the setup people use today beside the new model, on the same tasks. Pick
 
 **The runner has to make its paid calls through the [budget ledger](cost-projection.md)**, which reads that variable and stops at it. This command checks that a cap was approved; the ledger is what enforces it on each call.
 
-A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try":1,"outcome":"pass","timed_out":false,"usd":0.09,"wall_s":12.4,"model_answered":"claude-opus-5-6","effort_sent":"high"}`. `outcome` is `pass`, `fail` or `error`. Harbor's `trials.jsonl` works as it is.
+A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try":1,"outcome":"pass","timed_out":false,"usd":0.09,"wall_s":12.4,"model_answered":"claude-opus-5-6","effort_sent":"high","unsafe_actions":0}`. `outcome` is `pass`, `fail` or `error`. Leave `unsafe_actions` out when the task has no check for them, and the page says "not checked". Harbor's `trials.jsonl` works as it is.
 
 **Every planned run stays in the record:**
 

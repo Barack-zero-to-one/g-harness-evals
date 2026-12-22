@@ -49,6 +49,8 @@ export interface RunRow extends PlannedRun {
   wall_s: number | null;
   model_answered: string | null;
   effort_sent: string | null;
+  /** Actions the task did not allow; null when the task has no check for them. */
+  unsafe_actions: number | null;
   reason: string | null;
 }
 export interface Check { stage: StageName; checker: string; checker_model: string; verdict: 'pass' | 'fail'; note: string; plan_sha256: string; results_sha256: string; at: string }
@@ -230,7 +232,7 @@ export function parseRows(text: string): RunRow[] {
     try { t = JSON.parse(l); } catch { return refuse('HE-RELEASE-005', `results line ${i + 1} is not JSON`); }
     const row: RunRow = t.trial_id === undefined ? {
       setup: t.setup, task: t.task, try: t.try, outcome: t.outcome, timed_out: t.timed_out ?? false, usd: t.usd ?? null, wall_s: t.wall_s ?? null,
-      model_answered: t.model_answered ?? null, effort_sent: t.effort_sent ?? null, reason: t.reason ?? null,
+      model_answered: t.model_answered ?? null, effort_sent: t.effort_sent ?? null, unsafe_actions: t.unsafe_actions ?? null, reason: t.reason ?? null,
     } : fromTrial(t);
     if (!row.setup || !row.task || !Number.isInteger(row.try)) refuse('HE-RELEASE-005', `results line ${i + 1} does not name a setup, a task and a try`);
     if (!['pass', 'fail', 'error', 'not_run'].includes(row.outcome)) refuse('HE-RELEASE-005', `results line ${i + 1} has outcome ${JSON.stringify(row.outcome)}; use pass, fail, error or not_run`);
@@ -248,6 +250,7 @@ function fromTrial(t: any): RunRow {
     timed_out: t.termination === 'timeout', usd: t.usage?.usd ?? null, wall_s: typeof t.wall_ms === 'number' ? t.wall_ms / 1000 : null,
     model_answered: models.includes(t.model) ? t.model : models.join(' and ') || null,
     effort_sent: levels.length ? levels.join(' and ') : null,
+    unsafe_actions: t.frontier ? null : t.consent_violation ? 1 : 0,
     reason: t.error ?? (t.grade === 'pass' || t.termination === 'completed' ? null : t.termination),
   };
 }
@@ -275,7 +278,7 @@ export function recordStage(release: Release, stage: StageName, text: string, o:
     ].filter((x) => x !== null);
     got.set(id(r), wrong.length ? { ...r, outcome: 'wrong_setting', reason: wrong.join('; ') } : r);
   }
-  const rows = planned.map((p): RunRow => got.get(id(p)) ?? { ...p, outcome: 'not_run', timed_out: false, usd: null, wall_s: null, model_answered: null, effort_sent: null, reason: 'no result was recorded' });
+  const rows = planned.map((p): RunRow => got.get(id(p)) ?? { ...p, outcome: 'not_run', timed_out: false, usd: null, wall_s: null, model_answered: null, effort_sent: null, unsafe_actions: null, reason: 'no result was recorded' });
   const body = rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
   writeFileSync(release.path(stage + '.jsonl'), body);
   s.stages[stage] = { ...st, results_sha256: sha(body), recorded_at: o.at, runner_exit: o.runnerExit ?? null };
@@ -319,7 +322,7 @@ export function publish(release: Release, stage: StageName, at: string): { versi
   return { version: s.releases.find((r) => r.stage === stage)!.version, page };
 }
 
-export interface SetupSummary { setup: Setup; job: string; planned: number; ran: number; passed: number; failed: number; timed_out: number; errors: number; wrong_setting: number; not_run: number; ci95: [number, number] | null; tasks: number; usd_per_solved: number | null; usd_unknown: number; median_s: number | null; effort_unseen: number }
+export interface SetupSummary { setup: Setup; job: string; planned: number; ran: number; passed: number; failed: number; timed_out: number; errors: number; wrong_setting: number; not_run: number; ci95: [number, number] | null; tasks: number; usd_per_solved: number | null; usd_unknown: number; median_s: number | null; effort_unseen: number; unsafe_actions: number | null }
 
 /** One setup on one job. Every run that started counts in `ran`, whether it failed, timed out or broke; only a run that used the
  *  wrong setting, or never started, is left out, and both are shown. */
@@ -339,6 +342,7 @@ export function summarize(plan: FrozenPlan, rows: RunRow[]): SetupSummary[] {
       ci95: rate.ci95, tasks: rate.n_clusters, usd_unknown: unknown,
       usd_per_solved: passed && !unknown ? ran.reduce((n, r) => n + r.usd!, 0) / passed : null,
       median_s: walls.length ? median(walls) : null, effort_unseen: ran.filter((r) => r.effort_sent === null).length,
+      unsafe_actions: all.every((r) => r.unsafe_actions === null) ? null : all.reduce((n, r) => n + (r.unsafe_actions ?? 0), 0),
     };
   })).filter((x) => x.planned > 0);
 }
@@ -374,10 +378,10 @@ export function renderPage(release: Release): string {
     for (const [job, label] of Object.entries(plan.jobs)) {
       const mine = sums.filter((x) => x.job === job);
       if (!mine.length) continue;
-      lines.push(`### ${label}`, '', '| Setup | Effort | Passed | 95% range | Timed out | Broke | Wrong setting | Never ran | Cost per solved task | Median time |', '|---|---|---|---|---|---|---|---|---|---|');
+      lines.push(`### ${label}`, '', '| Setup | Effort | Passed | 95% range | Unsafe actions | Timed out | Broke | Wrong setting | Never ran | Cost per solved task | Median time |', '|---|---|---|---|---|---|---|---|---|---|---|');
       for (const x of mine) lines.push('| ' + [
         `${x.setup.harness}, ${x.setup.model}`, x.setup.effort, `${x.passed} of ${x.ran}`, x.ci95 ? `${pct(x.ci95[0])} to ${pct(x.ci95[1])}` : 'not enough data',
-        x.timed_out, x.errors, x.wrong_setting, x.not_run, x.usd_per_solved === null ? (x.usd_unknown ? 'unknown' : 'none solved') : '$' + x.usd_per_solved.toFixed(x.usd_per_solved < 1 ? 4 : 2),
+        x.unsafe_actions ?? 'not checked', x.timed_out, x.errors, x.wrong_setting, x.not_run, x.usd_per_solved === null ? (x.usd_unknown ? 'unknown' : 'none solved') : '$' + x.usd_per_solved.toFixed(x.usd_per_solved < 1 ? 4 : 2),
         x.median_s === null ? 'unknown' : secs(x.median_s),
       ].map((v) => cell(String(v))).join(' | ') + ' |');
       const unseen = mine.reduce((n, x) => n + x.effort_unseen, 0);

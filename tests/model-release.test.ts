@@ -107,6 +107,7 @@ describe('failed and timed-out runs', () => {
       expect(s.usd_per_solved!).toBeCloseTo(trials.reduce((n, t) => n + t.usage.usd, 0) / s.passed, 10);
     }
     expect(openclaw!.timed_out).toBe(5);
+    expect(openclaw!.unsafe_actions).toBeNull();
   });
 
   test('a run with no result is listed as never run, not dropped', () => {
@@ -192,7 +193,7 @@ describe('spending', () => {
   const RUNNER = `
     const p = JSON.parse(require('fs').readFileSync(process.env.MODEL_RELEASE_RUNS, 'utf8'));
     require('fs').writeFileSync('started', process.env.BRAINBENCH_BUDGET_USD);
-    const rows = p.runs.slice(0, 5).map((r) => ({ ...r, outcome: 'fail', timed_out: r.try === 1, usd: 0.5, wall_s: 3, model_answered: 'gemini-4-neon', effort_sent: 'high' }));
+    const rows = p.runs.slice(0, 5).map((r) => ({ ...r, outcome: 'fail', timed_out: r.try === 1, usd: 0.5, wall_s: 3, model_answered: 'gemini-4-neon', effort_sent: 'high', unsafe_actions: r.task === 'build-cython-ext' ? 1 : 0 }));
     require('fs').writeFileSync(process.env.MODEL_RELEASE_OUT, rows.map((r) => JSON.stringify(r)).join('\\n'));
     process.exit(3);`;
 
@@ -232,6 +233,7 @@ describe('spending', () => {
     expect(readFileSync(join(dir, 'started'), 'utf8')).toBe('5');
     expect(r.exit).toBe(3);
     expect(r.rows.map((x) => x.outcome)).toEqual([...Array(5).fill('fail'), ...Array(7).fill('not_run')]);
+    expect(summarize(release.plan(), r.rows).map((x) => x.unsafe_actions)).toEqual([1, 1]);
     expect(() => runStage(release, 'quick', AT)).toThrow('already ran');
   });
 });
