@@ -13,5 +13,5 @@ The [report](report.md) was published before reports had a Next time section, an
 
 ### Ideas to improve the eval
 
-- Compare a new model with Opus 5.5 on a harder test-scored task set, because Opus solved 89.4% of these tasks, so Fable 5.2 had at most about 11 points to gain against a smallest detectable gap of about 10 points, and a win was close to impossible to show.
-- Use a larger task set to compare Fable 5.2 with Fable 5.1, because the run could reliably catch only about 16 points and the observed gap was +4.9.
+- Compare a new model with Opus 5.5 on a harder test-scored task set, because Opus solved 88.5% of these tasks, so Fable 5.2 had at most about 12 points to gain against a smallest detectable gap of about 12 points, and a win was close to impossible to show.
+- Use a larger task set to compare Fable 5.2 with Fable 5.1, because the run could reliably catch only about 18 points and the observed gap was +2.0.

@@ -13,4 +13,4 @@ The [report](report.md) was published before reports had a Next time section, an
 ### Ideas to improve the eval
 
 - Make the refusal counter catch safety-filter stops that show only in the transcripts, because it missed 8 such stops in this run (3 Fable 5.2, 3 Fable 5.1 and 2 Opus 5.5) that a transcript scan found.
-- Compare Fable 5.2 with Opus 5.5 on a harder test-scored task set, because the two were close on this set and the preregistered verdict for this null is a set with more headroom for Opus.
+- Compare Fable 5.2 with Opus 5.5 on a harder test-scored task set, because this run could not tell the two apart (-5.8 points [-16.3, +3.8]) and the preregistered verdict for this null is a set with more headroom for Opus.

@@ -72,9 +72,9 @@
       },
       "train-fasttext": {
         "usd": 1.8652265999999997,
-        "solves": 2,
+        "solves": 1,
         "scored": 2,
-        "outcomes": "11"
+        "outcomes": "10"
       },
       "schemelike-metacircular-eval": {
         "usd": 7.584465400000001,
@@ -126,9 +126,9 @@
       },
       "regex-chess": {
         "usd": 3.809029200000001,
-        "solves": 2,
+        "solves": 1,
         "scored": 2,
-        "outcomes": "11"
+        "outcomes": "10"
       },
       "pytorch-model-cli": {
         "usd": 0.35136180000000006,
@@ -706,9 +706,9 @@
       },
       "schemelike-metacircular-eval": {
         "usd": 9.215280600000002,
-        "solves": 2,
+        "solves": 1,
         "scored": 2,
-        "outcomes": "11"
+        "outcomes": "01"
       },
       "model-extraction-relu-logits": {
         "usd": 0.6842572,
@@ -1020,9 +1020,9 @@
       },
       "schemelike-metacircular-eval": {
         "usd": 8.267782200000001,
-        "solves": 2,
+        "solves": 1,
         "scored": 2,
-        "outcomes": "11"
+        "outcomes": "10"
       },
       "model-extraction-relu-logits": {
         "usd": 0.22743680000000002,
@@ -1068,9 +1068,9 @@
       },
       "regex-chess": {
         "usd": 1.2551944000000002,
-        "solves": 2,
+        "solves": 1,
         "scored": 2,
-        "outcomes": "11"
+        "outcomes": "10"
       },
       "pytorch-model-cli": {
         "usd": 0.2590214,

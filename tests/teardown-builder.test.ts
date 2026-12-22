@@ -53,8 +53,8 @@ describe('scripts/anatomy/build-teardown.ts', () => {
     const md = renderTeardownsMarkdown(data);
 
     // Scoreboard-exact frontier-harness-2026-11 ratios and CIs (scored > 0 filter + method seed=7, draws=10000)
-    expect(md).toContain('| Opus 5.5 | Pi | 1.5.0 | 81.4% [71.6%, 90.2%] | 83 / 102 | $0.62 [$0.35, $0.95] | 1.00x (baseline) |');
-    expect(md).toContain('| Opus 5.5 | Claude Code | 2.1.312 | 88.5% [79.8%, 96.2%] | 91 / 103 | $0.63 [$0.41, $0.89] | 1.03x [0.85x, 1.33x] |');
+    expect(md).toContain('| Opus 5.5 | Pi | 1.5.0 | 79.4% [69.6%, 88.2%] | 81 / 102 | $0.63 [$0.35, $0.99] | 1.00x (baseline) |');
+    expect(md).toContain('| Opus 5.5 | Claude Code | 2.1.312 | 86.5% [77.9%, 94.2%] | 89 / 103 | $0.64 [$0.42, $0.92] | 1.03x [0.85x, 1.34x] |');
     expect(md).toContain('| GPT-6.1 Sol | Codex | 0.165.0 | 83.7% [74.0%, 92.3%] | 87 / 104 | $0.31 [$0.23, $0.40] | 1.35x [1.14x, 1.59x] |');
     expect(md).toContain('| GPT-6.1 Sol | Hermes Agent | v2026.9.24 | 85.6% [76.9%, 93.3%] | 88 / 103 | $0.37 [$0.28, $0.50] | 1.65x [1.38x, 1.95x] |');
     expect(md).toContain('| GPT-6.1 Sol | OpenClaw | 2026.10.6 | 76.0% [64.4%, 86.5%] | 79 / 104 | $0.50 [$0.37, $0.68] | 2.18x [1.79x, 2.68x] |');

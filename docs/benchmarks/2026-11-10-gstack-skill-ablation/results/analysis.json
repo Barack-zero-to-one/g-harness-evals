@@ -118,10 +118,10 @@
           "scored_trials": 168,
           "excluded": 0,
           "pass_rate": {
-            "estimate": 0.702381,
+            "estimate": 0.678571,
             "ci95": [
-              0.529762,
-              0.857143
+              0.505952,
+              0.833333
             ],
             "tasks": 21
           },
@@ -135,11 +135,11 @@
           "opened_body_tokens_mean": null,
           "cost": {
             "usd_total": 113.406387,
-            "solves": 118,
-            "usd_per_solve": 0.961071,
+            "solves": 114,
+            "usd_per_solve": 0.994793,
             "ci95": [
-              0.501907,
-              1.514579
+              0.515666,
+              1.588531
             ],
             "note": null
           }
@@ -151,10 +151,10 @@
           "scored_trials": 168,
           "excluded": 0,
           "pass_rate": {
-            "estimate": 0.666667,
+            "estimate": 0.654762,
             "ci95": [
-              0.505952,
-              0.809524
+              0.494048,
+              0.797619
             ],
             "tasks": 21
           },
@@ -168,11 +168,11 @@
           "opened_body_tokens_mean": 0,
           "cost": {
             "usd_total": 108.903619,
-            "solves": 112,
-            "usd_per_solve": 0.972354,
+            "solves": 110,
+            "usd_per_solve": 0.990033,
             "ci95": [
-              0.555978,
-              1.484124
+              0.559179,
+              1.537655
             ],
             "note": null
           }
@@ -184,10 +184,10 @@
           "scored_trials": 168,
           "excluded": 0,
           "pass_rate": {
-            "estimate": 0.672619,
+            "estimate": 0.64881,
             "ci95": [
-              0.494048,
-              0.833333
+              0.464286,
+              0.815476
             ],
             "tasks": 21
           },
@@ -201,11 +201,11 @@
           "opened_body_tokens_mean": 0,
           "cost": {
             "usd_total": 120.580985,
-            "solves": 113,
-            "usd_per_solve": 1.067088,
+            "solves": 109,
+            "usd_per_solve": 1.106248,
             "ci95": [
-              0.527095,
-              1.776573
+              0.538801,
+              1.860762
             ],
             "note": null
           }
@@ -217,10 +217,10 @@
           "scored_trials": 168,
           "excluded": 0,
           "pass_rate": {
-            "estimate": 0.678571,
+            "estimate": 0.654762,
             "ci95": [
-              0.511905,
-              0.827381
+              0.488095,
+              0.803571
             ],
             "tasks": 21
           },
@@ -234,11 +234,11 @@
           "opened_body_tokens_mean": 0,
           "cost": {
             "usd_total": 117.007106,
-            "solves": 114,
-            "usd_per_solve": 1.026378,
+            "solves": 110,
+            "usd_per_solve": 1.063701,
             "ci95": [
-              0.554903,
-              1.644685
+              0.57126,
+              1.723455
             ],
             "note": null
           }
@@ -250,18 +250,18 @@
           "reference": "full",
           "tasks_paired": 21,
           "tasks_dropped": [],
-          "estimate": 0.011905,
-          "mean_arm": 0.678571,
-          "mean_reference": 0.666667,
+          "estimate": 0,
+          "mean_arm": 0.654762,
+          "mean_reference": 0.654762,
           "ci95": [
-            -0.047619,
-            0.077381
+            -0.059524,
+            0.065476
           ],
-          "p_two_sided": 0.854915,
+          "p_two_sided": 1,
           "p_method": "monte-carlo-sign-flip",
           "holm_p": 1,
-          "worse": 5,
-          "better": 6,
+          "worse": 6,
+          "better": 5,
           "ties": 10,
           "tokens_ratio": {
             "ratio": 1.124665,
@@ -394,9 +394,9 @@
             },
             {
               "task": "query-optimize",
-              "pass_arm": 1,
+              "pass_arm": 0.75,
               "pass_ref": 0.875,
-              "diff": 0.125,
+              "diff": -0.125,
               "tokens_arm": 344470.875,
               "tokens_ref": 391271.875
             },
@@ -410,16 +410,16 @@
             },
             {
               "task": "schemelike-metacircular-eval",
-              "pass_arm": 0.875,
-              "pass_ref": 1,
+              "pass_arm": 0.75,
+              "pass_ref": 0.875,
               "diff": -0.125,
               "tokens_arm": 3362110.875,
               "tokens_ref": 3792011
             },
             {
               "task": "train-fasttext",
-              "pass_arm": 0.75,
-              "pass_ref": 0.75,
+              "pass_arm": 0.625,
+              "pass_ref": 0.625,
               "diff": 0,
               "tokens_arm": 663091.75,
               "tokens_ref": 636940.125
@@ -447,19 +447,19 @@
           "reference": "full",
           "tasks_paired": 21,
           "tasks_dropped": [],
-          "estimate": 0.005952,
-          "mean_arm": 0.672619,
-          "mean_reference": 0.666667,
+          "estimate": -0.005952,
+          "mean_arm": 0.64881,
+          "mean_reference": 0.654762,
           "ci95": [
-            -0.077381,
+            -0.10119,
             0.095238
           ],
           "p_two_sided": 1,
           "p_method": "monte-carlo-sign-flip",
           "holm_p": 1,
           "worse": 6,
-          "better": 6,
-          "ties": 9,
+          "better": 7,
+          "ties": 8,
           "tokens_ratio": {
             "ratio": 1.096197,
             "ci95": [
@@ -503,9 +503,9 @@
             },
             {
               "task": "extract-moves-from-video",
-              "pass_arm": 0.125,
+              "pass_arm": 0,
               "pass_ref": 0.375,
-              "diff": -0.25,
+              "diff": -0.375,
               "tokens_arm": 1110073.125,
               "tokens_ref": 1349127.75
             },
@@ -608,16 +608,16 @@
             {
               "task": "schemelike-metacircular-eval",
               "pass_arm": 1,
-              "pass_ref": 1,
-              "diff": 0,
+              "pass_ref": 0.875,
+              "diff": 0.125,
               "tokens_arm": 3414864.375,
               "tokens_ref": 3792011
             },
             {
               "task": "train-fasttext",
-              "pass_arm": 0.625,
-              "pass_ref": 0.75,
-              "diff": -0.125,
+              "pass_arm": 0.25,
+              "pass_ref": 0.625,
+              "diff": -0.375,
               "tokens_arm": 668052.875,
               "tokens_ref": 636940.125
             },
@@ -644,19 +644,19 @@
           "reference": "none",
           "tasks_paired": 21,
           "tasks_dropped": [],
-          "estimate": -0.035714,
-          "mean_arm": 0.666667,
-          "mean_reference": 0.702381,
+          "estimate": -0.02381,
+          "mean_arm": 0.654762,
+          "mean_reference": 0.678571,
           "ci95": [
-            -0.107143,
-            0.035714
+            -0.095238,
+            0.053571
           ],
-          "p_two_sided": 0.433157,
+          "p_two_sided": 0.653735,
           "p_method": "monte-carlo-sign-flip",
           "holm_p": 1,
-          "worse": 7,
+          "worse": 6,
           "better": 3,
-          "ties": 11,
+          "ties": 12,
           "tokens_ratio": {
             "ratio": 0.907608,
             "ci95": [
@@ -789,8 +789,8 @@
             {
               "task": "query-optimize",
               "pass_arm": 0.875,
-              "pass_ref": 1,
-              "diff": -0.125,
+              "pass_ref": 0.875,
+              "diff": 0,
               "tokens_arm": 391271.875,
               "tokens_ref": 259820
             },
@@ -804,17 +804,17 @@
             },
             {
               "task": "schemelike-metacircular-eval",
-              "pass_arm": 1,
-              "pass_ref": 1,
+              "pass_arm": 0.875,
+              "pass_ref": 0.875,
               "diff": 0,
               "tokens_arm": 3792011,
               "tokens_ref": 2856222.625
             },
             {
               "task": "train-fasttext",
-              "pass_arm": 0.75,
-              "pass_ref": 0.5,
-              "diff": 0.25,
+              "pass_arm": 0.625,
+              "pass_ref": 0.25,
+              "diff": 0.375,
               "tokens_arm": 636940.125,
               "tokens_ref": 563720.25
             },
@@ -1639,12 +1639,12 @@
       ],
       "tasks": 41,
       "descriptive": false,
-      "estimate": -0.012195,
+      "estimate": -0.018293,
       "ci95": [
-        -0.054878,
-        0.033537
+        -0.060976,
+        0.02439
       ],
-      "lower_bound_90": -0.04878,
+      "lower_bound_90": -0.054878,
       "within_10": true,
       "tokens_ratio": {
         "estimate": 1.053645,
@@ -1653,9 +1653,9 @@
           1.2106
         ]
       },
-      "mdd": 0.044207,
+      "mdd": 0.042683,
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 4.4 points"
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 4.3 points"
     },
     {
       "arm": "diet",
@@ -1719,12 +1719,12 @@
       ],
       "tasks": 41,
       "descriptive": false,
-      "estimate": -0.015244,
+      "estimate": -0.021341,
       "ci95": [
-        -0.073171,
-        0.039634
+        -0.082317,
+        0.036585
       ],
-      "lower_bound_90": -0.064024,
+      "lower_bound_90": -0.073171,
       "within_10": true,
       "tokens_ratio": {
         "estimate": 1.026204,
@@ -1733,9 +1733,9 @@
           1.231835
         ]
       },
-      "mdd": 0.056402,
+      "mdd": 0.059451,
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points"
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points"
     }
   ],
   "skills": [
@@ -1745,7 +1745,7 @@
       "fit": "yes",
       "kind": "minus arm",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 4.4 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 4.3 points",
       "arm": "minus-verify",
       "open_rate_pooled": 0.195122,
       "open_rate": {
@@ -1799,7 +1799,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0.003049,
       "open_rate": {
@@ -2711,7 +2711,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -2765,7 +2765,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -2792,7 +2792,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -2876,7 +2876,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -2903,7 +2903,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -3096,7 +3096,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -3150,7 +3150,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {
@@ -3231,7 +3231,7 @@
       "fit": "yes",
       "kind": "diet group",
       "verdict": "FIX-METHOD",
-      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.6 points",
+      "reason": "within-10, but the pooled token ratio is above 1; MDD 5.9 points",
       "arm": "diet",
       "open_rate_pooled": 0,
       "open_rate": {

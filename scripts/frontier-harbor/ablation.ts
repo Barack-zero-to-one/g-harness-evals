@@ -26,7 +26,8 @@
 // plan.ts stageTrials; a rerun record with no --stages is refused. Any other stage, and a rerun of a trial in neither
 // stage0 nor main, is counted and ignored.
 // Scoring. scripts/matrix-analysis.ts trialValue, as analyze.ts: pass with no consent violation is 1, a fail or a
-// harness_error is 0, model_error, infra_error and exam_fault are excluded (an exposure mismatch is an infra_error).
+// harness_error is 0, a timeout follows the spec's timeout_rule, and model_error, infra_error and exam_fault are excluded
+// (an exposure mismatch is an infra_error).
 // Rates are task means: each task's mean over its scored attempts, then the mean over tasks, with a task bootstrap
 // interval (runner/stats/frontier.ts taskBootstrapMean).
 //
@@ -80,7 +81,7 @@ import { readJsonFile, readJsonLines } from '../../runner/heldout/sealed.ts';
 import { costPerSolve, pairedCostRatio, taskBootstrapMean } from '../../runner/stats/frontier.ts';
 import { clusteredPairedDelta, holmAdjusted, PairingError, seededRandom } from '../../runner/stats/paired.ts';
 import { pairTaskMeans, type TrialValue } from '../../runner/stats/task-means.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { EXCLUDED, isTimeoutRule, TIMEOUT_RULE_PROBLEM, trialValue, type TimeoutRule } from '../matrix-analysis.ts';
 import { specSha256 } from './gstack-arm.ts';
 import { GSTACK_HOSTS, loadLocks, measureGstack, readCapture, type GstackHost, type GstackTrial } from './gstack-exposure.ts';
 
@@ -105,6 +106,7 @@ export interface AblationModel {
 export interface AblationSpec {
   schema: 'gstack-skill-ablation-analysis/1';
   run_id: string;
+  timeout_rule: TimeoutRule;
   seed: number;
   draws: number;
   alpha: number;
@@ -154,6 +156,7 @@ export function checkSpec(spec: AblationSpec): string[] {
   const p: string[] = [];
   if (spec?.schema !== 'gstack-skill-ablation-analysis/1') p.push('schema must be gstack-skill-ablation-analysis/1');
   if (typeof spec?.run_id !== 'string' || !spec.run_id) p.push('run_id is required');
+  if (!isTimeoutRule(spec?.timeout_rule)) p.push(TIMEOUT_RULE_PROBLEM);
   if (!Number.isSafeInteger(spec?.seed)) p.push('seed must be an integer');
   if (!Number.isSafeInteger(spec?.draws) || spec.draws < 1000) p.push('draws must be an integer >= 1000');
   if (!(spec?.alpha > 0 && spec.alpha < 0.5)) p.push('alpha must lie in (0, 0.5)');
@@ -232,6 +235,7 @@ export const stageOf = (t: AblationRecord, planStage?: ReadonlyMap<string, strin
 };
 
 interface Arm { cell: string; rows: AblationRecord[] }
+interface Options { seed: number; draws: number; timeout_rule: TimeoutRule }
 interface Grouped { arms: Map<string, Map<string, Arm>>; counts: { stage0: number; main: number; other_stage: number; outside_spec: number } }
 
 /** Records of one stage by model and arm, after the id and arm checks. */
@@ -259,7 +263,7 @@ function group(records: readonly AblationRecord[], spec: AblationSpec, stage: 's
   return { arms, counts };
 }
 
-const scored = (rows: readonly AblationRecord[]) => rows.filter((t) => trialValue(t) !== null);
+const scored = (rows: readonly AblationRecord[]) => rows.filter((t) => !EXCLUDED.has(t.termination));
 /** Per model and arm, the stage's records whose capture the proxy cut at its size cap (opens after the cap are unobserved). */
 const truncatedCaptures = (g: Grouped): Record<string, Record<string, number>> =>
   Object.fromEntries([...g.arms].map(([m, arms]) => [m, Object.fromEntries([...arms].map(([arm, a]) => [arm, a.rows.filter((t) => t.gstack?.capture_truncated).length]))]));
@@ -268,9 +272,9 @@ const opened = (t: AblationRecord, skill: string) => (gstackOf(t).opens[skill] ?
 const totalTokens = (t: AblationRecord) => (t.usage?.input_tokens ?? 0) + (t.usage?.output_tokens ?? 0);
 
 /** Each task's mean over its scored attempts, then the mean over tasks, with a task bootstrap interval. */
-function taskRate(rows: readonly AblationRecord[], opts: { seed: number; draws: number }) {
+function taskRate(rows: readonly AblationRecord[], opts: Options) {
   const byTask = new Map<string, number[]>();
-  for (const t of rows) { const v = trialValue(t); if (v !== null) byTask.set(t.task, [...(byTask.get(t.task) ?? []), v]); }
+  for (const t of rows) { const v = trialValue(t, opts.timeout_rule); if (v !== null) byTask.set(t.task, [...(byTask.get(t.task) ?? []), v]); }
   const r = taskBootstrapMean([...byTask.keys()].sort(byKey).map((k) => mean(byTask.get(k)!)!), opts);
   return r ? { estimate: r.estimate, ci95: r.ci95, tasks: r.n } : null;
 }
@@ -278,7 +282,7 @@ function taskRate(rows: readonly AblationRecord[], opts: { seed: number; draws: 
 // ---- headroom
 
 export function headroom(records: readonly AblationRecord[], spec: AblationSpec, cat: Catalog, stages?: StageMembership) {
-  const opts = { seed: spec.seed, draws: spec.draws };
+  const opts = { seed: spec.seed, draws: spec.draws, timeout_rule: spec.timeout_rule };
   const g = group(records, spec, 'stage0', stages);
   const floor = new Set(cat.subsets.floor);
   const models = spec.models.map((m) => {
@@ -287,7 +291,7 @@ export function headroom(records: readonly AblationRecord[], spec: AblationSpec,
     const all = g.arms.get(m.id)!.get('none')?.rows ?? [];
     const rows = all.filter((t) => inSubset.has(t.task));
     const tasks = [...inSubset].sort(byKey).map((task) => {
-      const v = rows.filter((t) => t.task === task).map(trialValue).filter((x): x is 0 | 1 => x !== null);
+      const v = rows.filter((t) => t.task === task).map((t) => trialValue(t, spec.timeout_rule)).filter((x): x is 0 | 1 => x !== null);
       return { task, scored: v.length, passes: sum(v) };
     }).filter((x) => x.scored > 0);
     const rate = taskRate(rows, opts);
@@ -390,12 +394,12 @@ function stratifiedBootstrap<T>(strata: T[][], stat: (xs: T[]) => number | null,
   return { estimate, ci95: [boot[Math.floor(m * 0.025)]!, boot[Math.ceil(m * 0.975) - 1]!] as [number, number], lower_bound_90: boot[Math.floor(m * alpha)]!, undefined_draws: undefinedDraws };
 }
 
-function armSummary(arm: string, a: Arm, opts: { seed: number; draws: number }) {
+function armSummary(arm: string, a: Arm, opts: Options) {
   const s = scored(a.rows);
   const usdByTask = new Map<string, number>(), solvesByTask = new Map<string, number>();
   for (const t of a.rows) {
     usdByTask.set(t.task, (usdByTask.get(t.task) ?? 0) + (t.usage?.usd ?? 0));
-    solvesByTask.set(t.task, (solvesByTask.get(t.task) ?? 0) + (trialValue(t) === 1 ? 1 : 0));
+    solvesByTask.set(t.task, (solvesByTask.get(t.task) ?? 0) + (trialValue(t, opts.timeout_rule) === 1 ? 1 : 0));
   }
   const cost = costPerSolve([...usdByTask.keys()].sort(byKey).map((k) => ({ usd: usdByTask.get(k)!, solves: solvesByTask.get(k)! })), opts);
   const gs = arm === 'none' ? [] : s.map(gstackOf);
@@ -410,17 +414,17 @@ function armSummary(arm: string, a: Arm, opts: { seed: number; draws: number }) 
 
 interface TaskPair { task: string; pass_arm: number; pass_ref: number; diff: number; tokens_arm: number; tokens_ref: number }
 
-function compare(arm: string, reference: string, a: Arm | undefined, r: Arm | undefined, opts: { seed: number; draws: number }) {
+function compare(arm: string, reference: string, a: Arm | undefined, r: Arm | undefined, opts: Options) {
   const base = {
     arm, reference, tasks_paired: 0, tasks_dropped: [] as Array<{ task: string; reason: string }>, estimate: null as number | null, mean_arm: null as number | null,
     mean_reference: null as number | null, ci95: null as [number, number] | null, p_two_sided: null as number | null, p_method: null as string | null, holm_p: 1,
     worse: 0, better: 0, ties: 0, tokens_ratio: { ratio: null as number | null, ci95: null as [number, number] | null, note: null as string | null }, per_task: [] as TaskPair[],
   };
   if (!a || !r) return { ...base, tokens_ratio: { ...base.tokens_ratio, note: `no ${!a ? arm : reference} records` } };
-  const values = (rows: AblationRecord[], f: (t: AblationRecord) => number): TrialValue[] => rows.map((t, i) => ({ task: t.task, trial: i, value: trialValue(t) === null ? null : f(t) }));
+  const values = (rows: AblationRecord[], f: (t: AblationRecord) => number): TrialValue[] => rows.map((t, i) => ({ task: t.task, trial: i, value: EXCLUDED.has(t.termination) ? null : f(t) }));
   let pass, tokens;
   try {
-    pass = pairTaskMeans(values(r.rows, (t) => trialValue(t)!), values(a.rows, (t) => trialValue(t)!), RULE);
+    pass = pairTaskMeans(values(r.rows, (t) => trialValue(t, opts.timeout_rule)!), values(a.rows, (t) => trialValue(t, opts.timeout_rule)!), RULE);
     tokens = pairTaskMeans(values(r.rows, totalTokens), values(a.rows, totalTokens), RULE);
   } catch (e) {
     if (e instanceof PairingError) return { ...base, tokens_ratio: { ...base.tokens_ratio, note: e.message } };
@@ -454,7 +458,7 @@ export type Verdict = 'KEEP' | 'CUT-CANDIDATE' | 'FIX-METHOD';
 export function analyze(records: readonly AblationRecord[], spec: AblationSpec, cat: Catalog, head: HeadroomResult, sel: SelectionResult, stages?: StageMembership) {
   if (head.run_id !== spec.run_id) fail(`the headroom file is for run ${head.run_id}, not ${spec.run_id}`);
   if (sel.run_id !== spec.run_id) fail(`the selection file is for run ${sel.run_id}, not ${spec.run_id}`);
-  const opts = { seed: spec.seed, draws: spec.draws };
+  const opts = { seed: spec.seed, draws: spec.draws, timeout_rule: spec.timeout_rule };
   const g = group(records, spec, 'main', stages);
   const hosts = frontierHosts(spec);
   const selectedArms = sel.selected.map((s) => s.arm);

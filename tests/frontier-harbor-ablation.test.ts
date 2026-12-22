@@ -22,7 +22,7 @@ const model = (id: string, host: AblationModel['host'], role: AblationModel['rol
   id, label: id, harness: host, host, role, subset, cells: { none: `${id}-none`, full: `${id}-full`, diet: `${id}-diet`, minus: `${id}-minus-<skill>` },
 });
 const SPEC: AblationSpec = {
-  schema: 'gstack-skill-ablation-analysis/1', run_id: RUN, seed: 7, draws: 2000, alpha: 0.05, band: 0.75, informative_floor: 8,
+  schema: 'gstack-skill-ablation-analysis/1', run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, alpha: 0.05, band: 0.75, informative_floor: 8,
   open_threshold: 0.4, max_single_arms: 3, ni_margin: 0.1, files: { skills: '', fit: '', subsets: '' },
   models: [model('opus', 'claude', 'frontier'), model('sol', 'codex', 'frontier', 'sol'), model('particle', 'hermes', 'low-cost')],
 };

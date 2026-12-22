@@ -17,7 +17,7 @@ import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { costPerSolve, pairedCostRatio, sharedAttempts, type CostPerSolve } from '../../runner/stats/frontier.ts';
 import { clusteredPairedDelta } from '../../runner/stats/paired.ts';
-import { withLookupFails } from '../matrix-analysis.ts';
+import { withLookupFails, type TimeoutRule } from '../matrix-analysis.ts';
 import { CELL_FIELDS, USE_CASES, validateEntry, validateFindings, validateReports, type EffortSetting, type Entry, type FindingRow, type ReportRow, type Source } from './schema.ts';
 
 export const RANKING_END = '<!-- ranking:end -->';
@@ -239,8 +239,8 @@ const byLex = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Each task's recorded spend (usage.usd less usage.usd_reserved, plus the extra fields), scored passes and per-attempt
  *  outcomes per cell. Only shootout safety stops override exclusions. */
-export function perTaskCosts(cells: { id: string }[], records: TrialRecord[], lookups: Set<string>, extraUsd: string[], safetyStops = new Set<string>()): TaskCosts {
-  const value = (t: TrialRecord) => safetyStops.has(t.trial_id) ? 0 : withLookupFails(t, lookups);
+export function perTaskCosts(cells: { id: string }[], records: TrialRecord[], lookups: Set<string>, timeoutRule: TimeoutRule, extraUsd: string[], safetyStops = new Set<string>()): TaskCosts {
+  const value = (t: TrialRecord) => safetyStops.has(t.trial_id) ? 0 : withLookupFails(t, lookups, timeoutRule);
   const recordIds = new Set(records.map((t) => t.trial_id));
   const unknownLookups = [...lookups].filter((id) => !recordIds.has(id));
   if (unknownLookups.length) throw new Error(`paired_cost.lookup_fails names ${unknownLookups.length} trial(s) with no record: ${unknownLookups.slice(0, 5).join(', ')}`);

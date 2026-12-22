@@ -4,10 +4,10 @@
   "2026-11-08T12:08:00Z"
  ],
  "final_merge": {
-  "method": "results/merged/trials.jsonl (amendments 4 and 6). A first run (frontier.rerun null) whose ended_at is inside the window (trial ids listed), against every other record (the rest of the merge). Scored as analyze.ts scores (model_error, infra_error and exam_fault excluded; harness_error a fail; lookups in results/lookup-fails.json as fails).",
+  "method": "results/merged/trials.jsonl (amendments 4 and 6). A first run (frontier.rerun null) whose ended_at is inside the window (trial ids listed), against every other record (the rest of the merge). Scored as analyze.ts scores (model_error, infra_error and exam_fault excluded; harness_error and a timeout a fail; lookups in results/lookup-fails.json as fails).",
   "in_window_first_runs": {
    "scored": 154,
-   "passed": 125,
+   "passed": 124,
    "trial_ids": [
     "frontier-harness-2026-11/opus-cc/build-cython-ext/a2",
     "frontier-harness-2026-11/opus-cc/headless-terminal/a2",
@@ -167,17 +167,17 @@
   },
   "all_other": {
    "scored": 736,
-   "passed": 601
+   "passed": 597
   },
   "by_cell": {
    "opus-cc": {
     "in_window_first_runs": {
      "scored": 7,
-     "passed": 7
+     "passed": 6
     },
     "all_other": {
      "scored": 96,
-     "passed": 84
+     "passed": 83
     }
    },
    "opus-cc-kept": {
@@ -217,7 +217,7 @@
     },
     "all_other": {
      "scored": 78,
-     "passed": 57
+     "passed": 56
     }
    },
    "opus-openclaw-kept": {
@@ -237,7 +237,7 @@
     },
     "all_other": {
      "scored": 79,
-     "passed": 65
+     "passed": 63
     }
    },
    "opus-pi-kept": {

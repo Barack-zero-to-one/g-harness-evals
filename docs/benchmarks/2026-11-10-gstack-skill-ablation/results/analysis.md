@@ -14,16 +14,16 @@ Role frontier; headroom: passed; pooled.
 
 | Arm | Cell | Scored / trials | Pass rate [95% CI] | Tokens per trial (input / cached / output / total) | Listing bytes | Opened body tokens | Cost per solve [95% CI] |
 |---|---|---|---|---|---|---|---|
-| none | opus-none | 168 / 168 | 70.2% [53.0%, 85.7%] | 825685 / 783467 / 15364 / 841050 | n/a | n/a | $0.9611 [$0.5019, $1.5146] |
-| full | opus-full | 168 / 168 | 66.7% [50.6%, 81.0%] | 748842 / 705411 / 14502 / 763343 | 5919 | 0 | $0.9724 [$0.5560, $1.4841] |
-| diet | opus-diet | 168 / 168 | 67.3% [49.4%, 83.3%] | 820443 / 773140 / 16332 / 836775 | 967 | 0 | $1.0671 [$0.5271, $1.7766] |
-| minus-verify | opus-minus-verify | 168 / 168 | 67.9% [51.2%, 82.7%] | 843449 / 796220 / 15056 / 858505 | 5833 | 0 | $1.0264 [$0.5549, $1.6447] |
+| none | opus-none | 168 / 168 | 67.9% [50.6%, 83.3%] | 825685 / 783467 / 15364 / 841050 | n/a | n/a | $0.9948 [$0.5157, $1.5885] |
+| full | opus-full | 168 / 168 | 65.5% [49.4%, 79.8%] | 748842 / 705411 / 14502 / 763343 | 5919 | 0 | $0.9900 [$0.5592, $1.5377] |
+| diet | opus-diet | 168 / 168 | 64.9% [46.4%, 81.5%] | 820443 / 773140 / 16332 / 836775 | 967 | 0 | $1.1062 [$0.5388, $1.8608] |
+| minus-verify | opus-minus-verify | 168 / 168 | 65.5% [48.8%, 80.4%] | 843449 / 796220 / 15056 / 858505 | 5833 | 0 | $1.0637 [$0.5713, $1.7235] |
 
 | Comparison | Tasks | Arm / reference | Difference [95% CI] | p | Holm p | Worse / better | Token ratio [95% CI] |
 |---|---|---|---|---|---|---|---|
-| minus-verify - full | 21 | 67.9% / 66.7% | +1.2 [-4.8, +7.7] | 0.8549 | 1.0000 | 5 / 6 | 1.12x [0.93x, 1.42x] |
-| diet - full | 21 | 67.3% / 66.7% | +0.6 [-7.7, +9.5] | 1.0000 | 1.0000 | 6 / 6 | 1.10x [0.85x, 1.46x] |
-| full - none | 21 | 66.7% / 70.2% | -3.6 [-10.7, +3.6] | 0.4332 | 1.0000 | 7 / 3 | 0.91x [0.67x, 1.21x] |
+| minus-verify - full | 21 | 65.5% / 65.5% | +0.0 [-6.0, +6.5] | 1.0000 | 1.0000 | 6 / 5 | 1.12x [0.93x, 1.42x] |
+| diet - full | 21 | 64.9% / 65.5% | -0.6 [-10.1, +9.5] | 1.0000 | 1.0000 | 6 / 7 | 1.10x [0.85x, 1.46x] |
+| full - none | 21 | 65.5% / 67.9% | -2.4 [-9.5, +5.4] | 0.6537 | 1.0000 | 6 / 3 | 0.91x [0.67x, 1.21x] |
 
 ## GPT-6.1 Sol (Codex)
 
@@ -59,16 +59,16 @@ Role low-cost; headroom: no scored trial; low-cost, never pooled.
 
 | Arm | Models | Tasks | Difference [95% CI] | 90% lower bound | Within-10 | Token ratio [95% CI] | MDD | Verdict |
 |---|---|---|---|---|---|---|---|---|
-| minus-verify | opus, sol | 41 | -1.2 [-5.5, +3.4] | -4.9 | yes | 1.05x [0.93x, 1.21x] | 4.4 points | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 4.4 points |
-| diet | opus, sol | 41 | -1.5 [-7.3, +4.0] | -6.4 | yes | 1.03x [0.88x, 1.23x] | 5.6 points | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| minus-verify | opus, sol | 41 | -1.8 [-6.1, +2.4] | -5.5 | yes | 1.05x [0.93x, 1.21x] | 4.3 points | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 4.3 points |
+| diet | opus, sol | 41 | -2.1 [-8.2, +3.7] | -7.3 | yes | 1.03x [0.88x, 1.23x] | 5.9 points | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 
 ## Skills, ranked by pooled open rate, then listing bytes
 
 | Rank | Skill | Fit | Pooled open rate | Listing bytes (claude / codex) | Kind | Verdict |
 |---|---|---|---|---|---|---|
-| 1 | verify | yes | 19.5% | 81 / 304 | minus arm | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 4.4 points |
+| 1 | verify | yes | 19.5% | 81 / 304 | minus arm | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 4.3 points |
 | 2 | browse | no | 0.3% | 134 / 298 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
-| 3 | careful | yes | 0.3% | 59 / 369 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 3 | careful | yes | 0.3% | 59 / 369 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 4 | office-hours | no | 0.0% | 51 / 763 | listing cost only | fit no |
 | 5 | ios-qa | no | 0.0% | 51 / 752 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 6 | ios-design-review | no | 0.0% | 76 / 703 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
@@ -101,26 +101,26 @@ Role low-cost; headroom: no scored trial; low-cost, never pooled.
 | 33 | sync-gbrain | no | 0.0% | 109 / 373 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 34 | landing-report | no | 0.0% | 74 / 391 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 35 | design-shotgun | no | 0.0% | 143 / 316 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
-| 36 | context-restore | yes | 0.0% | 79 / 377 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 36 | context-restore | yes | 0.0% | 79 / 377 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 37 | cso | no | 0.0% | 113 / 343 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
-| 38 | guard | yes | 0.0% | 86 / 368 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
-| 39 | qa-only | yes | 0.0% | 63 / 390 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 38 | guard | yes | 0.0% | 86 / 368 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
+| 39 | qa-only | yes | 0.0% | 63 / 390 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 40 | setup-browser-cookies | no | 0.0% | 110 / 321 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 41 | plan-design-review | no | 0.0% | 95 / 331 | listing cost only | fit no |
-| 42 | freeze | yes | 0.0% | 75 / 347 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
-| 43 | spec | yes | 0.0% | 78 / 339 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 42 | freeze | yes | 0.0% | 75 / 347 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
+| 43 | spec | yes | 0.0% | 78 / 339 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 44 | write-skill | no | 0.0% | 133 / 259 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 45 | gstack-upgrade | no | 0.0% | 51 / 327 | listing cost only | fit no |
 | 46 | retro | no | 0.0% | 47 / 321 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 47 | canary | no | 0.0% | 45 / 318 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 48 | gstack | no | 0.0% | 49 / 311 | listing cost only | fit no |
 | 49 | review | no | 0.0% | 50 / 306 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
-| 50 | health | yes | 0.0% | 38 / 317 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 50 | health | yes | 0.0% | 38 / 317 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 51 | ubicloud | no | 0.0% | 148 / 205 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
-| 52 | unfreeze | yes | 0.0% | 99 / 250 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 52 | unfreeze | yes | 0.0% | 99 / 250 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 53 | scrape | no | 0.0% | 109 / 239 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 54 | eval-plan | no | 0.0% | 169 / 169 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
-| 55 | context-save | yes | 0.0% | 42 / 282 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.6 points |
+| 55 | context-save | yes | 0.0% | 42 / 282 | diet group | FIX-METHOD: within-10, but the pooled token ratio is above 1; MDD 5.9 points |
 | 56 | runaway-stopper | no | 0.0% | 113 / 205 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 57 | claude-code | no | 0.0% | unlisted / 301 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |
 | 58 | modernize | no | 0.0% | unlisted / 298 | listing cost only | fit no; in the diet arm, whose verdict is FIX-METHOD |

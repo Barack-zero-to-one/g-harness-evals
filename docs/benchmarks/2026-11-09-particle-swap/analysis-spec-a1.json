@@ -1,5 +1,6 @@
 {
   "run_id": "particle-swap-a1-2026-11",
+  "timeout_rule": "fail",
   "seed": 7,
   "draws": 10000,
   "alpha": 0.05,

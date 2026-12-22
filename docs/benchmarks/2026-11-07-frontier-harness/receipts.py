@@ -25,7 +25,7 @@ def rows(path):
 def value(r, lookups):
     if r['termination'] in ('model_error', 'infra_error', 'exam_fault'):
         return None
-    if r['termination'] == 'harness_error':
+    if r['termination'] in ('harness_error', 'timeout'):
         return 0
     return 1 if r['grade'] == 'pass' and not r.get('consent_violation') and r['trial_id'] not in lookups else 0
 
@@ -74,7 +74,7 @@ def main():
     outage = {
         'window_utc': [LO + 'Z', HI + 'Z'],
         'final_merge': {
-            'method': 'results/merged/trials.jsonl (amendments 4 and 6). A first run (frontier.rerun null) whose ended_at is inside the window (trial ids listed), against every other record (the rest of the merge). Scored as analyze.ts scores (model_error, infra_error and exam_fault excluded; harness_error a fail; lookups in results/lookup-fails.json as fails).',
+            'method': 'results/merged/trials.jsonl (amendments 4 and 6). A first run (frontier.rerun null) whose ended_at is inside the window (trial ids listed), against every other record (the rest of the merge). Scored as analyze.ts scores (model_error, infra_error and exam_fault excluded; harness_error and a timeout a fail; lookups in results/lookup-fails.json as fails).',
             'in_window_first_runs': bucket([r for r in final if in_window(r)], lookups),
             'all_other': {x: v for x, v in bucket([r for r in final if not in_window(r)], lookups).items() if x != 'trial_ids'},
             'by_cell': {c: {k: {x: v for x, v in bucket([r for r in final if r['cell'] == c and in_window(r) == w], lookups).items() if x != 'trial_ids'} for k, w in (('in_window_first_runs', True), ('all_other', False))} for c in sorted({r['cell'] for r in final})},

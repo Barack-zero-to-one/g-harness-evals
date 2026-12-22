@@ -123,18 +123,18 @@ describe('scoreboard', () => {
     expect(ratioOf([{ a: 'A', b: 'B', tasks: 5, ratio: 0, ci95: [0, 0.5], note: null }], 'A', 'B')).toEqual({ a: 'B', b: 'A', tasks: 5, ratio: null, ci95: null, note: 'one side spent nothing on some paired tasks, so the reversed ratio is undefined' });
     expect(ratioOf([{ a: 'A', b: 'B', tasks: 5, ratio: 0.4, ci95: [0, 0.9], note: null }], 'A', 'B')!.ratio).toBeNull();
     const rec = (cell: string) => ({ trial_id: `${cell}/t/a1`, cell, task: 't', grade: 'pass', usage: { usd: 1 } }) as unknown as TrialRecord;
-    expect(() => perTaskCosts([{ id: 'X' }, { id: 'Y' }], [rec('X')], new Set(), [])).toThrow(/no trial record for Y/);
+    expect(() => perTaskCosts([{ id: 'X' }, { id: 'Y' }], [rec('X')], new Set(), 'verifier_decides', [])).toThrow(/no trial record for Y/);
     const infra = { trial_id: 'X/t/a2', cell: 'X', task: 't', termination: 'infra_error', grade: 'n/a', usage: { usd: 1 } } as unknown as TrialRecord;
     const lookups = new Set(['X/t/a1', 'X/t/a2']);
-    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], lookups, []).X!.t).toEqual({ usd: 2, solves: 0, scored: 1, outcomes: '0.' });
-    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], lookups, [], new Set(['X/t/a2'])).X!.t).toEqual({ usd: 2, solves: 0, scored: 2, outcomes: '00' });
-    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(), []).X!.t).toEqual({ usd: 2, solves: 1, scored: 1, outcomes: '1.' });
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], lookups, 'verifier_decides', []).X!.t).toEqual({ usd: 2, solves: 0, scored: 1, outcomes: '0.' });
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], lookups, 'verifier_decides', [], new Set(['X/t/a2'])).X!.t).toEqual({ usd: 2, solves: 0, scored: 2, outcomes: '00' });
+    expect(perTaskCosts([{ id: 'X' }], [rec('X'), infra], new Set(), 'verifier_decides', []).X!.t).toEqual({ usd: 2, solves: 1, scored: 1, outcomes: '1.' });
   });
 
-  test('the README rank sets enforce the pass-rate guard on rank 1 (Carbon Hermes guarded; Opus Pi keeps rank 1 and Opus shootout OpenClaw stays rank 3 without §)', () => {
+  test('the README rank sets enforce the pass-rate guard on rank 1 (Carbon Hermes guarded; Opus Pi held at rank 2 since the 2026-12-22 correction and Opus shootout OpenClaw stays rank 3 without §)', () => {
     const ranks = Object.fromEntries(blocks().filter(([, r, m]) => r === 'frontier-harness-2026-11' || r === 'matrix-mu-2026-11' || (r === 'frontier-shootout-2026-11-tb' && (m === 'Gemini 4 Carbon' || m === 'Claude Opus 5.5')) || (r === 'frontier-shootout-2026-11-qm' && m === 'Claude Opus 5.5')).map(([, r, m, body]) => [`${r}:${m}`, body!.split('\n').filter((l) => /^\| \d/.test(l)).map((l) => l.split('|').map((c) => c.trim())).map((c) => `${c[2]} ${c[1]}`)]));
     expect(ranks).toEqual({
-      'frontier-harness-2026-11:Opus 5.5': ['Pi 1', 'Claude Code 1', 'OpenClaw 3†', 'Hermes Agent 3'],
+      'frontier-harness-2026-11:Opus 5.5': ['Claude Code 1', 'Pi 2§', 'Hermes Agent 3', 'OpenClaw 3'],
       'frontier-harness-2026-11:GPT-6.1 Sol': ['Pi 1', 'Codex 2', 'Hermes Agent 3', 'OpenClaw 4'],
       'matrix-mu-2026-11:Opus 5.5': ['QM (Pi loop) 1', 'Claude Code 1', 'Hermes Agent 2', 'OpenClaw 4'],
       'matrix-mu-2026-11:GPT-6.1 Sol': ['Codex 1', 'OpenClaw 1', 'Hermes Agent 3'],

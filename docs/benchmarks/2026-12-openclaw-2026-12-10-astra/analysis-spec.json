@@ -1,5 +1,6 @@
 {
   "run_id": "openclaw-2026-12-10-astra-refresh-2026-12",
+  "timeout_rule": "verifier_decides",
   "seed": 7,
   "draws": 10000,
   "alpha": 0.05,

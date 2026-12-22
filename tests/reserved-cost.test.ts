@@ -49,12 +49,12 @@ const fromLines = records((id) => usageOf(linesFor(LINES, id), id));
 const withoutField = fromLines.map((t) => { const { usd_reserved: _, ...usage } = t.usage!; return { ...t, usage }; });
 
 const frontierSpec: FrontierSpec = {
-  run_id: RUN, seed: 7, draws: 2000, min_paired_tasks: 2,
+  run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, min_paired_tasks: 2,
   models: [{ id: 'sol', label: 'Sol', home: 'sol-cc' }],
   cells: [{ id: 'sol-cc', model: 'sol', harness: 'cc', attempts: 1 }, { id: 'sol-oc', model: 'sol', harness: 'oc', attempts: 1 }],
 };
 const manifest = { run_id: RUN, cells: [{ id: 'sol-cc' }, { id: 'sol-oc' }], trials: fromLines.map((t) => ({ id: t.trial_id, cell: t.cell, task: t.task })) };
-const matrixSpec: MatrixSpec = { run_id: RUN, seed: 7, draws: 2000, primary_family_size: 1, cells: [{ id: 'sol-cc' }, { id: 'sol-oc' }], primary: [{ id: 'p1', a: 'sol-cc', b: 'sol-oc' }] };
+const matrixSpec: MatrixSpec = { run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, primary_family_size: 1, cells: [{ id: 'sol-cc' }, { id: 'sol-oc' }], primary: [{ id: 'p1', a: 'sol-cc', b: 'sol-oc' }] };
 
 describe('reservation charges are reported apart from cost', () => {
   test('summarizeUsage reports the reservation charge of a runner trial', () => {

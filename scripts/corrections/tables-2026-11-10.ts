@@ -1,6 +1,6 @@
 // Collects every number of the 2026-11-10 corrections (docs/corrections/2026-11-10/README.md) into one JSON file, next
 // to the published figures it corrects. It reads the scratch outputs that scripts/corrections/reproduce-2026-11-10.sh
-// writes and the committed frontier-harness analyses. It is keyless and writes only --out.
+// writes, the frontier-harness analyses as they stood on 2026-11-10 included. It is keyless and writes only --out.
 //
 //   bun scripts/corrections/tables-2026-11-10.ts --scratch <dir> --out <file>
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -20,7 +20,6 @@ const arg = (name: string): string => {
 };
 const S = arg('--scratch');
 const out = arg('--out');
-const FR = join(import.meta.dir, '..', '..', 'docs/benchmarks/2026-11-07-frontier-harness/results');
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const analysis = (p: string): Analysis => json(join(p, 'analysis.json'));
 
@@ -69,7 +68,7 @@ const shares = (cells: { [cell: string]: { cut_usd: number } }, ...dirs: string[
   return Object.fromEntries(Object.entries(cells).map(([id, c]) => [id, { ...c, cut_share_of_published_cell_usd: total.get(id) ? Math.round((c.cut_usd / total.get(id)!) * 1e6) / 1e6 : null }]));
 };
 
-const published = analysis(join(FR, 'analysis'));
+const published = analysis(join(S, 'printed-an'));
 const main = json(join(S, 'cut/cuts.json')), ext = json(join(S, 'cut-ext/cuts.json'));
 type Cut = { trial_id: string; at: string; rules: string[]; streamed: boolean; duration_s: number; resend_gap_s: number | null; usd: number; field: string; termination: string; grade: string | null };
 
@@ -79,13 +78,13 @@ const result = {
   harbor_cut: {
     proxy_logs: main.proxy_logs,
     ledger_unmatched_requests: main.ledger_unmatched_requests,
-    cells: { ...shares(main.cells, join(FR, 'analysis'), join(FR, 'analysis-kept')), ...shares(ext.cells, join(FR, 'extension/analysis')) },
+    cells: { ...shares(main.cells, join(S, 'printed-an'), join(S, 'printed-an-kept')), ...shares(ext.cells, join(S, 'printed-an-extension')) },
     cuts: (main.cuts as Cut[]).concat(ext.cuts as Cut[]).map((c) => ({ trial_id: c.trial_id, at: c.at, rules: c.rules, streamed: c.streamed, duration_s: c.duration_s,
       resend_gap_s: c.resend_gap_s, usd: c.usd, field: c.field, termination: c.termination, grade: c.grade })),
     cut_removed: changes(published, analysis(join(S, 'cut-an'))),
     lower_bound_resent_cuts_removed: changes(published, analysis(join(S, 'resent-an'))),
     cut_and_reservation_removed: changes(published, analysis(join(S, 'both-an'))),
-    all_spend_cut_removed: changes(analysis(join(FR, 'sensitivity-cost-with-replaced-runs')), analysis(join(S, 'cut-an-allspend'))),
+    all_spend_cut_removed: changes(analysis(join(S, 'printed-an-allspend')), analysis(join(S, 'cut-an-allspend'))),
     post_hoc_drop_cut_trials_that_failed: changes(published, analysis(join(S, 'drop-failed-an'))),
     post_hoc_drop_all_cut_trials: changes(published, analysis(join(S, 'drop-all-an'))),
   },

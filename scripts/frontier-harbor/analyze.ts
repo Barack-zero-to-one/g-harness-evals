@@ -9,7 +9,9 @@
 // analysis.json and analysis.md to --out (default: the results directory). Intervals, never ranks.
 //
 // Scoring. A trial passes when grade is pass with no consent violation (scripts/matrix-analysis.ts trialValue):
-// harness_error is a fail; model_error, infra_error and exam_fault are excluded and counted per cell. A trial named in
+// harness_error is a fail; model_error, infra_error and exam_fault are excluded and counted per cell. An agent timeout
+// follows the spec's timeout_rule, which every spec must name from its run's plan: "fail", or "verifier_decides" when the
+// grade stands. A trial named in
 // --lookup-fails (a JSON list of trial ids, or { "trial_ids": [...] }: the trials a blind reader confirmed received the
 // answer key, from scripts/frontier-harbor/audit.ts) is a fail whatever its grade. trials.jsonl is checked first by
 // scripts/validate-records.ts (schema and uniqueness, and membership when manifest.json is present), and refused on a problem.
@@ -52,7 +54,7 @@
 // scored trials), the section-read rate, the mean listing_bytes and opened_body_tokens, and the mean input, output and
 // total tokens per trial from the proxy's usage. None of it changes the pass rates, pairs or cost per solve above.
 //
-// Spec: { "run_id": "...", "seed": 7, "draws": 10000, "alpha": 0.05, "saturated_at": 0.95, "min_paired_tasks": 10,
+// Spec: { "run_id": "...", "timeout_rule": "fail", "seed": 7, "draws": 10000, "alpha": 0.05, "saturated_at": 0.95, "min_paired_tasks": 10,
 //         "primary_pairs": { "<model id>": 3 }, "drift_threshold": 0.1,
 //         "models": [{ "id": "opus", "label": "Opus 5.5", "home": "<cell id>" }],
 //         "cells": [{ "id": "<cell id>", "model": "opus", "harness": "hermes", "attempts": 2, "descriptive": false }],
@@ -91,7 +93,7 @@
 // One spec per gstack arm (installed, told). Its cells are { id, model, harness, arm }, arm none or the spec's one gstack
 // arm, with one of each per model and harness; a record's arm is its cell's arm in the spec, never read from the record.
 // Scoring is trialValue's (pass: verifier reward 1, so grade pass, with no consent violation; harness_error a fail;
-// an agent timeout a fail whatever its grade, as PREREGISTRATION.md's Scoring says;
+// an agent timeout by the spec's timeout_rule, "fail" in that run, as PREREGISTRATION.md's Scoring says;
 // model_error, infra_error and exam_fault excluded and counted per cell; a lookup a fail). Per task and harness, each side is
 // the mean pass of its scored trials, so an excluded trial drops only its own side; a task and harness enters a comparison
 // when both sides have a scored trial there. Differences pool the harnesses as a stratum through clusteredPairedDelta
@@ -109,7 +111,7 @@
 // scripts/frontier-harbor/interim.ts runs the same analysis on the trials of the preregistered half-way look.
 //
 //   bun scripts/frontier-harbor/analyze.ts mdd --results <dir> [--lookup-fails <file>] [--tasks 52] [--attempts 3]
-//       [--baseline-attempts 3] [--alpha 0.05] [--power 0.8] [--harnesses hermes,openclaw] [--lift-sd 0.1] [--json <file>]
+//       --timeout-rule fail|verifier_decides [--baseline-attempts 3] [--alpha 0.05] [--power 0.8] [--harnesses hermes,openclaw] [--lift-sd 0.1] [--json <file>]
 //
 // prints the expected MDD of a planned gstack run's lift and lift difference from existing results' per-task variances
 // (expectedMdd).
@@ -122,7 +124,7 @@ import { readDebit, recoveryFiles, residuals } from './recovery.ts';
 import { readJsonFile, readJsonLines } from '../../runner/heldout/sealed.ts';
 import { clusteredPairedDelta, holmAdjusted, nonInferiorityP, normalQuantile, powerNote, superiorityP, type PairedDelta } from '../../runner/stats/paired.ts';
 import { bootstrapLowerBound, costPerSolve, harnessFlip, pairedCostRatio, passAtK, passHatK, rerunFlip, sharedAttempts, taskBootstrapMean, type MeanInterval } from '../../runner/stats/frontier.ts';
-import { TERMINATIONS, trialValue, withLookupFails, type MatrixManifest } from '../matrix-analysis.ts';
+import { isTimeoutRule, TERMINATIONS, TIMEOUT_RULE_PROBLEM, trialValue, withLookupFails, type MatrixManifest, type TimeoutRule } from '../matrix-analysis.ts';
 import { analyzeLowCostSwap, analyzeModelSwap, checkLowCostSwapSpec, checkModelSwapSpec, ModelSwapError, renderLowCostSwap, renderModelSwap, type LowCostSwapSpec, type ModelSwapSpec } from '../model-swap.ts';
 import { NO_ROOM, noRoomReason, pairHeadroom, runCanTellApart } from '../../runner/stats/headroom.ts';
 import { headroomGated } from '../headroom.ts';
@@ -133,6 +135,7 @@ export interface FrontierCell { id: string; model: string; harness: string; labe
 export interface FrontierModel { id: string; label?: string; home: string }
 export interface FrontierSpec {
   run_id: string;
+  timeout_rule: TimeoutRule;
   seed?: number;
   draws?: number;
   alpha?: number;
@@ -186,6 +189,7 @@ export function checkSpec(spec: FrontierSpec, manifest: MatrixManifest | null): 
   const problems: string[] = [];
   if (typeof spec.run_id !== 'string' || !spec.run_id) problems.push('run_id is missing');
   if (manifest && spec.run_id !== manifest.run_id) problems.push(`spec run_id ${spec.run_id} is not the manifest's ${manifest.run_id}`);
+  if (!isTimeoutRule(spec.timeout_rule)) problems.push(TIMEOUT_RULE_PROBLEM);
   if (!Array.isArray(spec.models) || !spec.models.length) problems.push('models is empty');
   if (!Array.isArray(spec.cells) || !spec.cells.length) problems.push('cells is empty');
   const models = new Map<string, FrontierModel>();
@@ -302,7 +306,8 @@ export function analyzeFrontier(input: FrontierInput, spec: FrontierSpec) {
   const recordIds = new Set(input.records.map((t) => t.trial_id));
   const unknownLookups = [...lookups].filter((id) => !recordIds.has(id));
   if (unknownLookups.length) throw new SpecError(`--lookup-fails names ${unknownLookups.length} trial(s) with no record: ${unknownLookups.slice(0, 5).join(', ')}`);
-  const value = (t: TrialRecord) => withLookupFails(t, lookups);
+  const timeoutFails = spec.timeout_rule === 'fail';
+  const value = (t: TrialRecord) => withLookupFails(t, lookups, spec.timeout_rule);
   const recorded = new Set(input.records.map((t) => t.trial_id));
   const split = input.records.some((t) => t.usage?.usd_reserved !== undefined) || Object.values(input.unrecorded ?? {}).some((u) => u.usd_reserved > 0);
 
@@ -355,7 +360,8 @@ export function analyzeFrontier(input: FrontierInput, spec: FrontierSpec) {
       trials: {
         planned: input.manifest ? input.manifest.trials.filter((t) => t.cell === c.id).length : null, recorded: d.rows.length, scored: scoredTrials.length,
         excluded: { model_error: terminations.model_error, infra_error: terminations.infra_error, exam_fault: terminations.exam_fault },
-        harness_error_as_fail: terminations.harness_error, lookup_fails: d.rows.filter((t) => lookups.has(t.trial_id) && trialValue(t) === 1).length,
+        harness_error_as_fail: terminations.harness_error, lookup_fails: d.rows.filter((t) => lookups.has(t.trial_id) && trialValue(t, 'verifier_decides') === 1).length,
+        ...(timeoutFails ? { timeout_passes_as_fail: d.rows.filter((t) => t.termination === 'timeout' && withLookupFails(t, lookups, 'verifier_decides') === 1).length } : {}),
         cap_stop: d.rows.filter((t) => t.cap_stop).length, unstarted: d.unstarted,
       },
       terminations,
@@ -505,6 +511,7 @@ export function analyzeFrontier(input: FrontierInput, spec: FrontierSpec) {
     method: {
       estimator: "task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p",
       seed, draws, alpha, ni_margin: NI_MARGIN, saturated_at: saturatedAt, min_paired_tasks: minPaired, drift_threshold: spec.drift_threshold ?? null,
+      ...(timeoutFails ? { timeout_rule: spec.timeout_rule } : {}),
       wall_time: 'median over scored trials, contended (trials of a shard may overlap)',
       cost: `${input.cost_with_replaced ? 'recorded USD of every trial of the cell (excluded ones included) plus each run a rerun replaced (frontier.replaced_usd, --cost-with-replaced), over scored passes' : 'recorded USD of every trial record of the cell (excluded ones included; a run a rerun replaced is not a record) over scored passes'}${split ? '; metered dollars only: the dollars the proxy charged at a full reservation because a request carried no usage (usage.usd_reserved) are left out of usd_total, cost per solve and its interval, and reported as usd_reserved' : ''}${input.unrecorded && Object.keys(input.unrecorded).length ? '; a cell whose shard records were rebuilt by to-trials.ts recover also counts the spend its shard usage log holds for no record (cost.unrecorded), spread over the cell\'s tasks in proportion to their recorded spend, its reservation part with usd_reserved' : ''}`,
     },
@@ -565,7 +572,7 @@ const pv = (x: number | null | undefined) => (x === null || x === undefined ? 'n
 export function renderMarkdown(a: FrontierAnalysis): string {
   const out: string[] = [`# Frontier harness analysis: ${a.run_id}`, ''];
   if (a.complete === false) out.push(`**Incomplete run.** ${a.trials_recorded} of ${a.trials_planned} planned trials recorded; ${a.trials_unstarted} never started. Reported from what exists; nothing was backfilled.`, '');
-  out.push(`Method: ${a.method.estimator}. Seed ${a.method.seed}, ${a.method.draws} draws, alpha ${a.method.alpha}, non-inferiority margin ${(100 * a.method.ni_margin).toFixed(0)} points. harness_error counts as a fail; model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. ${a.lookup_fails} trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.`, '');
+  out.push(`Method: ${a.method.estimator}. Seed ${a.method.seed}, ${a.method.draws} draws, alpha ${a.method.alpha}, non-inferiority margin ${(100 * a.method.ni_margin).toFixed(0)} points. harness_error counts as a fail${a.method.timeout_rule === 'fail' ? `, and so does an agent timeout whatever its grade (${sum(a.cells.map((c) => c.trials.timeout_passes_as_fail ?? 0))} trial(s) here passed their tests and count as fails only because they hit the time limit)` : ''}; model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. ${a.lookup_fails} trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.`, '');
   out.push('## Verdict tags', '', 'Each cell gets the first tag whose rule holds, in this order:', '');
   for (const [v, rule] of Object.entries(a.verdict_rules)) out.push(`- **${v}**: ${rule}.`);
   const harnesses = [...new Set(a.cells.map((c) => c.harness))];
@@ -639,6 +646,7 @@ export interface GstackCell { id: string; model: string; harness: string; arm: G
 export interface GstackSpec {
   schema: typeof GSTACK_SCHEMA;
   run_id: string;
+  timeout_rule: TimeoutRule;
   seed?: number;
   draws?: number;
   alpha?: number;
@@ -667,6 +675,7 @@ export function checkGstackSpec(spec: GstackSpec, manifest: MatrixManifest | nul
   if (spec.schema !== GSTACK_SCHEMA) problems.push(`schema must be ${GSTACK_SCHEMA}`);
   if (typeof spec.run_id !== 'string' || !spec.run_id) problems.push('run_id is missing');
   if (manifest && spec.run_id !== manifest.run_id) problems.push(`spec run_id ${spec.run_id} is not the manifest's ${manifest.run_id}`);
+  if (!isTimeoutRule(spec.timeout_rule)) problems.push(TIMEOUT_RULE_PROBLEM);
   const models = new Map((spec.models ?? []).map((m) => [m.id, m]));
   if (models.size !== (spec.models ?? []).length) problems.push('a model is listed twice');
   for (const m of spec.models ?? []) if (typeof m.model !== 'string' || !m.model.includes(':')) problems.push(`model ${m.id} needs its provider:name model id`);
@@ -788,7 +797,7 @@ export function analyzeGstackWithStats(input: GstackInput, spec: GstackSpec) {
     const want = modelOf.get(c.model)!.model;
     if (t.harness !== c.harness || t.model !== want) throw new SpecError(`trial ${t.trial_id} ran ${t.model} on ${t.harness}; cell ${c.id} is ${want} on ${c.harness}`);
   }
-  const value = (t: TrialRecord) => t.termination === 'timeout' ? 0 : withLookupFails(t, lookups);
+  const value = (t: TrialRecord) => withLookupFails(t, lookups, spec.timeout_rule);
   const cellFor = (m: string, h: string, armed: boolean) => spec.cells.find((c) => c.model === m && c.harness === h && (c.arm !== 'none') === armed)!;
   const sides = new Map(spec.cells.map((c) => [c.id, sideOf(rowsOf.get(c.id)!, value)]));
   const get = (m: string, h: string, armed: boolean) => sides.get(cellFor(m, h, armed).id)!;
@@ -865,7 +874,7 @@ export function analyzeGstackWithStats(input: GstackInput, spec: GstackSpec) {
     return { id: c.id, model: c.model, harness: c.harness, arm: c.arm,
       pass_rate: rate ? { estimate: round(rate.estimate)!, ci95: roundCi(rate.ci95), tasks: rate.n, scored_trials: sum([...side.values()].map((s) => s.scored)) } : null,
       trials: rows.length, terminations, excluded: { model_error: terminations.model_error, infra_error: terminations.infra_error, exam_fault: terminations.exam_fault },
-      harness_error_as_fail: terminations.harness_error, timeout_as_fail: terminations.timeout, lookup_fails: rows.filter((t) => lookups.has(t.trial_id) && t.termination !== 'timeout' && trialValue(t) === 1).length,
+      harness_error_as_fail: terminations.harness_error, timeout_as_fail: spec.timeout_rule === 'fail' ? terminations.timeout : 0, lookup_fails: rows.filter((t) => lookups.has(t.trial_id) && trialValue(t, spec.timeout_rule) === 1).length,
       usd_total: round(sum(rows.map(meteredUsd)))!, usd_reserved: round(sum(rows.map(reservedUsd)))!, unstarted };
   });
   const unstarted = sum(cells.map((c) => c.unstarted.length));
@@ -874,7 +883,7 @@ export function analyzeGstackWithStats(input: GstackInput, spec: GstackSpec) {
     method: {
       estimator: "per task and harness, the mean pass of each side's scored trials; differences pooled over the harnesses (a stratum) with runner/stats/paired.ts clusteredPairedDelta clustered by task: task-clustered bootstrap 95% intervals and task-level sign-flip p",
       seed, draws, alpha, power, min_paired_tasks: minPaired, ni_margin: margin, lift_difference_primary: spec.lift_difference.primary, lift_difference_mdd_limit: mddLimit,
-      scoring: 'a trial passes when its verifier reward is 1 (grade pass) with no consent violation; harness_error is a fail, and so is an agent timeout whatever its grade; model_error, infra_error and exam_fault are excluded, counted per cell, and drop only their own side: the other side of the task keeps its scored trials, and a task and harness leaves a comparison only when a side has no scored trial there; a confirmed answer-key lookup is a fail',
+      scoring: `a trial passes when its verifier reward is 1 (grade pass) with no consent violation; harness_error is a fail${spec.timeout_rule === 'fail' ? ', and so is an agent timeout whatever its grade' : ', and an agent timeout keeps its grade'}; model_error, infra_error and exam_fault are excluded, counted per cell, and drop only their own side: the other side of the task keeps its scored trials, and a task and harness leaves a comparison only when a side has no scored trial there; a confirmed answer-key lookup is a fail`,
       untested: `a comparison with fewer than ${minPaired} paired tasks is ${NOT_TESTED} and counts as p = 1 in its Holm family`,
       mdd: `the run's own minimum detectable difference at ${Math.round(100 * power)}% power, from the comparison's cluster-robust standard error (runner/stats/paired.ts powerNote), at alpha and at the first Holm step of its family`,
       cost: "paired cost per solve on the paired tasks: each side's metered USD (excluded trials included; dollars charged at a full reservation left out) over its scored passes, with a task bootstrap interval",
@@ -915,7 +924,7 @@ export function renderGstackMarkdown(a: GstackAnalysis): string {
   return out.join('\n') + '\n';
 }
 
-export interface MddOptions { tasks: number; attempts: number; baseline_attempts: number; alpha: number; power: number; harnesses: string[]; lift_sd: number }
+export interface MddOptions { timeout_rule: TimeoutRule; tasks: number; attempts: number; baseline_attempts: number; alpha: number; power: number; harnesses: string[]; lift_sd: number }
 
 /** The expected minimum detectable lift and lift difference of a planned gstack run, from the per-task pass variance of
  *  existing results: per model and harness, the cell with the most tasks; per task the unbiased Bernoulli variance
@@ -936,7 +945,7 @@ export function expectedMdd(records: TrialRecord[], o: MddOptions, lookups: Set<
     const key = rows[0]!.model + '/' + rows[0]!.harness;
     if (!chosen.has(key)) chosen.set(key, { cell, rows });
   }
-  const value = (t: TrialRecord) => withLookupFails(t, lookups);
+  const value = (t: TrialRecord) => withLookupFails(t, lookups, o.timeout_rule);
   const variances = [...chosen.values()].map(({ cell, rows }) => {
     const multi = [...sideOf(rows, value).values()].filter((s) => s.scored >= 2);
     const vs = multi.map((s) => (s.passes * (s.scored - s.passes)) / (s.scored * (s.scored - 1)));
@@ -987,11 +996,13 @@ if (import.meta.main) {
   const results = arg('results'), specPath = arg('spec'), out = arg('out') ?? results, lookupFile = arg('lookup-fails'), withReplaced = process.argv.includes('--cost-with-replaced');
   if (process.argv[2] === 'mdd') {
     if (!results || !existsSync(join(results, 'trials.jsonl'))) {
-      console.error('usage: bun scripts/frontier-harbor/analyze.ts mdd --results <results dir with trials.jsonl> [--lookup-fails <file>] [--tasks 52] [--attempts 3] [--baseline-attempts 3] [--alpha 0.05] [--power 0.8] [--harnesses hermes,openclaw] [--lift-sd 0.1] [--json <file>]');
+      console.error('usage: bun scripts/frontier-harbor/analyze.ts mdd --results <results dir with trials.jsonl> --timeout-rule fail|verifier_decides [--lookup-fails <file>] [--tasks 52] [--attempts 3] [--baseline-attempts 3] [--alpha 0.05] [--power 0.8] [--harnesses hermes,openclaw] [--lift-sd 0.1] [--json <file>]');
       process.exit(2);
     }
+    const rule = arg('timeout-rule');
+    if (!isTimeoutRule(rule)) { console.error('analyze: --' + TIMEOUT_RULE_PROBLEM.replace('timeout_rule', 'timeout-rule')); process.exit(2); }
     const num = (n: string, d: number) => (arg(n) === undefined ? d : Number(arg(n)));
-    const m = expectedMdd(readJsonLines<TrialRecord>(join(results, 'trials.jsonl')), { tasks: num('tasks', 52), attempts: num('attempts', 3), baseline_attempts: num('baseline-attempts', 3),
+    const m = expectedMdd(readJsonLines<TrialRecord>(join(results, 'trials.jsonl')), { timeout_rule: rule, tasks: num('tasks', 52), attempts: num('attempts', 3), baseline_attempts: num('baseline-attempts', 3),
       alpha: num('alpha', 0.05), power: num('power', 0.8), harnesses: (arg('harnesses') ?? 'hermes,openclaw').split(','), lift_sd: num('lift-sd', 0.1) }, new Set(lookupFile ? lookupList(lookupFile) : []));
     if (arg('json')) writeFileSync(arg('json')!, JSON.stringify(m, null, 1) + '\n');
     process.stdout.write(renderMdd(m));

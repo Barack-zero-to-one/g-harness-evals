@@ -1,5 +1,6 @@
 {
   "run_id": "context-folding-2026-11-pilot2",
+  "timeout_rule": "verifier_decides",
   "seed": 20261130,
   "draws": 2000,
   "models": [

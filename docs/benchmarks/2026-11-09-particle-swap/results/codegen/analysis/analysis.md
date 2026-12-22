@@ -1,6 +1,6 @@
 # Frontier harness analysis: particle-swap-2026-11
 
-Method: task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p. Seed 7, 10000 draws, alpha 0.05, non-inferiority margin 15 points. harness_error counts as a fail; model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. 2 trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.
+Method: task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p. Seed 7, 10000 draws, alpha 0.05, non-inferiority margin 15 points. harness_error counts as a fail, and so does an agent timeout whatever its grade (25 trial(s) here passed their tests and count as fails only because they hit the time limit); model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. 2 trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.
 
 ## Verdict tags
 
@@ -21,9 +21,9 @@ Each cell: pass rate [95% CI]; cost per solve [95% CI]; median wall time (conten
 
 | Harness | Opus 5.5 | GPT-6.1 Sol | particle-1 |
 |---|---|---|---|
-| hermes | 79.5% [69.9%, 88.5%]<br>$0.7916 per solve [$0.4945, $1.2156] (metered; $3.1739 charged at reservation left out)<br>395.7 s median (contended)<br>**home** | 84.0% [74.4%, 92.3%]<br>$0.3871 per solve [$0.2915, $0.5036] (metered; $4.2474 charged at reservation left out)<br>470.4 s median (contended)<br>**home** | 59.0% [48.1%, 69.9%]<br>$0.3545 per solve [$0.2215, $0.5457] (metered; $0.0000 charged at reservation left out)<br>936.6 s median (contended)<br>**home** |
-| openclaw | 76.3% [65.4%, 86.5%]<br>$0.8372 per solve [$0.5616, $1.2016] (metered; $0.0000 charged at reservation left out)<br>267.6 s median (contended)<br>**descriptive** | 77.6% [66.7%, 87.2%]<br>$0.4824 per solve [$0.3603, $0.6473] (metered; $13.0683 charged at reservation left out)<br>348.6 s median (contended)<br>**descriptive** | 61.5% [50.6%, 71.8%]<br>$0.3057 per solve [$0.2005, $0.4428] (metered; $0.0000 charged at reservation left out)<br>528.3 s median (contended)<br>**descriptive** |
-| pi | 80.8% [71.2%, 89.7%]<br>$0.5446 per solve [$0.3351, $0.8147] (metered; $0.0000 charged at reservation left out)<br>188.6 s median (contended)<br>**descriptive** | 80.8% [71.2%, 89.7%]<br>$0.2194 per solve [$0.1654, $0.2912] (metered; $2.5991 charged at reservation left out)<br>237.2 s median (contended)<br>**descriptive** | 62.8% [52.6%, 72.4%]<br>$0.1195 per solve [$0.0811, $0.1690] (metered; $0.4609 charged at reservation left out)<br>341.7 s median (contended)<br>**descriptive** |
+| hermes | 76.9% [66.0%, 86.5%]<br>$0.8182 per solve [$0.5015, $1.2936] (metered; $3.1739 charged at reservation left out)<br>395.7 s median (contended)<br>**home** | 83.3% [73.7%, 91.7%]<br>$0.3902 per solve [$0.2925, $0.5104] (metered; $4.2474 charged at reservation left out)<br>470.4 s median (contended)<br>**home** | 55.8% [44.9%, 67.3%]<br>$0.3749 per solve [$0.2290, $0.5885] (metered; $0.0000 charged at reservation left out)<br>936.6 s median (contended)<br>**home** |
+| openclaw | 76.3% [65.4%, 86.5%]<br>$0.8372 per solve [$0.5616, $1.2016] (metered; $0.0000 charged at reservation left out)<br>267.6 s median (contended)<br>**descriptive** | 77.6% [66.7%, 87.2%]<br>$0.4824 per solve [$0.3603, $0.6473] (metered; $13.0683 charged at reservation left out)<br>348.6 s median (contended)<br>**descriptive** | 57.7% [47.4%, 67.9%]<br>$0.3263 per solve [$0.2089, $0.4843] (metered; $0.0000 charged at reservation left out)<br>528.3 s median (contended)<br>**descriptive** |
+| pi | 79.5% [69.9%, 88.5%]<br>$0.5534 per solve [$0.3400, $0.8294] (metered; $0.0000 charged at reservation left out)<br>188.6 s median (contended)<br>**descriptive** | 80.8% [71.2%, 89.7%]<br>$0.2194 per solve [$0.1654, $0.2912] (metered; $2.5991 charged at reservation left out)<br>237.2 s median (contended)<br>**descriptive** | 58.3% [48.1%, 68.6%]<br>$0.1287 per solve [$0.0850, $0.1875] (metered; $0.4609 charged at reservation left out)<br>341.7 s median (contended)<br>**descriptive** |
 
 ## Pairs: cell minus home
 
@@ -31,20 +31,20 @@ Differences are in percentage points. The 90% lower bound is the bootstrap bound
 
 | Model | Cell | Home | Cell / home task mean | Difference [95% CI] | 90% lower bound | Tasks paired (dropped) | p (sign-flip) | Holm p | Non-inferiority p | Holm non-inferiority p | Harness flip [95% CI] | Cost-per-solve ratio [95% CI] | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Opus 5.5 | opus-openclaw | opus-hermes | 76.3% / 79.5% | -3.2 [-12.2, +5.1] | -10.9 | 52 (0) | 0.5669 | no test | 0.0057 | no test | 16.5% [9.4%, 24.6%] | 1.06x [0.82x, 1.44x] | descriptive |
-| Opus 5.5 | opus-pi | opus-hermes | 80.8% / 79.5% | +1.3 [-5.1, +7.7] | -4.5 | 52 (0) | 0.8543 | no test | 0.0001 | no test | 13.7% [7.7%, 20.3%] | 0.69x [0.50x, 0.97x] | descriptive |
-| GPT-6.1 Sol | sol-openclaw | sol-hermes | 77.6% / 84.0% | -6.4 [-12.8, -1.3] | -11.5 | 52 (0) | 0.0603 | no test | 0.0040 | no test | 9.8% [4.5%, 16.0%] | 1.25x [1.01x, 1.53x] | descriptive |
-| GPT-6.1 Sol | sol-pi | sol-hermes | 80.4% / 84.0% | -3.5 [-9.0, +1.6] | -8.0 | 52 (0) | 0.2753 | no test | 0.0001 | no test | 9.5% [5.0%, 14.7%] | 0.57x [0.49x, 0.65x] | descriptive |
-| particle-1 | particle-openclaw | particle-hermes | 61.5% / 59.0% | +2.6 [-8.3, +13.5] | -6.4 | 52 (0) | 0.7353 | no test | 0.0015 | no test | 32.5% [25.0%, 40.2%] | 0.86x [0.57x, 1.33x] | descriptive |
-| particle-1 | particle-pi | particle-hermes | 62.8% / 59.0% | +3.8 [-5.1, +12.8] | -3.2 | 52 (0) | 0.4811 | no test | 0.0001 | no test | 27.8% [21.6%, 34.2%] | 0.34x [0.23x, 0.51x] | descriptive |
+| Opus 5.5 | opus-openclaw | opus-hermes | 76.3% / 76.9% | -0.6 [-10.3, +8.3] | -9.0 | 52 (0) | 1.0000 | no test | 0.0029 | no test | 18.2% [10.5%, 26.9%] | 1.02x [0.78x, 1.41x] | descriptive |
+| Opus 5.5 | opus-pi | opus-hermes | 79.5% / 76.9% | +2.6 [-5.8, +10.3] | -3.8 | 52 (0) | 0.6487 | no test | 0.0001 | no test | 15.8% [9.0%, 23.3%] | 0.68x [0.48x, 0.97x] | descriptive |
+| GPT-6.1 Sol | sol-openclaw | sol-hermes | 77.6% / 83.3% | -5.8 [-12.2, +0.0] | -10.9 | 52 (0) | 0.1123 | no test | 0.0032 | no test | 10.5% [5.1%, 16.7%] | 1.24x [1.01x, 1.51x] | descriptive |
+| GPT-6.1 Sol | sol-pi | sol-hermes | 80.4% / 83.3% | -2.9 [-8.7, +2.6] | -7.7 | 52 (0) | 0.3941 | no test | 0.0001 | no test | 10.1% [5.4%, 15.5%] | 0.56x [0.49x, 0.65x] | descriptive |
+| particle-1 | particle-openclaw | particle-hermes | 57.7% / 55.8% | +1.9 [-9.0, +12.2] | -7.1 | 52 (0) | 0.8213 | no test | 0.0010 | no test | 33.5% [25.9%, 41.2%] | 0.87x [0.56x, 1.37x] | descriptive |
+| particle-1 | particle-pi | particle-hermes | 58.3% / 55.8% | +2.6 [-7.1, +12.2] | -5.8 | 52 (0) | 0.7059 | no test | 0.0001 | no test | 30.3% [23.3%, 37.6%] | 0.34x [0.23x, 0.53x] | descriptive |
 
 ### Power
-- opus-openclaw vs opus-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1237; the observed delta is below that size, so a null result here is not evidence of no effect.
-- opus-pi vs opus-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0958; the observed delta is below that size, so a null result here is not evidence of no effect.
-- sol-openclaw vs sol-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0852; the observed delta is below that size, so a null result here is not evidence of no effect.
-- sol-pi vs sol-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0762; the observed delta is below that size, so a null result here is not evidence of no effect.
-- particle-openclaw vs particle-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1578; the observed delta is below that size, so a null result here is not evidence of no effect.
-- particle-pi vs particle-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1273; the observed delta is below that size, so a null result here is not evidence of no effect.
+- opus-openclaw vs opus-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1369; the observed delta is below that size, so a null result here is not evidence of no effect.
+- opus-pi vs opus-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1142; the observed delta is below that size, so a null result here is not evidence of no effect.
+- sol-openclaw vs sol-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0878; the observed delta is below that size, so a null result here is not evidence of no effect.
+- sol-pi vs sol-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0788; the observed delta is below that size, so a null result here is not evidence of no effect.
+- particle-openclaw vs particle-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1569; the observed delta is below that size, so a null result here is not evidence of no effect.
+- particle-pi vs particle-hermes: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1424; the observed delta is below that size, so a null result here is not evidence of no effect.
 
 ## Noise: rerun flip and harness flip per model
 
@@ -52,9 +52,9 @@ Rerun flip: how often two attempts of the same harness disagree on a task. Harne
 
 | Model | Rerun flip [95% CI] (tasks) | Harness flip [95% CI] (tasks) | Harness minus rerun |
 |---|---|---|---|
-| Opus 5.5 | 11.5% [5.1%, 19.2%] (52) | n/a | n/a |
-| GPT-6.1 Sol | 6.4% [1.3%, 11.5%] (52) | n/a | n/a |
-| particle-1 | 24.4% [16.7%, 33.3%] (52) | n/a | n/a |
+| Opus 5.5 | 10.3% [3.8%, 16.7%] (52) | n/a | n/a |
+| GPT-6.1 Sol | 7.7% [2.6%, 14.1%] (52) | n/a | n/a |
+| particle-1 | 23.1% [15.4%, 32.1%] (52) | n/a | n/a |
 
 ## Drift: home cell attempt 2 minus attempt 1
 
@@ -62,23 +62,23 @@ Attempt 2 of each home cell runs interleaved with the main stage. Flagged when t
 
 | Model | Home cell | Attempt 1 / attempt 2 | Difference [95% CI] | Tasks | Flag |
 |---|---|---|---|---|---|
-| Opus 5.5 | opus-hermes | 82.7% / 78.8% | -3.8 [-15.4, +7.7] | 52 | within threshold |
-| GPT-6.1 Sol | sol-hermes | 86.3% / 86.3% | +0.0 [-7.8, +7.8] | 51 | within threshold |
-| particle-1 | particle-hermes | 63.5% / 57.7% | -5.8 [-17.3, +5.8] | 52 | within threshold |
+| Opus 5.5 | opus-hermes | 78.8% / 76.9% | -1.9 [-11.5, +7.7] | 52 | within threshold |
+| GPT-6.1 Sol | sol-hermes | 84.3% / 86.3% | +2.0 [-5.9, +9.8] | 51 | within threshold |
+| particle-1 | particle-hermes | 59.6% / 53.8% | -5.8 [-17.3, +5.8] | 52 | within threshold |
 
 ## Reliability and exclusions per cell
 
 | Cell | k | pass^k [95% CI] | pass@k [95% CI] | Rerun flip [95% CI] | Tasks / scored trials | Excluded (model / infra / exam) | Harness errors as fails | Lookups as fails | Cap stops | Unstarted | USD total |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Hermes | 3 | 70.6% [56.9%, 82.4%] | 88.2% [78.4%, 96.1%] | 11.5% [5.1%, 19.2%] | 52 / 155 | 1 / 0 / 0 | 15 | 0 | 1 | 0 | $97.3647 metered + $3.1739 reserved |
+| Hermes | 3 | 68.6% [54.9%, 80.4%] | 84.3% [74.5%, 94.1%] | 10.3% [3.8%, 16.7%] | 52 / 155 | 1 / 0 / 0 | 15 | 0 | 1 | 0 | $97.3647 metered + $3.1739 reserved |
 | OpenClaw | 3 | 71.2% [57.7%, 82.7%] | 82.7% [71.2%, 92.3%] | 7.7% [2.6%, 14.1%] | 52 / 156 | 0 / 0 / 0 | 15 | 0 | 0 | 0 | $99.6274 metered + $0.0000 reserved |
-| Pi | 3 | 71.2% [57.7%, 82.7%] | 88.5% [78.8%, 96.2%] | 11.5% [5.1%, 19.2%] | 52 / 156 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $68.6161 metered + $0.0000 reserved |
-| Hermes | 3 | 78.3% [65.2%, 89.1%] | 89.1% [80.4%, 97.8%] | 6.4% [1.3%, 11.5%] | 52 / 150 | 4 / 2 / 0 | 3 | 0 | 4 | 0 | $48.7782 metered + $4.2474 reserved |
+| Pi | 3 | 69.2% [55.8%, 80.8%] | 86.5% [76.9%, 96.2%] | 11.5% [5.1%, 19.2%] | 52 / 156 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $68.6161 metered + $0.0000 reserved |
+| Hermes | 3 | 76.1% [63.0%, 87.0%] | 89.1% [80.4%, 97.8%] | 7.7% [2.6%, 14.1%] | 52 / 150 | 4 / 2 / 0 | 3 | 0 | 4 | 0 | $48.7782 metered + $4.2474 reserved |
 | OpenClaw | 3 | 68.6% [54.9%, 80.4%] | 84.3% [74.5%, 94.1%] | 10.3% [3.8%, 16.7%] | 52 / 155 | 0 / 1 / 0 | 4 | 0 | 0 | 0 | $57.8890 metered + $13.0683 reserved |
 | Pi | 3 | 72.5% [60.8%, 84.3%] | 88.2% [78.4%, 96.1%] | 10.3% [3.8%, 16.7%] | 52 / 155 | 1 / 0 / 0 | 0 | 0 | 1 | 0 | $27.4231 metered + $2.5991 reserved |
-| Hermes | 3 | 42.3% [28.8%, 55.8%] | 78.8% [67.3%, 88.5%] | 24.4% [16.7%, 33.3%] | 52 / 156 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $32.6133 metered + $0.0000 reserved |
-| OpenClaw | 3 | 41.2% [27.5%, 54.9%] | 78.4% [66.7%, 88.2%] | 24.4% [15.4%, 33.3%] | 52 / 155 | 1 / 0 / 0 | 2 | 0 | 1 | 0 | $29.0397 metered + $0.0000 reserved |
-| Pi | 3 | 40.4% [26.9%, 53.8%] | 80.8% [69.2%, 90.4%] | 26.9% [17.9%, 35.9%] | 52 / 156 | 0 / 0 / 0 | 1 | 1 | 0 | 0 | $11.7111 metered + $0.4609 reserved |
+| Hermes | 3 | 40.4% [26.9%, 53.8%] | 75.0% [63.5%, 86.5%] | 23.1% [15.4%, 32.1%] | 52 / 156 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $32.6133 metered + $0.0000 reserved |
+| OpenClaw | 3 | 33.3% [21.6%, 47.1%] | 78.4% [66.7%, 88.2%] | 29.5% [20.5%, 38.5%] | 52 / 155 | 1 / 0 / 0 | 2 | 0 | 1 | 0 | $29.0397 metered + $0.0000 reserved |
+| Pi | 3 | 36.5% [23.1%, 50.0%] | 78.8% [67.3%, 88.5%] | 28.2% [19.2%, 37.2%] | 52 / 156 | 0 / 0 / 0 | 1 | 1 | 0 | 0 | $11.7111 metered + $0.4609 reserved |
 
 ## Model swap: particle against opus, sol in the same harnesses
 
@@ -88,34 +88,34 @@ d is frontier minus particle pass per task, paired within a harness; a primary c
 
 | Call | Harnesses | Tasks / pairs / clusters | Attempts (particle / frontier) | particle / frontier task mean | d [95% CI] | particle worse / better / tied | Informative pairs | Non-inferiority p (Holm) | Superiority p (Holm) | Label |
 |---|---|---|---|---|---|---|---|---|---|---|
-| codegen/opus | hermes, openclaw, pi | 52 / 156 / 52 | 467 / 467 | 61.1% / 78.8% | +17.7 [+7.7, +27.8] | 64 / 17 / 75 | 88 (56.4%) | 0.9338 (1.0000) | 0.0011 (0.0055) | **frontier better** |
-| codegen/sol | hermes, openclaw, pi | 52 / 156 / 52 | 467 / 460 | 61.1% / 80.8% | +19.7 [+9.4, +29.7] | 65 / 20 / 71 | 89 (57.0%) | 0.9703 (1.0000) | 0.0001 (0.0006) | **frontier better** |
+| codegen/opus | hermes, openclaw, pi | 52 / 156 / 52 | 467 / 467 | 57.3% / 77.6% | +20.3 [+10.0, +30.3] | 70 / 17 / 69 | 92 (59.0%) | 0.9767 (1.0000) | 0.0003 (0.0015) | **frontier better** |
+| codegen/sol | hermes, openclaw, pi | 52 / 156 / 52 | 467 / 460 | 57.3% / 80.6% | +23.3 [+13.0, +33.8] | 71 / 18 / 67 | 95 (60.9%) | 0.9948 (1.0000) | 0.0001 (0.0006) | **frontier better** |
 
 Cost per solved task: each arm's trial records' usage.usd over every trial of the paired tasks (excluded ones included), over scored passes; the trial-record figure, not the proxy-log cell totals.
 
 | Call | particle cost per solved task [95% CI] | Frontier cost per solved task [95% CI] | particle to frontier cost ratio [95% CI] | pass^k per cell [95% CI] | Leak rate particle / frontier, difference [95% CI] |
 |---|---|---|---|---|---|
-| codegen/opus | $0.2590 [$0.1795, $0.3578] | $0.7304 [$0.4730, $1.0529] | 0.35x [0.27x, 0.49x] | particle-hermes k=3: 42.3% [28.8%, 55.8%] (52 tasks)<br>opus-hermes k=3: 70.6% [56.9%, 82.4%] (51 tasks, 1 with fewer attempts left out)<br>particle-openclaw k=3: 41.2% [27.5%, 54.9%] (51 tasks, 1 with fewer attempts left out)<br>opus-openclaw k=3: 71.2% [57.7%, 82.7%] (52 tasks)<br>particle-pi k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>opus-pi k=3: 71.2% [57.7%, 82.7%] (52 tasks) | n/a |
-| codegen/sol | $0.2590 [$0.1795, $0.3578] | $0.4151 [$0.2945, $0.5851] | 0.62x [0.40x, 0.90x] | particle-hermes k=3: 42.3% [28.8%, 55.8%] (52 tasks)<br>sol-hermes k=3: 78.3% [65.2%, 89.1%] (46 tasks, 6 with fewer attempts left out)<br>particle-openclaw k=3: 41.2% [27.5%, 54.9%] (51 tasks, 1 with fewer attempts left out)<br>sol-openclaw k=3: 68.6% [54.9%, 80.4%] (51 tasks, 1 with fewer attempts left out)<br>particle-pi k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>sol-pi k=3: 72.5% [60.8%, 84.3%] (51 tasks, 1 with fewer attempts left out) | n/a |
+| codegen/opus | $0.2765 [$0.1877, $0.3906] | $0.7425 [$0.4786, $1.0768] | 0.37x [0.28x, 0.51x] | particle-hermes k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>opus-hermes k=3: 68.6% [54.9%, 80.4%] (51 tasks, 1 with fewer attempts left out)<br>particle-openclaw k=3: 33.3% [21.6%, 47.1%] (51 tasks, 1 with fewer attempts left out)<br>opus-openclaw k=3: 71.2% [57.7%, 82.7%] (52 tasks)<br>particle-pi k=3: 36.5% [23.1%, 50.0%] (52 tasks)<br>opus-pi k=3: 69.2% [55.8%, 80.8%] (52 tasks) | n/a |
+| codegen/sol | $0.2765 [$0.1877, $0.3906] | $0.4162 [$0.2949, $0.5865] | 0.66x [0.42x, 0.98x] | particle-hermes k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>sol-hermes k=3: 76.1% [63.0%, 87.0%] (46 tasks, 6 with fewer attempts left out)<br>particle-openclaw k=3: 33.3% [21.6%, 47.1%] (51 tasks, 1 with fewer attempts left out)<br>sol-openclaw k=3: 68.6% [54.9%, 80.4%] (51 tasks, 1 with fewer attempts left out)<br>particle-pi k=3: 36.5% [23.1%, 50.0%] (52 tasks)<br>sol-pi k=3: 72.5% [60.8%, 84.3%] (51 tasks, 1 with fewer attempts left out) | n/a |
 
 ### Secondary calls (one harness)
 
 | Call | Harnesses | Tasks / pairs / clusters | Attempts (particle / frontier) | particle / frontier task mean | d [95% CI] | particle worse / better / tied | Informative pairs | Non-inferiority p (Holm) | Superiority p (Holm) | Label |
 |---|---|---|---|---|---|---|---|---|---|---|
-| codegen/opus/hermes | hermes | 52 / 52 / 52 | 156 / 155 | 59.0% / 79.5% | +20.5 [+8.3, +32.1] | 22 / 5 / 25 | 30 (57.7%) | 0.9589 (1.0000) | 0.0010 (0.0030) | **frontier better** |
-| codegen/opus/openclaw | openclaw | 52 / 52 / 52 | 155 / 156 | 61.5% / 76.3% | +14.7 [+3.2, +26.3] | 19 / 6 / 27 | 27 (51.9%) | 0.7906 (1.0000) | 0.0116 (0.0116) | **frontier better** |
-| codegen/opus/pi | pi | 52 / 52 / 52 | 156 / 156 | 62.8% / 80.8% | +17.9 [+7.1, +28.8] | 23 / 6 / 23 | 31 (59.6%) | 0.9222 (1.0000) | 0.0020 (0.0040) | **frontier better** |
-| codegen/sol/hermes | hermes | 52 / 52 / 52 | 156 / 150 | 59.0% / 84.0% | +25.0 [+12.2, +37.8] | 23 / 6 / 23 | 30 (57.7%) | 0.9894 (1.0000) | 0.0005 (0.0015) | **frontier better** |
-| codegen/sol/openclaw | openclaw | 52 / 52 / 52 | 155 / 155 | 61.5% / 77.6% | +16.0 [+5.1, +26.9] | 19 / 7 / 26 | 28 (53.8%) | 0.8575 (1.0000) | 0.0026 (0.0026) | **frontier better** |
-| codegen/sol/pi | pi | 52 / 52 / 52 | 156 / 155 | 62.8% / 80.8% | +17.9 [+7.1, +28.8] | 23 / 7 / 22 | 31 (59.6%) | 0.9237 (1.0000) | 0.0009 (0.0018) | **frontier better** |
+| codegen/opus/hermes | hermes | 52 / 52 / 52 | 156 / 155 | 55.8% / 76.9% | +21.2 [+9.0, +33.3] | 22 / 6 / 24 | 30 (57.7%) | 0.9632 (1.0000) | 0.0013 (0.0026) | **frontier better** |
+| codegen/opus/openclaw | openclaw | 52 / 52 / 52 | 155 / 156 | 57.7% / 76.3% | +18.6 [+6.4, +30.1] | 23 / 6 / 23 | 31 (59.6%) | 0.9230 (1.0000) | 0.0021 (0.0026) | **frontier better** |
+| codegen/opus/pi | pi | 52 / 52 / 52 | 156 / 156 | 58.3% / 79.5% | +21.2 [+10.3, +32.1] | 25 / 5 / 22 | 31 (59.6%) | 0.9785 (1.0000) | 0.0005 (0.0015) | **frontier better** |
+| codegen/sol/hermes | hermes | 52 / 52 / 52 | 156 / 150 | 55.8% / 83.3% | +27.6 [+14.7, +40.4] | 24 / 6 / 22 | 31 (59.6%) | 0.9963 (1.0000) | 0.0003 (0.0006) | **frontier better** |
+| codegen/sol/openclaw | openclaw | 52 / 52 / 52 | 155 / 155 | 57.7% / 77.6% | +19.9 [+9.0, +30.8] | 22 / 6 / 24 | 31 (59.6%) | 0.9601 (1.0000) | 0.0007 (0.0007) | **frontier better** |
+| codegen/sol/pi | pi | 52 / 52 / 52 | 156 / 155 | 58.3% / 80.8% | +22.4 [+10.9, +34.0] | 25 / 6 / 21 | 33 (63.5%) | 0.9850 (1.0000) | 0.0001 (0.0003) | **frontier better** |
 
 Cost per solved task: each arm's trial records' usage.usd over every trial of the paired tasks (excluded ones included), over scored passes; the trial-record figure, not the proxy-log cell totals.
 
 | Call | particle cost per solved task [95% CI] | Frontier cost per solved task [95% CI] | particle to frontier cost ratio [95% CI] | pass^k per cell [95% CI] | Leak rate particle / frontier, difference [95% CI] |
 |---|---|---|---|---|---|
-| codegen/opus/hermes | $0.3545 [$0.2197, $0.5419] | $0.8174 [$0.4947, $1.2765] | 0.43x [0.28x, 0.68x] | particle-hermes k=3: 42.3% [28.8%, 55.8%] (52 tasks)<br>opus-hermes k=3: 70.6% [56.9%, 82.4%] (51 tasks, 1 with fewer attempts left out) | n/a |
-| codegen/opus/openclaw | $0.3057 [$0.2016, $0.4426] | $0.8372 [$0.5539, $1.1911] | 0.37x [0.27x, 0.52x] | particle-openclaw k=3: 41.2% [27.5%, 54.9%] (51 tasks, 1 with fewer attempts left out)<br>opus-openclaw k=3: 71.2% [57.7%, 82.7%] (52 tasks) | n/a |
-| codegen/opus/pi | $0.1242 [$0.0838, $0.1789] | $0.5446 [$0.3328, $0.8019] | 0.23x [0.16x, 0.33x] | particle-pi k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>opus-pi k=3: 71.2% [57.7%, 82.7%] (52 tasks) | n/a |
-| codegen/sol/hermes | $0.3545 [$0.2197, $0.5419] | $0.4208 [$0.3066, $0.5663] | 0.84x [0.53x, 1.28x] | particle-hermes k=3: 42.3% [28.8%, 55.8%] (52 tasks)<br>sol-hermes k=3: 78.3% [65.2%, 89.1%] (46 tasks, 6 with fewer attempts left out) | n/a |
-| codegen/sol/openclaw | $0.3057 [$0.2016, $0.4426] | $0.5913 [$0.3821, $0.9178] | 0.52x [0.29x, 0.86x] | particle-openclaw k=3: 41.2% [27.5%, 54.9%] (51 tasks, 1 with fewer attempts left out)<br>sol-openclaw k=3: 68.6% [54.9%, 80.4%] (51 tasks, 1 with fewer attempts left out) | n/a |
-| codegen/sol/pi | $0.1242 [$0.0838, $0.1789] | $0.2402 [$0.1744, $0.3248] | 0.52x [0.35x, 0.72x] | particle-pi k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>sol-pi k=3: 72.5% [60.8%, 84.3%] (51 tasks, 1 with fewer attempts left out) | n/a |
+| codegen/opus/hermes | $0.3749 [$0.2283, $0.5821] | $0.8449 [$0.5037, $1.3589] | 0.44x [0.28x, 0.71x] | particle-hermes k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>opus-hermes k=3: 68.6% [54.9%, 80.4%] (51 tasks, 1 with fewer attempts left out) | n/a |
+| codegen/opus/openclaw | $0.3263 [$0.2102, $0.4849] | $0.8372 [$0.5539, $1.1911] | 0.39x [0.28x, 0.56x] | particle-openclaw k=3: 33.3% [21.6%, 47.1%] (51 tasks, 1 with fewer attempts left out)<br>opus-openclaw k=3: 71.2% [57.7%, 82.7%] (52 tasks) | n/a |
+| codegen/opus/pi | $0.1338 [$0.0877, $0.1981] | $0.5534 [$0.3363, $0.8153] | 0.24x [0.17x, 0.35x] | particle-pi k=3: 36.5% [23.1%, 50.0%] (52 tasks)<br>opus-pi k=3: 69.2% [55.8%, 80.8%] (52 tasks) | n/a |
+| codegen/sol/hermes | $0.3749 [$0.2283, $0.5821] | $0.4242 [$0.3077, $0.5732] | 0.88x [0.55x, 1.36x] | particle-hermes k=3: 40.4% [26.9%, 53.8%] (52 tasks)<br>sol-hermes k=3: 76.1% [63.0%, 87.0%] (46 tasks, 6 with fewer attempts left out) | n/a |
+| codegen/sol/openclaw | $0.3263 [$0.2102, $0.4849] | $0.5913 [$0.3821, $0.9178] | 0.55x [0.31x, 0.94x] | particle-openclaw k=3: 33.3% [21.6%, 47.1%] (51 tasks, 1 with fewer attempts left out)<br>sol-openclaw k=3: 68.6% [54.9%, 80.4%] (51 tasks, 1 with fewer attempts left out) | n/a |
+| codegen/sol/pi | $0.1338 [$0.0877, $0.1981] | $0.2402 [$0.1744, $0.3248] | 0.56x [0.37x, 0.80x] | particle-pi k=3: 36.5% [23.1%, 50.0%] (52 tasks)<br>sol-pi k=3: 72.5% [60.8%, 84.3%] (51 tasks, 1 with fewer attempts left out) | n/a |

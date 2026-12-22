@@ -1275,7 +1275,7 @@
       "split": "dev",
       "public": true,
       "effort_label": "effort-pinned: high",
-      "lead": "23 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 7.5 to 13.3 points (8.7 to 15.3 at the first Holm step). Each harness is compared only with its model's home harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol.",
+      "lead": "22 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.4 to 13.3 points (7.4 to 15.3 at the first Holm step). Each harness is compared only with its model's home harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol.",
       "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
       "x_label": "Cost per solved task (USD)",
       "y_label": "Pass rate (%)",
@@ -1283,23 +1283,24 @@
       "caveats": [
         "Dev tasks at these pins (public): a result here is not a held-out confirmation.",
         "Claude Code on Opus is near the ceiling (90.4% at stage 0), so there is little room above it.",
-        "353 of the 896 trials (kept sample included) hit a GitHub outage at grade time and 351 were rerun once; under amendment 4's classification alone three calls change (OpenClaw on Opus, OpenClaw on Sol, Pi on Sol).",
-        "OpenClaw on Opus's behind call depends on two choices: with every provider refusal removed, or under amendment 4's outage classification alone, it is inconclusive.",
+        "353 of the 896 trials (kept sample included) hit a GitHub outage at grade time and 351 were rerun once; under amendment 4's classification alone two calls change (OpenClaw on Sol, Pi on Sol).",
+        "OpenClaw on Opus is inconclusive against Claude Code, not a tie: -11.5 points [-21.2, -2.9], with a Holm-adjusted p of 0.072 for a difference and 0.235 for being within 15 points. It was published as behind until the 2026-12-22 correction.",
         "Trials ran 4 at a time per VM, so time per trial is contended.",
-        "Pi's pairs have 51 tasks: on pytorch-model-recovery Pi exited before sending any model request, so the preregistered rules leave that task out of both Pi comparisons. Scored as Pi fails, Pi passes 79.8% [69.2%, 89.4%] on Opus and 78.8% [68.3%, 88.5%] on Sol, and both stay within 15 points of the home harness, on Opus only just (Holm-adjusted p 0.043) (docs/corrections/2026-11-10/README.md).",
+        "Pi's pairs have 51 tasks: on pytorch-model-recovery Pi exited before sending any model request, so the preregistered rules leave that task out of both Pi comparisons. Scored as Pi fails, Pi passes 77.9% [67.3%, 87.5%] on Opus and 78.8% [68.3%, 88.5%] on Sol, and both stay within 15 points of the home harness (Holm-adjusted p 0.026 on Opus).",
         "4 Hermes trials (2 in these cells, 2 in the kept sample) are scored as fails after a reader blind to the harness confirmed they received the answer key through Hermes's web tools (one through a delegate_task sub-agent).",
         "Every cell is a plain harness: no gstack, no gbrain.",
         "Cost per solved task is the cell's recorded spend at list price through our metering proxy (excluded trials included) divided by its scored passes, leaving out the 351 outage runs a rerun replaced, whose passes are not counted either; the outage hit every cell but Codex. The report also gives the figure with all spend. Cost per trial divides the same spend by the cell's recorded trials.",
         "Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking.",
         "Corrected 2026-11-09 (docs/corrections/2026-11-09/README.md): without reservation charges for streams that never finished, cost per solved task on Sol is Codex $0.31 [$0.23, $0.40], Hermes Agent $0.38 [$0.29, $0.51] and OpenClaw $0.50 [$0.37, $0.68]. No call changes. The README's ranks are computed from the costs after this correction and the 2026-11-10 one, and on Sol they stay Pi 1, Codex 2, Hermes Agent 3 and OpenClaw 4.",
-        "Corrected 2026-11-10 (docs/corrections/2026-11-10/README.md): our egress sidecar cut Hermes Agent's slow, non-streamed calls on Sol at 15 s, and the run still paid for them. With all 39 cut charges removed (the upper bound; only 7 were resent), Hermes Agent's cost per solved task on Sol is $0.4247 [$0.3052, $0.5854], or $0.3741 [$0.2813, $0.4964] with the 2026-11-09 correction too; with only the 7 resent charges removed (the lower bound) it is $0.4313 [$0.3108, $0.5940]. No other cell was cut, and no call or rank changes."
+        "Corrected 2026-11-10 (docs/corrections/2026-11-10/README.md): our egress sidecar cut Hermes Agent's slow, non-streamed calls on Sol at 15 s, and the run still paid for them. With all 39 cut charges removed (the upper bound; only 7 were resent), Hermes Agent's cost per solved task on Sol is $0.4247 [$0.3052, $0.5854], or $0.3741 [$0.2813, $0.4964] with the 2026-11-09 correction too; with only the 7 resent charges removed (the lower bound) it is $0.4313 [$0.3108, $0.5940]. No other cell was cut, and no call or rank changes.",
+        "Corrected 2026-12-22 (docs/corrections/2026-12-22/README.md): five trials here ran out of time but passed their tests, and we had counted them as passes. The run's plan counts a time limit as a fail. OpenClaw on Opus moves from behind to inconclusive, and the pass rates and costs per solved task of Claude Code, OpenClaw and Pi on Opus change. Nothing on Sol changes."
       ],
       "cant_run": [],
       "design": {
         "tasks": 52,
-        "same_everywhere": 23,
+        "same_everywhere": 22,
         "detectable_gap_pts": [
-          7.4919,
+          6.382599999999999,
           13.2524
         ],
         "tested": "November 2026"
@@ -1310,10 +1311,10 @@
         "cost_label": "Cost per solved task",
         "name": "Coding: harnesses on a fixed model",
         "question": "With the model held fixed, which harness solves more for less?",
-        "answer": "Lowest cost per solved task (none clearly cheaper on the same model): Claude Code and Pi on Claude Opus 5.5; Pi on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 fell clearly behind on pass rate.",
+        "answer": "Lowest cost per solved task (none clearly cheaper on the same model): Claude Code on Claude Opus 5.5; Pi on GPT-6.1 Sol. No harness fell clearly behind in the planned pass-rate tests. Pi + Claude Opus 5.5 costs about the same but does not share first place, because its pass rate is clearly below the leader's on the tasks both ran.",
         "how": "8 setups (2 models, 5 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026.",
         "limits": [
-          "These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed."
+          "These are public practice tasks, not a held-back test set. 22 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 6.4 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed."
         ]
       },
       "rows": [
@@ -1324,17 +1325,17 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.884615,
+          "pass_rate": 0.865385,
           "pass_ci95": [
-            0.798077,
-            0.961538
+            0.778846,
+            0.942308
           ],
-          "passes": 91,
+          "passes": 89,
           "scored": 103,
-          "usd_per_solved": 0.6284,
+          "usd_per_solved": 0.6425,
           "usd_per_solved_ci95": [
-            0.4117,
-            0.8929
+            0.4175,
+            0.9184
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -1343,16 +1344,16 @@
           "rank": 1,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.0314,
+            "ratio": 1.0297,
             "ci95": [
-              0.8537,
-              1.3283
+              0.8478,
+              1.3405
             ],
             "note": null
           },
           "pass_guarded": false,
-          "call": "at most 15 points ahead of Hermes Agent, Pi; ahead of OpenClaw",
-          "call_plain": "Hermes Agent and Pi each stay within 15 points of it. Clearly higher pass rate than OpenClaw",
+          "call": "at most 15 points ahead of Hermes Agent, Pi; can't tell apart from OpenClaw",
+          "call_plain": "Hermes Agent and Pi each stay within 15 points of it. Too close to call against OpenClaw",
           "caveats": []
         },
         {
@@ -1381,10 +1382,10 @@
           "rank": 3,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.4569,
+            "ratio": 1.4218,
             "ci95": [
-              1.0494,
-              2.0233
+              1.031,
+              1.9827
             ],
             "note": null
           },
@@ -1400,17 +1401,17 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.759615,
+          "pass_rate": 0.75,
           "pass_ci95": [
-            0.644231,
-            0.865385
+            0.634615,
+            0.855769
           ],
-          "passes": 79,
+          "passes": 78,
           "scored": 104,
-          "usd_per_solved": 0.8796,
+          "usd_per_solved": 0.8909,
           "usd_per_solved_ci95": [
-            0.5715,
-            1.2911
+            0.5718,
+            1.3271
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -1419,16 +1420,16 @@
           "rank": 3,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.4503,
+            "ratio": 1.434,
             "ci95": [
-              1.1761,
-              1.8987
+              1.1662,
+              1.8761
             ],
             "note": null
           },
           "pass_guarded": false,
-          "call": "behind Claude Code",
-          "call_plain": "Clearly lower pass rate than Claude Code",
+          "call": "can't tell apart from Claude Code",
+          "call_plain": "Too close to call against Claude Code",
           "caveats": []
         },
         {
@@ -1438,26 +1439,26 @@
           "model": "Opus 5.5",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.813725,
+          "pass_rate": 0.794118,
           "pass_ci95": [
-            0.715686,
-            0.901961
+            0.696078,
+            0.882353
           ],
-          "passes": 83,
+          "passes": 81,
           "scored": 102,
-          "usd_per_solved": 0.6193,
+          "usd_per_solved": 0.6346,
           "usd_per_solved_ci95": [
-            0.3465,
-            0.9499
+            0.3514,
+            0.9903
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
           "usd_per_trial": 0.4943,
           "wall_median_s": 196.4,
-          "rank": 1,
+          "rank": 2,
           "cheapest": true,
           "vs_cheapest": null,
-          "pass_guarded": false,
+          "pass_guarded": true,
           "call": "within 15 points of Claude Code",
           "call_plain": "Keeps up with Claude Code (pass rate no more than 15 points lower)",
           "caveats": []
@@ -4776,8 +4777,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that on Claude Code 2.1.322, Fable 5.2 solves about as many of these coding tasks as Opus 5.5 but still costs about 2.8 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 82.7%...",
-      "summary_plain": "We learned that on Claude Code 2.1.322, Fable 5.2 solves about as many of these coding tasks as Opus 5.5 but still costs about 2.8 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 82.7%...",
+      "summary": "> Correction, 2026-12-22: this run does not show that Fable 5.2 solves about as many tasks as Opus 5.5. Our scoring counted ten attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail...",
+      "summary_plain": "> Correction, 2026-12-22: this run does not show that Fable 5.2 solves about as many tasks as Opus 5.5. Our scoring counted ten attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md",
       "also": [],
@@ -4812,8 +4813,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that Fable 5.2 solved fewer coding tasks than Opus 5.5 and cost about 3 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 78.8% of the 52 tasks and Opus 5.5 solved 89.4%. Fable...",
-      "summary_plain": "We learned that Fable 5.2 solved fewer coding tasks than Opus 5.5 and cost about 3 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code. Fable 5.2 solved 78.8% of the 52 tasks and Opus 5.5 solved 89.4%. Fable...",
+      "summary": "> Correction, 2026-12-22: Fable 5.2 is further behind Opus 5.5 than first published, and its small lead over Fable 5.1 shrank. Our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time...",
+      "summary_plain": "> Correction, 2026-12-22: Fable 5.2 is further behind Opus 5.5 than first published, and its small lead over Fable 5.1 shrank. Our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-fable-5-2-coding/report.md",
       "also": [],
@@ -4866,8 +4867,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that Opus 5.5 and GPT-6.1 Sol were detectably better than particle-1 on coding tasks in Hermes, OpenClaw and Pi, by 17.7 and 19.7 points, and the run did not show particle-1 within 10 points of either. You should keep coding work on a frontier...",
-      "summary_plain": "We learned that Opus 5.5 and GPT-6.1 Sol were detectably better than particle-1 on coding tasks in Hermes, OpenClaw and Pi, by 17.7 and 19.7 points, and the run did not show particle-1 within 10 points of either. You should keep coding work on a frontier...",
+      "summary": "> Correction, 2026-12-22: the gaps to particle-1 are wider than first published, and every call keeps its label. Our scoring counted trials that ran out of time as passes when their tests passed anyway. This run's plan says a time limit is a fail...",
+      "summary_plain": "> Correction, 2026-12-22: the gaps to particle-1 are wider than first published, and every call keeps its label. Our scoring counted tries that ran out of time as passes when their tests passed anyway. This run's plan says a time limit is a fail...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-particle-swap/report.md",
       "also": [],
@@ -4918,10 +4919,10 @@
       "category": "coding",
       "grade": "frontier",
       "status": "reported",
-      "verdict": "CUT-CANDIDATE",
-      "verdict_quote": "Why null? verdict: CUT-CANDIDATE (OpenClaw on Opus)",
-      "summary": "Public Terminal-Bench 2.1 dev tasks through Harbor, preregistered in #329. CUT-CANDIDATE names OpenClaw on Opus. On the scoreboard as the main entry for its task set.",
-      "summary_plain": "Public Terminal-Bench 2.1 dev tasks through Harbor, planned before the run in #329. CUT-CANDIDATE names OpenClaw on Opus. On the scoreboard as the main entry for its task set.",
+      "verdict": "FIX-METHOD",
+      "verdict_quote": "Why null? verdict: FIX-METHOD (OpenClaw on Opus)",
+      "summary": "Public Terminal-Bench 2.1 dev tasks through Harbor, preregistered in #329. FIX-METHOD names OpenClaw on Opus, which reads inconclusive since the 2026-12-22 correction (published as CUT-CANDIDATE). On the scoreboard as the main entry for its task set.",
+      "summary_plain": "Public Terminal-Bench 2.1 dev tasks through Harbor, planned before the run in #329. FIX-METHOD names OpenClaw on Opus, which reads inconclusive since the 2026-12-22 correction (published as CUT-CANDIDATE). On the scoreboard as the main entry for its task set.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-07-frontier-harness/report.md",
       "also": [],
@@ -5820,18 +5821,18 @@
       "kind": "setup",
       "headline": "Claude Code + Claude Opus 5.5",
       "pick_note": null,
-      "glance": "88.5% pass rate at $0.63 per solved task",
-      "limit": "Can miss pass-rate gaps under 7.5 to 13.3 points",
+      "glance": "86.5% pass rate at $0.64 per solved task",
+      "limit": "Can miss pass-rate gaps under 6.4 to 13.3 points",
       "stats": [
         {
           "label": "Pass rate",
-          "value": "88.5%",
-          "detail": "95% range 79.8% to 96.2%, 91 of 103 tries"
+          "value": "86.5%",
+          "detail": "95% range 77.9% to 94.2%, 89 of 103 tries"
         },
         {
           "label": "Cost per solved task",
-          "value": "$0.63",
-          "detail": "95% range $0.41 to $0.89"
+          "value": "$0.64",
+          "detail": "95% range $0.42 to $0.92"
         },
         {
           "label": "Typical time per try",
@@ -5839,7 +5840,7 @@
           "detail": "median, 252 seconds; rough, 4 tries shared a machine"
         }
       ],
-      "why": "Highest pass rate of the 8 model and harness pairs in our core coding comparison, with no clear cost difference from the cheapest harness on the same model (1.03x the cost of Pi, 95% range 0.85x to 1.33x). The two models were not compared with each other here, so its 8.1-point lead over Pi + GPT-6.1 Sol is an observed difference with no head-to-head verdict. Pi + GPT-6.1 Sol costs 0.37x as much per solved task.",
+      "why": "Highest pass rate of the 8 model and harness pairs in our core coding comparison, with no clear cost difference from the cheapest harness on the same model (1.03x the cost of Pi, 95% range 0.85x to 1.34x). The two models were not compared with each other here, so its 6.1-point lead over Pi + GPT-6.1 Sol is an observed difference with no head-to-head verdict. Pi + GPT-6.1 Sol costs 0.36x as much per solved task.",
       "alternatives": [
         {
           "when": "Cost matters most",
@@ -5850,7 +5851,7 @@
         {
           "when": "Speed matters most",
           "use": "Pi + Claude Opus 5.5",
-          "numbers": "3.3 min per try, 81.4% pass rate, $0.62 per solved task",
+          "numbers": "3.3 min per try, 79.4% pass rate, $0.63 per solved task",
           "row_id": "opus-pi"
         },
         {
@@ -5858,16 +5859,10 @@
           "use": "Codex + GPT-6.1 Sol",
           "numbers": "83.7% pass rate, $0.31 per solved task, 1.35x the cost of Pi on the same model",
           "row_id": "sol-codex"
-        },
-        {
-          "when": "Weakest here",
-          "use": "OpenClaw + Claude Opus 5.5",
-          "numbers": "76.0% pass rate, clearly lower pass rate than Claude Code. That verdict turns into too close to call if provider refusals are removed or the outage reruns are classified the other way",
-          "row_id": "opus-openclaw"
         }
       ],
       "watch_out": [
-        "These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.",
+        "These are public practice tasks, not a held-back test set. 22 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 6.4 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.",
         "Cost per solved task leaves out 351 runs that hit a GitHub outage and were rerun. The report also gives the figure with all spend.",
         "Measured in November 2026 on Claude Opus 5.5 and GPT-6.1 Sol, every harness installed as it ships, with no add-ons, at the same high reasoning effort."
       ],
@@ -5877,7 +5872,6 @@
       "correction": null,
       "disclosure": null,
       "also_disclosed": [
-        "OpenClaw",
         "OpenAI"
       ]
     },

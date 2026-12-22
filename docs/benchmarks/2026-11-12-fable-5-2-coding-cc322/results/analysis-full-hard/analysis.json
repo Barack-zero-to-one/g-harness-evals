@@ -16,6 +16,7 @@
     "pytorch-model-recovery",
     "query-optimize"
   ],
+  "timeout_rule": "fail",
   "options": {
     "seed": 20261109,
     "draws": 10000

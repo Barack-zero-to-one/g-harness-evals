@@ -85,7 +85,7 @@ import { readUsageLines } from './truncation-recovery.ts';
 import { trialDir } from './trial-dir.ts';
 import { offeredTools } from './web-tools-check.ts';
 import { scanTrial } from './recognition.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { isTimeoutRule, TIMEOUT_RULE_PROBLEM, trialValue, type TimeoutRule } from '../matrix-analysis.ts';
 import type { TrialRecord } from '../../runner/contracts.ts';
 
 export const AUDIT_SCHEMA = 'd1-context-audit/3';
@@ -103,7 +103,7 @@ export const OPENCLAW_LOG = 'openclaw.txt';
 const ENGINE: Record<Arm, string | null> = { plain: null, fold: 'he-fold', api: 'he-ctxapi' };
 
 export interface D1Cell { id: string; harness: string; model: string; arm: Arm; budget: number; descriptive?: boolean; attempts?: number }
-export interface D1Spec { run_id: string; seed: number; draws: number; models: Array<{ id: string; label: string; api_untested?: string }>; cells: D1Cell[]; order: string[] }
+export interface D1Spec { run_id: string; timeout_rule: TimeoutRule; seed: number; draws: number; models: Array<{ id: string; label: string; api_untested?: string }>; cells: D1Cell[]; order: string[] }
 
 export interface FoldCounts { compacts: number; fold_compacts: number; fallbacks: number; fallbacks_after_full_fold: number; folds: number; fold_events: number; folded_total: number; unfold_found: number; unfold_not_found: number }
 export interface ApiCounts { cues: number; calls: number; applied: number; forces: number; model_compacts: number; runtime_fallback: number; called: boolean }
@@ -137,6 +137,7 @@ export function loadSpec(path: string): D1Spec {
   const s = JSON.parse(readFileSync(path, 'utf8')) as D1Spec;
   const problems: string[] = [];
   if (typeof s.run_id !== 'string' || !s.run_id) problems.push('no run_id');
+  if (!isTimeoutRule(s.timeout_rule)) problems.push(TIMEOUT_RULE_PROBLEM);
   if (!Number.isSafeInteger(s.seed)) problems.push('seed must be an integer');
   if (!Number.isSafeInteger(s.draws) || s.draws < 1000) problems.push('draws must be an integer of at least 1000');
   if (!Array.isArray(s.models) || !s.models.length) problems.push('no models');
@@ -339,7 +340,7 @@ export function auditTrials(results: string, spec: D1Spec, roots: string[] = [])
       placeholder_requests: ordered.filter((x) => has(x, PLACEHOLDER)).length, summary_max_input_tokens: maxOf(tokensOf(sizes.summary)), wire,
       tools: loopBodies.length ? { requests: loopBodies.length, unfold: listed('unfold'), context_compact: listed('context_compact') } : null,
       harness_compaction: harnessCompaction(cell.harness, dir, otherBodies.filter(isSummaryRequest).length),
-      fold: engines.fold, api: engines.api, foreign_engine_lines: engines.foreign, value: trialValue(r as unknown as TrialRecord),
+      fold: engines.fold, api: engines.api, foreign_engine_lines: engines.foreign, value: trialValue(r as unknown as TrialRecord, spec.timeout_rule),
     };
   });
 }

@@ -20,7 +20,7 @@ const run = (rows: Row[], extra: string[] = []) => {
   const dir = join(tmp, String(n++));
   const file = join(dir + '.jsonl');
   writeFileSync(file, rows.map((r) => JSON.stringify(record(r))).join('\n') + '\n');
-  const res = spawnSync('bun', [SCRIPT, '--trials', file, '--out', dir, ...extra], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
+  const res = spawnSync('bun', [SCRIPT, '--trials', file, '--timeout-rule', 'fail', '--out', dir, ...extra], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
   return { ...res, dir };
 };
 const analysis = (dir: string) => JSON.parse(readFileSync(join(dir, 'analysis.json'), 'utf8'));

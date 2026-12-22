@@ -107,7 +107,7 @@ describe('the spend a recovered shard holds for no record stays in its cell', ()
   const rows = (cell: string, harness: string, n: number, usd: number) => Array.from({ length: n }, (_, i) => recovered({ cell, harness, task: 't' + i, job: cell + '__a1', trial: cell + '-t' + i, reward: i % 2, usd }));
   const home = rows('carbon-cli', 'gemini-cli', 4, 1), cell = rows('carbon-openclaw', 'openclaw', 4, 0.5);
   const records: TrialRecord[] = [...home, ...cell];
-  const spec: FrontierSpec = { run_id: 'run', draws: 1000, min_paired_tasks: 2, models: [{ id: 'carbon', home: 'carbon-cli' }],
+  const spec: FrontierSpec = { run_id: 'run', timeout_rule: 'verifier_decides', draws: 1000, min_paired_tasks: 2, models: [{ id: 'carbon', home: 'carbon-cli' }],
     cells: [{ id: 'carbon-cli', model: 'carbon', harness: 'gemini-cli', attempts: 1 }, { id: 'carbon-openclaw', model: 'carbon', harness: 'openclaw', attempts: 1 }] };
 
   test('lines of no record in <shard>.proxy-usage.ndjson count in the shard\'s cell, reservation part apart', () => {

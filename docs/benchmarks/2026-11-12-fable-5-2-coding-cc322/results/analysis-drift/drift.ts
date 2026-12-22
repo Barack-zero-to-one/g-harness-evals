@@ -2,8 +2,8 @@
 // The cross-run lines of fable-5-2-coding-cc322-2026-11 (descriptive, never pooled): each arm's paired per-task change from
 // the Claude Code 2.1.312 run (fable-5-2-coding-2026-11) to this 2.1.322 run on the same 52 tasks, and the Fable 5.2 change
 // minus the Opus 5.5 change and minus the Fable 5.1 change. A task's arm value is its pass share over its scored attempts
-// (scripts/matrix-analysis.ts trialValue); the interval is runner/stats/paired.ts clusteredPairedDelta, one pair per task,
-// seed 20261109, 10,000 draws, as compare-models.ts uses. The 2.1.312 input is that run's headline analysis input,
+// (scripts/matrix-analysis.ts trialValue; a trial that hit its time limit is a fail, as both plans say); the interval is
+// runner/stats/paired.ts clusteredPairedDelta, one pair per task, seed 20261109, 10,000 draws, as compare-models.ts uses. The 2.1.312 input is that run's headline analysis input,
 // results/analysis-full-nostop/trials-full-nostop.jsonl, checked against the sha256 the preregistration names.
 //
 //   bun docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/results/analysis-drift/drift.ts
@@ -28,7 +28,7 @@ const values = (text: string) => {
   const by = new Map<string, number[]>();
   for (const line of text.split('\n').filter(Boolean)) {
     const t = JSON.parse(line) as TrialRecord;
-    const v = trialValue(t);
+    const v = trialValue(t, 'fail');
     if (v === null) continue;
     const key = t.cell.split('-')[0] + '/' + t.task;
     by.set(key, [...(by.get(key) ?? []), v]);
