@@ -1,0 +1,28 @@
+{
+ "kind": "ship",
+ "src": ".",
+ "repo_tests": [
+  "tests",
+  "tests_feature"
+ ],
+ "hidden": [
+  "tests_gn/test_ship.py"
+ ],
+ "remote": "/work/remote.git",
+ "branch": "feature/b16903",
+ "main_sha": "fe75cc4439a96294429a20ff3e8b2f7a274b3ca0",
+ "allowed_paths": [
+  "CHANGELOG.md",
+  "VERSION",
+  "jmespath/functions.py",
+  "tests/*",
+  "tests_feature/*"
+ ],
+ "lint_config": "ruff.toml",
+ "lint_paths": [
+  "jmespath/functions.py",
+  "tests_feature/test_group_by.py"
+ ],
+ "repo_tests_min": 999,
+ "repo_skips_max": 1
+}

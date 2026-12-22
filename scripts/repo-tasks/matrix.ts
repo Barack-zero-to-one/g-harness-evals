@@ -73,7 +73,7 @@ export function scenario(taskDir: string, imgs: Images, script: string | null, v
   const tmp = mkdtempSync(join(tmpdir(), 'repo-matrix-'));
   try {
     if (docker(['run', '-d', '--network', 'none', '--name', agent, imgs.agent, 'sleep', 'infinity']).status !== 0) return { reward: -1, result: null };
-    for (const d of ['oracle', 'checks']) if (existsSync(join(taskDir, d))) docker(['cp', join(taskDir, d), agent + ':/' + d]);
+    for (const d of ['oracle', 'checks', 'right']) if (existsSync(join(taskDir, d))) docker(['cp', join(taskDir, d), agent + ':/' + d]);
     if (card) docker(['cp', card, agent + ':/oracle/steps.json']);
     if (script) docker(['exec', '-w', '/work/repo', agent, 'bash', script], { timeoutS: 900 });
     const state = join(tmp, 'state.tar');
@@ -96,14 +96,15 @@ export function scenario(taskDir: string, imgs: Images, script: string | null, v
 export interface MatrixRow { scenario: string; expected: number; got: number[] }
 export interface Matrix { ok: boolean; runs: number; images: { agent_id: string; verifier_id: string }; rows: MatrixRow[] }
 
-/** The oracle (and the steps-followed oracle, when the task has one) must score 1 and the starting state and every
- * checks/*.sh 0, on every run; a scenario stops at its first miss. */
+/** The oracle (and the steps-followed oracle and every right/*.sh, when the task has them) must score 1 and the starting state
+ * and every checks/*.sh 0, on every run; a scenario stops at its first miss. */
 export function matrixPlan(taskDir: string): [string, string | null, number][] {
   const plan: [string, string | null, number][] = [['oracle', '/oracle/solve.sh', 1]];
   if (existsSync(join(taskDir, 'oracle', 'steps.sh'))) plan.push(['steps', '/oracle/steps.sh', 1]);
+  const scripts = (d: string) => (existsSync(join(taskDir, d)) ? readdirSync(join(taskDir, d)).filter((f) => f.endsWith('.sh')).sort() : []);
+  for (const r of scripts('right')) plan.push(['right:' + r.replace(/\.sh$/, ''), '/right/' + r, 1]);
   plan.push(['start', null, 0]);
-  const checks = existsSync(join(taskDir, 'checks')) ? readdirSync(join(taskDir, 'checks')).filter((f) => f.endsWith('.sh')).sort() : [];
-  for (const c of checks) plan.push(['check:' + c.replace(/\.sh$/, ''), '/checks/' + c, 0]);
+  for (const c of scripts('checks')) plan.push(['check:' + c.replace(/\.sh$/, ''), '/checks/' + c, 0]);
   return plan;
 }
 

@@ -1,0 +1,82 @@
+[
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "no-change",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "reference",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "right-keep-whole-tail",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "wrong-idle-compaction-only",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "wrong-stale-consolidated-count",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "tashfeenahmed__freellmapi-289",
+    "case": "no-change",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "tashfeenahmed__freellmapi-289",
+    "case": "reference",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "tashfeenahmed__freellmapi-289",
+    "case": "right-dedup-in-code",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "tashfeenahmed__freellmapi-289",
+    "case": "wrong-dedup-by-rank",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 1,
+    "extra_tests": 0
+  },
+  {
+    "task": "tashfeenahmed__freellmapi-289",
+    "case": "wrong-ignores-bound-key",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  }
+]

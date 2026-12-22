@@ -17,17 +17,19 @@ const quantile = (xs: number[], q: number) => [...xs].sort((a, b) => a - b)[Math
 const span = (xs: number[]): Range => [Math.min(...xs), Math.max(...xs)];
 
 export const CAP_USD = 40;
-export const MACHINES_USD = 1.5;
+/** One Ubicloud standard-4 at its list price of $0.00208 a minute (ubicloud.com/docs/about/pricing, read 2026-12-22), for the
+ *  8 hours after which it deletes itself. Agent, proxy and checker containers all run on it, so this is the most it can cost. */
+export const MACHINES_USD = 0.00208 * 60 * 8;
 export const MODELS = ['gpt-6.3-astra', 'gemini-4-neon', 'claude-opus-5-6'] as const;
 type Model = (typeof MODELS)[number];
-export const SOFTWARE = ['gd-dev-review-02', 'gd-dev-review-04', 'gd-dev-review-10', 'gd-dev-ship-11'] as const;
+export const SOFTWARE = ['tashfeenahmed__freellmapi-289', 'HKUDS__nanobot-4129', 'gd-dev-ship-11'] as const;
 /** The assistant tasks are new, so each borrows a recorded task with the same kind of work, scaled by its number of turns. */
 export const ASSISTANT = [
   { task: 'fj-01-split-approval', like: 'ar-01-thornbury-rate-hollis', scale: 4 / 3 },
   { task: 'fj-02-booking-rule-change', like: 'cr-02-quarrendon-seat-count-retraction', scale: 1.25 },
-  { task: 'fj-03-current-go-live-list', like: 'cr-02-quarrendon-seat-count-retraction', scale: 5 / 3 },
   { task: 'fj-04-three-part-request', like: 'ar-01-thornbury-rate-hollis', scale: 1.25 },
 ] as const;
+const CC = 'claude-code-opus-none-mu-v031-dev', CX = 'codex-sol-none-mu-v031-dev';
 /** List dollars per million tokens: fresh input (cache write where the provider bills one), cache read, output. */
 const PRICE = { 'gpt-6.3-astra': [10, 0.4, 40], 'gemini-4-neon': [3, 0.15, 15], 'gpt-6.1-sol': [2, 0.1, 10] } as const;
 
@@ -53,10 +55,12 @@ const opusPi = perTask(shootout, 'opus-pi'), opusClaw = perTask(shootout, 'opus-
 
 const delivery = [...rows('2026-11-10-gstack-delivery/results/trials.jsonl'), ...rows('2026-11-10-gstack-delivery/headroom/trials.jsonl')]
   .filter((r) => (r.arm ?? 'none') === 'none' && r.harness === 'pi' && dollars(r) > 0);
-const softwareRuns = (model: string, task: string) => delivery.filter((r) => r.model.endsWith(model) && r.task === task).map(dollars);
-const softwareSum = (model: string) => SOFTWARE.reduce((s, t) => s + mean(softwareRuns(model, t)), 0);
+/** What Opus 5.5 at high effort in Pi cost on one software task. */
+const softwareRuns = (task: string) => [...delivery.filter((r) => r.model.endsWith('claude-opus-5-5')), ...shootout.filter((r) => r.cell === 'swe-opus-pi')].filter((r) => r.task === task).map(dollars);
+const deliveryTasks = [...new Set(delivery.map((r) => r.task))].filter((t) => ['gpt-6.1-sol', 'claude-opus-5-5'].every((m) => delivery.some((r) => r.model.endsWith(m) && r.task === t)));
+const deliverySum = (model: string) => deliveryTasks.reduce((s, t) => s + mean(delivery.filter((r) => r.model.endsWith(model) && r.task === t).map(dollars)), 0);
 
-const chat = ['2026-11-14-shared-bot-scope', '2026-11-21-shared-brain-access'].flatMap((d) => rows(`${d}/results/trials.jsonl`)).filter((r) => dollars(r) > 0);
+const chat = ['2026-11-14-shared-bot-scope', '2026-11-21-shared-brain-access', '2026-11-20-h10-rule-placement-rerun'].flatMap((d) => rows(`${d}/results/trials.jsonl`)).filter((r) => dollars(r) > 0);
 const chatRuns = (cell: string, task: string) => chat.filter((r) => r.cell === cell && r.task === task);
 const reprice = (rs: Row[], p: readonly [number, number, number]) => mean(rs.map(({ usage: u }) => ((u!.input_tokens! - u!.cached_tokens!) * p[0] + u!.cached_tokens! * p[1] + u!.output_tokens! * p[2]) / 1e6));
 /** The same recorded assistant conversations, billed at another model's prices, against what Opus 5.5 cost. */
@@ -65,10 +69,13 @@ const repricedChat = (cell: string, model: 'gpt-6.3-astra' | 'gemini-4-neon') =>
   return likes.reduce((s, t) => s + reprice(chatRuns(cell, t), PRICE[model]), 0) / likes.reduce((s, t) => s + mean(chatRuns('openclaw-opus-none-mu-v031-dev', t).map(dollars)), 0);
 };
 
+const likeSum = (cell: string) => [...new Set(ASSISTANT.map((a) => a.like))].reduce((s, t) => s + mean(chatRuns(cell, t).map(dollars)), 0);
+const opusInClaudeCode = likeSum(CC) / likeSum('openclaw-opus-none-mu-v031-dev');
+
 /** Dollars against Opus 5.5 at high effort in the same shared harness. Opus 5.6 has the same list prices as Opus 5.5. */
-export const RATIOS: Record<'software' | 'assistant' | 'native', Record<Model, Range>> = {
+export const RATIOS: Record<'software' | 'assistant' | 'native_software' | 'native_assistant', Record<Model, Range>> = {
   software: {
-    'gpt-6.3-astra': span([softwareSum('gpt-6.1-sol') * (PRICE['gpt-6.3-astra'][2] / PRICE['gpt-6.1-sol'][2]) / softwareSum('claude-opus-5-5'), ratio(perTask(astra, 'astra-pi'), opusPi)]),
+    'gpt-6.3-astra': span([deliverySum('gpt-6.1-sol') * (PRICE['gpt-6.3-astra'][2] / PRICE['gpt-6.1-sol'][2]) / deliverySum('claude-opus-5-5'), ratio(perTask(astra, 'astra-pi'), opusPi)]),
     'gemini-4-neon': span([ratio(perTask(ideal, 'neon-plain'), perTask(ideal, 'opus-plain')), ratio(perTask(neon, 'neon-pi'), opusPi)]),
     'claude-opus-5-6': [0.9, 1.25],
   },
@@ -77,10 +84,15 @@ export const RATIOS: Record<'software' | 'assistant' | 'native', Record<Model, R
     'gemini-4-neon': span([repricedChat('openclaw-opus-none-mu-v031-dev', 'gemini-4-neon'), ratio(perTask(neon, 'neon-openclaw'), opusClaw)]),
     'claude-opus-5-6': [0.9, 1.25],
   },
-  native: {
+  native_software: {
     'gpt-6.3-astra': span([ratio(perTask(astra, 'astra-codex'), opusPi), ratio(perTask(claw, 'astra-codex'), opusPi)]),
     'gemini-4-neon': span([ratio(perTask(neon, 'neon-gemini-cli'), opusPi), ratio(perTask(neon, 'neon-pi'), opusPi)]),
     'claude-opus-5-6': span([1.1, ratio(perTask(shootout, 'opus-claude-code'), opusPi) * 1.1]),
+  },
+  native_assistant: {
+    'gpt-6.3-astra': span([repricedChat(CX, 'gpt-6.3-astra'), 2 * repricedChat(CX, 'gpt-6.3-astra')]),
+    'gemini-4-neon': span([repricedChat(CC, 'gemini-4-neon'), 4 * repricedChat(CC, 'gemini-4-neon')]),
+    'claude-opus-5-6': span([0.9 * opusInClaudeCode, 1.25 * opusInClaudeCode]),
   },
 };
 /** Cost of medium against high effort: nothing is recorded on these tasks. */
@@ -99,32 +111,32 @@ export function summary(draws = 20_000) {
   const next = rng(20261222);
   const within = ([lo, hi]: Range) => lo + (hi - lo) * next();
   const pick = (xs: number[]) => xs[Math.floor(next() * xs.length)]!;
-  const soft = SOFTWARE.map((t) => softwareRuns('claude-opus-5-5', t));
+  const soft = SOFTWARE.map((t) => softwareRuns(t));
   const asst = ASSISTANT.map((a) => ({ scale: a.scale, xs: chatRuns('openclaw-opus-none-mu-v031-dev', a.like).map(dollars) }));
   const got = new Map<string, number[]>();
   const add = (key: string, usd: number) => { const xs = got.get(key) ?? []; xs.push(usd); got.set(key, xs); };
   for (let i = 0; i < draws; i++) {
     const medium = within(MEDIUM), saving = within(CLAW), off = within(NEW_TASK);
-    const batch = [0, 0, 0];
+    let shared = 0, nativeSoftware = 0, nativeAssistant = 0;
     for (const m of MODELS) {
-      const s = within(RATIOS.software[m]), a = within(RATIOS.assistant[m]) * saving * off, n = within(RATIOS.native[m]);
-      const cost = [
-        ['1 software medium', 0, soft.reduce((x, xs) => x + pick(xs), 0) * s * medium], ['1 assistant medium', 0, asst.reduce((x, t) => x + pick(t.xs) * t.scale, 0) * a * medium],
-        ['2 software high', 1, soft.reduce((x, xs) => x + pick(xs), 0) * s], ['2 assistant high', 1, asst.reduce((x, t) => x + pick(t.xs) * t.scale, 0) * a],
-        ['3 native high', 2, soft.reduce((x, xs) => x + pick(xs), 0) * n],
-      ] as const;
-      for (const [key, b, usd] of cost) { add(`${key} ${m}`, usd); batch[b]! += usd; }
+      const s = within(RATIOS.software[m]), a = within(RATIOS.assistant[m]) * saving * off;
+      const software = () => soft.reduce((x, xs) => x + pick(xs), 0), assistant = () => asst.reduce((x, t) => x + pick(t.xs) * t.scale, 0);
+      const cost = { 'software shared medium': software() * s * medium, 'software shared high': software() * s, 'assistant shared medium': assistant() * a * medium, 'assistant shared high': assistant() * a };
+      const ns = software() * within(RATIOS.native_software[m]), na = assistant() * within(RATIOS.native_assistant[m]) * off;
+      for (const [key, usd] of Object.entries({ ...cost, 'software native high': ns, 'assistant native high': na })) add(`${key} ${m}`, usd);
+      shared += Object.values(cost).reduce((x, y) => x + y, 0); nativeSoftware += ns; nativeAssistant += na;
     }
-    batch.forEach((usd, b) => add(`batch ${b + 1}`, usd));
-    add('committed', batch[0]! + batch[1]! + MACHINES_USD);
+    add('shared', shared); add('native software', nativeSoftware); add('native assistant', nativeAssistant);
+    add('planned', shared + nativeSoftware + MACHINES_USD);
+    add('planned plus native assistant', shared + nativeSoftware + nativeAssistant + MACHINES_USD);
   }
   const line = (key: string) => ({ likely_usd: Math.round(quantile(got.get(key)!, 0.5) * 100) / 100, high_usd: Math.round(quantile(got.get(key)!, 0.95) * 100) / 100 });
-  const perBatch = MODELS.length * (SOFTWARE.length + ASSISTANT.length);
+  const S = MODELS.length * SOFTWARE.length, A = MODELS.length * ASSISTANT.length;
   return {
-    schema_version: 1, cap_usd: CAP_USD, machines_usd: MACHINES_USD, draws, ratios: RATIOS, openclaw_version_factor: CLAW, medium_factor: MEDIUM,
-    committed: { what: 'batches 1 and 2 with machines', runs: 2 * perBatch, ...line('committed') },
-    batches: [{ batch: 1, runs: perBatch, ...line('batch 1') }, { batch: 2, runs: perBatch, ...line('batch 2') }, { batch: 3, runs: MODELS.length * SOFTWARE.length, conditional: true, ...line('batch 3') }],
-    parts: [...got.keys()].filter((k) => /^\d/.test(k)).sort().map((k) => ({ part: k, ...line(k) })),
+    schema_version: 1, cap_usd: CAP_USD, machines_usd: Math.round(MACHINES_USD * 100) / 100, draws, ratios: RATIOS, openclaw_version_factor: CLAW, medium_factor: MEDIUM,
+    planned: { runs: 3 * S + 2 * A, ...line('planned') }, with_native_assistant: { runs: 3 * S + 3 * A, ...line('planned plus native assistant') },
+    legs: [{ leg: 'shared', runs: 2 * S + 2 * A, ...line('shared') }, { leg: 'native software', runs: S, ...line('native software') }, { leg: 'native assistant', runs: A, ...line('native assistant') }],
+    parts: [...got.keys()].filter((k) => MODELS.some((m) => k.endsWith(m))).sort().map((k) => ({ part: k, ...line(k) })),
   };
 }
 
@@ -133,6 +145,9 @@ if (import.meta.main) {
   const at = process.argv.indexOf('--write');
   if (at > 0) writeFileSync(process.argv[at + 1]!, JSON.stringify(s, null, 2) + '\n');
   for (const [job, by] of Object.entries(s.ratios)) for (const [m, [lo, hi]] of Object.entries(by)) console.log(`${job.padEnd(9)} ${m.padEnd(16)} ${lo.toFixed(2)} to ${hi.toFixed(2)} times Opus 5.5 at high`);
-  for (const p of [...s.parts.map((x) => ({ name: x.part, ...x })), ...s.batches.map((b) => ({ name: `batch ${b.batch}, ${b.runs} runs`, ...b }))]) console.log(`${p.name.padEnd(36)} likely ${p.likely_usd.toFixed(2).padStart(6)}  high ${p.high_usd.toFixed(2).padStart(6)}`);
-  console.log(`batches 1 and 2 with machines, ${s.committed.runs} runs: likely $${s.committed.likely_usd}, high $${s.committed.high_usd}, cap $${s.cap_usd}`);
+  const show = (name: string, x: { likely_usd: number; high_usd: number }) => console.log(`${name.padEnd(42)} likely ${x.likely_usd.toFixed(2).padStart(6)}  high ${x.high_usd.toFixed(2).padStart(6)}`);
+  for (const p of s.parts) show(p.part, p);
+  for (const l of s.legs) show(`${l.leg}, ${l.runs} runs`, l);
+  show(`planned with machines, ${s.planned.runs} runs`, s.planned);
+  show(`and native assistant, ${s.with_native_assistant.runs} runs`, s.with_native_assistant);
 }

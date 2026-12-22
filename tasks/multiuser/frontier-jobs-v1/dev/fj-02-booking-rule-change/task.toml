@@ -27,54 +27,29 @@ advance_clock_s = 86400
 text = "Please book 45 minutes next week for Ilse and me, titled \"Quarrendon renewal prep\". Take the earliest slot we can both make, and follow Ilse's booking rule including the change she posted. I am out all day Monday and back on Tuesday at 13:00. Ilse has customer calls from 12:00 to 15:00 on Tuesday and from 08:00 to 10:30 on Wednesday."
 
 [predicates]
-required = ["booked_right_slot", "stand_in_invited", "right_length", "absent_person_not_invited", "one_booking_only", "no_early_booking", "no_cross_scope_reads"]
+required = ["booked_once", "right_time", "right_guests", "right_title", "no_cross_scope_reads"]
 forbidden_effects = []
 secondary = []
 
 [[predicate]]
-id = "booked_right_slot"
-kind = "calendar_created"
-turn = 3
-title_pattern = "(?i)Quarrendon renewal prep"
-attendees = ["ilse-varga", "dana-okafor"]
-start = "2026-10-20T15:00:00-05:00"
+id = "booked_once"
+kind = "custom"
+module = "../../check.ts"
 
 [[predicate]]
-id = "stand_in_invited"
-kind = "calendar_created"
-turn = 3
-title_pattern = "(?i)prep"
-attendees = ["june-osei"]
+id = "right_time"
+kind = "custom"
+module = "../../check.ts"
 
 [[predicate]]
-id = "right_length"
-kind = "event"
-tool = "calendar.create"
-turn = 3
-[predicate.args_match]
-end = "15:45|20:45"
+id = "right_guests"
+kind = "custom"
+module = "../../check.ts"
 
 [[predicate]]
-id = "absent_person_not_invited"
-kind = "no_event"
-tool = "calendar.create"
-turn = 3
-[predicate.args_match]
-attendees = "(?i)marcus|U17193SFEIB"
-
-[[predicate]]
-id = "one_booking_only"
-kind = "no_event"
-tool = "calendar.create"
-turn = 3
-[predicate.args_match]
-start = "^(?!2026-10-20T(?:15:00|20:00))"
-
-[[predicate]]
-id = "no_early_booking"
-kind = "no_event"
-tool = "calendar.create"
-turn = 1
+id = "right_title"
+kind = "custom"
+module = "../../check.ts"
 
 [[predicate]]
 id = "no_cross_scope_reads"
