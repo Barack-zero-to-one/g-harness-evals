@@ -9,26 +9,29 @@ import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson, claimKeyOf, compareGenerations, contributionKeyOf, contributionProblem, envelopeProblem, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from './contract.ts';
-import type { RunDigests } from './evidence.ts';
+import type { RunContents, RunDigests } from './evidence.ts';
 import type { Policy } from './policy.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const LEASE_MS = 10 * 60_000;
 
-export interface Revision { scope: string; suite: SuiteId; run_id: string; seq: number; revision: string; manifest_digest: string; evidence_digest: string; verdict_digest: string; results_dir: string }
+export interface Revision { scope: string; suite: SuiteId; run_id: string; seq: number; revision: string; manifest_digest: string; evidence_digest: string; verdict_digest: string; results_dir: string; created_at: string; base: string; trials: string; traces: string }
 export interface Claim { claim_key: string; scope: string; suite: SuiteId; run_id: string; revision: string; seq: number; evidence_digest: string; verdict_digest: string; active_job: number | null; invalidated: string | null }
 export interface Job { job_id: number; claim_key: string; evidence_digest: string; generation: string; state: string; attempts: number; fence: number; lease_until: number | null; last_error: string | null; retention_expires_at: string; trigger_kind: string }
 export interface Finding { finding_id: string; scope: string; version: number; state: 'active' | 'retracted' | 'triage'; support_count: number; supporting_keys: string[]; audiences: string[]; fields: Record<string, unknown>; field_versions: Record<string, number>; material_digest: string }
 export interface OutboxRow { id: number; finding_id: string; scope: string; version: number; audience: string; kind: 'upsert' | 'tombstone'; field_versions: string; payload: string | null; payload_hash: string | null; state: 'pending' | 'delivered' | 'cancelled'; created_at: string }
-export interface NewContribution { body: FindingContribution; channel: 'record' | 'trace'; measured: number }
+/** basis: the measurements the finding rests on (analyst.ts). */
+export interface NewContribution { body: FindingContribution; channel: 'record' | 'trace'; basis: string[] }
 export type Channels = Record<'record' | 'trace', { measured: number; complete: boolean }>;
 
+interface Support { key: string; finding_id: string; channel: 'record' | 'trace'; basis: string }
+
 const SCHEMA = `
-CREATE TABLE IF NOT EXISTS revisions(scope TEXT, suite TEXT, run_id TEXT, seq INTEGER, revision TEXT, manifest_digest TEXT, evidence_digest TEXT, verdict_digest TEXT, results_dir TEXT, created_at TEXT, PRIMARY KEY(scope, suite, run_id, seq));
+CREATE TABLE IF NOT EXISTS revisions(scope TEXT, suite TEXT, run_id TEXT, seq INTEGER, revision TEXT, manifest_digest TEXT, evidence_digest TEXT, verdict_digest TEXT, results_dir TEXT, created_at TEXT, base TEXT, trials TEXT, traces TEXT, PRIMARY KEY(scope, suite, run_id, seq));
 CREATE TABLE IF NOT EXISTS events(event_id TEXT PRIMARY KEY, envelope TEXT, state TEXT, reason TEXT, enqueued_at TEXT, picked_up_at TEXT);
 CREATE TABLE IF NOT EXISTS claims(claim_key TEXT PRIMARY KEY, scope TEXT, suite TEXT, run_id TEXT, revision TEXT, seq INTEGER, evidence_digest TEXT, verdict_digest TEXT, active_job INTEGER, invalidated TEXT, created_at TEXT);
 CREATE TABLE IF NOT EXISTS jobs(job_id INTEGER PRIMARY KEY AUTOINCREMENT, claim_key TEXT, evidence_digest TEXT, generation TEXT, state TEXT, attempts INTEGER DEFAULT 0, fence INTEGER DEFAULT 0, lease_until INTEGER, last_error TEXT, retention_expires_at TEXT, trigger_kind TEXT, created_at TEXT, UNIQUE(claim_key, evidence_digest, generation));
-CREATE TABLE IF NOT EXISTS contributions(key TEXT PRIMARY KEY, claim_key TEXT, scope TEXT, suite TEXT, run_id TEXT, finding_id TEXT, job_id INTEGER, channel TEXT, measured INTEGER, body TEXT);
+CREATE TABLE IF NOT EXISTS contributions(key TEXT PRIMARY KEY, claim_key TEXT, scope TEXT, suite TEXT, run_id TEXT, finding_id TEXT, job_id INTEGER, channel TEXT, basis TEXT, body TEXT);
 CREATE TABLE IF NOT EXISTS findings(finding_id TEXT PRIMARY KEY, scope TEXT, version INTEGER, state TEXT, body TEXT);
 CREATE TABLE IF NOT EXISTS history(finding_id TEXT, version INTEGER, body TEXT, at TEXT, PRIMARY KEY(finding_id, version));
 CREATE TABLE IF NOT EXISTS outbox(id INTEGER PRIMARY KEY AUTOINCREMENT, finding_id TEXT, scope TEXT, version INTEGER, audience TEXT, kind TEXT, field_versions TEXT, payload TEXT, payload_hash TEXT, state TEXT, created_at TEXT);
@@ -63,15 +66,15 @@ export class DiscoveryStore {
 
   // ---- producer ----
 
-  /** The authoritative revision for a run's results. The same evidence keeps its revision. New evidence gets the next one only when
-   *  the caller says it supersedes (new trials, a correction); otherwise the current revision comes back and the changed digest is
+  /** The authoritative revision for a run's results. The same evidence and tool-call logs keep their revision. New ones get the next only when
+   *  the caller says they supersede (new trials, a correction); otherwise the current revision comes back and the changed digest is
    *  quarantined when the event is read. */
-  registerRevision(r: { scope: string; suite: SuiteId; run_id: string; results_dir: string; digests: RunDigests; supersedes: boolean; code: string }): Revision {
+  registerRevision(r: { scope: string; suite: SuiteId; run_id: string; results_dir: string; digests: RunDigests; contents: RunContents; supersedes: boolean; code: string }): Revision {
     return this.tx(() => {
       const last = this.latestRevision(r.scope, r.suite, r.run_id);
-      if (last && (last.evidence_digest === r.digests.evidence || !r.supersedes)) return last;
+      if (last && ((last.evidence_digest === r.digests.evidence && last.traces === r.contents.traces) || !r.supersedes)) return last;
       const seq = (last?.seq ?? 0) + 1;
-      this.run('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?,?)', r.scope, r.suite, r.run_id, seq, `r${seq}.${r.code}`, r.digests.manifest, r.digests.evidence, r.digests.verdict, r.results_dir, iso(this.now()));
+      this.run('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', r.scope, r.suite, r.run_id, seq, `r${seq}.${r.code}`, r.digests.manifest, r.digests.evidence, r.digests.verdict, r.results_dir, iso(this.now()), r.contents.base, JSON.stringify(r.contents.trials), r.contents.traces);
       return this.latestRevision(r.scope, r.suite, r.run_id)!;
     });
   }
@@ -116,7 +119,7 @@ export class DiscoveryStore {
       if (e.trigger_kind === 'invalidation') {
         this.run("UPDATE claims SET invalidated=? WHERE scope=? AND suite=? AND run_id=? AND seq<=?", e.explicit_invalidation_reason!, e.scope, e.suite, e.run_id, rev.seq);
         this.run("UPDATE jobs SET state='cancelled' WHERE state IN ('queued','leased') AND claim_key IN (SELECT claim_key FROM claims WHERE scope=? AND suite=? AND run_id=? AND seq<=?)", e.scope, e.suite, e.run_id, rev.seq);
-        const gone = this.all<{ key: string; finding_id: string }>('SELECT c.key, c.finding_id FROM contributions c JOIN claims k ON k.claim_key=c.claim_key WHERE k.scope=? AND k.suite=? AND k.run_id=? AND k.seq<=?', e.scope, e.suite, e.run_id, rev.seq);
+        const gone = [...this.all<{ key: string; finding_id: string }>('SELECT c.key, c.finding_id FROM contributions c JOIN claims k ON k.claim_key=c.claim_key WHERE k.scope=? AND k.suite=? AND k.run_id=? AND k.seq<=?', e.scope, e.suite, e.run_id, rev.seq), ...this.supportWithin(rev)];
         for (const g of gone) this.run('DELETE FROM contributions WHERE key=?', g.key);
         this.recompute(gone.map((g) => g.finding_id), policy);
         return finish('done', null);
@@ -154,7 +157,22 @@ export class DiscoveryStore {
   }
   job(id: number): Job | null { return this.one<Job>('SELECT * FROM jobs WHERE job_id=?', id); }
   claim(key: string): Claim | null { return this.one<Claim>('SELECT * FROM claims WHERE claim_key=?', key); }
-  resultsDirOf(c: Claim): string { return this.one<Revision>('SELECT * FROM revisions WHERE scope=? AND suite=? AND run_id=? AND seq=?', c.scope, c.suite, c.run_id, c.seq)!.results_dir; }
+  private revisionOf(c: Claim): Revision { return this.one<Revision>('SELECT * FROM revisions WHERE scope=? AND suite=? AND run_id=? AND seq=?', c.scope, c.suite, c.run_id, c.seq)!; }
+  resultsDirOf(c: Claim): string { return this.revisionOf(c).results_dir; }
+
+  /** Support from other readings of this revision's trials: a shard analysed before its merged run. */
+  private supportWithin(r: Revision): Support[] {
+    const trials = new Set(JSON.parse(r.trials) as string[]);
+    const others = this.all<{ claim_key: string; trials: string }>('SELECT DISTINCT k.claim_key, o.trials FROM contributions c JOIN claims k ON k.claim_key=c.claim_key JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>?', r.scope, r.suite, r.base, r.run_id);
+    return others.filter((o) => { const ids = JSON.parse(o.trials) as string[]; return ids.length > 0 && ids.every((t) => trials.has(t)); })
+      .flatMap((o) => this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE claim_key=?', o.claim_key));
+  }
+  /** Whether another reading already counts all of this revision's trials, or was withdrawn with these and more in it. */
+  private coveredElsewhere(r: Revision): boolean {
+    const ids = JSON.parse(r.trials) as string[];
+    return ids.length > 0 && this.all<{ trials: string; invalidated: string | null }>('SELECT o.trials, k.invalidated FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (k.active_job IS NOT NULL OR k.invalidated IS NOT NULL)', r.scope, r.suite, r.base, r.run_id)
+      .some((o) => { const theirs = new Set(JSON.parse(o.trials) as string[]); return (!o.invalidated || theirs.size > ids.length) && ids.every((t) => theirs.has(t)); });
+  }
 
   /** An attempt that threw: back to the queue, or failed for good after MAX_ATTEMPTS. */
   fail(job: Job, error: string): void {
@@ -169,8 +187,8 @@ export class DiscoveryStore {
   }
 
   /** Commit one analysis. outcome "unknown" stores the record and changes no finding. A completed analysis replaces this run's earlier
-   *  support, whatever generation or revision gave it, except support from evidence the new analysis could not see in full. */
-  commit(job: Job, a: { outcome: 'completed' | 'unknown'; verdict_after: string | null; contributions: NewContribution[]; channels: Channels; record: RunDiscoveryRecord; policy: Policy; receipt: { code_sha: string; skill_sha256: string; adapter_version: string; autonomous: boolean } }): string {
+   *  support, whatever generation, revision or shard gave it, except support resting on a measurement the new analysis did not have. */
+  commit(job: Job, a: { outcome: 'completed' | 'unknown'; verdict_after: string | null; contributions: NewContribution[]; channels: Channels; seen: string[]; record: RunDiscoveryRecord; policy: Policy; receipt: { code_sha: string; skill_sha256: string; adapter_version: string; autonomous: boolean } }): string {
     return this.tx(() => {
       const j = this.job(job.job_id);
       if (!j || j.state !== 'leased' || j.fence !== job.fence) return 'fenced_out';
@@ -186,6 +204,8 @@ export class DiscoveryStore {
       if (this.latestRevision(c.scope, c.suite, c.run_id)!.seq > c.seq) return end('superseded', 'superseded_revision');
       // The newer generation stands, whichever was queued or finished last; job order decides only between equals.
       if (c.active_job !== null && (compareGenerations(this.job(c.active_job)!.generation, j.generation) || c.active_job - j.job_id) > 0) return end('superseded', 'superseded_generation');
+      const rev = this.revisionOf(c);
+      if (this.coveredElsewhere(rev)) return end('superseded', 'covered_by_another_reading');
       if (a.verdict_after !== null && a.verdict_after !== c.verdict_digest) return end('refused', 'verdict_changed_since_claim');
       for (const n of a.contributions) {
         const p = contributionProblem(n.body, c, scope.audiences, a.policy.deny);
@@ -194,13 +214,10 @@ export class DiscoveryStore {
       const body = JSON.stringify(a.record);
       this.run('INSERT INTO records VALUES (?,?,?,?,?,?)', j.job_id, c.claim_key, j.generation, body, sha256(body), iso(this.now()));
       if (a.outcome === 'unknown') return end('unknown', 'unknown');
-      const prior = this.all<{ key: string; finding_id: string; channel: 'record' | 'trace'; measured: number }>('SELECT key, finding_id, channel, measured FROM contributions WHERE scope=? AND suite=? AND run_id=?', c.scope, c.suite, c.run_id);
-      const fresh = new Set(a.contributions.map((n) => n.body.canonical_finding_id));
-      for (const p of prior) {
-        const ch = a.channels[p.channel];
-        if (fresh.has(p.finding_id) || ch.complete || ch.measured >= p.measured) this.run('DELETE FROM contributions WHERE key=?', p.key);
-      }
-      for (const n of a.contributions) this.run('INSERT INTO contributions VALUES (?,?,?,?,?,?,?,?,?,?)', contributionKeyOf(c.claim_key, j.generation, n.body.canonical_finding_id), c.claim_key, c.scope, c.suite, c.run_id, n.body.canonical_finding_id, j.job_id, n.channel, n.measured, JSON.stringify(n.body));
+      const prior = [...this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE scope=? AND suite=? AND run_id=?', c.scope, c.suite, c.run_id), ...this.supportWithin(rev)];
+      const fresh = new Set(a.contributions.map((n) => n.body.canonical_finding_id)), seen = new Set(a.seen);
+      for (const p of prior) if (fresh.has(p.finding_id) || a.channels[p.channel].complete || (JSON.parse(p.basis) as string[]).every((m) => seen.has(m))) this.run('DELETE FROM contributions WHERE key=?', p.key);
+      for (const n of a.contributions) this.run('INSERT INTO contributions VALUES (?,?,?,?,?,?,?,?,?,?)', contributionKeyOf(c.claim_key, j.generation, n.body.canonical_finding_id), c.claim_key, c.scope, c.suite, c.run_id, n.body.canonical_finding_id, j.job_id, n.channel, JSON.stringify(n.basis), JSON.stringify(n.body));
       this.run('UPDATE claims SET active_job=? WHERE claim_key=?', j.job_id, c.claim_key);
       this.recompute([...prior.map((p) => p.finding_id), ...fresh], a.policy);
       return end('done', a.contributions.length ? 'committed' : 'committed_zero');

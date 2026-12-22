@@ -9,7 +9,7 @@ import { existsSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
-import { readManifest, readTrials, runDigests, runKeyOf } from './evidence.ts';
+import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
 import { DiscoveryStore } from './store.ts';
 
 export const SCOPE = 'org-internal';
@@ -57,7 +57,7 @@ export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   // Results that are gone can still be withdrawn: the registry holds the digests they had.
   const known = o.kind === 'invalidation' ? o.store.latestRevision(SCOPE, SUITE, run_id) : null;
   if (!digests && !known) throw new Error('no trials in the results directory');
-  const rev = known ?? o.store.registerRevision({ scope: SCOPE, suite: SUITE, run_id, results_dir: dir, digests: digests!, supersedes: o.supersedes ?? false, code: o.code ?? codeSha() });
+  const rev = known ?? o.store.registerRevision({ scope: SCOPE, suite: SUITE, run_id, results_dir: dir, digests: digests!, contents: runContents(dir, manifest), supersedes: o.supersedes ?? false, code: o.code ?? codeSha() });
   const now = o.now ?? Date.now();
   const envelope: TriggerEnvelope = {
     contract_version: CONTRACT_VERSION, suite: SUITE, scope: SCOPE, run_id, authoritative_revision: rev.revision, trigger_kind: o.kind,

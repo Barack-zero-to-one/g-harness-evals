@@ -39,15 +39,21 @@ export interface Proposal extends Fields {
   eligible: number;
   /** Trials of those the channel had a measurement for. */
   measured: number;
+  /** The measurements it rests on, as MEASURES keys: only an analysis that has them all again can withdraw it. */
+  basis: string[];
 }
 export interface AnalystOutput {
   proposals: Proposal[];
   urgent_flags: Array<{ code: string; trials: number }>;
   evidence_gaps: string[];
   channels: Record<'record' | 'trace', { measured: number; complete: boolean }>;
+  /** Every measurement this analysis had. */
+  seen: string[];
   arms: Array<{ arm: string; eligible: number; measured: number; traced: number }>;
 }
 
+const MEASURES = { usage: (t: BlindTrial) => !!t.usage, cache: (t: BlindTrial) => !!t.usage && t.usage.cached_tokens !== null, turns: (t: BlindTrial) => !!t.turns, calls: (t: BlindTrial) => !!t.calls };
+const measuresOf = (ts: BlindTrial[], ...kinds: Array<keyof typeof MEASURES>) => ts.flatMap((t) => kinds.filter((k) => MEASURES[k](t)).map((k) => `${k}:${t.key}`));
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
 const groupBy = <T>(xs: T[], key: (x: T) => string) => { const m = new Map<string, T[]>(); for (const x of xs) m.set(key(x), [...(m.get(key(x)) ?? []), x]); return m; };
 const f1 = (n: number) => n.toFixed(1);
@@ -84,7 +90,7 @@ export function analyze(run: BlindRun): AnalystOutput {
       propose({
         job: 'finish-the-same-task-in-fewer-model-requests', mechanism: 'extra-model-requests-on-matched-tasks',
         boundary: more.harness === less.harness ? `${more.model}|${more.harness}|${differs.join('+')}` : `${more.model}|${more.harness}-over-${less.harness}`,
-        channel: 'record', eligible, measured: requests(trialsOf(more)).length + requests(trialsOf(less)).length,
+        channel: 'record', eligible, measured: requests(trialsOf(more)).length + requests(trialsOf(less)).length, basis: measuresOf([...trialsOf(more), ...trialsOf(less)], 'usage'),
         expected: 'On one model and one task, two setups need a similar number of model requests.',
         observed: `${name(more, less)} made at least ${THRESHOLDS.effort_ratio} times the model requests of ${name(less, more)} on ${over} of ${pairs.length} shared tasks (median ratio ${f1(median(ratios))}), on ${more.model}.`,
         alternatives: [`The two setups differ in ${differs.join(', ')}${differs.length > 1 ? ', so the cause is confounded' : ''}.`, 'The extra requests may buy a higher solve rate; this analysis does not see grades.', 'One setup may batch several tool calls into one request.'],
@@ -102,7 +108,7 @@ export function analyze(run: BlindRun): AnalystOutput {
     if (tasks.length < THRESHOLDS.min_tasks || wide.length / tasks.length < THRESHOLDS.spread_task_share) return;
     propose({
       job: 'repeat-a-known-task-by-its-shortest-known-path', mechanism: 'request-count-spread-across-identical-attempts', boundary: `${arm.model}|${arm.harness}`,
-      channel: 'record', eligible: trialsOf(arm).length, measured: requests(trialsOf(arm)).length,
+      channel: 'record', eligible: trialsOf(arm).length, measured: requests(trialsOf(arm)).length, basis: measuresOf(trialsOf(arm), 'usage'),
       expected: 'Repeating one task with nothing changed takes about the same number of model requests.',
       observed: `On ${wide.length} of ${tasks.length} repeated tasks (${pct(wide.length, tasks.length)}), ${arm.harness} on ${arm.model} made at least ${THRESHOLDS.spread_ratio} times as many requests in its longest attempt as in its shortest.`,
       alternatives: ['The short attempts may have stopped early or skipped a step.', 'Provider sampling alone can vary the path.'],
@@ -118,7 +124,7 @@ export function analyze(run: BlindRun): AnalystOutput {
     if (hit.length < THRESHOLDS.min_hidden) return;
     propose({
       job: 'know-when-a-finished-task-lost-a-model-call-or-a-turn', mechanism: 'failure-absorbed-by-a-completed-trial', boundary: `${arm.model}|${arm.harness}`,
-      channel: 'record', eligible: ts.length, measured: requests(ts).length,
+      channel: 'record', eligible: ts.length, measured: requests(ts).length, basis: measuresOf(ts, 'usage', 'turns'),
       expected: 'A trial recorded as completed had no failed model call and no failed turn, or says so.',
       observed: `${hit.length} of ${ts.length} trials of ${arm.harness} on ${arm.model} ended as completed after ${hit.reduce((n, t) => n + (t.usage?.failures ?? 0), 0)} failed model calls and ${hit.reduce((n, t) => n + (t.turns?.failed ?? 0), 0)} failed turns.`,
       alternatives: ['A retry may have recovered everything, at a cost in time only.', 'The failures may come from the provider, not the harness.'],
@@ -134,7 +140,7 @@ export function analyze(run: BlindRun): AnalystOutput {
     if (hit.length < THRESHOLDS.min_hidden) return;
     propose({
       job: 'answer-every-message-the-user-sent', mechanism: 'completed-with-planned-turns-never-run', boundary: `${arm.model}|${arm.harness}`,
-      channel: 'record', eligible: ts.length, measured: ts.filter((t) => t.turns).length,
+      channel: 'record', eligible: ts.length, measured: ts.filter((t) => t.turns).length, basis: measuresOf(ts, 'turns'),
       expected: 'A completed trial ran every planned turn.',
       observed: `${hit.length} of ${ts.length} trials of ${arm.harness} on ${arm.model} ended as completed with fewer turns run than planned.`,
       alternatives: ['The runner may have ended the trial on purpose.'],
@@ -152,7 +158,7 @@ export function analyze(run: BlindRun): AnalystOutput {
     if (measured.length < THRESHOLDS.min_tasks || high.length / measured.length < THRESHOLDS.uncached_trial_share) return;
     propose({
       job: 'carry-context-between-requests-without-paying-for-it-again', mechanism: 'context-resent-outside-the-cache', boundary: `${arm.model}|${arm.harness}`,
-      channel: 'record', eligible: ts.length, measured: measured.length,
+      channel: 'record', eligible: ts.length, measured: measured.length, basis: measuresOf(measured, 'cache'),
       expected: 'After the first request of a trial, most of the context is read from the provider cache.',
       observed: `In ${high.length} of ${measured.length} trials with at least ${THRESHOLDS.min_requests} requests, ${arm.harness} on ${arm.model} sent at least ${pct(THRESHOLDS.uncached_share, 1)} of its input tokens uncached (median ${pct(median(measured.map(share)), 1)}).`,
       alternatives: ['The model route may not offer or report caching.', 'New tool results may make up most of the input.'],
@@ -173,7 +179,7 @@ export function analyze(run: BlindRun): AnalystOutput {
     if (hit.length < THRESHOLDS.min_hidden) return;
     propose({
       job: 'use-an-answer-already-read', mechanism: 'identical-read-repeated-with-no-write-between', boundary: `${arm.model}|${arm.harness}`,
-      channel: 'trace', eligible: ts.length, measured: traced.length,
+      channel: 'trace', eligible: ts.length, measured: traced.length, basis: measuresOf(traced, 'calls'),
       expected: 'One read of an unchanged page is enough for a trial.',
       observed: `${hit.length} of ${traced.length} trials of ${arm.harness} on ${arm.model} with a tool-call log made the same read at least ${THRESHOLDS.repeated_read} times with no write in between.`,
       alternatives: ['The answer may have been cut or stored in a file before it reached the model.', 'Compaction may have dropped it.'],
@@ -196,6 +202,7 @@ export function analyze(run: BlindRun): AnalystOutput {
       'whether a retrieved answer reached the next model request was not observed',
     ],
     channels: { record: { measured, complete: measured === run.trials.length && measured > 0 }, trace: { measured: traced, complete: traced === run.trials.length && traced > 0 } },
+    seen: measuresOf(run.trials, 'usage', 'cache', 'turns', 'calls'),
     arms: arms.map((a) => ({ arm: a.id, eligible: trialsOf(a).length, measured: trialsOf(a).filter((t) => t.usage).length, traced: trialsOf(a).filter((t) => t.calls).length })),
   };
 }

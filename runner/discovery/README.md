@@ -11,7 +11,7 @@ It never changes a grade. The runner calls it after its last write, a fault in i
 3. The analyst (`analyst.ts`) gets the trials without grades, task names, replies or error text, and proposes findings. It calls no model.
 4. One transaction (`store.ts`) replaces this run's earlier support, rebuilds the findings it touched and queues a message for each audience that may read them.
 
-A finding stays while any run supports it and is withdrawn when none does. Missing or expired evidence is recorded as unknown and withdraws nothing. Results that changed with no correction event are quarantined.
+A finding stays while any run supports it and is withdrawn when none does. Missing or expired evidence is recorded as unknown and withdraws nothing: an analysis replaces earlier support only when it has every measurement that support rests on. A shard's support is replaced when the merged run holding its trials is analysed, and withdrawn with it. A corrected tool-call log makes a new revision, like corrected trials. Results that changed with no correction event are quarantined.
 
 ## What it looks for
 

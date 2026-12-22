@@ -13,7 +13,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { ADAPTER_VERSION, CONTRACT_VERSION, SKILL_BYTES, SKILL_SHA256, findingIdOf, generationOf, sha256, type Coverage, type FindingContribution, type RunDiscoveryRecord } from './contract.ts';
 import { analyze, type AnalystOutput } from './analyst.ts';
-import { blindRun, readManifest, runDigests, safeToken, type BlindRun, type RunManifest } from './evidence.ts';
+import { blindRun, isWithheld, readManifest, runDigests, safeToken, type BlindRun, type RunManifest } from './evidence.ts';
 import { codeSha, consumerEnabled, setConsumer, stateDir } from './enqueue.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { DiscoveryStore, type Claim, type Job, type NewContribution } from './store.ts';
@@ -75,27 +75,27 @@ export function drain(o: DrainOptions): DrainResult {
       const gap = Date.parse(job.retention_expires_at) <= now() ? 'the retention window ended before the analysis'
         : !manifest || !before ? 'the results are no longer on this machine'
         : before.evidence !== claim.evidence_digest ? 'the results changed after they were claimed, with no correction event'
-        : manifest.sealed || manifest.cells.some((c) => c.private === true) ? 'sealed or private results stay with their custodian and were not opened'
+        : isWithheld(manifest) ? 'sealed or private results stay with their custodian and were not opened'
         : null;
       const receipt = { code_sha: o.code ?? codeSha(), skill_sha256: skill.sha256, adapter_version: o.adapterVersion ?? ADAPTER_VERSION, autonomous: o.autonomous ?? false };
       const base = { contract_version: CONTRACT_VERSION, suite: claim.suite, scope: claim.scope, run_id: claim.run_id, authoritative_revision: claim.revision, analysis_generation: job.generation, skill_sha256: skill.sha256, adapter_version: receipt.adapter_version, verdict_digest_before: claim.verdict_digest, verdict_digest_after: claim.verdict_digest, verdict_unchanged: true } as const;
       if (gap) {
         const planned = manifest?.trials.length ?? 0;
         const coverage: Coverage = { eligible_trials: planned, inspected_traces: 0, missing_evidence: planned, status: 'no_evidence', stopped_or_censored: false };
-        return store.commit(job, { outcome: 'unknown', verdict_after: null, contributions: [], channels: NOTHING_SEEN, policy: policyOf(), receipt, record: { ...base, coverage, urgent_flags: [], findings: [], triage_items: [], evidence_gaps: [gap] } });
+        return store.commit(job, { outcome: 'unknown', verdict_after: null, contributions: [], channels: NOTHING_SEEN, seen: [], policy: policyOf(), receipt, record: { ...base, coverage, urgent_flags: [], findings: [], triage_items: [], evidence_gaps: [gap] } });
       }
       const run = blindRun(dir, manifest!, true);
       const out = (o.analyst ?? analyze)(run);
       const traced = out.channels.trace.measured, seen = out.channels.record.measured + traced > 0;
       const policy = policyOf();
-      const contributions = out.proposals.map((p): NewContribution => ({ channel: p.channel, measured: p.measured, body: contributionOf(p, claim, manifest!, job.generation, policy, traced) }));
+      const contributions = out.proposals.map((p): NewContribution => ({ channel: p.channel, basis: p.basis, body: contributionOf(p, claim, manifest!, job.generation, policy, traced) }));
       const coverage: Coverage = {
         eligible_trials: run.planned, inspected_traces: traced, missing_evidence: run.planned - traced, stopped_or_censored: run.stopped,
         status: !seen ? 'no_evidence' : traced < run.planned || !out.channels.record.complete ? 'partial_unknown' : contributions.length ? 'complete' : 'true_zero',
       };
       const after = runDigests(dir)?.verdict ?? 'gone';
       const record: RunDiscoveryRecord = { ...base, coverage, urgent_flags: out.urgent_flags, findings: contributions.map((c) => c.body), triage_items: [], evidence_gaps: out.evidence_gaps };
-      return store.commit(job, { outcome: seen ? 'completed' : 'unknown', verdict_after: after, contributions, channels: out.channels, record, policy, receipt });
+      return store.commit(job, { outcome: seen ? 'completed' : 'unknown', verdict_after: after, contributions, channels: out.channels, seen: out.seen, record, policy, receipt });
     } catch (e) {
       // The class of the error only: a parser's message can quote the file it read.
       const name = e instanceof Error ? e.name : 'unknown error';
@@ -106,7 +106,7 @@ export function drain(o: DrainOptions): DrainResult {
 }
 
 function contributionOf(p: AnalystOutput['proposals'][number], claim: Claim, manifest: RunManifest, generation: string, policy: Policy, traced: number): FindingContribution {
-  const { job, mechanism, boundary, channel, eligible, measured, ...text } = p;
+  const { job, mechanism, boundary, channel, eligible, measured, basis: _b, ...text } = p;
   const id = { scope: claim.scope, normalized_job: job, mechanism, boundary: boundary.slice(0, 128) };
   const inspected = channel === 'trace' ? measured : 0;
   return {

@@ -24,6 +24,13 @@ export interface RunManifest {
 
 export interface RunDigests { manifest: string; evidence: string; verdict: string }
 
+/** What one revision was read from, beyond its digests: the manifest's run id, the recorded trials, and the tool-call logs' content (a
+ *  log that was only compressed keeps its digest). A sealed or private run's trials and logs are not opened for it. */
+export interface RunContents { base: string; trials: string[]; traces: string }
+
+export const isWithheld = (m: RunManifest): boolean => !!m.sealed || m.cells.some((c) => c.private === true);
+export const trialKey = (id: unknown): string => sha256(String(id)).slice(0, 16);
+
 const digestOf = (dir: string, files: string[]) => sha256(canonicalJson(files.filter((f) => existsSync(join(dir, f))).map((f) => [f, sha256(readFileSync(join(dir, f)))])));
 
 export function runDigests(resultsDir: string): RunDigests | null {
@@ -54,6 +61,7 @@ export function runKeyOf(resultsDir: string, runId: string): string {
 
 /** One trial as the analyst sees it: no grade, no predicate, no task name, no reply, no error text. */
 export interface BlindTrial {
+  key: string;
   arm: string;
   task: string;
   completed: boolean;
@@ -73,9 +81,13 @@ export const safeToken = (v: unknown): string => (typeof v === 'string' && /^[A-
 /** Cell fields that schedule or price a cell rather than change what the agent is given. */
 const NOT_SETTINGS = new Set(['id', 'harness', 'model', 'repetitions', 'ceiling', 'tasks', 'stage', 'priority', 'attempts', 'split', 'slice', 'task_set']);
 
-function readCalls(dir: string): BlindTrial['calls'] {
+function readLog(dir: string): string | null {
   const plain = join(dir, 'events.jsonl');
-  const body = existsSync(plain) ? readFileSync(plain, 'utf8') : existsSync(`${plain}.gz`) ? gunzipSync(readFileSync(`${plain}.gz`)).toString('utf8') : null;
+  return existsSync(plain) ? readFileSync(plain, 'utf8') : existsSync(`${plain}.gz`) ? gunzipSync(readFileSync(`${plain}.gz`)).toString('utf8') : null;
+}
+
+function readCalls(dir: string): BlindTrial['calls'] {
+  const body = readLog(dir);
   if (body === null) return null;
   return body.split('\n').filter(Boolean).map((l) => JSON.parse(l) as { tool?: string; args_digest?: string; kind?: string; outcome?: string; via?: string })
     .filter((e) => (e.via === 'mcp' || e.via === 'gbrain') && (e.kind === 'read' || e.kind === 'write'))
@@ -83,6 +95,13 @@ function readCalls(dir: string): BlindTrial['calls'] {
 }
 
 const trialDir = (resultsDir: string, id: string) => join(resultsDir, 'trials', ...id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-')));
+
+export function runContents(resultsDir: string, manifest: RunManifest): RunContents {
+  if (isWithheld(manifest)) return { base: manifest.run_id, trials: [], traces: 'withheld' };
+  const ids = [...new Set(readTrials(resultsDir).map((r) => String(r.trial_id)))].sort();
+  const logs = ids.flatMap((id) => { const log = readLog(trialDir(resultsDir, id)); return log === null ? [] : [[id, sha256(log)]]; });
+  return { base: manifest.run_id, trials: ids.map(trialKey), traces: sha256(canonicalJson(logs)) };
+}
 
 export function blindRun(resultsDir: string, manifest: RunManifest, traces: boolean): BlindRun {
   const records = readTrials(resultsDir);
@@ -93,6 +112,7 @@ export function blindRun(resultsDir: string, manifest: RunManifest, traces: bool
     const bad = u ? Object.entries(u.upstream?.statuses ?? {}).reduce((n, [s, c]) => n + (/^2/.test(s) ? 0 : c), 0) : 0;
     const exits = r.turns?.exits ?? [];
     return {
+      key: trialKey(r.trial_id),
       arm: r.cell,
       task: sha256(String(r.task)).slice(0, 16),
       completed: r.termination === 'completed',

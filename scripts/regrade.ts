@@ -191,7 +191,8 @@ if (import.meta.main) {
   for (const line of report.problems) console.log(line);
   const s = report.summary;
   console.log(`regraded ${s.regraded} of ${s.selected} trials with grader ${s.grader_commit}; ${s.not_regraded} not regraded; ${s.changed} changed grade, consent_violation or approval_stop; wrote ${file}`);
-  // A second reading that moved a grade, kept beside the first, is a correction the discovery adapter reads as the run's next revision.
-  if (s.changed && file === resolve(results, 'trials.regraded.jsonl')) notifyDiscovery(results, { kind: 'correction', producer: PRODUCERS.corrections, supersedes: true }, (line) => console.error(line));
+  // A second reading kept beside the first changes the run's evidence whether or not a grade moved, so the discovery adapter reads it as
+  // the run's next revision.
+  if (file === resolve(results, 'trials.regraded.jsonl')) notifyDiscovery(results, { kind: 'correction', producer: PRODUCERS.corrections, supersedes: true }, (line) => console.error(line));
   process.exit(report.problems.length ? 1 : 0);
 }
