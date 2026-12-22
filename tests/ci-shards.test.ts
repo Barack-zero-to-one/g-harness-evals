@@ -202,7 +202,7 @@ describe('public-export legs', () => {
     expect(runStep(plan, { EVENT: 'push', SELECTED: '', SHARD: '1' }).out).toEqual({ mode: 'full', run: 'true' });
   });
   test('the gates run on every leg that exports, whatever the selection says', () => {
-    for (const name of ['Install (frozen lockfile)', 'Pinned export tools (checksum-verified)', 'Export tree (keyless; exit 1 is a gate verdict the next step reads)', 'Export gates', 'The export tree on top of the public history', 'Keyless install, typecheck and links on the export tree']) {
+    for (const name of ['Install (frozen lockfile)', 'Pinned export tools (checksum-verified)', 'Export tree (keyless; exit 1 is a gate verdict the next step reads)', 'Export gates', 'The export tree on top of the public history', 'Keyless install and typecheck on the export tree', 'Documentation links on the export tree']) {
       expect({ name, if: step('public-export', name).if }).toEqual({ name, if: "steps.plan.outputs.run == 'true'" });
     }
     expect(step('public-export', 'Export tree tests (shard of the full suite, pull request)').if).toBe("steps.plan.outputs.mode == 'split'");

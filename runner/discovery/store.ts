@@ -6,7 +6,7 @@
 // evidence digest -> a job per (claim, digest, generation) under a fenced lease -> contributions, findings and outbox rows in one commit
 // -> an audience's view.
 import { Database } from 'bun:sqlite';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson, claimKeyOf, compareGenerations, contributionKeyOf, contributionProblem, envelopeProblem, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from './contract.ts';
 import type { RunContents, RunDigests } from './evidence.ts';
@@ -49,8 +49,10 @@ const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export class DiscoveryStore {
   readonly db: Database;
   constructor(readonly dir: string, private readonly now: () => number = Date.now) {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
     const file = join(dir, 'discovery.sqlite');
+    for (const path of [dir, file]) if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('the discovery state must not be a symbolic link');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
     this.db = new Database(file, { create: true });
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
     this.db.exec(SCHEMA);

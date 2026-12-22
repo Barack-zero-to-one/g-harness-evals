@@ -8,20 +8,21 @@
 // useful, or that a model-backed analyst would agree.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Manifest } from '../runner/run.ts';
 import { analyze } from '../runner/discovery/analyst.ts';
-import { SKILL_BYTES, SKILL_SHA256, SUITE, claimKeyOf, compareGenerations, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
-import { PRODUCERS, SCOPE, enqueueRun, notifyTerminal, setConsumer, consumerEnabled } from '../runner/discovery/enqueue.ts';
+import { SKILL_BYTES, SKILL_SHA256, SUITE, canonicalJson, claimKeyOf, compareGenerations, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
+import { PRODUCERS, SCOPE, assertPrivateTarget, consumerEnabled, enqueueRun, isEphemeralPath, notifyTerminal, setConsumer, stateDir, writePrivateAtomic } from '../runner/discovery/enqueue.ts';
 import { blindRun, readManifest, runKeyOf } from '../runner/discovery/evidence.ts';
 import { UNAVAILABLE, loadPolicy, parsePolicy, type Policy } from '../runner/discovery/policy.ts';
 import { DiscoveryStore, MAX_ATTEMPTS, type NewContribution } from '../runner/discovery/store.ts';
 import { drain, type DrainOptions } from '../runner/discovery/worker.ts';
+import { leftOut, runNight, unpackMain, type Night, type NightOptions } from '../scripts/discovery/maintain.ts';
 import { reconcile } from '../scripts/discovery/reconcile-nightly.ts';
-import { weeklyHandoff } from '../scripts/discovery/weekly-synthesis.ts';
+import { isoWeekKey, weeklyHandoff, type Handoff } from '../scripts/discovery/weekly-synthesis.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const tmp = mkdtempSync(join(tmpdir(), 'he-discovery-'));
@@ -755,5 +756,339 @@ describe.skipIf(!canonical)('the canonical contract', () => {
     expect(c.status).toBe('claimed');
     expect(engine.commitAnalysis({ claim_key: c.claim_key, analysis_generation: r.analysis_generation, skill_sha256: r.skill_sha256, verdict_digest_after: r.verdict_digest_after, trace_available: true, contributions: r.findings, auth, nowUtc: '2026-01-05T00:00:00Z' })).toMatchObject({ ok: true, status: 'committed' });
     expect(engine.findings.get(f.canonical_finding_id).support_count).toBe(s.finding(f.canonical_finding_id)!.support_count);
+  });
+});
+
+describe('lasting private storage, scheduler maintenance and machine replacement', () => {
+  test('stateDir keeps the live database on local disk and refuses a synced drive, the checkout, symlinks and ephemeral defaults', () => {
+    const fakeHome = fresh('fake-home');
+    mkdirSync(join(fakeHome, '.capy', 'drive', 'org-example'), { recursive: true });
+    mkdirSync(join(fakeHome, '.capy', 'drive', 'project-user-example'), { recursive: true });
+    mkdirSync(join(fakeHome, '.capy', 'drive', 'project-evals'), { recursive: true });
+    expect(() => stateDir({}, fakeHome, ROOT)).toThrow('ephemeral scratch');
+    // Use a non-ephemeral fake home (outside tmpdir) by testing with a real non-tmp path check via explicit XDG/env:
+    expect(isEphemeralPath(join(tmpdir(), 'anything'))).toBe(true);
+    expect(isEphemeralPath(join(homedir(), '.capy', 'work', 'scratch'), homedir())).toBe(true);
+    expect(isEphemeralPath(join(homedir(), '.local', 'state', 'harness-evals', 'discovery'), homedir())).toBe(false);
+
+    expect(stateDir({}, homedir(), ROOT)).toBe(join(homedir(), '.local', 'state', 'harness-evals', 'discovery'));
+    const drive = join(fakeHome, '.capy', 'drive', 'project-evals'), driveLink = fresh('drive-link');
+    symlinkSync(drive, driveLink);
+    for (const dir of [join(drive, 'discovery'), join(driveLink, 'discovery')]) expect(() => stateDir({ HARNESS_DISCOVERY_DIR: dir }, fakeHome, ROOT)).toThrow('synced drive');
+
+    // Symlink pointing into the checkout is refused even when given via HARNESS_DISCOVERY_DIR.
+    const linkIntoRepo = fresh('link-into-repo');
+    symlinkSync(join(ROOT, 'runner'), linkIntoRepo);
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: linkIntoRepo }, fakeHome, ROOT)).toThrow('inside the checkout');
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: join(linkIntoRepo, 'nested') }, fakeHome, ROOT)).toThrow('inside the checkout');
+
+    // Direct symlink as state dir (live or broken) is refused.
+    const realOutside = fresh('real-outside');
+    mkdirSync(realOutside, { recursive: true });
+    const liveLink = fresh('live-link');
+    symlinkSync(realOutside, liveLink);
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: liveLink }, fakeHome, ROOT)).toThrow('symbolic link');
+    const brokenLink = fresh('broken-link');
+    symlinkSync(join(tmp, 'does-not-exist-target'), brokenLink);
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: brokenLink }, fakeHome, ROOT)).toThrow('symbolic link');
+
+    // Symlinked database file is refused by DiscoveryStore.
+    const badDbDir = fresh('bad-db-dir');
+    mkdirSync(badDbDir, { recursive: true });
+    symlinkSync(join(realOutside, 'other.sqlite'), join(badDbDir, 'discovery.sqlite'));
+    expect(() => new DiscoveryStore(badDbDir)).toThrow('symbolic link');
+
+    // Atomic private write refuses checkout paths and symlinks, and sets 0600 permissions.
+    expect(() => writePrivateAtomic(join(ROOT, 'results', 'leak.json'), '{}', ROOT)).toThrow('inside the checkout');
+    const outLink = fresh('out-link');
+    symlinkSync(join(realOutside, 'target.json'), outLink);
+    expect(() => writePrivateAtomic(outLink, '{}', ROOT)).toThrow('symbolic link');
+    const goodOut = join(fresh('atomic-out'), 'weekly.json');
+    writePrivateAtomic(goodOut, '{"ok":true}\n', ROOT);
+    expect(statSync(goodOut).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(goodOut)).mode & 0o777).toBe(0o700);
+    expect(assertPrivateTarget(goodOut, 'file', ROOT)).toBe(goodOut);
+
+    // Existing shared parent directory keeps its original permissions untouched.
+    const existingParent = fresh('existing-shared-parent');
+    mkdirSync(existingParent, { recursive: true, mode: 0o755 });
+    const beforeMode = statSync(existingParent).mode & 0o777;
+    const sharedOut = join(existingParent, 'weekly.json');
+    writePrivateAtomic(sharedOut, '{"ok":true}\n', ROOT);
+    expect(statSync(sharedOut).mode & 0o777).toBe(0o600);
+    expect(statSync(existingParent).mode & 0o777).toBe(beforeMode);
+  });
+
+  test('the state directory and its database are private to this user', () => {
+    const dir = fresh('durable-store');
+    mkdirSync(dir, { mode: 0o755 });
+    const s = store(dir);
+    put(s, wasteful('durable-1'));
+    work(s);
+    expect([statSync(dir).mode & 0o777, statSync(join(dir, 'discovery.sqlite')).mode & 0o777]).toEqual([0o700, 0o600]);
+  });
+
+  const MON = Date.parse('2026-12-21T09:30:00Z'), DAY = 86_400_000;
+  /** A folder that stands for docs/benchmarks on main, and one for the drive. */
+  const places = () => { const main = fresh('main'); mkdirSync(main, { recursive: true }); withdraw(main); return [fresh('drive'), main] as const; };
+  const withdraw = (main: string, ...runs: string[]) => writeFileSync(join(main, 'withdrawn-runs.json'), JSON.stringify(runs.map((run) => ({ run, reason: 'wrong grader' }))));
+  /** One night on a new machine: all it shares with the last one is the drive and main. */
+  const night = (drive: string, main: string, now: number, o: Partial<NightOptions> = {}) => runNight({ shared: drive, unpack: (into) => { cpSync(main, join(into, 'docs', 'benchmarks'), { recursive: true }); return 'a commit'; }, now: () => now, code: 'test', policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true, ...o });
+  /** The one rule for readers: the newest name in the newest week. */
+  const newest = (drive: string, week = readdirSync(join(drive, 'exports')).sort().at(-1)!) => join(drive, 'exports', week, readdirSync(join(drive, 'exports', week)).sort().at(-1)!);
+  const handoffIn = (drive: string, week?: string) => JSON.parse(readFileSync(newest(drive, week), 'utf8')) as Handoff;
+  const exported = (drive: string, week?: string) => handoffIn(drive, week).findings.map((f) => f.canonical_finding_id);
+  const ran = (n: Night) => n.counted.map((r) => r.run_id);
+  const out = (n: Night) => Object.fromEntries(n.left_out.map((l) => [l.run, l.why]));
+  const keepTasks = (dir: string, re: RegExp) => { const f = join(dir, 'trials.jsonl'); writeFileSync(f, readFileSync(f, 'utf8').split('\n').filter((l) => re.test(l)).join('\n') + '\n'); return dir; };
+  const copyOf = (dir: string, to: string) => { cpSync(dir, to, { recursive: true }); return to; };
+
+  test('a night analyses every finished run and leaves one file; each good night adds one export to its week and overwrites nothing', () => {
+    const [drive, main] = places(), before = () => hashes(main);
+    expect([isoWeekKey(MON), isoWeekKey(MON + 7 * DAY)]).toEqual(['2026-W52', '2026-W53']);
+    wasteful('w1', { dir: join(main, 'w1', 'results') });
+    makeRun({ runId: 'no-usage', dir: join(main, 'no-usage', 'results'), planned: 9, arms: { alpha: tasks(3, { requests: 3, usage: null }) } });
+    const on_main = before(), first = night(drive, main, MON);
+    expect(first).toMatchObject({ ok: true, finished: true, switched_off: false, week: '2026-W52', main_sha: 'a commit', problems: [], left_out: [], incomplete: ['no-usage'] });
+    expect(first.counted.map((r) => [r.run_id, r.outcome, r.grades_unchanged, r.findings])).toEqual([['no-usage', 'unknown', true, []], ['w1', 'done', true, [EFFORT]]]);
+    expect(before()).toEqual(on_main);
+    expect(JSON.parse(readFileSync(first.file!, 'utf8'))).toEqual(JSON.parse(JSON.stringify({ ...first, file: undefined })));
+    const { sha256: digest, ...body } = handoffIn(drive);
+    expect([exported(drive), body, body.findings[0]!.recurring, digest]).toEqual([[EFFORT], expect.objectContaining({ started_at: '2026-12-21T09:30:00.000Z', main_sha: 'a commit', no_manifest: [] }), false, sha256(canonicalJson(body))]);
+    expect(newest(drive)).toBe(join(drive, 'exports', '2026-W52', first.file!.split('/').at(-1)!));
+    // Who reads "no repeated read" has to know that almost no log was there to find one in.
+    expect(body.note).toContain('0 of 21 trials have a tool-call log');
+    wasteful('w2', { dir: join(main, 'w2', 'results') });
+    const old = hashes(drive);
+    night(drive, main, MON + DAY);
+    expect([handoffIn(drive).findings[0]!.recurring, readdirSync(join(drive, 'nights')).length, readdirSync(join(drive, 'exports', '2026-W52')).length]).toEqual([true, 2, 2]);
+    withdraw(main, 'w1', 'w2');
+    expect(night(drive, main, MON + 7 * DAY)).toMatchObject({ ok: true, week: '2026-W53' });
+    expect([exported(drive), exported(drive, '2026-W52'), Object.keys(hashes(drive)).length, hashes(drive)]).toEqual([[], [EFFORT], 6, expect.objectContaining(old)]);
+    for (const f of Object.keys(hashes(drive))) expect(statSync(f).mode & 0o777).toBe(0o600);
+  });
+
+  test('machine-replacement recovery proof: a finished run is recovered from main alone after its machine is wiped, with the grades byte for byte the same', async () => {
+    const { executeRun } = await import('../runner/trial/run.ts');
+    const [drive, main] = places(), state = fresh('vm1-state');
+    const dirs = ['finished', 'never-queued', 'died-mid-analysis'].map((id) => wasteful(id, { dir: join(main, id, 'results') }));
+    const grades = () => dirs.map((d) => sha256(readFileSync(join(d, 'trials.jsonl')))), before = grades();
+    const env = { mode: process.env.HARNESS_DISCOVERY, dir: process.env.HARNESS_DISCOVERY_DIR };
+    process.env.HARNESS_DISCOVERY = 'enqueue-only'; process.env.HARNESS_DISCOVERY_DIR = state;
+    try {
+      const m = JSON.parse(readFileSync(join(dirs[0]!, 'manifest.json'), 'utf8')) as Manifest;
+      expect((await executeRun(m, join(dirs[0]!, 'manifest.json'), { harnessMode: 'scripted', resume: true, repoRoot: ROOT, onTerminal: notifyTerminal })).exit).toBe(0);
+    } finally { for (const [k, v] of [['HARNESS_DISCOVERY', env.mode], ['HARNESS_DISCOVERY_DIR', env.dir]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+    const vm1 = new DiscoveryStore(state);
+    expect(work(vm1).jobs).toEqual(['committed']);
+    put(vm1, dirs[2]!);
+    vm1.accept(vm1.pendingEvents()[0]!, policy(), generationOf());
+    expect(vm1.lease()).not.toBeNull();
+    vm1.close();
+    rmSync(state, { recursive: true });
+    const n = night(drive, main, MON);
+    expect(n.counted.map((r) => [r.run_id, r.outcome, r.grades_unchanged])).toEqual([['died-mid-analysis', 'done', true], ['finished', 'done', true], ['never-queued', 'done', true]]);
+    expect([n.export!.findings.length, n.export!.findings[0]!.support_count]).toEqual([1, 3]);
+    expect(grades()).toEqual(before);
+    // A second new machine, with no drive to look back at, gives the same night and the same export, byte for byte.
+    const other = fresh('drive'), again = night(other, main, MON);
+    expect({ ...again, file: null }).toEqual({ ...n, file: null });
+    expect(readFileSync(newest(other), 'utf8')).toBe(readFileSync(newest(drive), 'utf8'));
+  });
+
+  test('a withdrawn run is never exported, nor is any other folder that holds its trials; the rest of the run still counts', () => {
+    const build = () => {
+      const [drive, main] = places(), merged = wasteful('split', { dir: join(main, 'bench', 'results', 'merged') });
+      for (const [s, re] of [['s01', /\/t[0-2]\//], ['s02', /\/t[345]\//]] as const) keepTasks(copyOf(merged, join(main, 'bench', 'results', 'shards', s)), re);
+      copyOf(merged, join(main, 'bench', 'second-reading'));
+      wasteful('other', { dir: join(main, 'other', 'results'), model: 'anthropic:model-b' });
+      return [drive, main] as const;
+    };
+    const cases: Array<[string[], string[], string[]]> = [
+      [[], ['other', 'split'], []],
+      // Withdrawing one shard takes the merged run and the second reading out; the other shard then counts on its own.
+      [['bench/results/shards/s01'], ['other', 'split:shards:s02'], ['bench/results/merged', 'bench/results/shards/s01', 'bench/second-reading']],
+      [['bench/results/merged'], ['other'], ['bench/results/merged', 'bench/results/shards/s01', 'bench/results/shards/s02', 'bench/second-reading']],
+      [['bench/second-reading'], ['other'], ['bench/results/merged', 'bench/results/shards/s01', 'bench/results/shards/s02', 'bench/second-reading']],
+      [['bench'], ['other'], ['bench/results/merged', 'bench/results/shards/s01', 'bench/results/shards/s02', 'bench/second-reading']],
+      [['bench', 'other/results'], [], ['bench/results/merged', 'bench/results/shards/s01', 'bench/results/shards/s02', 'bench/second-reading', 'other/results']],
+    ];
+    for (const [names, counted, left] of cases) for (const seenBefore of [true, false]) {
+      const [drive, main] = build();
+      if (seenBefore) { night(drive, main, MON); expect(exported(drive)).toHaveLength(2); }
+      withdraw(main, ...names);
+      const n = night(drive, main, MON + DAY);
+      expect([n.problems, ran(n)]).toEqual([[], counted]);
+      expect(Object.keys(out(n)).filter((r) => !r.startsWith('split'))).toEqual(left);
+      expect([exported(drive).length, exported(drive).includes(EFFORT)]).toEqual([counted.filter((r) => r === 'other' || r === 'split').length, counted.includes('split')]);
+    }
+    // Trials that no longer count anywhere because they sat beside withdrawn ones are counted for the reader.
+    const [drive, main] = build();
+    rmSync(join(main, 'bench', 'results', 'shards', 's02'), { recursive: true });
+    withdraw(main, 'bench/results/shards/s01');
+    expect(out(night(drive, main, MON))).toMatchObject({ 'bench/results/shards/s01': 'withdrawn: wrong grader', 'bench/results/merged': 'it holds 6 withdrawn trials; 6 of its other trials count in no other folder' });
+  });
+
+  test('a corrected run replaces the old one at the next night, also when only its manifest changed or it moved to another folder', () => {
+    const [drive, main] = places(), dir = join(main, 'fixed', 'results'), arms = { alpha: tasks(6, { requests: 4 }), beta: tasks(6, { requests: 4 }) };
+    wasteful('fixed', { dir });
+    night(drive, main, MON);
+    expect(exported(drive)).toEqual([EFFORT]);
+    makeRun({ runId: 'fixed', dir, arms });
+    expect([ran(night(drive, main, MON + DAY)), exported(drive)]).toEqual([['fixed'], []]);
+    wasteful('fixed', { dir });
+    night(drive, main, MON + 2 * DAY);
+    const old = exported(drive), manifest = join(dir, 'manifest.json');
+    writeFileSync(manifest, readFileSync(manifest, 'utf8').replaceAll('anthropic:model-a', 'anthropic:model-b'));
+    night(drive, main, MON + 3 * DAY);
+    expect([old, exported(drive).length, exported(drive).includes(EFFORT)]).toEqual([[EFFORT], 1, false]);
+    rmSync(join(main, 'fixed'), { recursive: true });
+    wasteful('fixed', { dir: join(main, 'fixed-again', 'results-v2') });
+    expect([night(drive, main, MON + 4 * DAY).problems, exported(drive)]).toEqual([[], [EFFORT]]);
+  });
+
+  test('every run the withdrawn list on main names has results there', () => {
+    const benchmarks = join(ROOT, 'docs', 'benchmarks');
+    expect(leftOut(benchmarks).problems).toEqual([]);
+  });
+
+  test('a withdrawn list that names no results, cannot be followed or cannot be read stops the export, and so does a trial with no id', () => {
+    const bad: Array<[string, (main: string) => void]> = [
+      ['names typo', (main) => withdraw(main, 'run', 'typo')],
+      ['names run/', (main) => withdraw(main, 'run/')],
+      ['names ru,', (main) => withdraw(main, 'ru')],
+      ['names empty', (main) => { withdraw(main, 'empty'); makeRun({ runId: 'empty', dir: join(main, 'empty', 'results'), arms: {} }); }],
+      // Which other folders hold the trials of one that cannot be read is unknown.
+      ['names torn', (main) => { withdraw(main, 'torn'); wasteful('torn', { dir: join(main, 'torn', 'results', 'whole') }); writeFileSync(join(wasteful('torn', { dir: join(main, 'torn', 'results', 'half') }), 'trials.jsonl'), '{"trial_id":'); }],
+      // A trial with no id could be a withdrawn one.
+      ['shard/results/s1 has a trial with no trial_id', (main) => { const whole = wasteful('shard', { dir: join(main, 'shard', 'results', 'merged') }); writeFileSync(join(copyOf(whole, join(main, 'shard', 'results', 's1')), 'trials.jsonl'), '{}\n'); withdraw(main, 'shard/results/s1'); }],
+      ['run/results has a trial with no trial_id', (main) => { const f = join(main, 'run', 'results', 'trials.jsonl'); writeFileSync(f, readFileSync(f, 'utf8').replace(/"trial_id":"[^"]*"/, '"trial_id":""')); }],
+      ['is not a list', (main) => writeFileSync(join(main, 'withdrawn-runs.json'), '["run"]')],
+      ['is not a list', (main) => writeFileSync(join(main, 'withdrawn-runs.json'), '[{"run":"run","reason":" "}]')],
+      ['JSON', (main) => writeFileSync(join(main, 'withdrawn-runs.json'), '[')],
+      ['withdrawn-runs.json', (main) => rmSync(join(main, 'withdrawn-runs.json'))],
+    ];
+    for (const [says, breakIt] of bad) {
+      const [drive, main] = places();
+      wasteful('run', { dir: join(main, 'run', 'results') });
+      night(drive, main, MON);
+      const before = hashes(join(drive, 'exports'));
+      breakIt(main);
+      const n = night(drive, main, MON + DAY);
+      expect([n.ok, n.export, n.problems.join().includes(says), hashes(join(drive, 'exports'))]).toEqual([false, null, true, before]);
+    }
+  });
+
+  test('a night that fails or is killed says so and leaves the last good export as it is, and the next one recovers', () => {
+    const [drive, main] = places(), dir = wasteful('good', { dir: join(main, 'good', 'results') });
+    night(drive, main, MON);
+    const before = hashes(join(drive, 'exports')), aside = join(fresh('aside'), 'main');
+    const says = (n: ReturnType<typeof night>, what: string, finished = true) => expect([n.ok, n.export, n.finished, n.problems.join().includes(what), JSON.parse(readFileSync(n.file!, 'utf8')).problems, hashes(join(drive, 'exports'))]).toEqual([false, null, finished, true, n.problems, before]);
+    says(night(drive, main, MON + 7 * DAY, { unpack: () => { throw new Error('main could not be read (git fetch exited 128)'); } }), 'the job stopped: main could not be read', false);
+    says(night(drive, main, MON + 7 * DAY, { skill: () => { throw new Error('no disk'); } }), 'the job stopped: no disk', false);
+    says(night(drive, main, MON + 7 * DAY, { skill: () => null }), '1 runs were not analysed (canonical_skill_unavailable)');
+    says(night(drive, main, MON + 7 * DAY, { policy: () => UNAVAILABLE }), 'the policy cannot be read');
+    says(night(drive, main, MON + 7 * DAY, { policy: () => policy(['harness-evals']) }), 'does not name the audience');
+    cpSync(main, aside, { recursive: true });
+    writeFileSync(join(copyOf(dir, join(main, 'broken', 'results')), 'trials.jsonl'), '{"trial_id":');
+    says(night(drive, main, MON + 7 * DAY), 'these results folders could not be read: broken/results');
+    rmSync(join(main, 'broken'), { recursive: true });
+    makeRun({ runId: 'good', dir: join(main, 'clash', 'results'), arms: { gamma: tasks(2, { requests: 1 }) } });
+    says(night(drive, main, MON + 7 * DAY), 'two folders with other trials have one run name: good');
+    rmSync(join(main, 'clash'), { recursive: true }); rmSync(join(main, 'good'), { recursive: true });
+    says(night(drive, main, MON + 7 * DAY), 'the job stopped: there are no results on main', false);
+    // Killed with main unpacked and nothing analysed.
+    const script = `import { cpSync } from 'node:fs'; import { runNight } from ${JSON.stringify(join(ROOT, 'scripts/discovery/maintain.ts'))}; runNight({ shared: ${JSON.stringify(drive)}, code: 'test', enabled: () => true, now: () => ${MON + 8 * DAY}, unpack: (into) => { cpSync(${JSON.stringify(aside)}, into + '/docs/benchmarks', { recursive: true }); process.kill(process.pid, 'SIGKILL'); return ''; } });`;
+    const scratch = fresh('scratch'); mkdirSync(scratch);
+    expect(spawnSync(process.execPath, ['--no-install', '-e', script], { env: { PATH: process.env.PATH ?? '', HOME: tmp, TMPDIR: scratch } }).signal).toBe('SIGKILL');
+    const cut = readdirSync(join(drive, 'nights')).sort().at(-1)!;
+    expect([JSON.parse(readFileSync(join(drive, 'nights', cut), 'utf8')), hashes(join(drive, 'exports'))]).toMatchObject([{ week: '2026-W53', finished: false, ok: false, export: null, problems: ['the job started and has not finished'] }, before]);
+    expect([night(drive, aside, MON + 9 * DAY).ok, exported(drive, '2026-W53'), readdirSync(join(drive, 'nights')).length]).toEqual([true, [EFFORT], 11]);
+  });
+
+  test('a night that cannot save its export does not say ok, and one whose own file fails afterwards leaves a good export', () => {
+    const [drive, main] = places();
+    wasteful('run', { dir: join(main, 'run', 'results') });
+    writeFileSync(join(mkdirSync(drive, { recursive: true })!, 'exports'), 'in the way');
+    const n = night(drive, main, MON);
+    expect([n.ok, n.export, n.problems[0]!.startsWith('the job stopped: '), JSON.parse(readFileSync(n.file!, 'utf8'))]).toEqual([false, null, true, expect.objectContaining({ ok: false, finished: false, export: null })]);
+    rmSync(join(drive, 'exports'));
+    expect(() => night(drive, main, MON + DAY, { skill: () => { rmSync(join(drive, 'nights'), { recursive: true, force: true }); writeFileSync(join(drive, 'nights'), 'in the way'); return { sha256: SKILL_SHA256 }; } })).toThrow();
+    expect(exported(drive)).toEqual([EFFORT]);
+  });
+
+  test('of two overlapping nights the one that started later has the newest export, whichever ends last', () => {
+    const [drive, main] = places();
+    wasteful('raced', { dir: join(main, 'raced', 'results') });
+    let inner: ReturnType<typeof night> | null = null;
+    // The older job has read main when the withdrawal is merged and the newer one, in the same millisecond, starts and ends.
+    const outer = night(drive, main, MON, { skill: () => { if (!inner) { withdraw(main, 'raced'); inner = night(drive, main, MON); } return { sha256: SKILL_SHA256 }; } });
+    expect([outer.ok, ran(outer), ran(inner!), readdirSync(join(drive, 'exports', '2026-W52')).length, exported(drive)]).toEqual([true, ['raced'], [], 2, []]);
+    // A clock that is a week behind does not put a job before one it can see.
+    withdraw(main);
+    expect([night(drive, main, MON - 7 * DAY).file! > inner!.file!, exported(drive)]).toEqual([true, [EFFORT]]);
+  });
+
+  test('results with no manifest are listed with their trial count, in the night and in the export, and stop nothing', () => {
+    const [drive, main] = places(), bare = (dir: string) => rmSync(join(dir, 'manifest.json'));
+    const whole = wasteful('whole', { dir: join(main, 'whole', 'results', 'merged') });
+    bare(copyOf(whole, join(main, 'whole', 'results', 's1')));
+    bare(wasteful('bare', { dir: join(main, 'bare', 'results') }));
+    bare(wasteful('withdrawn', { dir: join(main, 'withdrawn', 'results') }));
+    mkdirSync(join(main, 'other-format')); writeFileSync(join(main, 'other-format', 'trials.jsonl'), '{"solved":true}\n{"solved":false}\n');
+    mkdirSync(join(main, 'torn')); writeFileSync(join(main, 'torn', 'trials.jsonl'), '{');
+    withdraw(main, 'withdrawn/results');
+    const n = night(drive, main, MON), listed = [{ run: 'bare/results', trials: 12 }, { run: 'other-format', trials: 2 }, { run: 'torn', trials: null }];
+    // The shard with no manifest is left off: all its trials count in the merged run.
+    expect([n.problems, ran(n), n.no_manifest, handoffIn(drive).no_manifest, out(n)]).toEqual([[], ['whole'], listed, listed, { 'withdrawn/results': 'withdrawn: wrong grader' }]);
+    // A withdrawn folder with no manifest still takes out the run that holds its trials.
+    withdraw(main, 'whole/results/s1');
+    expect([ran(night(drive, main, MON + DAY)), exported(drive)]).toEqual([[], []]);
+  });
+
+  test('a dry run writes nothing, and sealed results are not opened', () => {
+    const [drive, main] = places(), dir = wasteful('sealed-1', { dir: join(main, 'sealed-1', 'results'), manifest: { sealed: true } });
+    // Opening this one fails, for any user.
+    rmSync(join(dir, 'trials.jsonl')); mkdirSync(join(dir, 'trials.jsonl'));
+    wasteful('open-1', { dir: join(main, 'open-1', 'results') });
+    const n = night(drive, main, MON, { dryRun: true });
+    expect([n.problems, ran(n), out(n), n.file, existsSync(drive)]).toEqual([[], ['open-1'], { 'sealed-1/results': 'sealed or private results stay with their custodian' }, null, false]);
+    night(drive, main, MON);
+    rmSync(join(drive, 'exports'), { recursive: true });
+    night(drive, main, MON + DAY, { dryRun: true });
+    expect([readdirSync(drive), readdirSync(join(drive, 'nights')).length]).toEqual([['nights'], 1]);
+  });
+
+  test('the results come from main as it is now, not from the commit the checkout is pinned at, and nothing in the checkout moves', () => {
+    const origin = fresh('origin'), pinned = fresh('pinned'), g = (cwd: string, ...a: string[]) => { const r = spawnSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...a], { encoding: 'utf8' }); if (r.status !== 0) throw new Error(r.stderr); return r.stdout.trim(); };
+    const benchmarks = join(origin, 'docs', 'benchmarks'), commit = (what: string) => { g(origin, 'add', '-A'); g(origin, 'commit', '-q', '-m', what); };
+    mkdirSync(benchmarks, { recursive: true });
+    g(origin, 'init', '-q', '-b', 'main');
+    withdraw(benchmarks);
+    wasteful('before', { dir: join(benchmarks, 'before', 'results') });
+    commit('one run');
+    g(tmp, 'clone', '-q', origin, pinned);
+    g(pinned, 'checkout', '-q', '--detach');
+    wasteful('later', { dir: join(benchmarks, 'later', 'results') });
+    withdraw(benchmarks, 'before');
+    commit('one run later, and the first withdrawn');
+    const drive = fresh('drive'), refs = () => [g(pinned, 'for-each-ref'), g(pinned, 'rev-parse', 'HEAD'), g(pinned, 'status', '--porcelain')], before = refs(), go = () => night(drive, '', MON, { unpack: (into) => unpackMain(into, pinned) });
+    expect(go()).toMatchObject({ ok: true, main_sha: g(origin, 'rev-parse', 'main'), counted: [{ run_id: 'later' }], left_out: [{ run: 'before/results' }] });
+    expect(refs()).toEqual(before);
+    renameSync(origin, `${origin}-away`);
+    expect(go()).toMatchObject({ ok: false, export: null, problems: ['the job stopped: main could not be read (git fetch exited 128)'] });
+    expect(exported(drive)).toEqual([EFFORT]);
+  });
+
+  test('the command: a file on the drive or the environment switches it off before it reads anything, and it needs the drive folder', () => {
+    const drive = fresh('drive'), cli = (mode: string, ...args: string[]) => spawnSync(process.execPath, ['--no-install', join(ROOT, 'scripts/discovery/maintain.ts'), ...args], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: tmp, HARNESS_DISCOVERY: mode } });
+    const main = fresh('main'); mkdirSync(main); withdraw(main); wasteful('kept', { dir: join(main, 'kept', 'results') });
+    night(drive, main, MON);
+    const before = hashes(join(drive, 'exports'));
+    const off = cli('enqueue-only', '--shared', drive);
+    writeFileSync(join(drive, 'consumer-disabled'), '');
+    for (const r of [off, cli('on', '--shared', drive)]) expect([r.status, JSON.parse(r.stdout)]).toMatchObject([0, { ok: true, switched_off: true, main_sha: null, export: null }]);
+    expect(hashes(join(drive, 'exports'))).toEqual(before);
+    for (const args of [[], ['--shared'], ['--root', main], ['--shared', drive, 'more']]) expect(cli('on', ...args).status).toBe(2);
   });
 });

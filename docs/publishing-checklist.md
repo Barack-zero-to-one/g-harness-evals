@@ -17,7 +17,7 @@ The rest of this page is the 2026-10-24 audit, kept as written, with superseded 
 bun scripts/publish-audit.ts [--json <out.json>] [--no-history]
 ```
 
-Keyless, read-only, about two seconds on this repository. It fails closed (exit 1) on any token-shaped string outside the trial-token allowlist, any harness-owned file under a results tree, a failing link check, or a reference to a Capy thread or private drive; it exits 2 if its own synthetic canary is not detected. The token prefixes are assembled from parts inside the script so the script does not match itself. Run it from a clone that has fetched every branch you intend to publish: the history scan covers every ref the clone knows (`git rev-list --all`), remote-tracking branches included.
+Keyless, read-only, about two seconds on this repository. It fails closed (exit 1) on any token-shaped string outside the trial-token allowlist, any harness-owned file under a results tree, or a reference to a Capy thread or private drive, and when the link check cannot run. Broken links are only a warning. It exits 2 if its own synthetic canary is not detected. The token prefixes are assembled from parts inside the script so the script does not match itself. Run it from a clone that has fetched every branch you intend to publish: the history scan covers every ref the clone knows (`git rev-list --all`), remote-tracking branches included.
 
 ## What the audit found
 
@@ -82,6 +82,10 @@ From v0.3, sealed sets keep their ciphertext, the custody access log and the ide
 Superseded on 2026-11-02 by the export plan in the status note at the top. The 2026-10-24 recommendation was: the repository can be made public as it stands once Garry confirms the interests paragraph and decides about the v0.2 held-out set; the audit passes, the receipts are evaluator-owned, and the held-out seal is the proof of custody. This thread did not change visibility.
 
 ## Changelog
+
+### 2026-12-22: broken links warn instead of failing the audit
+
+"Run the audit" now says broken links are only a warning, and that the audit still fails when the link check cannot run. Why: a broken link can be fixed after publishing. Token shapes, harness-owned files and private references still fail it.
 
 ### 2026-11-04: plain names for internal roles
 

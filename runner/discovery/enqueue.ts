@@ -3,11 +3,12 @@
 // and notifyTerminal never throws: a discovery fault costs the run one log line, and the nightly reconciliation finds the run again.
 //
 // HARNESS_DISCOVERY: "on" (the default), "enqueue-only" (events are kept, no worker starts; the rollback switch) or "off".
-// HARNESS_DISCOVERY_DIR: the state directory (default $XDG_STATE_HOME or ~/.local/state, then harness-evals/discovery).
+// HARNESS_DISCOVERY_DIR: the live private state directory on local disk (default $XDG_STATE_HOME or ~/.local/state/harness-evals/discovery; never inside the checkout or on a synced drive).
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, writeFileSync, writeSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { dirname, join, resolve, sep } from 'node:path';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
 import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
 import { DiscoveryStore } from './store.ts';
@@ -19,11 +20,88 @@ const RETENTION_DAYS = 14;
 const REPO = resolve(import.meta.dir, '..', '..');
 const DISABLED = 'consumer-disabled';
 
+const isInside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent + sep);
+
+/** Resolve symlinks on the deepest existing ancestor so a symlink cannot hide a path inside the checkout or scratch. */
+export function realOrResolved(target: string): string {
+  const abs = resolve(target);
+  const tail: string[] = [];
+  let cur = abs;
+  while (!existsSync(cur)) {
+    const parent = dirname(cur);
+    if (parent === cur) return abs;
+    tail.unshift(cur.slice(parent.length + (parent.endsWith(sep) ? 0 : 1)));
+    cur = parent;
+  }
+  return join(realpathSync(cur), ...tail);
+}
+
+/** Whether a path sits inside ephemeral scratch (/tmp, os.tmpdir(), or ~/.capy/work) that is lost when a run machine is replaced. */
+export function isEphemeralPath(target: string, home = homedir()): boolean {
+  const roots = [tmpdir(), '/tmp', '/var/tmp', join(home, '.capy', 'work')].map(realOrResolved);
+  const real = realOrResolved(target);
+  return roots.some((r) => isInside(real, r));
+}
+
+/** Refuse paths inside the repository checkout (including through symlinks) and refuse overwriting a symlink directly. */
+export function assertPrivateTarget(target: string, kind: 'directory' | 'file', repo = REPO): string {
+  const abs = resolve(target);
+  const realRepo = realOrResolved(repo);
+  if (isInside(abs, resolve(repo)) || isInside(realOrResolved(abs), realRepo)) {
+    throw new Error(`the discovery ${kind} is inside the checkout; fix: point HARNESS_DISCOVERY_DIR outside it`);
+  }
+  try {
+    if (lstatSync(abs).isSymbolicLink()) throw new Error(`the discovery ${kind} must not be a symbolic link`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+  }
+  return abs;
+}
+
+/** Write a private file atomically (0700 on newly created parent, 0600 file, fsync + rename), refusing symlinks and paths inside the checkout. */
+export function writePrivateAtomic(filePath: string, content: string | Uint8Array, repo = REPO): string {
+  const abs = assertPrivateTarget(filePath, 'file', repo);
+  const parent = assertPrivateTarget(dirname(abs), 'directory', repo);
+  const parentExisted = existsSync(parent);
+  if (!parentExisted) {
+    mkdirSync(parent, { recursive: true, mode: 0o700 });
+    chmodSync(parent, 0o700);
+  }
+  const tmp = join(parent, `.tmp.${process.pid}.${randomBytes(6).toString('hex')}`);
+  const fd = openSync(tmp, 'wx', 0o600);
+  let closed = false;
+  try {
+    const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
+    for (let off = 0; off < buf.length;) {
+      const n = writeSync(fd, buf, off, buf.length - off);
+      if (n <= 0) throw new Error('short write while saving private discovery file');
+      off += n;
+    }
+    fsyncSync(fd);
+    closeSync(fd);
+    closed = true;
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, abs);
+    chmodSync(abs, 0o600);
+  } catch (err) {
+    if (!closed) { try { closeSync(fd); } catch { /* ignore */ } }
+    rmSync(tmp, { force: true });
+    throw err;
+  }
+  return abs;
+}
+
 export const discoveryMode = (): 'on' | 'enqueue-only' | 'off' => { const m = process.env.HARNESS_DISCOVERY; return m === 'off' || m === 'enqueue-only' ? m : 'on'; };
-export function stateDir(): string {
-  const dir = resolve(process.env.HARNESS_DISCOVERY_DIR || join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'harness-evals', 'discovery'));
-  if (dir === REPO || dir.startsWith(REPO + sep)) throw new Error('the discovery state directory is inside the checkout; fix: point HARNESS_DISCOVERY_DIR outside it');
-  return dir;
+export function stateDir(env: NodeJS.ProcessEnv = process.env, home = homedir(), repo = REPO): string {
+  const explicit = env.HARNESS_DISCOVERY_DIR?.trim();
+  const abs = assertPrivateTarget(explicit || join(env.XDG_STATE_HOME || join(home, '.local', 'state'), 'harness-evals', 'discovery'), 'directory', repo);
+  if (isInside(realOrResolved(abs), realOrResolved(join(home, '.capy', 'drive')))) {
+    throw new Error('the live discovery database cannot sit on a synced drive, where two machines can overwrite each other; fix: point HARNESS_DISCOVERY_DIR at local disk');
+  }
+  if (!explicit && isEphemeralPath(abs, home)) {
+    throw new Error('the default discovery state directory is in ephemeral scratch; fix: set HARNESS_DISCOVERY_DIR to a lasting private directory outside the checkout and scratch');
+  }
+  return abs;
 }
 export const codeSha = (): string => { const r = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: REPO, encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : 'unversioned'; };
 

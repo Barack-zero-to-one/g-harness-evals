@@ -24,18 +24,51 @@ Two setups on one model where one needs at least twice the model requests on mos
 | `bun runner/discovery/worker.ts status` | Counts by state, failed jobs, quarantine. |
 | `bun runner/discovery/worker.ts show [<run id>]` | The discovery records. |
 | `bun runner/discovery/worker.ts drain` | Work through pending events now. |
-| `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. `consumer on` resumes. |
+| `bun runner/discovery/worker.ts consumer off` | The rollback switch for this machine: events are still kept, nothing is analysed. `consumer on` resumes. The nightly job has its own, below. |
 | `bun scripts/discovery/reconcile-nightly.ts` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. |
-| `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Export the findings the common audience may read, for the weekly comparison across suites. |
-| `bun scripts/corrections/notify-discovery.ts --results <dir> --kind correction` | Report a correction; `invalidation` (with `--reason`) withdraws a run; `retrospective` reads a past one. |
+| `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Export the findings the common audience may read, for the weekly comparison across suites. The file is private and written whole or not at all. |
+| `bun scripts/discovery/maintain.ts --shared <dir>` | The nightly job: analyse every finished run on `main` and write one private export into the week's folder. `--dry-run` writes nothing. |
+| `bun scripts/corrections/notify-discovery.ts --results <dir> --kind correction` | Report a correction to this machine's own record; `invalidation` (with `--reason`) withdraws a run; `retrospective` reads a past one. |
 
-Nothing in this repository schedules the nightly and weekly commands.
+## The nightly job
+
+`main` alone decides what counts. Each night the job fetches it, unpacks `docs/benchmarks` into a scratch folder, analyses every finished run there in an empty database and throws both away. It keeps nothing it needs again, so a new machine gives the same export as the old one.
+
+- **To correct a run,** merge the corrected results to `main`.
+- **To withdraw a run,** add `{ "run": "<folder under docs/benchmarks>", "reason": "<why>" }` to `docs/benchmarks/withdrawn-runs.json` on `main`. The name covers everything below that folder, so it can name one shard or a whole benchmark. Any other folder that holds one of its trials is left out too: a merged run, a shard, a second reading. The night file says how many other trials that costs. A test in CI fails when a name has no results that can be read. The list is public, so the reason must be too.
+
+In ordinary use the job promises four things. A withdrawn or outdated result is in no export of a night that started after the merge. A valid result that does not count is listed with the reason. Nothing private leaves the discovery folder. The job loses no result, grade or earlier export.
+
+An export is written only by a night that could read and analyse everything. If `main` or one of its folders cannot be read, the list has an unknown name, a trial has no `trial_id`, or a run waits or fails, the job says so, exits 1 and leaves the last export as it is.
+
+It writes to `<project drive>/discovery/` and nowhere else:
+
+| Path | What it holds |
+|---|---|
+| `nights/` | One file per job: the commit of `main`, every run that counted with its outcome and whether its grade files stayed the same, what was left out and why, results with no manifest, the problems and the export. A file that still says "the job started and has not finished" is a job that was cut short. |
+| `exports/<ISO week>/` | One file per night that has an export, under the same name as its night file. It holds the start time, the commit of `main` and the findings. |
+
+Nothing there is overwritten. Names sort by when each job started. **To read the export, take the newest week's folder and the last name in it.** A withdrawn finding stays in older files.
+
+To switch the job off, put a file named `consumer-disabled` in that folder. No job that starts while it is there reads or exports anything. One that is already running finishes and may still add its export.
+
+What to know when you read an export:
+
+- A correction or withdrawal takes effect at the first night with an export after its merge. Until then the last export stands.
+- Results with no `manifest.json` cannot be analysed. Each export lists their folders under `no_manifest` with the number of trials, unless other folders account for all of them.
+- When two folders of one run hold the same trials, only one counts: the one with more trials, then the one with the shorter path. Delete an outdated copy beside corrected results. Withdrawing it would take the corrected ones out too.
+- Results that were never merged to `main` are not in it. A correction reported on one machine changes only that machine's own record.
+- Repeated reads are missing from it, because `main` has no tool-call logs. They still show up in the local record after an ordinary run. Today that costs 11 findings: 71 instead of 82. Each export says how many trials had a log.
+- Two jobs may overlap. Each adds its own file, and the one that started later has the newer name, whichever ends last. On a synced drive its file may arrive late; until then the last name is an older export.
+- `version` counts within one night only.
+
+`scripts/canary/run.sh` calls the job at the end of a nightly run that held the lock and was given a drive directory, with a limit of 120 seconds. Counted nightly runs use a pinned checkout, so the calls start only when that pin moves to a commit that has the job. A problem does not reach the canary's alert yet.
 
 ## Settings
 
 | Variable | Meaning |
 |---|---|
-| `HARNESS_DISCOVERY` | `on` (the default), `enqueue-only` or `off`. The test suite sets `off`. |
-| `HARNESS_DISCOVERY_DIR` | The private state directory; default `~/.local/state/harness-evals/discovery`. It must be outside the checkout. |
+| `HARNESS_DISCOVERY` | `on` (the default), `enqueue-only` or `off`. The nightly job runs only with `on`. The test suite sets `off`. |
+| `HARNESS_DISCOVERY_DIR` | The private state directory, on local disk; default `$XDG_STATE_HOME` or `~/.local/state/harness-evals/discovery`. Paths inside the checkout, on a synced drive (`~/.capy/drive`) or through a symlink are refused, and the default is refused in scratch that is lost with the machine. |
 | `HARNESS_DISCOVERY_SKILL` | Path of the canonical `SKILL.md`; default the copy on a mounted drive. Without the pinned bytes a job waits, listed under gaps. |
 | `HARNESS_DISCOVERY_POLICY` | Producers and audiences per scope; default `policy.json` here. An unreadable policy stops every claim, commit, delivery and read. |

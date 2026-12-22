@@ -157,6 +157,12 @@ finish() {
     fi
   fi
   if [ "$worst" != OK ]; then printf 'CANARY_ALERT_BEGIN\n'; cat "$out/alert.md"; printf 'CANARY_ALERT_END\n'; else cat "$out/alert.md"; fi
+  if [ "$mode" = nightly ] && [ "$fake" -eq 0 ] && [ "$locked" -eq 1 ] && [ "${HARNESS_DISCOVERY:-on}" != off ] && [ -n "$drive" ] && [ -f "$root/scripts/discovery/maintain.ts" ]; then
+    # The job reads the results on main as it is now, whatever commit this checkout is pinned at. It unpacks them in this run's own work folder.
+    mkdir -p "$work/discovery"
+    TMPDIR="$work/discovery" timeout 120 bun "$root/scripts/discovery/maintain.ts" --shared "$drive/discovery" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
+    rm -rf "$work/discovery"
+  fi
   case $worst in BROKEN) exit 10 ;; INCOMPLETE) exit 30 ;; *) exit 0 ;; esac
 }
 

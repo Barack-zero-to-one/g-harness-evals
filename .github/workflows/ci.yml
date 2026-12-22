@@ -1,8 +1,8 @@
 # Keyless CI. Nothing here needs a secret. The jobs, on a pull request and on a push to main:
 # - checks-shard (4 legs) and checks: the typecheck, the test suite (scripts/run-tests.sh) split over four runners by
 #   scripts/ci/shard-tests.ts, the documentation link check and the hub-fragment check (scripts/fold-hub-fragments.ts
-#   --check). Each leg runs its part of the suite in run-tests.sh's four phases; the image builders a leg's docker tests
-#   need run on that leg first. checks waits for every leg, fails when one failed, was cancelled or split the tests
+#   --check); what those two find is a warning and never fails the job. Each leg runs its part of the suite in
+#   run-tests.sh's four phases; the image builders a leg's docker tests need run on that leg first. checks waits for every leg, fails when one failed, was cancelled or split the tests
 #   differently, and on a full run writes the tested tree record (tree.json) from every leg's part. merge-pass.sh and
 #   gstack's CI carry (.gstack/pregate.json run profile "ci/checks") read the checks job by that name.
 # - verify (bun run verify), prereg (the preregistration order) and changes plus docker-e2e (internal-task: the gbrain sidecar
@@ -250,14 +250,16 @@ jobs:
       - name: Private spend tests (program spend renderer; the public copy has no private/)
         if: matrix.shard == strategy.job-total
         run: if [ -d private/spend ]; then bun test private/spend/ --timeout=30000; fi
+      # The next two steps warn (an annotation and a job summary line) and never fail the job on what they find: a broken
+      # link or a stale TODOS.md can be fixed after the merge.
       - name: Documentation links
         if: matrix.shard == strategy.job-total
-        run: python3 scripts/check-links.py
+        run: python3 scripts/check-links.py --warn
       - name: Hub fragments (TODOS.md matches todos.d/, or its fold is still pending at land)
         if: matrix.shard == strategy.job-total
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: bun scripts/fold-hub-fragments.ts --check --base "$BASE"
+        run: bun scripts/fold-hub-fragments.ts --check --warn --base "$BASE"
       # What this leg ran (docs, selected or full) and the split it ran from, which the checks job compares across legs.
       - name: Shard result
         id: result
@@ -542,10 +544,15 @@ jobs:
           tip=$(git -c user.name=ci -c user.email=ci@invalid commit-tree FETCH_HEAD^{tree} -p HEAD -m "export tree of $GITHUB_SHA")
           git checkout -q -B main "$tip"
           git update-ref -d refs/remotes/origin/main
-      - name: Keyless install, typecheck and links on the export tree
+      - name: Keyless install and typecheck on the export tree
         if: steps.plan.outputs.run == 'true'
         working-directory: ${{ runner.temp }}/public
-        run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash -c 'bun install --frozen-lockfile && bunx tsc --noEmit && python3 scripts/check-links.py'
+        run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 bash -c 'bun install --frozen-lockfile && bunx tsc --noEmit'
+      # Warns and never fails the job on what it finds, as in checks-shard.
+      - name: Documentation links on the export tree
+        if: steps.plan.outputs.run == 'true'
+        working-directory: ${{ runner.temp }}/public
+        run: env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 GITHUB_STEP_SUMMARY="$GITHUB_STEP_SUMMARY" python3 scripts/check-links.py --warn
       # The export tree's tests run through its own scripts/run-tests.sh, the command the public repository's checks job
       # runs: every file under tests/, in the same four phases (image builders, then the proxy files one at a time, then
       # the rest with one worker per core, then the serial files alone). One bun process over the same files took 25 minutes at the median on standard-4.

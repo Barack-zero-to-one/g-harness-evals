@@ -111,6 +111,7 @@ Terminal-Bench 2.1 and v0.3 development tasks were visible during development. C
 ## Documentation map
 
 - **Research:** [Research journal](docs/research-journal/README.md), [versioned reports](docs/reports-index.md), [findings](findings/README.md), [report template](docs/report-template.md), [glossary](docs/glossary.md) and <a id="corrections"></a>[docs/corrections.md](docs/corrections.md).
+- **When a new model comes out:** [The path to an early, checked release](docs/new-model.md).
 - **Switching models or harnesses:** [The switching check](docs/switching-check.md) for gstack and gbrain.
 - **Replication:** [Offline verification](docs/verify.md), [container replication](docs/replicate.md) and [adapter contract](docs/test-your-harness.md).
 - **Harness design:** [Copy-paste recipes](docs/recipes/README.md), [harness anatomy](docs/harness-anatomy/README.md), [teardowns](docs/harness-anatomy/teardowns.md) and [Ideal Harness](docs/harness-anatomy/ideal-harness.md).
