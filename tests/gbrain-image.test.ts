@@ -57,7 +57,7 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
   });
 
   test("0.60.879.0: the hook cannot start with the service's PATH, and the problem says so; with bun on PATH the same hook prints the rule", () => {
-    expect(problem(hermesHookRule(join(FIXTURES, '0.60.879.0'), home))).toMatch(/^the hook could not run with the PATH Hermes's gateway service has: exit 127, .*bun.*No such file or directory$/);
+    expect(problem(hermesHookRule(join(FIXTURES, '0.60.879.0'), home))).toMatch(/^the hook could not run with the PATH Hermes's gateway service has: exit 127, .*bun.*No such file or directory/);
     const bin = join(tmp, 'with-bun');
     mkdirSync(bin, { recursive: true });
     symlinkSync(process.execPath, join(bin, 'bun'));
@@ -83,6 +83,7 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
     // The rule in the command's own text is not delivery.
     expect(problem(run(`/bin/sh -c 'exit 3' '${json}'`))).toContain('could not run with the PATH Hermes\'s gateway service has: exit 3');
     expect(problem(run(`/no/such/hook '${json}'`))).toContain('could not run');
+    expect(problem(run(`/bin/sh -c 'echo "no bun" >&2; echo "a hint" >&2; exit 127'`))).toContain('exit 127, no bun; a hint');
     expect(problem(run("/bin/sh -c 'exec sleep 30'", { timeoutMs: 200 }))).toContain('stopped after 200 ms');
     expect(problem(run("/bin/echo 'open"))).toContain('cannot be split');
     expect(problem(hermesHookRule(hermesHome(`/bin/echo '${json}'`, []), home))).toContain('not approved in shell-hooks-allowlist.json');
@@ -213,6 +214,28 @@ test('buildInstaller (hermes): the allowlist lock gbrain#7989 leaves is dropped 
     expect(listFiles(join(out, 'hermes', 'installer'))).toEqual(['home/SOUL.md', 'home/config.yaml', 'home/shell-hooks-allowlist.json']);
     expect(lines.some((l) => l.includes('dropped Hermes\'s allowlist lock'))).toBe(lock);
   }
+});
+
+test('buildInstaller (hermes): a hook that gives no rule is recorded with the reason and no rule', () => {
+  const fake = join(tmp, 'fake-gbrain-broken-hook.ts');
+  const command = "/bin/sh -c 'echo no bun >&2; exit 127' 'GBrain: check GBrain first'";
+  writeFileSync(fake, [
+    "import { appendFileSync, writeFileSync } from 'node:fs';",
+    "const home = process.env.HERMES_HOME!;",
+    `appendFileSync(home + '/SOUL.md', ${JSON.stringify(`\n${INSTALLER_BLOCK_BEGIN}\nUse the brain.\n`)});`,
+    `writeFileSync(home + '/config.yaml', ${JSON.stringify(`hooks:\n  pre_llm_call:\n    - command: ${JSON.stringify(command)}\n`)});`,
+    `writeFileSync(home + '/shell-hooks-allowlist.json', ${JSON.stringify(JSON.stringify({ approvals: [{ event: 'pre_llm_call', command }] }))});`,
+    "console.log(JSON.stringify({ turn_hook: { action: 'write', path: home + '/config.yaml', detail: 'pre_llm_call hook' } }));",
+  ].join('\n'));
+  const soul = join(tmp, 'seed-SOUL-broken.md');
+  writeFileSync(soul, 'You are Hermes.\n');
+  const out = join(tmp, 'out-broken-hook');
+  const lines: string[] = [];
+  const record = buildInstaller({ out, gbrain: [process.execPath, fake], brains: tmp, commit: 'f'.repeat(40), scratch: join(tmp, 'scratch-broken-hook'), brainHome: tmp, hermesSoul: soul }, out, 'hermes', (l) => lines.push(l)).record as InstallerRecord;
+  const problem = "the hook could not run with the PATH Hermes's gateway service has: exit 127, no bun";
+  expect(record.turn_hook?.problem).toBe(problem);
+  expect(record.turn_hook?.rule).toBeUndefined();
+  expect(lines.some((l) => l.includes(problem))).toBe(true);
 });
 
 test('installerHookProblem: with the pin expecting a hook, an installer view without installer.turn_hook is refused; a hooked view, a docs view or a block-only pin pass', () => {

@@ -281,7 +281,8 @@ function runHermesHook(command: string, hermesHome: string, home: string, o: { p
   const payload = JSON.stringify({ hook_event_name: 'pre_llm_call', tool_name: null, tool_input: null, session_id: 'he-build-install', cwd: hermesHome, profile: 'default', extra: { user_message: '', conversation_history: [], is_first_turn: true, platform: 'api_server', sender_id: '', kanban_task_id: '' } });
   const r = spawnSync(words[0]!, words.slice(1), { input: payload, env: { HOME: home, HERMES_HOME: hermesHome, PATH: o.path ?? hermesServicePath(home) }, cwd: hermesHome, encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
   const where = "with the PATH Hermes's gateway service has";
-  const said = (r.stderr ?? '').trim().split('\n').at(-1)!.slice(0, 200);
+  // The last two lines: newer GNU env adds a hint about shebang lines after the line that names the missing command.
+  const said = (r.stderr ?? '').trim().split('\n').slice(-2).map((l) => l.trim()).filter(Boolean).join('; ').slice(0, 300);
   if (r.status === null) return { problem: `the hook could not run ${where}: ${r.signal ? `stopped after ${timeout} ms` : (r.error?.message ?? 'no exit status')}` };
   if (r.status !== 0) return { problem: `the hook could not run ${where}: exit ${r.status}${said ? `, ${said}` : ''}` };
   let context: unknown;
