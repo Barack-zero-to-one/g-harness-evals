@@ -26,8 +26,9 @@
 //                                    points at <out>/openclaw/installer/state, and with no openclaw on PATH prints the three install
 //                                    commands, kept in the record as turn_hook.commands for the adapter to run)
 //   hermes/installer/home/config.yaml and hermes/installer/home/shell-hooks-allowlist.json
-//                                    (gbrain#7489 at 10949a15: a marked hooks.pre_llm_call entry whose command echoes the rule as
-//                                    {"context": ...}, and Hermes's own allowlist approving that exact command)
+//                                    (gbrain#7489 at 10949a15: a marked hooks.pre_llm_call entry whose command prints the rule as
+//                                    {"context": ...}, and Hermes's own allowlist approving that exact command; build-install runs
+//                                    the command the way Hermes's gateway service would and records the rule it printed)
 //   hermes/installer/home/SOUL.md    HERMES_HOME=<out>/hermes/installer/home gbrain setup hermes --instructions-only, the home
 //                                    seeded first with Hermes's own SOUL.md at the pinned Hermes commit (--hermes-soul): gbrain
 //                                    appends the block to an existing SOUL.md and writes nothing into an empty HERMES_HOME, so the
@@ -98,8 +99,9 @@ export interface InstallerRecord {
   block_version: string | null;
   /** The per-turn hook setup wrote (gbrain#7489 at 10949a15), from its --json turn_hook: the files among `files` that are the hook
    *  (not instruction files), setup's action and detail, and for OpenClaw the openclaw commands setup printed because no openclaw was
-   *  on PATH at build, which the adapter runs in the trial. Absent when setup wrote no hook (the block-only head 99294fe4). */
-  turn_hook?: { files: string[]; action: string; detail: string; commands?: string[]; rule?: string | null };
+   *  on PATH at build, which the adapter runs in the trial. Absent when setup wrote no hook (the block-only head 99294fe4). `rule` is the
+   *  rule the hook gives a turn; for Hermes `problem` says why it gives none (hermesHookRule runs the installed command). */
+  turn_hook?: { files: string[]; action: string; detail: string; commands?: string[]; rule?: string | null; problem?: string };
   /** Hermes: the SOUL.md the home was seeded with before the command, Hermes's own default identity at the pinned commit. Claude
    *  Code: the settings.json its adapter writes, seeded before the command so setup merged its hook into it. */
   seed?: { source: string; hermes_commit?: string | null; sha256: string; bytes: number };
@@ -206,12 +208,91 @@ export interface BuildInstallOptions {
   log?: (line: string) => void;
 }
 
-/** The rule text inside the Hermes hook command `/bin/echo '{"context": <rule>}'` (gbrain writes a quote in the rule as \u0027); null
- *  when the command has another shape. */
-export function hermesHookRule(command: string): string | null {
-  const m = /^\/bin\/echo '(.*)'$/s.exec(command);
-  if (!m) return null;
-  try { const v = JSON.parse(m[1]!.replace(/\\u0027/g, "'")) as { context?: unknown }; return typeof v.context === 'string' ? v.context : null; } catch { return null; }
+/** Split a hook command into words the way Hermes does on Linux (Python's shlex.split, no shell); null for an open quote. */
+export function hookWords(command: string): string[] | null {
+  const words: string[] = [];
+  let word: string | null = null;
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!;
+    if (/\s/.test(c)) { if (word !== null) words.push(word); word = null; continue; }
+    word ??= '';
+    if (c === "'") {
+      const end = command.indexOf("'", i + 1);
+      if (end < 0) return null;
+      word += command.slice(i + 1, end);
+      i = end;
+    } else if (c === '"') {
+      for (i++; command[i] !== '"'; i++) {
+        if (i >= command.length) return null;
+        if (command[i] === '\\' && /["\\]/.test(command[i + 1] ?? '')) i++;
+        word += command[i];
+      }
+    } else if (c === '\\') {
+      if (++i >= command.length) return null;
+      word += command[i];
+    } else word += c;
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+/** The directories the systemd unit `hermes gateway install` writes puts on PATH, after Hermes's own venv (hermes_cli/gateway_service_unit.py
+ *  at harnesses/hermes/pin.json's commit): four under the user's home, then the system ones. ~/.bun/bin, where Bun's installer puts bun,
+ *  is not among them. */
+const HERMES_SERVICE_HOME_DIRS = ['.local/bin', '.cargo/bin', 'go/bin', '.npm-global/bin'];
+const HERMES_SERVICE_SYSTEM_DIRS = ['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'];
+
+/** The PATH Hermes's gateway service has on a machine where bun is where Bun's installer puts it. The gbrain image keeps its own bun in
+ *  /usr/local/bin, which is on the service's PATH, so a system directory that holds bun is left out: otherwise a hook that needs bun
+ *  would pass here and fail for the user. */
+export function hermesServicePath(home: string, systemDirs: string[] = HERMES_SERVICE_SYSTEM_DIRS): string {
+  const system = systemDirs.filter((d) => !existsSync(join(d, 'bun')));
+  if (!system.includes('/usr/bin') || !system.includes('/bin')) throw new Error(`bun is in ${systemDirs.filter((d) => !system.includes(d)).join(' and ')} here, so the Hermes hook cannot be tried without it; keep bun out of /usr/bin and /bin`);
+  return [...HERMES_SERVICE_HOME_DIRS.map((d) => join(home, d)), ...system].join(':');
+}
+
+/** What the per-turn hook in a Hermes home gives a turn: the rule it printed, or why it gave none. */
+export type HermesHookRule = { rule: string } | { problem: string };
+
+/** Run the pre_llm_call hooks in <hermesHome>/config.yaml the way Hermes's gateway service starts them (no shell, the service's PATH, a
+ *  first-turn payload on stdin, no key in the environment) and read the brain-first rule from their output, whatever the command looks
+ *  like. A command Hermes has no approval for is a problem and is not run, as Hermes skips it. One that fails, and output that does not
+ *  say to use the brain first, are problems too. */
+export function hermesHookRule(hermesHome: string, home: string, o: { path?: string; timeoutMs?: number } = {}): HermesHookRule {
+  const read = <T>(file: string, parse: (text: string) => T): T | null => { try { return parse(readFileSync(join(hermesHome, file), 'utf8')); } catch { return null; } };
+  const config = read('config.yaml', (t) => Bun.YAML.parse(t) as { hooks?: { pre_llm_call?: Array<{ command?: unknown }> } } | null);
+  const entries = config?.hooks?.pre_llm_call;
+  const commands = (Array.isArray(entries) ? entries : []).map((e) => e?.command).filter((c): c is string => typeof c === 'string' && c.trim() !== '');
+  if (!commands.length) return { problem: 'config.yaml holds no pre_llm_call hook command' };
+  const allowed = read('shell-hooks-allowlist.json', (t) => (JSON.parse(t) as { approvals?: Array<{ event?: unknown; command?: unknown }> }).approvals);
+  const approvals = Array.isArray(allowed) ? allowed : [];
+  const problems: string[] = [];
+  for (const command of commands) {
+    if (!approvals.some((a) => a?.event === 'pre_llm_call' && a.command === command)) { problems.push('the hook is not approved in shell-hooks-allowlist.json, so Hermes skips it'); continue; }
+    const r = runHermesHook(command, hermesHome, home, o);
+    if ('rule' in r) return r;
+    problems.push(r.problem);
+  }
+  return { problem: problems.join('; ') };
+}
+
+function runHermesHook(command: string, hermesHome: string, home: string, o: { path?: string; timeoutMs?: number }): HermesHookRule {
+  // Hermes expands a leading ~ before it splits the command (agent/shell_hooks).
+  const words = hookWords(command.replace(/^~(?=\/|$)/, home));
+  if (!words?.length) return { problem: 'the hook command cannot be split into words' };
+  const timeout = o.timeoutMs ?? 10_000;
+  const payload = JSON.stringify({ hook_event_name: 'pre_llm_call', tool_name: null, tool_input: null, session_id: 'he-build-install', cwd: hermesHome, profile: 'default', extra: { user_message: '', conversation_history: [], is_first_turn: true, platform: 'api_server', sender_id: '', kanban_task_id: '' } });
+  const r = spawnSync(words[0]!, words.slice(1), { input: payload, env: { HOME: home, HERMES_HOME: hermesHome, PATH: o.path ?? hermesServicePath(home) }, cwd: hermesHome, encoding: 'utf8', timeout, killSignal: 'SIGKILL' });
+  const where = "with the PATH Hermes's gateway service has";
+  // The last two lines: newer GNU env adds a hint about shebang lines after the line that names the missing command.
+  const said = (r.stderr ?? '').trim().split('\n').slice(-2).map((l) => l.trim()).filter(Boolean).join('; ').slice(0, 300);
+  if (r.status === null) return { problem: `the hook could not run ${where}: ${r.signal ? `stopped after ${timeout} ms` : (r.error?.message ?? 'no exit status')}` };
+  if (r.status !== 0) return { problem: `the hook could not run ${where}: exit ${r.status}${said ? `, ${said}` : ''}` };
+  let context: unknown;
+  try { context = (JSON.parse(r.stdout.trim()) as { context?: unknown } | null)?.context; } catch { return { problem: `the hook ran ${where} but printed no JSON` }; }
+  if (typeof context !== 'string' || !context.trim()) return { problem: `the hook ran ${where} but its output holds no context` };
+  if (!/\b(?:check|search|ask|query|use)\s+(?:(?:the|your)\s+)?g?brain\s+first\b/i.test(context)) return { problem: `the hook ran ${where} but its output does not hold the brain-first rule: ${JSON.stringify(context.slice(0, 80))}` };
+  return { rule: context };
 }
 
 /** The installer section: `gbrain setup <harness> --instructions-only` per harness into its own directory under <out>, the
@@ -277,15 +358,15 @@ export function buildInstaller(o: BuildInstallOptions, out: string, harness: Ins
   if (doc.turn_hook && harness === 'openclaw' && !(doc.turn_hook.commands?.length)) throw new Error(`gbrain setup openclaw --instructions-only wrote the turn plugin but printed no install commands (turn_hook.commands); the adapter needs them`);
   const expectedHook = harness === 'openclaw' ? ['state/gbrain/gbrain-turn-rule/index.js', 'state/gbrain/gbrain-turn-rule/openclaw.plugin.json', 'state/gbrain/gbrain-turn-rule/package.json'] : ['home/config.yaml', 'home/shell-hooks-allowlist.json'];
   if (hookFiles.length && [...hookFiles].sort().join(',') !== expectedHook.join(',')) throw new Error(`gbrain setup ${harness} --instructions-only wrote hook files ${hookFiles.sort().join(', ')}; this bundle expects ${expectedHook.join(', ')}`);
-  const rule = !hookFiles.length ? undefined : harness === 'openclaw'
-    ? JSON.parse(/const RULE = (".*");/.exec(readFileSync(join(root, 'state/gbrain/gbrain-turn-rule/index.js'), 'utf8'))?.[1] ?? '""') as string
-    : hermesHookRule(JSON.parse(/command: (".*")/.exec(readFileSync(join(root, 'home/config.yaml'), 'utf8'))?.[1] ?? '""') as string);
+  const hookRule: { rule?: string; problem?: string } = !hookFiles.length ? {} : harness === 'openclaw'
+    ? { rule: JSON.parse(/const RULE = (".*");/.exec(readFileSync(join(root, 'state/gbrain/gbrain-turn-rule/index.js'), 'utf8'))?.[1] ?? '""') as string }
+    : hermesHookRule(join(root, 'home'), env.HOME!);
   const unOut = (s: string) => s.split(`${out}/`).join('<out>/');
   const version = bodies.map((b) => /<!-- gbrain brain-first (v[0-9]+):/.exec(b)?.[1]).find((v): v is string => !!v) ?? null;
   const files = changed.map((f) => `${harness}/installer/${f}`);
   const relArgs = args.map((a) => (a.startsWith(out) ? `<out>${a.slice(out.length)}` : a));
-  const turn_hook = doc.turn_hook && hookFiles.length ? { files: hookFiles.map((f) => `${harness}/installer/${f}`), action: doc.turn_hook.action ?? 'unknown', detail: unOut(doc.turn_hook.detail ?? ''), ...(doc.turn_hook.commands ? { commands: doc.turn_hook.commands.map(unOut) } : {}), ...(rule ? { rule } : {}) } : undefined;
-  log(`${harness}: gbrain setup ${harness} --instructions-only wrote ${files.join(', ')} (block ${version ?? 'version unknown'}${turn_hook ? `, per-turn hook ${turn_hook.action}: ${turn_hook.detail}` : ', no per-turn hook'})${seed ? `, home seeded with Hermes SOUL.md ${seed.sha256.slice(0, 12)} (${seed.bytes} bytes)` : ''}`);
+  const turn_hook = doc.turn_hook && hookFiles.length ? { files: hookFiles.map((f) => `${harness}/installer/${f}`), action: doc.turn_hook.action ?? 'unknown', detail: unOut(doc.turn_hook.detail ?? ''), ...(doc.turn_hook.commands ? { commands: doc.turn_hook.commands.map(unOut) } : {}), ...(hookRule.rule ? { rule: hookRule.rule } : {}), ...(hookRule.problem ? { problem: unOut(hookRule.problem) } : {}) } : undefined;
+  log(`${harness}: gbrain setup ${harness} --instructions-only wrote ${files.join(', ')} (block ${version ?? 'version unknown'}${turn_hook ? `, per-turn hook ${turn_hook.action}: ${turn_hook.detail}${turn_hook.problem ? `; ${turn_hook.problem}` : ''}` : ', no per-turn hook'})${seed ? `, home seeded with Hermes SOUL.md ${seed.sha256.slice(0, 12)} (${seed.bytes} bytes)` : ''}`);
   return { record: { argv: ['gbrain', ...relArgs], files, block_version: version, ...(turn_hook ? { turn_hook } : {}), ...(seed ? { seed } : {}) }, command: { harness, install: 'gbrain-installer', argv: ['gbrain', ...relArgs] } };
 }
 

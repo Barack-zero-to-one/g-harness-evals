@@ -292,8 +292,10 @@ export interface InstallerEvidence {
   error: string | null;
   /** Every exported instruction file holds the brain-first block marker; null when nothing was exported. */
   block_present: boolean | null;
-  /** gbrain#7489 at 10949a15: the per-turn hook the bundle records, and which hook files hold the rule text (OpenClaw's index.js, Hermes's config.yaml and allowlist); null without a hook. */
-  hook?: { files: string[]; action: string; rule_files: string[]; commands: number } | null;
+  /** gbrain#7489 at 10949a15: the per-turn hook the bundle records, and which hook files hold the rule text (OpenClaw's index.js, Hermes's config.yaml and allowlist; config.yaml always counts when the
+   *  Hermes command it names printed the rule, whatever that command looks like); null without a hook. `problem` is why the Hermes hook gave no
+   *  rule when the image build ran it (gbrain/build-install.ts hermesHookRule). */
+  hook?: { files: string[]; action: string; rule_files: string[]; commands: number; problem?: string | null } | null;
 }
 
 export interface ReadyInstall { dir: string; split: string; files: number; writable: boolean }
@@ -426,8 +428,9 @@ export function keylessAssertions(e: KeylessEvidence, o: { strictPins?: boolean;
     if (!i.manifest.files.length) fail(where, 'installer files', 'at least one file written by gbrain setup', 0, file);
     if (i.block_present === false) fail(where, 'brain-first block', `every installer instruction file holds ${INSTALLER_BLOCK_BEGIN}`, 'a file without it', i.dir);
     if (i.hook) {
-      const ruleOk = i.hook.rule_files.length > 0;
-      if (!ruleOk) fail(where, 'per-turn hook files', 'a hook file holding the rule text', `none of ${i.hook.files.join(', ')}`, i.dir);
+      const ruleOk = i.hook.rule_files.length > 0 && !i.hook.problem;
+      if (i.hook.problem) fail(where, 'per-turn hook, run as Hermes runs it', 'the installed hook prints the brain-first rule', i.hook.problem, join(i.dir, 'home/config.yaml'));
+      else if (!ruleOk) fail(where, 'per-turn hook files', 'a hook file holding the rule text', `none of ${i.hook.files.join(', ')}`, i.dir);
       if (i.harness === 'openclaw' && i.hook.commands !== 3) fail(where, 'per-turn hook install commands', 'the three openclaw commands', i.hook.commands, join(i.dir, 'manifest.json'));
       if (ruleOk && (i.harness !== 'openclaw' || i.hook.commands === 3)) ok(`${where} per-turn hook ${i.hook.action}: ${i.hook.files.length} files, the rule in ${i.hook.rule_files.join(', ')}${i.harness === 'openclaw' ? ', three install commands printed' : ''}`);
     } else if (o.expectHook) fail(where, 'per-turn hook (--expect-hook)', 'installer.turn_hook in the bundle manifest', 'none (the block-only installer)', file);
@@ -1016,7 +1019,7 @@ async function keyless(a: Args, ref: ResolvedRef, tag: string, dir: string): Pro
       const rec = m.installer && 'files' in m.installer ? m.installer : null;
       const hookFiles = new Set((rec?.turn_hook?.files ?? []).map((f) => f.replace(`${harness}/installer/`, '')));
       const present = m.files.filter((f) => !hookFiles.has(f.path)).every((f) => readFileSync(join(idir, f.path), 'utf8').includes(INSTALLER_BLOCK_BEGIN));
-      const hook = rec?.turn_hook ? { files: [...hookFiles].sort(), action: rec.turn_hook.action, rule_files: rec.turn_hook.rule ? [...hookFiles].sort().filter((f) => readFileSync(join(idir, f), 'utf8').includes(rec.turn_hook!.rule!.slice(0, 60))) : [], commands: rec.turn_hook.commands?.length ?? 0 } : null;
+      const hook = rec?.turn_hook ? { files: [...hookFiles].sort(), action: rec.turn_hook.action, rule_files: rec.turn_hook.rule ? [...hookFiles].sort().filter((f) => (harness === 'hermes' && f === 'home/config.yaml') || readFileSync(join(idir, f), 'utf8').includes(rec.turn_hook!.rule!.slice(0, 60))) : [], commands: rec.turn_hook.commands?.length ?? 0, problem: rec.turn_hook.problem ?? null } : null;
       installer.push({ harness, available: true, reason: null, dir: idir, manifest: m, error: null, block_present: present, hook });
       console.log(`INSTALLER: ${harness} ${m.files.map((f) => f.path).join(', ')}, view digest ${m.view_digest.slice(0, 12)}${present ? '' : ', a file without the brain-first block'}`);
     } catch (e) {
