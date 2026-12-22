@@ -1,0 +1,1 @@
+- A new push to a pull request cancels that pull request's older CI run as soon as the push arrives, queued jobs included. Runs on `main`, re-runs and reopened pull requests are never cancelled, and the leak checks on a push are not changed.

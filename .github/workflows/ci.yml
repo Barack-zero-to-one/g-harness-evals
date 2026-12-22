@@ -27,10 +27,10 @@
 # gate, and it writes no tree.json, so gstack's CI carry never counts it as a full "bun test tests/" pass. To force the
 # full suite on a pull request, docs-only ones included, put [full tests] in the head commit's message or add the
 # full-tests label before the next push. A push to main always runs everything.
-# Cancelling superseded runs: the plan job names each run's concurrency group. A later push to the same pull request
-# cancels the earlier run's legs, except on a head that is the merge lane's own main merge ("Bring in the latest main",
-# scripts the lane runs from the Captain drive), whose run always finishes; a push to main gets a group of its own, so
-# nothing ever cancels it. The merge lane reads main's run after every merge.
+# Cancelling superseded runs: a new push to a pull request cancels that pull request's older run as soon as the push
+# arrives, queued jobs included (`concurrency` below). A push to main, a re-run and a reopened pull request each get a group
+# of their own, so nothing ever cancels them. A cancelled run still reports ci-result, as failed, on its own old commit
+# only, never on the commit that replaced it. The merge lane reads main's run after every merge.
 # Paid runs (live harness trials) are manual, run on a trusted pushed SHA with a reserved budget, and land receipts in the
 # repo. Actions are pinned to commit SHAs; Bun is pinned by bun-version.
 name: ci
@@ -39,6 +39,10 @@ on:
   pull_request:
   push:
     branches: [main]
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.event.action != 'reopened' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: true
 
 # No job writes to the repository: the token can only read it.
 permissions:
@@ -52,22 +56,11 @@ permissions:
 # (the tested tree and the export report) may fail without failing their job; the tested tree is in the checks job's log
 # as well, and the legs hand their parts to it as job outputs, not artifacts.
 jobs:
-  # The concurrency group every long job uses: ci-pr-<number> for an ordinary pull request head, so the newest push
-  # cancels the run before it, and ci-run-<run id> (a group of one, never cancelled) for a push to main, for the merge
-  # lane's main merge on a pull request (a merge commit whose subject starts "Bring in the latest main") and when the head
-  # commit cannot be read, or when the pull request's head has already moved past this run's head (a run whose plan job
-  # started late must not cancel the newer run's jobs). A re-run (attempt 2 or later) adds its run id and attempt to each
-  # job's group, so it never cancels another run's jobs, and a later push does not cancel it either. docker-e2e has no
-  # group (see that job).
+  # What every leg of one run must agree on, read once.
   plan:
-    # Reading the pull request's live head (pulls API) needs pull-requests: read on a private repository.
-    permissions:
-      contents: read
-      pull-requests: read
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 5
     outputs:
-      group: ${{ steps.group.outputs.group }}
       cutover: ${{ steps.cutover.outputs.cutover }}
       public_main: ${{ steps.public.outputs.public_main }}
     steps:
@@ -91,35 +84,10 @@ jobs:
       - name: Export cutover
         id: cutover
         run: echo "cutover=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$GITHUB_OUTPUT"
-      - name: Concurrency group
-        id: group
-        env:
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.run_id }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          group="ci-run-$RUN_ID"
-          if [ "$EVENT" = pull_request ]; then
-            head=$(gh api "repos/$REPO/commits/$HEAD_SHA" --jq '"\(.parents | length) \(.commit.message | split("\n")[0])"' 2>/dev/null) || head=""
-            case $head in
-              "") echo "the head commit could not be read: no later push cancels this run" ;;
-              "2 Bring in the latest main"*) echo "the merge lane's main merge: this run always finishes" ;;
-              *)
-                live=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha) || live=""
-                if [ "$live" = "$HEAD_SHA" ]; then group="ci-pr-$PR"; else echo "the pull request's head is now ${live:-unreadable}, not $HEAD_SHA: this superseded run neither cancels a newer run nor is cancelled"; fi ;;
-            esac
-          fi
-          echo "group=$group" | tee -a "$GITHUB_OUTPUT"
 
   checks-shard:
     name: checks shard ${{ matrix.shard }} of ${{ strategy.job-total }}
     needs: plan
-    concurrency:
-      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-checks-shard-${{ matrix.shard }}${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
-      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -342,9 +310,6 @@ jobs:
   # look up the commit that added each run's preregistration and refuse to run in a shallow clone.
   verify:
     needs: plan
-    concurrency:
-      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-verify${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
-      cancel-in-progress: true
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
@@ -374,9 +339,6 @@ jobs:
   # most of the timeout is for the full clone.
   prereg:
     needs: plan
-    concurrency:
-      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-prereg${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
-      cancel-in-progress: true
     runs-on: ${{ github.repository == 'garrytan/harness-evals' && 'ubicloud-standard-2-ubuntu-2404' || 'ubuntu-latest' }}
     timeout-minutes: 15
     steps:
@@ -422,9 +384,6 @@ jobs:
     name: ${{ matrix.shard == 1 && 'public-export' || format('public-export shard {0} of {1}', matrix.shard, strategy.job-total) }}
     if: github.repository == 'garrytan/harness-evals'
     needs: plan
-    concurrency:
-      group: ${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-public-export-${{ matrix.shard }}${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}
-      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -624,8 +583,6 @@ jobs:
   # with HE_GBRAIN_IMAGE set, which fail rather than skip when the image is missing. No secret: the build is keyless and the
   # embedded-brain case runs against an in-test fake embedder only when HE_GBRAIN_EMBEDDED_BRAIN names a brain, which it
   # does not here (that brain is built through the metering proxy with a key, scripts/build-gbrain-image.sh --embedded).
-  # It has no concurrency group: it starts only when the changes job ends, so an older run's docker job can start after a
-  # newer run's, and in a shared group it would cancel the newer one.
   docker-e2e:
     needs: changes
     if: needs.changes.outputs.gbrain == 'true'
