@@ -427,6 +427,10 @@ Error codes raised by the `XHANDOFF-01` evaluation ([xhandoff.md](xhandoff.md)).
 
 ## Changelog
 
+### 2026-12-22: HE-WEEK-015 added
+
+Added `HE-WEEK-015` for a post-ticket `gbrain` transcript archive that fails after a clean agent teardown. The collection step used to exit 0 in that case, so the next ticket could start with missing memory. The attempt is now an `infra_error` and is rerun once from the previous ticket's snapshot.
+
 ### 2026-12-20: XHANDOFF-01 error family added
 
 Added `HE-XHANDOFF-001`, `HE-XHANDOFF-GATE0-001`, `HE-XHANDOFF-BUDGET-001`, and `HE-XHANDOFF-BUDGET-002` for Turn-1 push-envelope validation, Gate 0 receipt prerequisites, fail-closed restart ledger locks, and cumulative budget ceiling enforcement.
