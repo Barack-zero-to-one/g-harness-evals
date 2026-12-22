@@ -39,7 +39,7 @@ An effort level the model doesn't have is refused. Pass `--record-unsupported` t
   "schema": "model-release-plan/1",
   "author": "Who wrote it",
   "question": "The decision this should settle",
-  "jobs": { "bug-fix": "Fix a bug without breaking what's next to it" },
+  "jobs": { "bug-fix": "Fix a contained bug" },
   "tasks": [{ "id": "checkout-tax-rounding", "job": "bug-fix" }],
   "setups": [
     { "id": "opus-medium", "harness": "claude-code", "model": "anthropic:claude-opus-5-6", "effort": "medium" },
@@ -59,6 +59,8 @@ An effort level the model doesn't have is refused. Pass `--record-unsupported` t
   "runner": ["bash", "path/to/run.sh"]
 }
 ```
+
+**Use the job ids in [docs/recommendations/jobs.json](recommendations/jobs.json)** where they fit. A released study replaces that job's older evidence on the [recommendations page](recommendations.md), once `bun scripts/scoreboard/build-recommendations.ts` rebuilds it. A new job needs a row there.
 
 Include the setup people use today beside the new model, on the same tasks. Pick tasks a strong model sometimes fails: if every setup passes everything, the run can only compare cost and speed.
 

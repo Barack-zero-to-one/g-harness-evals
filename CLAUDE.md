@@ -4,7 +4,7 @@ This repository compares agent harnesses. A harness is everything around the mod
 
 The mission has two parts, and new work should serve one of them:
 
-1. **Answer our own real decisions, and release early, reproducible guidance others can use:** which model, harness and effort level to switch to, keep or avoid for a given job, with the tradeoffs and how sure we are. A new model goes through [docs/new-model.md](docs/new-model.md).
+1. **Answer our own real decisions, and release early, reproducible guidance others can use:** which model, harness and effort level to switch to, keep or avoid for a given job, with the tradeoffs and how sure we are. A new model goes through [docs/new-model.md](docs/new-model.md), and the guidance is [docs/recommendations.md](docs/recommendations.md), generated from recorded results by `scripts/scoreboard/build-recommendations.ts`.
 2. **Prevent lock-in:** keep measuring whether gstack and gbrain stay usable and beneficial when people switch models or harnesses. The repeatable check is [docs/switching-check.md](docs/switching-check.md).
 
 There is no home team. OpenClaw, Hermes Agent, QM, Claude Code and Codex get the same treatment: the same tasks, the same graders, the same report structure, and the same "what to use and what to avoid" paragraph. A result a harness's maintainers would dispute is published with the evidence that supports it and the limit that qualifies it.
