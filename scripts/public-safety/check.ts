@@ -211,6 +211,8 @@ export async function scanRange(ctx: Ctx, base: string, head: string): Promise<{
   const seenFile = join(CACHE_ROOT, 'seen', ctx.gate.slice(0, 12) + '-' + (ctx.pack ? ctx.pack.sha256.slice(0, 12) : 'none') + '.txt');
   const seen = ctx.noCache ? new Set<string>() : loadSeen(seenFile);
   const dirty = new Set<string>();
+  // Archives whose member names or headers matched the private pack: their findings name the archive, never a member.
+  const unnamed = new Set<string>();
   // An allowlist entry admits its code in its blob (and member) at its listed lines only. A rule reports the first line it
   // matches in a leaf, so when an entry applies, every line the rule matches must be listed; the first unlisted one is
   // reported.
@@ -275,7 +277,7 @@ export async function scanRange(ctx: Ctx, base: string, head: string): Promise<{
         for (const v of lv) if (ok(rule, v)) add({ code: rule.code, where: { kind: 'blob', path: v.path, blob: oid, member }, line: h.line }, () => ruleLines(leaf.data, compiled));
       }
       const packed = ctx.pack ? packHits(ctx.pack, leaf.data, leaf.format === 'text') : [];
-      if (leaf.meta && packed.length) for (const l of leaf.data.toString('utf8').split('\n')) ctx.boundary.withhold(l);
+      if (leaf.meta && packed.length) unnamed.add(oid);
       for (const h of packed) for (const v of lv) add({ code: h.code, where: { kind: 'blob', path: v.path, blob: oid, member }, line: h.line });
       map.push({ start: line, oid, member, meta: leaf.meta ? leaf.data.toString('utf8').split('\n') : undefined });
       parts.push(leaf.data, Buffer.from('\n'));
@@ -306,6 +308,7 @@ export async function scanRange(ctx: Ctx, base: string, head: string): Promise<{
     }
   }
   if (meta.length) glMeta(ctx, meta, hits);
+  for (const h of hits) if (h.where.kind === 'blob' && unnamed.has(h.where.blob)) h.where = { ...h.where, member: undefined };
   rmSync(glDir, { recursive: true, force: true });
   if (!ctx.noCache) {
     const lines = todo.filter((o) => !dirty.has(o)).flatMap((o) => refs.get(o)!.filter((p) => !/[\r\n]/.test(p)).map((p) => o + '\t' + p));
