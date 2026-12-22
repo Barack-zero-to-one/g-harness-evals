@@ -8,11 +8,14 @@
  *                                                     also pass a file that is still as <rev> left it
  *                                                     (fragments added or deleted, fold pending at land)
  *
+ * --check --warn reports a mismatch, or fragments that cannot be rendered, as a GitHub warning annotation and a job summary
+ * line and exits 0: CI uses it, because TODOS.md can be fixed after the merge. Any other error still exits non-zero.
+ *
  * --root <dir> runs against another checkout. The output is a pure function of the fragment files,
  * so a second run writes nothing. internal-task runs the fold in its housekeeping commits; it moves to land, as the ship
  * policy's release_tool, once gstack's tree receipt accepts a release_tool output.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
@@ -136,20 +139,28 @@ function renderOrNull(t: Target, files: Fragments): string | null {
   try { return t.render(files); } catch { return null; }
 }
 
+function warn(message: string): void {
+  console.log(`::warning file=TODOS.md,title=TODOS.md does not match todos.d/::${message.replaceAll('%', '%25').replaceAll('\n', '%0A')}`);
+  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Warning, not blocking: ${message}\n\n`);
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
+  const warnOnly = args.includes('--check') && args.includes('--warn');
   const opt = (flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] ?? null : null; };
   const root = resolve(opt('--root') ?? join(import.meta.dir, '..'));
   try {
     if (args.includes('--check')) {
       const r = check(root, opt('--base'));
       console.log(r.lines.join('\n'));
-      process.exit(r.ok ? 0 : 1);
+      if (!r.ok && warnOnly) warn(r.lines.filter((l) => l.includes(' does not match ')).join('\n').replace(/^check: /, ''));
+      process.exit(r.ok || warnOnly ? 0 : 1);
     }
     console.log(fold(root).join('\n'));
   } catch (e) {
     if (!(e instanceof FragmentError)) throw e;
     console.error(`fold-hub-fragments: ${e.message}`);
-    process.exit(1);
+    if (warnOnly) warn(e.message);
+    process.exit(warnOnly ? 0 : 1);
   }
 }

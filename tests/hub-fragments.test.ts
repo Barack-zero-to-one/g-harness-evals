@@ -202,10 +202,37 @@ test('check-links resolves todos.d/ item links from the root, todos.d/README.md 
   expect(r.status).toBe(1);
 });
 
-test.skipIf(!existsSync(join(ROOT, 'todos.d')))("the repository's todos.d/ files (left out of the public export) parse and TODOS.md opens with the generated-file header", () => {
-  const t = TARGETS.find((x) => x.output === 'TODOS.md')!;
-  expect(() => t.render(readFragmentsDir(ROOT, t.dir))).not.toThrow();
-  expect(readFileSync(join(ROOT, 'TODOS.md'), 'utf8').split('\n')[0]).toBe(TODOS_HEADER);
+test('--warn reports a mismatch, a fragment that cannot be rendered and a broken link as annotations and summary lines, and exits 0', () => {
+  const dir = repo({ '_preamble.md': PREAMBLE, '01-a.md': item('From A (2026-11-01)', '- [ ] a') });
+  const summary = join(dir, 'summary.txt');
+  const run = (cmd: string, args: string[]) => spawnSync(cmd, args, { encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME, GITHUB_STEP_SUMMARY: summary } });
+  const foldCheck = () => run('bun', [SCRIPT, '--root', dir, '--check', '--warn']);
+  fold(dir);
+  expect(foldCheck().stdout).toBe('check: TODOS.md matches todos.d/\n');
+  expect(existsSync(summary)).toBe(false);
+
+  writeFileSync(join(dir, 'TODOS.md'), 'a hand edit\n');
+  const edited = foldCheck();
+  expect(edited.status).toBe(0);
+  expect(edited.stdout).toContain('::warning file=TODOS.md,title=TODOS.md does not match todos.d/::TODOS.md does not match todos.d/ (');
+  writeFileSync(join(dir, 'todos.d', '02-bad.md'), 'no front matter\n');
+  const bad = foldCheck();
+  expect(bad.status).toBe(0);
+  expect(bad.stdout).toContain('::todos.d/02-bad.md: expected front matter');
+
+  mkdirSync(join(dir, 'scripts'));
+  writeFileSync(join(dir, 'scripts', 'check-links.py'), readFileSync(join(ROOT, 'scripts', 'check-links.py')));
+  writeFileSync(join(dir, 'page.md'), 'First line.\n\nSee [gone](missing.md).\n');
+  const links = run('python3', [join(dir, 'scripts', 'check-links.py'), '--warn']);
+  expect(links.status).toBe(0);
+  expect(links.stdout).toContain('::warning file=page.md,line=3,title=Broken documentation link::page.md: broken link missing.md\n');
+  const text = readFileSync(summary, 'utf8');
+  expect(text).toContain('Warning, not blocking: TODOS.md does not match todos.d/');
+  expect(text).toContain('Warning, not blocking: todos.d/02-bad.md: expected front matter');
+  expect(text).toContain('- `page.md` line 3: broken link `missing.md`');
+
+  writeFileSync(join(dir, 'broken-encoding.md'), Buffer.from([0xff, 0xfe, 0x0a]));
+  expect(run('python3', [join(dir, 'scripts', 'check-links.py'), '--warn']).status).not.toBe(0);
 });
 
 test('the ship policy runs the fold at land with exactly the generated files as outputs, or leaves both out', () => {
