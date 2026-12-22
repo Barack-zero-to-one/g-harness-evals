@@ -427,6 +427,10 @@ Error codes raised by the `XHANDOFF-01` evaluation ([xhandoff.md](xhandoff.md)).
 
 ## Changelog
 
+### 2026-12-22: HE-GBRAIN-008 says why a Hermes hook gave no rule
+
+`HE-GBRAIN-008` also covers a Hermes per-turn hook that does not print the rule when it is run with the PATH Hermes's gateway service has, and the line gives the exit code and last error line. Why: it used to say no hook file held the rule, which hid that the hook could not start.
+
 ### 2026-12-22: HE-WEEK-015 added
 
 Added `HE-WEEK-015` for a post-ticket `gbrain` transcript archive that fails after a clean agent teardown. The collection step used to exit 0 in that case, so the next ticket could start with missing memory. The attempt is now an `infra_error` and is rerun once from the previous ticket's snapshot.

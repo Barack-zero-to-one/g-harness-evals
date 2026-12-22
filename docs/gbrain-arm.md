@@ -388,6 +388,10 @@ Lessons that changed the code or the docs: a harness image built before an adapt
 
 ## Changelog
 
+### 2026-12-22: the Hermes per-turn hook is run, not parsed
+
+The install ladder and `gbrain-check` sections say the image build runs the installed Hermes hook with the PATH Hermes's gateway service has and keeps the rule it prints, or records why there was none. Why: gbrain 0.60.879.0 wrote a hook in a new form, so the old parser reported a missing rule when the real failure was that the hook needs Bun, which that PATH does not have (gbrain#13160).
+
 ### 2026-11-22: leak preflight listing, memory snapshot bounds, merged layout check (internal-task)
 
 The leak preflight steps say a `list_pages` read with no reply, an error reply or no page array fails the preflight, while an asker's `permission_denied` refusal counts as no rows; the harness memory bullet gives the snapshot bounds; and merged shards' leak preflight records must agree on the brain layout. Why: a failed listing used to read as an empty one, a large memory tree had no bound, and the open and rules arms usually run on different shards, where the preflight alone cannot compare their layouts.
