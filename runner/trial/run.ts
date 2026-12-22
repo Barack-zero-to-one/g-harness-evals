@@ -94,6 +94,10 @@ export interface RunOptions {
   installKeyEnv?: Record<string, string | undefined>;
   /** One-trial diagnostic scripts: a harness that never started throws HarnessNotStarted, as before not-started.jsonl, so the script reports the docker error. */
   throwOnNotStarted?: boolean;
+  /** Called once the run's records are on disk and its proxy and networks are down: at the end of the run, or when it stops on an
+   *  error after recording a trial. It runs outside the scoring path: it must not throw, and nothing it does changes the result
+   *  (runner/discovery/enqueue.ts notifyTerminal, which runner/run.ts passes). */
+  onTerminal?: (runDir: string, state: { stopped: boolean; new_trials: boolean }, log: (line: string) => void) => void;
 }
 
 /** executeRun's exit codes. 3 is the cap or tag stop, which scripts/run-shard.sh passes through on purpose. 7 is a trial whose harness
@@ -151,6 +155,20 @@ const isSingleShot = (cell: Cell) => cell.slice === 'hello' || cell.slice === 's
 const isBridgeOnly = (cell: Cell) => cell.slice === 'hello' || cell.slice === 'smoke';
 
 export async function executeRun(manifest: Manifest, manifestPath: string, opts: RunOptions): Promise<RunResult> {
+  const runDir = dirname(resolve(manifestPath));
+  const lines = () => (existsSync(join(runDir, 'trials.jsonl')) ? readFileSync(join(runDir, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).length : 0);
+  const before = lines();
+  const terminal = (stopped: boolean) => opts.onTerminal?.(runDir, { stopped, new_trials: lines() > before }, (line) => { appendFileSync(join(runDir, 'run.log'), `${new Date().toISOString()} ${line}\n`); opts.log?.(line); });
+  let result: RunResult;
+  try { result = await dispatchRun(manifest, manifestPath, opts); } catch (e) {
+    if (lines() > before) terminal(true);
+    throw e;
+  }
+  terminal(result.exit !== RUN_EXIT.ok || result.cap_stop);
+  return result;
+}
+
+async function dispatchRun(manifest: Manifest, manifestPath: string, opts: RunOptions): Promise<RunResult> {
   const runDir = dirname(resolve(manifestPath));
   mkdirSync(runDir, { recursive: true });
   const logFile = join(runDir, 'run.log');
