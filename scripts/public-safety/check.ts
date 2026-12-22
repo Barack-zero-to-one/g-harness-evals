@@ -40,6 +40,8 @@ export interface Hit { code: string; where: Where; line?: number }
 const RULES = JSON.parse(readFileSync(join(DIR, 'rules.json'), 'utf8')) as RulesFile;
 const CLASSES = JSON.parse(readFileSync(join(DIR, 'classes.json'), 'utf8')) as ClassesFile;
 const COMPILED: CompiledRule[] = compileRules(RULES.rules, { ownerEmails: [], custodyPatterns: [] });
+// A file over its class's size budget is refused and still scanned, up to the largest size any class allows.
+const SCAN_MAX_BYTES = Math.max(...Object.values(CLASSES.content_classes).map((k) => k.max_bytes));
 const CODE_OF = new Map(RULES.rules.map((r) => [r.id, r.code]));
 const IDENTITY = RULES.identity.allowed.map((p) => new RegExp(p, 'i'));
 const ACCEPTED = RULES.identity.owner_accepted;
@@ -202,7 +204,7 @@ export async function scanRange(ctx: Ctx, base: string, head: string): Promise<{
     if (SPEND.some((g) => g.match(path))) hits.push({ code: 'PS-SPEND-PATH', where });
     const contentClass = cls.kind === 'class' ? cls.content_class : 'unclassified';
     for (const h of leafHits(Buffer.from(path), [], COMPILED, (r) => ruleApplies(r, 'other', contentClass) && !allowPath(r, path))) hits.push({ code: CODE_OF.get(h.rule)!, where });
-    if (ctx.pack) for (const h of packHits(ctx.pack, Buffer.from(path), false)) hits.push({ code: h.code, where });
+    if (ctx.pack) for (const h of packHits(ctx.pack, Buffer.from(path), true)) hits.push({ code: h.code, where });
     meta.push({ text: path, where });
   }
   enter('blobs');
@@ -233,7 +235,7 @@ export async function scanRange(ctx: Ctx, base: string, head: string): Promise<{
     let over = false;
     for (const p of rs) {
       const c = classify(p);
-      if (c.kind === 'class' && size > CLASSES.content_classes[c.content_class]!.max_bytes) { add({ code: 'PS-SIZE', where: { kind: 'blob', path: p, blob: oid } }); over = true; }
+      if (c.kind === 'class' && size > CLASSES.content_classes[c.content_class]!.max_bytes) { add({ code: 'PS-SIZE', where: { kind: 'blob', path: p, blob: oid } }); over ||= size > SCAN_MAX_BYTES; }
     }
     if (!over) todo.push(oid);
   }
@@ -272,7 +274,9 @@ export async function scanRange(ctx: Ctx, base: string, head: string): Promise<{
         const rule = compiled.rule as GateRule;
         for (const v of lv) if (ok(rule, v)) add({ code: rule.code, where: { kind: 'blob', path: v.path, blob: oid, member }, line: h.line }, () => ruleLines(leaf.data, compiled));
       }
-      if (ctx.pack) for (const h of packHits(ctx.pack, leaf.data, leaf.format === 'text')) for (const v of lv) add({ code: h.code, where: { kind: 'blob', path: v.path, blob: oid, member }, line: h.line });
+      const packed = ctx.pack ? packHits(ctx.pack, leaf.data, leaf.format === 'text') : [];
+      if (leaf.meta && packed.length) for (const l of leaf.data.toString('utf8').split('\n')) ctx.boundary.withhold(l);
+      for (const h of packed) for (const v of lv) add({ code: h.code, where: { kind: 'blob', path: v.path, blob: oid, member }, line: h.line });
       map.push({ start: line, oid, member, meta: leaf.meta ? leaf.data.toString('utf8').split('\n') : undefined });
       parts.push(leaf.data, Buffer.from('\n'));
       let nl = 0;
@@ -351,8 +355,9 @@ export function render(b: Boundary, hits: Hit[]): Rendered[] {
   const out: Rendered[] = [];
   const ci = !!process.env.GITHUB_ACTIONS;
   for (const h of hits) {
-    if (h.code === 'PS-GITLEAKS' && h.where.kind === 'path') b.withhold(h.where.path);
-    if (h.code === 'PS-GITLEAKS' && h.where.kind === 'ref') b.withhold(h.where.ref);
+    if (!['key', 'private'].includes(RULES.codes[h.code]?.class ?? '')) continue;
+    if (h.where.kind === 'path') b.withhold(h.where.path);
+    if (h.where.kind === 'ref') b.withhold(h.where.ref);
   }
   for (const h of hits) {
     const info = RULES.codes[h.code] ?? RULES.codes['PS-INTERNAL']!;

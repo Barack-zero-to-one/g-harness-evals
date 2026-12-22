@@ -1,0 +1,1 @@
+- The public-safety gate refuses a file name that overlaps private text, as it already did for a branch or archive member name, and no longer prints any of these names when it runs with the private pack. A file over its size budget is still refused and is now scanned too, so a key or an internal path in it is reported in the same run.
