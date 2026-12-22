@@ -1,0 +1,1 @@
+- Fix a race in the `week.ts` process-group shutdown test (`tests/frontier-week.test.ts`). It could signal a child before the child ignored SIGTERM, so the shutdown finished before the late process group was added and the test failed. The child now reports ready only once it ignores SIGTERM, and the late group is added right after the shutdown starts. No product code changes.
