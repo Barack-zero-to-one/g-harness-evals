@@ -51,7 +51,13 @@ for dirpath, dirnames, filenames in os.walk(ROOT):
 for source, _, target in problems:
     print(f"{source}: broken link {target}")
 print(f"check-links: {len(problems)} problem(s)")
-if "--warn" in sys.argv[1:]:
+try:
+    with open(os.path.join(ROOT, "scripts/ci/warn.ts"), encoding="utf-8") as switch:
+        block = "\nconst CHECKS_BLOCK = true;" in switch.read()
+except FileNotFoundError:
+    block = False
+block = os.environ["HE_CHECKS_BLOCK"] == "1" if os.environ.get("HE_CHECKS_BLOCK") else block
+if "--warn" in sys.argv[1:] and not block:
     for source, line, target in problems:
         print(f"::warning file={source},line={line},title=Broken documentation link::{source}: broken link {target}".replace("%", "%25"))
     if problems and os.environ.get("GITHUB_STEP_SUMMARY"):

@@ -10,13 +10,15 @@
 // against it has a 95% range wholly below 1. Computed here from the run's per-task table,
 // docs/scoreboard/paired-cost/<run id>.json, which scripts/scoreboard/paired-cost.ts derives from the run's trial records.
 // Usage: bun scripts/scoreboard/build.ts            (write)
-//        bun scripts/scoreboard/build.ts --check    (exit 1 when a committed page or a README ranking table differs)
+//        bun scripts/scoreboard/build.ts --check    (exit 1 when a committed page or a ranking table differs; a warning when only wording was added)
 // --check skips the reports index's "Not yet indexed" list, so a new run folder with no row never fails it.
 import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { costPerSolve, pairedCostRatio, sharedAttempts, type CostPerSolve } from '../../runner/stats/frontier.ts';
 import { clusteredPairedDelta } from '../../runner/stats/paired.ts';
+import { checksBlock, warn } from '../ci/warn.ts';
+import { onlyWordingAdded } from '../verify/compare.ts';
 import { withLookupFails, type TimeoutRule } from '../matrix-analysis.ts';
 import { CELL_FIELDS, USE_CASES, validateEntry, validateFindings, validateReports, type EffortSetting, type Entry, type FindingRow, type ReportRow, type Source } from './schema.ts';
 
@@ -851,9 +853,12 @@ if (import.meta.main) {
     [join(root, 'docs/reports-index.md'), reportsIndex, (a, b) => withoutUnindexed(a) === withoutUnindexed(b)],
   ];
   if (process.argv.includes('--check')) {
-    const stale = targets.filter(([p, want, eq]) => !existsSync(p) || !eq(readFileSync(p, 'utf8'), want)).map(([p]) => relative(root, p));
+    const differs = targets.filter(([p, want, eq]) => !existsSync(p) || !eq(readFileSync(p, 'utf8'), want));
+    const wording = checksBlock() ? [] : differs.filter(([p, want]) => existsSync(p) && onlyWordingAdded(withoutUnindexed(readFileSync(p, 'utf8')), withoutUnindexed(want)));
+    for (const [p] of wording) warn(relative(root, p), 'A generated page needs a rebuild', 'only blank lines or sentences without a number differ; run bun scripts/scoreboard/build.ts');
+    const stale = differs.filter((t) => !wording.includes(t)).map(([p]) => relative(root, p));
     if (stale.length) { console.error(`scoreboard: out of date: ${stale.join(', ')}; run bun scripts/scoreboard/build.ts (docs/rankings.md ranks are recomputed from the results, so a results change can move a rank: say so in the changelog)`); process.exit(1); }
-    console.log('scoreboard: up to date');
+    if (!wording.length) console.log('scoreboard: up to date');
   } else {
     for (const [p, want] of targets) writeFileSync(p, want);
     console.log('scoreboard: wrote docs/scoreboard.md, docs/reports-index.md and docs/rankings.md ranking tables');

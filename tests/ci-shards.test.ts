@@ -8,6 +8,7 @@ import { phasesOf, split } from '../scripts/ci/shard-tests.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const CI = Bun.YAML.parse(readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8')) as {
+  concurrency: { group: string; 'cancel-in-progress': boolean };
   jobs: Record<string, { needs?: string | string[]; concurrency?: { group: string; 'cancel-in-progress': boolean }; strategy?: { matrix: { shard: unknown } }; outputs?: Record<string, string>; steps: { name?: string; id?: string; if?: string; run?: string; env?: Record<string, string> }[] }>;
 };
 const TEMP: string[] = [];
@@ -139,46 +140,32 @@ test('every matrix leg has its outputs, and the checks job and ci-result read ex
   expect(step('ci-result', 'Fail when a job above failed or was cancelled').run).toContain('[.mode_1, .mode_2, .mode_3, .mode_4]');
 });
 
-// Value: protects=only a newer push to the same pull request cancels a run: a push to main and the merge lane's own main
-// merge always finish, and a head that cannot be read is never cancelled; fails_when=main or a lane merge shares a pull
-// request's group, a run whose head the pull request has already moved past joins it (a late plan job would cancel the
-// newer run), a long job skips the group, a matrix leg's group drops its shard (legs of one run would cancel each other),
-// or a re-run attempt shares a group with the newest run or with another run's re-run; why_new=cancelling superseded runs (internal-task); seam=the plan step's script with a stub gh; no_claim=GitHub's
-// concurrency engine.
+// Value: protects=a new push cancels only the older run of the same pull request: main, a re-run and a reopened pull request
+// are never cancelled, and a cancelled run can't be read as passed; fails_when=main or a re-run shares a pull request's
+// group, a job gets a group of its own again (a queued old run then waits instead of being cancelled), or ci-result stops
+// running or stops failing on a cancelled job; why_new=21 of 35 waiting runs on 2026-12-22 tested replaced commits;
+// seam=the group expression evaluated here; no_claim=GitHub's concurrency engine.
 describe('concurrency groups', () => {
-  const ATTEMPT = "${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}";
-  const plan = step('plan', 'Concurrency group').run!;
-  const ghStub = (reply: string | null, live: string | null) => {
-    const bin = temp('gh-stub-');
-    const say = (v: string | null) => (v === null ? 'exit 1' : 'printf "%s\\n" ' + JSON.stringify(v));
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\ncase "$*" in\n  *pulls/*) ' + say(live) + ' ;;\n  *) ' + say(reply) + ' ;;\nesac\n', { mode: 0o755 });
-    return bin + ':' + (process.env.PATH ?? '');
+  type Event = { event_name: string; run_id: number; run_attempt: number; event: { action?: string; pull_request?: { number: number } } };
+  const group = (github: Event) => {
+    const m = /^ci-\$\{\{ (.+) \}\}$/.exec(CI.concurrency.group)!;
+    const format = (t: string, ...v: unknown[]) => t.replace(/\{(\d)\}/g, (_, i) => String(v[Number(i)]));
+    return 'ci-' + (new Function('github', 'format', `return ${m[1]!.replace('github.event.pull_request.number', 'github.event.pull_request?.number')}`) as (g: Event, f: typeof format) => string)(github, format);
   };
-  const group = (env: Record<string, string>, reply: string | null, live: string | null = 'a'.repeat(40)) => runStep(plan, { REPO: 'garrytan/harness-evals', RUN_ID: '77', PR: '12', HEAD_SHA: 'a'.repeat(40), ...env }, ghStub(reply, live)).out.group;
-  test('a pull request head shares its pull request\'s group; main, the lane\'s main merge, an unreadable head and a superseded head get their own', () => {
-    expect(group({ EVENT: 'pull_request' }, '1 Fix the scorer')).toBe('ci-pr-12');
-    expect(group({ EVENT: 'pull_request' }, '2 Merge branch main into fix')).toBe('ci-pr-12');
-    expect(group({ EVENT: 'pull_request' }, '2 Bring in the latest main')).toBe('ci-run-77');
-    expect(group({ EVENT: 'pull_request' }, '2 Bring in the latest main [full tests]')).toBe('ci-run-77');
-    expect(group({ EVENT: 'pull_request' }, null)).toBe('ci-run-77');
-    expect(group({ EVENT: 'pull_request' }, '1 Fix the scorer', 'b'.repeat(40))).toBe('ci-run-77');
-    expect(group({ EVENT: 'pull_request' }, '1 Fix the scorer', null)).toBe('ci-run-77');
-    expect(group({ EVENT: 'push', PR: '', HEAD_SHA: '' }, '1 anything')).toBe('ci-run-77');
+  const pr = (run_id: number, action: string, run_attempt = 1): Event => ({ event_name: 'pull_request', run_id, run_attempt, event: { action, pull_request: { number: 12 } } });
+  test('pushes to one pull request share a group; main, a re-run and a reopened pull request get their own', () => {
+    expect(group(pr(1, 'opened'))).toBe('ci-pr-12');
+    expect(group(pr(2, 'synchronize'))).toBe('ci-pr-12');
+    expect(group(pr(1, 'synchronize', 2))).toBe('ci-run-1-2');
+    expect(group(pr(3, 'reopened'))).toBe('ci-run-3-1');
+    expect(group({ event_name: 'push', run_id: 4, run_attempt: 1, event: {} })).toBe('ci-run-4-1');
+    expect(CI.concurrency['cancel-in-progress']).toBe(true);
+    expect(Object.values(CI.jobs).filter((j) => j.concurrency)).toEqual([]);
   });
-  test('every job that waits for plan uses its group, a leg\'s group names its shard, and the workflow has no other concurrency', () => {
-    const planned = Object.entries(CI.jobs).filter(([, j]) => [j.needs ?? []].flat().includes('plan') && j.concurrency);
-    expect(planned.map(([n]) => n).sort()).toEqual(['checks-shard', 'prereg', 'public-export', 'verify']);
-    for (const [name, j] of planned) {
-      expect(j.concurrency!.group.startsWith("${{ needs.plan.outputs.group || format('ci-run-{0}', github.run_id) }}-" + name)).toBe(true);
-      expect(j.concurrency!['cancel-in-progress']).toBe(true);
-      expect(j.concurrency!.group.endsWith(ATTEMPT)).toBe(true);
-      if (j.strategy) expect(j.concurrency!.group.endsWith('-${{ matrix.shard }}' + ATTEMPT)).toBe(true);
-    }
-    expect('concurrency' in (CI as Record<string, unknown>)).toBe(false);
-  });
-  test('docker-e2e has no group, so an older run\'s docker job that starts later never cancels the newer run\'s', () => {
-    expect(CI.jobs['docker-e2e']!.concurrency).toBeUndefined();
-    expect(CI.jobs['docker-e2e']!.needs).toBe('changes');
+  test('ci-result runs on a cancelled run and fails, so an old commit never reads as passed', () => {
+    const result = CI.jobs['ci-result'] as { if?: string };
+    expect(result.if).toBe('always()');
+    expect(runStep(step('ci-result', 'Fail when a job above failed or was cancelled').run!, { EVENT: 'pull_request', RESULTS: '["success","cancelled"]', EXPORT: '{}', EXPORT_RESULT: 'skipped' }).status).toBe(1);
   });
 });
 
@@ -209,7 +196,8 @@ describe('public-export legs', () => {
     expect(step('public-export', 'Split the export tree tests into shards (pull request)').run).toContain('--root "$RUNNER_TEMP/public"');
   });
   test('every leg exports with the run\'s one cutover, and its split digest names the public main it exported onto', () => {
-    expect((CI.jobs.plan as unknown as { permissions: Record<string, string> }).permissions).toEqual({ contents: 'read', 'pull-requests': 'read' });
+    expect((CI as unknown as { permissions: Record<string, string> }).permissions).toEqual({ contents: 'read' });
+    expect((CI.jobs.plan as { permissions?: unknown }).permissions).toBeUndefined();
     expect(CI.jobs.plan!.outputs!.cutover).toBe('${{ steps.cutover.outputs.cutover }}');
     const exp = step('public-export', 'Export tree (keyless; exit 1 is a gate verdict the next step reads)');
     expect(exp.env!.CUTOVER).toBe('${{ needs.plan.outputs.cutover }}');

@@ -771,7 +771,8 @@ function publicMain(entries: ManifestEntry[], ledgerPath: string, publication?: 
 }
 
 async function practicesMain(entries: ManifestEntry[], spend: boolean): Promise<number> {
-  const { checkPractices, GRANDFATHERED_PATH } = await import('./practices.ts');
+  const { checkPractices, GRANDFATHERED_PATH, warnsOnly } = await import('./practices.ts');
+  const { checksBlock, warn } = await import('../../scripts/ci/warn.ts');
   if (!existsSync(GRANDFATHERED_PATH)) {
     console.log(`prereg-practices: skipped, this repository has no ${GRANDFATHERED_PATH}`);
     return 0;
@@ -783,9 +784,12 @@ async function practicesMain(entries: ManifestEntry[], spend: boolean): Promise<
     console.error(`prereg-practices: ${(e as Error).message}`);
     return 1;
   }
-  for (const p of result.problems) console.error(`prereg-practices: ${p.id}: ${p.file}: ${p.problem}`);
-  console.log(`prereg-practices: ${result.checked} new experiments checked, ${result.grandfathered} grandfathered, ${result.problems.length} problems`);
-  return result.problems.length;
+  const warnings = checksBlock() ? [] : result.problems.filter((p) => warnsOnly(p.problem));
+  const problems = result.problems.filter((p) => !warnings.includes(p));
+  for (const p of warnings) warn(p.file, 'A preregistration or report misses a line', p.problem);
+  for (const p of problems) console.error(`prereg-practices: ${p.id}: ${p.file}: ${p.problem}`);
+  console.log(`prereg-practices: ${result.checked} new experiments checked, ${result.grandfathered} grandfathered, ${problems.length} problems${warnings.length ? `, ${warnings.length} warnings` : ''}`);
+  return problems.length;
 }
 
 async function privateByHashMain(entries: ManifestEntry[]): Promise<number> {

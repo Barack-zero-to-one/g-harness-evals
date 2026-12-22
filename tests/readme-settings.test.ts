@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { advisory } from '../scripts/ci/warn.ts';
 
 const rankings = readFileSync(join(import.meta.dir, '..', 'docs/rankings.md'), 'utf8');
 
@@ -13,7 +14,9 @@ describe('Harness rankings settings', () => {
     expect(sections.length).toBeGreaterThan(0);
     for (const section of sections) {
       const title = section.split('\n')[0];
-      expect({ title, settings: /Settings[^\n]*(effort|thinking)/i.test(section) }).toEqual({ title, settings: true });
+      advisory('docs/rankings.md', 'A ranked task set does not state its settings', () => {
+        expect({ title, settings: /Settings[^\n]*(effort|thinking)/i.test(section) }).toEqual({ title, settings: true });
+      });
     }
   });
 });

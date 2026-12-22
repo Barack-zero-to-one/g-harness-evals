@@ -38,6 +38,7 @@ import {
   receiptProblems,
   STAGE0_FROM,
   stage0ReceiptProblems,
+  warnsOnly,
   type StratifiedStratum,
 } from '../runner/prereg/practices.ts';
 
@@ -221,6 +222,24 @@ describe('which experiments the check reads', () => {
   });
 });
 
+describe('which plan problems only warn', () => {
+  test('wording, the pilot share and the half-way look warn; money, judge and Stage 0 problems do not', () => {
+    const p = plan('pass');
+    const only = (text: string) => planProblems(text).map((x) => [warnsOnly(x), x.slice(0, 40)]);
+    for (const text of [plan('missing-decision'), plan('missing-interim-look'), p.replace('| card | $600 | $60 |', '| card | $600 | $61 |')]) {
+      expect(only(text).length).toBeGreaterThan(0);
+      expect(only(text).filter(([w]) => !w)).toEqual([]);
+    }
+    for (const text of ['# A plan\n', plan('missing-pilot'), plan('missing-judge-check'), p.replace('| card | $600 | $60 |', '| card | $600 | $601 |'), p.replace('| card | $600 | $60 |', '| card | $600 | $0 |'), p.replace('| card | 20 | 0.6 |', '| card | 20 | 0.5 |')]) {
+      expect(only(text).length).toBeGreaterThan(0);
+      expect(only(text).some(([w]) => !w)).toBe(true);
+    }
+    expect(planProblems(plan('missing-cost-projection'), COST_PROJECTION_FROM).some((x) => x.includes('Cost projection') && !warnsOnly(x))).toBe(true);
+    expect(warnsOnly('no "- **Settled:**" line naming the ship-or-kill call this result settled, or "none"')).toBe(true);
+    expect(warnsOnly('a new problem nobody has sorted yet')).toBe(false);
+  });
+});
+
 describe('prereg.ts runs the practices check', () => {
   test('both modes fail a newly registered plan that skips the practices, and pass it once it states them', () => {
     const dir = mkdtempSync(join(tmpdir(), 'he-practices-cli-'));
@@ -237,9 +256,9 @@ describe('prereg.ts runs the practices check', () => {
       git('init', '-q');
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '-A');
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'Register');
-      const run = (...a: string[]) => spawnSync(process.execPath, [join(import.meta.dir, '..', 'runner/prereg/prereg.ts'), ...a], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir } });
+      const run = (mode?: string, env: Record<string, string> = {}) => spawnSync(process.execPath, [join(import.meta.dir, '..', 'runner/prereg/prereg.ts'), ...(mode ? [mode] : [])], { cwd: dir, encoding: 'utf8', env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir, HE_CHECKS_BLOCK: '0', ...env } });
       for (const mode of [[], ['--public']]) {
-        const bad = run(...mode);
+        const bad = run(mode[0]);
         expect([mode, bad.status, bad.stderr]).toEqual([mode, 1, expect.stringContaining(`prereg-practices: new-plan: ${prereg}: no "## Eval loop" section`)]);
       }
       const passingCliPlan = plan('pass')
@@ -265,9 +284,21 @@ describe('prereg.ts runs the practices check', () => {
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '-A');
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'State the practices');
       for (const mode of [[], ['--public']]) {
-        const ok = run(...mode);
+        const ok = run(mode[0]);
         expect([mode, ok.status, ok.stdout]).toEqual([mode, 0, expect.stringContaining('prereg-practices: 1 new experiments checked, 0 grandfathered, 0 problems')]);
       }
+      const state = (text: string) => {
+        writeFileSync(join(dir, prereg), text);
+        git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'Edit the plan');
+      };
+      state(passingCliPlan.replace('## What the result changes', '## Something else'));
+      const wording = run('--public');
+      expect([wording.status, wording.stdout]).toEqual([0, expect.stringContaining(`::warning file=${prereg},title=A preregistration or report misses a line::no "## What the result changes" section`)]);
+      expect(wording.stdout).toContain('0 problems, 1 warnings');
+      expect(run('--public', { HE_CHECKS_BLOCK: '1' }).status).toBe(1);
+      state(passingCliPlan.replace('| card | 50 | 0.6 |', '| card | 50 | 0.5 |'));
+      const judge = run('--public');
+      expect([judge.status, judge.stderr]).toEqual([1, expect.stringContaining('the kappa bar must be at least 0.6')]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 20_000);
 });

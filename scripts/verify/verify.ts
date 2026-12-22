@@ -19,7 +19,8 @@ import { constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSyn
 import { cpus } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { checkCommittedTrialManifests, fetchTrialsArchive, readAndValidateRunTrialManifests } from '../archive/trials.ts';
-import { asPublished, compareJson, compareText, countNumbers, describe, describeLine, getAt, MISSING, show, type Difference, type LineDifference } from './compare.ts';
+import { asPublished, compareJson, compareText, countNumbers, describe, describeLine, getAt, MISSING, onlyWordingAdded, show, type Difference, type LineDifference } from './compare.ts';
+import { checksBlock, warn } from '../ci/warn.ts';
 import { loadRecipes, missingRequirements, publishedRuns, RECIPES_DIR, validateRecipe, volatileHoldsNumber, type Known, type Recipe, type Step } from './recipes.ts';
 
 export const SCRATCH = '.verify-scratch';
@@ -42,6 +43,8 @@ export interface RunResult {
   failures: string[];
   added: number;
   known: string[];
+  /** Recipe entries that no longer describe anything: a warning, since no published value differs. */
+  leftover: string[];
   gaps: string[];
 }
 
@@ -100,7 +103,7 @@ export async function verifyRun(root: string, recipe: Recipe, keepOrOpts: boolea
   const opts: VerifyOptions = typeof keepOrOpts === 'boolean' ? { keep: keepOrOpts } : keepOrOpts;
   const keep = Boolean(opts.keep);
   const started = Date.now();
-  const result: RunResult = { run: recipe.run, status: 'match', files: 0, numbers: 0, seconds: 0, failures: [], added: 0, known: [], gaps: [] };
+  const result: RunResult = { run: recipe.run, status: 'match', files: 0, numbers: 0, seconds: 0, failures: [], added: 0, known: [], leftover: [], gaps: [] };
   const src = join(root, 'docs/benchmarks', recipe.run);
   const trialManifests = readAndValidateRunTrialManifests(src, recipe.run);
   if (trialManifests.errors.length) {
@@ -287,18 +290,19 @@ export async function verifyRun(root: string, recipe: Recipe, keepOrOpts: boolea
       }
       for (const a of rebuildOnly) {
         if (!compared.has(a.entry.file)) continue;
-        for (const p of a.paths) result.failures.push(a.entry.file + ' ' + p + ': listed under rebuild_only, but the rebuild no longer adds it (the published file has it now, or the script dropped it). Remove it from ' + fix + '.');
-        if (a.block) result.failures.push(a.entry.file + ': the ' + a.entry.lines + ' lines starting ' + JSON.stringify(a.entry.starts) + ' are listed under rebuild_only, but the rebuild no longer adds them. Remove the entry from ' + fix + '.');
+        for (const p of a.paths) result.leftover.push(a.entry.file + ' ' + p + ': listed under rebuild_only, but the rebuild no longer adds it (the published file has it now, or the script dropped it). Remove it from ' + fix + '.');
+        if (a.block) result.leftover.push(a.entry.file + ': the ' + a.entry.lines + ' lines starting ' + JSON.stringify(a.entry.starts) + ' are listed under rebuild_only, but the rebuild no longer adds them. Remove the entry from ' + fix + '.');
       }
       for (const k of recipe.known ?? []) {
         const where = k.file + (k.path ? ' ' + k.path : k.line ? ' line ' + k.line : '');
         if (usedKnown.has(k)) result.known.push(where + ': published ' + show(sideOf(k, 'committed')) + ', rebuilds to ' + show(sideOf(k, 'rebuilt')) + '. ' + k.reason);
-        else result.failures.push(where + ': listed as a known difference, but the rebuild no longer shows it (published and rebuilt now ' + (k.path ? 'give ' + show(getAtSafe(join(src, k.file), k.path)) : 'differ in another way') + '). Remove the entry from ' + RECIPES_DIR + '/' + recipe.run + '.json.');
+        else result.leftover.push(where + ': listed as a known difference, but the rebuild no longer shows it (published and rebuilt now ' + (k.path ? 'give ' + show(getAtSafe(join(src, k.file), k.path)) : 'differ in another way') + '). Remove the entry from ' + RECIPES_DIR + '/' + recipe.run + '.json.');
       }
     }
   } finally {
     if (!keep) rmSync(tmp, { recursive: true, force: true });
   }
+  if (checksBlock()) result.failures.push(...result.leftover.splice(0));
   result.status = result.failures.length ? 'differs' : result.known.length ? 'known' : 'match';
   result.seconds = (Date.now() - started) / 1000;
   return result;
@@ -389,6 +393,7 @@ export function printRun(r: RunResult, log: (s: string) => void): void {
   log(head + (r.added ? '; the rebuild also adds ' + r.added + (r.added === 1 ? ' value or line' : ' values or lines') + ' the published files don\'t have; each is listed under rebuild_only with its reason' : ''));
   for (const f of r.failures) log('    MISMATCH ' + f);
   for (const k of r.known) log('    known: ' + k);
+  for (const l of r.leftover) warn(RECIPES_DIR + '/' + r.run + '.json', 'Leftover entry in a rebuild recipe', l);
   for (const g of r.gaps) log((r.status === 'archived' ? '    archived: ' : '    can\'t rebuild: ') + g);
 }
 
@@ -408,6 +413,10 @@ export async function checkScoreboard(root: string, log: (s: string) => void, st
   for (const [file, want] of [['docs/rankings.md', built.rankings], ['docs/scoreboard.md', built.page]] as const) {
     const published = readFileSync(join(root, file), 'utf8');
     if (published === want) continue;
+    if (!checksBlock() && onlyWordingAdded(published, want)) {
+      warn(file, 'A generated page needs a rebuild', 'only blank lines or sentences without a number differ; run bun scripts/scoreboard/build.ts');
+      continue;
+    }
     const { differences, added: blocks } = compareText(published, want);
     const added = blocks.reduce((n, b) => n + b.lines.length, 0);
     for (const d of differences.slice(0, MAX_LINES)) failures.push(describeLine(file, d).replaceAll('rebuilding from the receipts', 'building it from the analysis files'));

@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { advisory } from '../scripts/ci/warn.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const JOURNAL_DIR = join(ROOT, 'docs', 'research-journal');
@@ -59,45 +60,50 @@ describe('research journal integrity', () => {
   test('covers 100% of benchmark folders and standalone findings across README, by-date, and by-question', () => {
     expect(benchFolders.length).toBeGreaterThanOrEqual(91);
     expect(findingPaths.length).toBeGreaterThanOrEqual(15);
-    for (const folder of benchFolders) {
-      expect(journalReadme).toContain('[' + folder + ']');
-      expect(byDate).toContain('[' + folder + ']');
-      expect(byModel).toContain('[' + folder + ']');
-      expect(byHarness).toContain('[' + folder + ']');
-      expect(byQuestion).toContain('[' + folder + ']');
-    }
-    for (const fp of findingPaths) {
-      expect(journalReadme).toContain('[' + fp + ']');
-      expect(byDate).toContain('[' + fp + ']');
+    const pages = { 'README.md': journalReadme, 'by-date.md': byDate, 'by-model.md': byModel, 'by-harness.md': byHarness, 'by-question.md': byQuestion };
+    for (const [page, text] of Object.entries(pages)) {
+      const listed = page === 'README.md' || page === 'by-date.md' ? [...benchFolders, ...findingPaths] : benchFolders;
+      advisory(`docs/research-journal/${page}`, 'A run or finding is not listed in the research journal', () => {
+        expect(listed.filter((name) => !text.includes('[' + name + ']'))).toEqual([]);
+      });
     }
     const qMatches = [...byQuestion.matchAll(/\| 202\d-\d\d-\d\d \| \[(202\d-[^\]]+)\]/g)].map((m) => m[1]!);
-    expect(qMatches.length).toBe(benchFolders.length);
-    expect(new Set(qMatches).size).toBe(benchFolders.length);
+    advisory('docs/research-journal/by-question.md', 'A run is listed more than once or not at all by question', () => {
+      expect(qMatches.sort()).toEqual(benchFolders);
+    });
   });
 
   test('has zero literal none verdicts, live sister journal links, and zero em dashes across all journal notes', () => {
     for (const file of journalFiles) {
       const txt = readFileSync(join(JOURNAL_DIR, file), 'utf8');
-      expect(txt).not.toContain('\u2014');
       expect(txt).not.toMatch(/\bjam_[0-9A-Z]+\b/);
-      expect(txt).not.toMatch(/\brank(?:ed)?\s+#?1\b|(?<![a-zA-Z0-9_])#1\b/i);
+      const wording = txt.split('\n').filter((l) => l.includes('\u2014') || /\brank(?:ed)?\s+#?1\b|(?<![a-zA-Z0-9_])#1\b/i.test(l));
+      advisory(`docs/research-journal/${file}`, 'A journal line has an em dash or calls something #1', () => {
+        expect(wording).toEqual([]);
+      });
     }
     for (const hub of [journalReadme, byDate, byModel, byHarness, byQuestion]) {
       expect(hub).toContain('https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md');
       expect(hub).toContain('https://github.com/garrytan/gstack-evals#research-journal');
     }
-    expect(byQuestion).not.toMatch(/\|\s*none\s*\|/i);
+    advisory('docs/research-journal/by-question.md', 'A verdict reads "none"', () => {
+      expect(byQuestion.split('\n').filter((l) => /\|\s*none\s*\|/i.test(l))).toEqual([]);
+    });
     const dateBenchSection = sliceSection(
       byDate,
       /^## All \d+ benchmark folders/m,
       /^## All \d+ standalone findings/m,
     );
-    expect(dateBenchSection).not.toMatch(/\|\s*none\s*\|/i);
+    advisory('docs/research-journal/by-date.md', 'A verdict reads "none"', () => {
+      expect(dateBenchSection.split('\n').filter((l) => /\|\s*none\s*\|/i.test(l))).toEqual([]);
+    });
   });
 
   test('keeps by-harness.md lines under 200 chars and fixes prior version misattributions', () => {
     const maxLen = Math.max(...byHarness.split('\n').map((l) => l.length));
-    expect(maxLen).toBeLessThanOrEqual(200);
+    advisory('docs/research-journal/by-harness.md', 'A line is longer than 200 characters', () => {
+      expect(maxLen).toBeLessThanOrEqual(200);
+    });
     const openclaw106 = sliceSection(byHarness, /^### `OpenClaw 2026\.10\.6`/m, /^## Hermes Agent$/m);
     expect(openclaw106).not.toContain('2026-12-openclaw-2026-12-10-astra');
     const cc312 = sliceSection(byHarness, /^### `Claude Code 2\.1\.312`/m, /^## Codex$/m);

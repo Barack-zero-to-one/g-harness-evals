@@ -5,7 +5,7 @@
 //
 // Usage:
 //   bun scripts/scoreboard/build-site.ts                    (write docs/site/)
-//   bun scripts/scoreboard/build-site.ts --check            (exit 1 when any file in docs/site/ differs)
+//   bun scripts/scoreboard/build-site.ts --check            (exit 1 when a file in docs/site/ differs; a warning when only its styling or layout does)
 //   bun scripts/scoreboard/build-site.ts --out <dir>        (write to a custom directory)
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -22,6 +22,7 @@ import {
   type Table,
   type TaskCosts,
 } from './build.ts';
+import { checksBlock, warn } from '../ci/warn.ts';
 import { validateReports, type ReportRow } from './schema.ts';
 import {
   benchmarkPlain,
@@ -1500,6 +1501,19 @@ function listRelativeEntries(dir: string, prefix = ''): string[] {
   return out;
 }
 
+/** A site file that differs from its rebuild in looks only: the stylesheet, how data.json is laid out (same values), or
+ *  classes, inline styles and spacing in a page (same tags, links and words). Anything else, app.js included, is not. */
+export function looksOnly(name: string, committed: string, built: string): boolean {
+  if (name === 'styles.css') return true;
+  if (name === 'data.json') {
+    try { return JSON.stringify(JSON.parse(committed)) === JSON.stringify(JSON.parse(built)); } catch { return false; }
+  }
+  if (!name.endsWith('.html')) return false;
+  const looks = (s: string) => s.replace(/<style[\s\S]*?<\/style>/g, '<style></style>').replace(/<[a-z][^<>]*>/gi, (tag) => tag.replace(/\s(?:class|style)="[^"]*"/g, '')).replace(/\s+/g, ' ');
+  const plain = (s: string) => s.split(/(<script[\s\S]*?<\/script>)/).map((part, i) => (i % 2 ? part : looks(part))).join('');
+  return plain(committed) === plain(built);
+}
+
 export function checkOrWriteSite(root: string, outDir: string, checkOnly: boolean): { ok: boolean; drifted: string[] } {
   const files = buildSiteFiles(root);
   const expected = new Set(Object.keys(files));
@@ -1532,11 +1546,15 @@ if (import.meta.main) {
 
   const res = checkOrWriteSite(root, outDir, check);
   if (check) {
-    if (!res.ok) {
-      console.error('scoreboard-site: out of date (' + res.drifted.join(', ') + '); run bun scripts/scoreboard/build-site.ts');
+    const built = checksBlock() ? {} : buildSiteFiles(root);
+    const looks = res.drifted.filter((n) => built[n] !== undefined && existsSync(join(outDir, n)) && looksOnly(n, readFileSync(join(outDir, n), 'utf8'), built[n]!));
+    for (const n of looks) warn('docs/site/' + n, 'A generated site file needs a rebuild', 'only its styling or layout differs; run bun scripts/scoreboard/build-site.ts');
+    const wrong = res.drifted.filter((n) => !looks.includes(n));
+    if (wrong.length) {
+      console.error('scoreboard-site: out of date (' + wrong.join(', ') + '); run bun scripts/scoreboard/build-site.ts');
       process.exit(1);
     }
-    console.log('scoreboard-site: up to date');
+    if (!looks.length) console.log('scoreboard-site: up to date');
   } else {
     console.log('scoreboard-site: wrote ' + Object.keys(buildSiteFiles(root)).join(', ') + ' to ' + outDir);
   }

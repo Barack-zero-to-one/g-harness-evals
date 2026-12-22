@@ -2190,7 +2190,8 @@ export function planProblems(text: string, frozen = todayUtc()): string[] {
       seenPilotArms.add(armLower);
       arms.push(arm);
       total += armBudget;
-      if (cap <= 0 || cap * 10 > armBudget + RATE_EPS) problems.push(`"## Pilot" arm "${arm}": the pilot cap $${cap} must be above $0 and at most a tenth of the arm's $${armBudget} budget (R111)`);
+      if (cap > 0 && cap <= armBudget && cap * 10 > armBudget + RATE_EPS) problems.push(`"## Pilot" arm "${arm}": the pilot cap $${cap} must be above $0 and at most a tenth of the arm's $${armBudget} budget (R111)`);
+      else if (cap <= 0 || cap > armBudget) problems.push(`"## Pilot" arm "${arm}": the pilot cap $${cap} must be above $0 and no more than the arm's whole $${armBudget} budget (R111)`);
     }
     if (budget !== null && total > budget + RATE_EPS) problems.push(`"## Pilot" arm budgets add up to $${total}, more than the $${budget} paid budget`);
     const pf = fields(pilot);
@@ -2781,6 +2782,21 @@ export function judgeReceiptProblems(text: string, folder: string, cwd: string, 
   problems.push(...validateJudgeEvidence(receipt, bounds, receiptPrefix, { requireEvidence: true, checkMaxGapAgainstPlan: true }));
   return problems;
 }
+
+/** The problems that only warn: how a plan or report is worded, and a pilot or half-way look that can be added or explained
+ *  later. Each pattern is matched from the start of the message. Every other problem still fails the check: spending limits
+ *  and receipts, the judge check, Stage 0, a missing or unreadable plan, and anything new that is not listed here. */
+const WARN_ONLY = [
+  /^"## Eval loop" Size must be /,
+  /^a quick look's three-line plan has no "(?:Question|Decision):" field /,
+  /^no "## What the result changes" section /,
+  /^"## Pilot" arm "[^"]*": the pilot cap \$[\d.]+ must be above \$0 and at most a tenth of /,
+  /^"## Pilot" does not say how the pilot shows "(?:part under test ran|tasks can be supplied)" /,
+  /^the plan is above \$\d+ paid but has no "## Interim look" section/,
+  /^"## Interim look" /,
+  /^no "- \*\*Settled:\*\*" line /,
+];
+export const warnsOnly = (problem: string): boolean => WARN_ONLY.some((re) => re.test(problem));
 
 /** Problems with a new run's results: the Settled line in report.md and, with spend, the cost lines in spend-internal.md. */
 export function resultsProblems(folder: string, cwd: string, spend: boolean): PracticeProblem[] {

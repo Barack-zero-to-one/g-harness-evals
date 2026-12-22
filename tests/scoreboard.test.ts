@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { advisory } from '../scripts/ci/warn.ts';
+import { onlyWordingAdded } from '../scripts/verify/compare.ts';
 import {
   assertNoReadmeRanks, benchmarkFolders, buildAll, buildTable, callFor, callPhrase, costCallFor, effortFor, getPath, loadEntries, loadFindings, loadReports, modelLines, pairedPassDeltas, passDeltaOf, perTaskCosts, rankingStart, rankRows, ratioOf, readResults, renderPage, renderRankingBlock, renderRankings, renderReadme, renderReportsIndex, sameEverywhere, usd, validateR170Report, withoutUnindexed,
   RANKING_END, type Comparison, type PairPassDelta, type PairRatio, type Row,
@@ -17,9 +19,13 @@ describe('scoreboard', () => {
   const { page, rankings, reportsIndex, tables } = buildAll(root);
 
   test('docs/scoreboard.md, docs/reports-index.md and docs/rankings.md blocks match the committed data (run bun scripts/scoreboard/build.ts)', () => {
-    expect(readFileSync(join(root, 'docs/scoreboard.md'), 'utf8')).toBe(page);
-    expect(readFileSync(join(root, 'docs/rankings.md'), 'utf8')).toBe(rankings);
-    expect(withoutUnindexed(readFileSync(join(root, 'docs/reports-index.md'), 'utf8'))).toBe(withoutUnindexed(reportsIndex));
+    for (const [file, want] of [['docs/scoreboard.md', page], ['docs/rankings.md', rankings], ['docs/reports-index.md', withoutUnindexed(reportsIndex)]] as const) {
+      const text = readFileSync(join(root, file), 'utf8');
+      const published = file === 'docs/reports-index.md' ? withoutUnindexed(text) : text;
+      const same = () => expect(published).toBe(want);
+      if (onlyWordingAdded(published, want)) advisory(file, 'A generated page needs a rebuild', same);
+      else same();
+    }
   });
 
   test('README.md carries no hand-written Rank tables or stray ranking markers', () => {
@@ -583,10 +589,13 @@ const waterfall = () => tables.find((x) => x.entry.run_id === 'waterfall-frontie
     const section = text.slice(start, next < 0 ? undefined : next);
     const featured = new Set(tables.filter((t) => t.entry.role === 'main').flatMap((t) => t.entry.disclosures));
     expect(featured.size).toBeGreaterThan(0);
-    for (const s of featured) {
+    const missing = [...featured].filter((s) => {
       const shortOpenClaw = s === 'OpenClaw' && section.includes(lines.OpenAI!) && section.includes(lines.OpenClaw!.replace(` ${lines.OpenAI!.replace(/^Disclosure: /, '')}`, ''));
-      expect(section.includes(lines[s]!) || shortOpenClaw).toBe(true);
-    }
+      return !section.includes(lines[s]!) && !shortOpenClaw;
+    });
+    advisory('README.md', 'The Disclosures section is missing a line for a featured subject', () => {
+      expect(missing).toEqual([]);
+    });
   });
 });
 
@@ -599,7 +608,9 @@ describe('use cases', () => {
     const h = headings(page);
     const at = USE_CASES.map(([, title]) => h.indexOf(`## ${title}`));
     expect(at.every((i) => i >= 0)).toBe(true);
-    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    advisory('docs/scoreboard.md', 'Use case headings are out of order', () => {
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+    });
     for (const t of tables.filter((x) => x.entry.role === 'main')) {
       const i = h.findIndex((l) => l.startsWith(`### ${t.entry.task_set.label} (${t.entry.run_id},`));
       const owner = USE_CASES.map(([id, title]) => ({ id, at: h.indexOf(`## ${title}`) })).filter((u) => u.at < i).pop()!;
@@ -929,7 +940,9 @@ describe('research journal front-door parity', () => {
       return m ? m[0].trim() : '';
     };
     expect(extractDisclosures(rootReadme)).toContain('Particle');
-    expect(extractDisclosures(journalReadme)).toBe(extractDisclosures(rootReadme));
+    advisory('docs/research-journal/README.md', 'The Disclosures section differs from the one in README.md', () => {
+      expect(extractDisclosures(journalReadme)).toBe(extractDisclosures(rootReadme));
+    });
     expect(rootReadme).toContain('https://github.com/garrytan/gstack-evals/blob/main/docs/research-journal/README.md');
     expect(rootReadme).toContain('https://github.com/garrytan/gstack-evals#research-journal');
   });

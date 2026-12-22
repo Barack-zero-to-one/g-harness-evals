@@ -39,7 +39,7 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     - The check fails closed: a shallow clone, a commit the checkout doesn't hold, or a commit that is not an ancestor of HEAD stops it with a message, and it never falls back to the tip. CI checks out full history (`fetch-depth: 0`), so the commits must be on main's history: an amendment's branch merges with a merge commit.
     - A preregistration with no `run_commit` is still checked against the checkout's files, as before. `runner/prereg/run-commit.ts` holds the check.
 
-16. **Every new preregistration states the eval-loop practices.** The org's eval-loop practices page asks four things of every plan, and `bun runner/prereg/prereg.ts` (CI's prereg job, in both repositories) fails a newly registered experiment whose preregistration is missing one. It reads these headings and fields as text (`runner/prereg/practices.ts`):
+16. **Every new preregistration states the eval-loop practices.** The org's eval-loop practices page asks four things of every plan, and `bun runner/prereg/prereg.ts` (CI's prereg job, in both repositories) fails a newly registered experiment whose preregistration is missing one. Some of these only warn, listed at the end of this item. It reads these headings and fields as text (`runner/prereg/practices.ts`):
     - `## Eval loop` declares `- Size:` (`counted run` or `quick look`), `- Paid budget: $<n>` (model calls through the metering proxy) and `- Model judge:` (`none`, or the judge model).
     - **The decision (R97):** `## What the result changes`, with one bullet for each way the result could come out, at least two.
     - **Stage-0 mechanical smoke check (R139, from 2026-12-02):** for a counted plan frozen on or after 2026-12-02, `## Stage 0` recording observed values for `- Stage-0 spend: $<n>` (under $25), `- Unforced activation: <n>%` (at least 50%), `- Baseline pass rate: <n>%` (below 75%), and `- Plain-arm false-positive marker rate: <n>%` (below 10%, or at least 40 percentage points of treatment-minus-control lift). Optional `- Stage-0 receipt:` and `- Stage-0 receipt sha256:` verify a committed `stage0/1` JSON receipt in the plan folder.
@@ -56,6 +56,7 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     - **A quick look (R112) is exempt.** It declares `- Size: quick look`, at most $100 paid, and its three-line plan as `- Question:`, `- Decision:` and `- Stop rule:` in `## Eval loop`. It publishes no number.
     - A field reads `- Name: value` or `- **Name:** value`. An empty value or a leftover placeholder such as `<n>` counts as missing. A shard's JSON preregistration is covered by the Markdown preregistration registered from the same folder.
     - **Results:** once a new run's `report.md` exists it carries `- **Settled:**` (the ship-or-kill call the result settled, or `none`), and in the private repository its `spend-internal.md` carries `- **Paid spend:** $<n>` and `- **Meter spend:** $<n>` (Capy's meter for our own model use). See [report-standard.md](report-standard.md).
+    - **What only warns:** the size's wording, the outcome bullets (R97), a quick look's `Question` and `Decision`, a pilot cap between a tenth of an arm's budget and all of it, the pilot fields `Part under test ran` and `Tasks can be supplied`, the half-way look (R113) and the `Settled` line. Money limits and receipts, the judge check and Stage 0 still fail.
     - **Frozen runs are exempt by a grandfather list, not a date.** The 131 experiments registered when the check landed (2026-11-19) are listed in `runner/prereg/practices-grandfathered.json`, and the check pins that file's sha256, so the list can't grow. Their preregistrations, reports and run folders are never reread. A new Markdown preregistration in an old run's folder is checked, but that folder's report is not.
 
     Copy this into a new preregistration and replace every `<...>`:
@@ -111,6 +112,10 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     ```
 
 ## Changelog
+
+### 2026-12-22: Item 16 says which plan problems only warn
+
+Wording, the pilot's share of its arm's budget, the half-way look and the `Settled` line are now warnings, because they can be fixed or explained after the merge and change no number. Money limits and receipts, the judge check, Stage 0 and the preregistration order still fail. No measurement or ranking rule changed.
 
 ### 2026-12-09: Item 10 points at docs/rankings.md
 
