@@ -13,7 +13,9 @@ import { DiscoveryStore } from '../../runner/discovery/store.ts';
 
 const FIELDS = ['kind', 'status', 'state', 'support_count', 'suites', 'counts', 'affected_pins', 'expected', 'alternatives', 'proposed_change', 'falsifying_control', 'synthetic_disproof', 'red_green_regression', 'owner', 'next_decision', 'stable_id_components'] as const;
 
-export interface Handoff { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; note?: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
+/** What the nightly job adds: when it started, the commit of main it read, the folders there it could not analyse (their names are public), and what a reader has to know. */
+export interface Source { started_at: string; main_sha: string; no_manifest: Array<{ run: string; trials: number | null }>; note: string }
+export interface Handoff extends Partial<Source> { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
 
 /** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */
 const runsOf = (f: Record<string, unknown>) => new Set((f.observed as Array<{ suite: string; run_id: string }>).map((o) => `${o.suite}|${o.run_id.split(':')[0]}`)).size;
@@ -29,14 +31,13 @@ export function isoWeekKey(nowMs: number): string {
   return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-/** note: what the reader has to know about where the findings came from. */
-export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now(), note?: string): Handoff | null {
+export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now(), source?: Source): Handoff | null {
   if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return null;
   const findings = store.view(scope, audience, policy).filter((v) => v.kind === 'upsert' && v.payload).map((v) => ({ id: v.finding_id, version: v.version, f: JSON.parse(v.payload!) as Record<string, unknown> }))
     .filter((v) => v.f.state === 'active')
     .map((v) => ({ canonical_finding_id: v.id, version: v.version, recurring: runsOf(v.f) >= 2, ...Object.fromEntries(FIELDS.map((k) => [k, v.f[k]])) }))
     .sort((a, b) => Number(b.recurring) - Number(a.recurring) || (a.canonical_finding_id < b.canonical_finding_id ? -1 : 1));
-  const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), ...(note ? { note } : {}), findings };
+  const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), ...source, findings };
   return { ...body, sha256: sha256(canonicalJson(body)) };
 }
 

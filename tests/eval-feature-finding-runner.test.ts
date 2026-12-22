@@ -834,14 +834,16 @@ describe('lasting private storage, scheduler maintenance and machine replacement
   const withdraw = (main: string, ...runs: string[]) => writeFileSync(join(main, 'withdrawn-runs.json'), JSON.stringify(runs.map((run) => ({ run, reason: 'wrong grader' }))));
   /** One night on a new machine: all it shares with the last one is the drive and main. */
   const night = (drive: string, main: string, now: number, o: Partial<NightOptions> = {}) => runNight({ shared: drive, unpack: (into) => { cpSync(main, join(into, 'docs', 'benchmarks'), { recursive: true }); return 'a commit'; }, now: () => now, code: 'test', policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true, ...o });
-  const handoffIn = (drive: string, file = 'latest') => JSON.parse(readFileSync(join(drive, 'exports', 'weekly', `${file}.json`), 'utf8')) as Handoff;
-  const exported = (drive: string, file?: string) => handoffIn(drive, file).findings.map((f) => f.canonical_finding_id);
+  /** The one rule for readers: the newest name in the newest week. */
+  const newest = (drive: string, week = readdirSync(join(drive, 'exports')).sort().at(-1)!) => join(drive, 'exports', week, readdirSync(join(drive, 'exports', week)).sort().at(-1)!);
+  const handoffIn = (drive: string, week?: string) => JSON.parse(readFileSync(newest(drive, week), 'utf8')) as Handoff;
+  const exported = (drive: string, week?: string) => handoffIn(drive, week).findings.map((f) => f.canonical_finding_id);
   const ran = (n: Night) => n.counted.map((r) => r.run_id);
   const out = (n: Night) => Object.fromEntries(n.left_out.map((l) => [l.run, l.why]));
   const keepTasks = (dir: string, re: RegExp) => { const f = join(dir, 'trials.jsonl'); writeFileSync(f, readFileSync(f, 'utf8').split('\n').filter((l) => re.test(l)).join('\n') + '\n'); return dir; };
   const copyOf = (dir: string, to: string) => { cpSync(dir, to, { recursive: true }); return to; };
 
-  test('a night analyses every finished run and leaves one file; the week\'s export follows the newest night and earlier weeks stay as they were', () => {
+  test('a night analyses every finished run and leaves one file; each good night adds one export to its week and overwrites nothing', () => {
     const [drive, main] = places(), before = () => hashes(main);
     expect([isoWeekKey(MON), isoWeekKey(MON + 7 * DAY)]).toEqual(['2026-W52', '2026-W53']);
     wasteful('w1', { dir: join(main, 'w1', 'results') });
@@ -852,16 +854,17 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(before()).toEqual(on_main);
     expect(JSON.parse(readFileSync(first.file!, 'utf8'))).toEqual(JSON.parse(JSON.stringify({ ...first, file: undefined })));
     const { sha256: digest, ...body } = handoffIn(drive);
-    expect([exported(drive), exported(drive, '2026-W52'), body.findings[0]!.recurring, digest]).toEqual([[EFFORT], [EFFORT], false, sha256(canonicalJson(body))]);
+    expect([exported(drive), body, body.findings[0]!.recurring, digest]).toEqual([[EFFORT], expect.objectContaining({ started_at: '2026-12-21T09:30:00.000Z', main_sha: 'a commit', no_manifest: [] }), false, sha256(canonicalJson(body))]);
+    expect(newest(drive)).toBe(join(drive, 'exports', '2026-W52', first.file!.split('/').at(-1)!));
     // Who reads "no repeated read" has to know that almost no log was there to find one in.
     expect(body.note).toContain('0 of 21 trials have a tool-call log');
     wasteful('w2', { dir: join(main, 'w2', 'results') });
+    const old = hashes(drive);
     night(drive, main, MON + DAY);
-    expect([handoffIn(drive, '2026-W52').findings[0]!.recurring, readdirSync(join(drive, 'nights')).length]).toEqual([true, 2]);
-    const old = readFileSync(join(drive, 'exports', 'weekly', '2026-W52.json'), 'utf8');
+    expect([handoffIn(drive).findings[0]!.recurring, readdirSync(join(drive, 'nights')).length, readdirSync(join(drive, 'exports', '2026-W52')).length]).toEqual([true, 2, 2]);
     withdraw(main, 'w1', 'w2');
     expect(night(drive, main, MON + 7 * DAY)).toMatchObject({ ok: true, week: '2026-W53' });
-    expect([exported(drive), exported(drive, '2026-W53'), readFileSync(join(drive, 'exports', 'weekly', '2026-W52.json'), 'utf8')]).toEqual([[], [], old]);
+    expect([exported(drive), exported(drive, '2026-W52'), Object.keys(hashes(drive)).length, hashes(drive)]).toEqual([[], [EFFORT], 6, expect.objectContaining(old)]);
     for (const f of Object.keys(hashes(drive))) expect(statSync(f).mode & 0o777).toBe(0o600);
   });
 
@@ -890,7 +893,7 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     // A second new machine, with no drive to look back at, gives the same night and the same export, byte for byte.
     const other = fresh('drive'), again = night(other, main, MON);
     expect({ ...again, file: null }).toEqual({ ...n, file: null });
-    expect(readFileSync(join(other, 'exports', 'weekly', 'latest.json'), 'utf8')).toBe(readFileSync(join(drive, 'exports', 'weekly', 'latest.json'), 'utf8'));
+    expect(readFileSync(newest(other), 'utf8')).toBe(readFileSync(newest(drive), 'utf8'));
   });
 
   test('a withdrawn run is never exported, nor is any other folder that holds its trials; the rest of the run still counts', () => {
@@ -917,13 +920,13 @@ describe('lasting private storage, scheduler maintenance and machine replacement
       const n = night(drive, main, MON + DAY);
       expect([n.problems, ran(n)]).toEqual([[], counted]);
       expect(Object.keys(out(n)).filter((r) => !r.startsWith('split'))).toEqual(left);
-      expect([exported(drive).length, exported(drive, '2026-W52').length, exported(drive).includes(EFFORT)]).toEqual([counted.filter((r) => r === 'other' || r === 'split').length, exported(drive).length, counted.includes('split')]);
+      expect([exported(drive).length, exported(drive).includes(EFFORT)]).toEqual([counted.filter((r) => r === 'other' || r === 'split').length, counted.includes('split')]);
     }
     // Trials that no longer count anywhere because they sat beside withdrawn ones are counted for the reader.
     const [drive, main] = build();
     rmSync(join(main, 'bench', 'results', 'shards', 's02'), { recursive: true });
     withdraw(main, 'bench/results/shards/s01');
-    expect(out(night(drive, main, MON))).toMatchObject({ 'bench/results/shards/s01': 'withdrawn: wrong grader', 'bench/results/merged': 'it holds 6 withdrawn trials; 6 of its other trials are in no other folder' });
+    expect(out(night(drive, main, MON))).toMatchObject({ 'bench/results/shards/s01': 'withdrawn: wrong grader', 'bench/results/merged': 'it holds 6 withdrawn trials; 6 of its other trials count in no other folder' });
   });
 
   test('a corrected run replaces the old one at the next night, also when only its manifest changed or it moved to another folder', () => {
@@ -932,7 +935,7 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     night(drive, main, MON);
     expect(exported(drive)).toEqual([EFFORT]);
     makeRun({ runId: 'fixed', dir, arms });
-    expect([ran(night(drive, main, MON + DAY)), exported(drive), exported(drive, '2026-W52')]).toEqual([['fixed'], [], []]);
+    expect([ran(night(drive, main, MON + DAY)), exported(drive)]).toEqual([['fixed'], []]);
     wasteful('fixed', { dir });
     night(drive, main, MON + 2 * DAY);
     const old = exported(drive), manifest = join(dir, 'manifest.json');
@@ -949,7 +952,7 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(leftOut(benchmarks).problems).toEqual([]);
   });
 
-  test('a withdrawn list that names no results, cannot be followed or cannot be read stops the export', () => {
+  test('a withdrawn list that names no results, cannot be followed or cannot be read stops the export, and so does a trial with no id', () => {
     const bad: Array<[string, (main: string) => void]> = [
       ['names typo', (main) => withdraw(main, 'run', 'typo')],
       ['names run/', (main) => withdraw(main, 'run/')],
@@ -957,6 +960,9 @@ describe('lasting private storage, scheduler maintenance and machine replacement
       ['names empty', (main) => { withdraw(main, 'empty'); makeRun({ runId: 'empty', dir: join(main, 'empty', 'results'), arms: {} }); }],
       // Which other folders hold the trials of one that cannot be read is unknown.
       ['names torn', (main) => { withdraw(main, 'torn'); wasteful('torn', { dir: join(main, 'torn', 'results', 'whole') }); writeFileSync(join(wasteful('torn', { dir: join(main, 'torn', 'results', 'half') }), 'trials.jsonl'), '{"trial_id":'); }],
+      // A trial with no id could be a withdrawn one.
+      ['shard/results/s1 has a trial with no trial_id', (main) => { const whole = wasteful('shard', { dir: join(main, 'shard', 'results', 'merged') }); writeFileSync(join(copyOf(whole, join(main, 'shard', 'results', 's1')), 'trials.jsonl'), '{}\n'); withdraw(main, 'shard/results/s1'); }],
+      ['run/results has a trial with no trial_id', (main) => { const f = join(main, 'run', 'results', 'trials.jsonl'); writeFileSync(f, readFileSync(f, 'utf8').replace(/"trial_id":"[^"]*"/, '"trial_id":""')); }],
       ['is not a list', (main) => writeFileSync(join(main, 'withdrawn-runs.json'), '["run"]')],
       ['is not a list', (main) => writeFileSync(join(main, 'withdrawn-runs.json'), '[{"run":"run","reason":" "}]')],
       ['JSON', (main) => writeFileSync(join(main, 'withdrawn-runs.json'), '[')],
@@ -995,28 +1001,49 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     const script = `import { cpSync } from 'node:fs'; import { runNight } from ${JSON.stringify(join(ROOT, 'scripts/discovery/maintain.ts'))}; runNight({ shared: ${JSON.stringify(drive)}, code: 'test', enabled: () => true, now: () => ${MON + 8 * DAY}, unpack: (into) => { cpSync(${JSON.stringify(aside)}, into + '/docs/benchmarks', { recursive: true }); process.kill(process.pid, 'SIGKILL'); return ''; } });`;
     const scratch = fresh('scratch'); mkdirSync(scratch);
     expect(spawnSync(process.execPath, ['--no-install', '-e', script], { env: { PATH: process.env.PATH ?? '', HOME: tmp, TMPDIR: scratch } }).signal).toBe('SIGKILL');
-    const newest = readdirSync(join(drive, 'nights')).sort().at(-1)!;
-    expect([JSON.parse(readFileSync(join(drive, 'nights', newest), 'utf8')), hashes(join(drive, 'exports'))]).toMatchObject([{ week: '2026-W53', finished: false, ok: false, export: null, problems: ['the job started and has not finished'] }, before]);
-    writeFileSync(join(drive, 'nights', newest), '{"schema_version":1,');
-    writeFileSync(join(drive, 'exports', 'weekly', 'latest.json'), 'damaged');
-    expect([night(drive, aside, MON + 9 * DAY).ok, exported(drive), exported(drive, '2026-W53'), readdirSync(join(drive, 'nights')).length]).toEqual([true, [EFFORT], [EFFORT], 11]);
+    const cut = readdirSync(join(drive, 'nights')).sort().at(-1)!;
+    expect([JSON.parse(readFileSync(join(drive, 'nights', cut), 'utf8')), hashes(join(drive, 'exports'))]).toMatchObject([{ week: '2026-W53', finished: false, ok: false, export: null, problems: ['the job started and has not finished'] }, before]);
+    expect([night(drive, aside, MON + 9 * DAY).ok, exported(drive, '2026-W53'), readdirSync(join(drive, 'nights')).length]).toEqual([true, [EFFORT], 11]);
   });
 
-  test('of two overlapping nights the one that started later decides, whichever ends last', () => {
+  test('a night that cannot save its export does not say ok, and one whose own file fails afterwards leaves a good export', () => {
+    const [drive, main] = places();
+    wasteful('run', { dir: join(main, 'run', 'results') });
+    writeFileSync(join(mkdirSync(drive, { recursive: true })!, 'exports'), 'in the way');
+    const n = night(drive, main, MON);
+    expect([n.ok, n.export, n.problems[0]!.startsWith('the job stopped: '), JSON.parse(readFileSync(n.file!, 'utf8'))]).toEqual([false, null, true, expect.objectContaining({ ok: false, finished: false, export: null })]);
+    rmSync(join(drive, 'exports'));
+    expect(() => night(drive, main, MON + DAY, { skill: () => { rmSync(join(drive, 'nights'), { recursive: true, force: true }); writeFileSync(join(drive, 'nights'), 'in the way'); return { sha256: SKILL_SHA256 }; } })).toThrow();
+    expect(exported(drive)).toEqual([EFFORT]);
+  });
+
+  test('of two overlapping nights the one that started later has the newest export, whichever ends last', () => {
     const [drive, main] = places();
     wasteful('raced', { dir: join(main, 'raced', 'results') });
-    night(drive, main, MON);
     let inner: ReturnType<typeof night> | null = null;
-    // The older job has read main when the withdrawal is merged and the newer one starts and ends.
-    const outer = night(drive, main, MON + DAY, { skill: () => { if (!inner) { withdraw(main, 'raced'); inner = night(drive, main, MON + DAY); } return { sha256: SKILL_SHA256 }; } });
-    expect([ran(outer), outer.ok, ran(inner!), exported(drive), exported(drive, '2026-W52')]).toEqual([['raced'], true, [], [], []]);
-    // The same at the turn of the week: each file gets the newest night that belongs in it. A clock that is behind does not put a job before one it can see.
-    const [d2, m2] = places();
-    wasteful('one', { dir: join(m2, 'one', 'results') });
-    let late: ReturnType<typeof night> | null = null;
-    night(d2, m2, MON + 6 * DAY, { skill: () => { if (!late) { wasteful('two', { dir: join(m2, 'two', 'results') }); late = night(d2, m2, MON + 7 * DAY); writeFileSync(join(d2, 'nights', `${MON + 7 * DAY + 1}-${'0'.repeat(16)}.json`), 'torn'); } return { sha256: SKILL_SHA256 }; } });
-    expect(['latest', '2026-W52', '2026-W53'].map((f) => handoffIn(d2, f).findings[0]!.support_count)).toEqual([2, 1, 2]);
-    expect(night(d2, m2, MON).file! > late!.file!).toBe(true);
+    // The older job has read main when the withdrawal is merged and the newer one, in the same millisecond, starts and ends.
+    const outer = night(drive, main, MON, { skill: () => { if (!inner) { withdraw(main, 'raced'); inner = night(drive, main, MON); } return { sha256: SKILL_SHA256 }; } });
+    expect([outer.ok, ran(outer), ran(inner!), readdirSync(join(drive, 'exports', '2026-W52')).length, exported(drive)]).toEqual([true, ['raced'], [], 2, []]);
+    // A clock that is a week behind does not put a job before one it can see.
+    withdraw(main);
+    expect([night(drive, main, MON - 7 * DAY).file! > inner!.file!, exported(drive)]).toEqual([true, [EFFORT]]);
+  });
+
+  test('results with no manifest are listed with their trial count, in the night and in the export, and stop nothing', () => {
+    const [drive, main] = places(), bare = (dir: string) => rmSync(join(dir, 'manifest.json'));
+    const whole = wasteful('whole', { dir: join(main, 'whole', 'results', 'merged') });
+    bare(copyOf(whole, join(main, 'whole', 'results', 's1')));
+    bare(wasteful('bare', { dir: join(main, 'bare', 'results') }));
+    bare(wasteful('withdrawn', { dir: join(main, 'withdrawn', 'results') }));
+    mkdirSync(join(main, 'other-format')); writeFileSync(join(main, 'other-format', 'trials.jsonl'), '{"solved":true}\n{"solved":false}\n');
+    mkdirSync(join(main, 'torn')); writeFileSync(join(main, 'torn', 'trials.jsonl'), '{');
+    withdraw(main, 'withdrawn/results');
+    const n = night(drive, main, MON), listed = [{ run: 'bare/results', trials: 12 }, { run: 'other-format', trials: 2 }, { run: 'torn', trials: null }];
+    // The shard with no manifest is left off: all its trials count in the merged run.
+    expect([n.problems, ran(n), n.no_manifest, handoffIn(drive).no_manifest, out(n)]).toEqual([[], ['whole'], listed, listed, { 'withdrawn/results': 'withdrawn: wrong grader' }]);
+    // A withdrawn folder with no manifest still takes out the run that holds its trials.
+    withdraw(main, 'whole/results/s1');
+    expect([ran(night(drive, main, MON + DAY)), exported(drive)]).toEqual([[], []]);
   });
 
   test('a dry run writes nothing, and sealed results are not opened', () => {
