@@ -257,7 +257,7 @@ function fromTrial(t: any): RunRow {
   const models = Object.keys(t.usage?.by_model ?? {});
   return {
     setup: t.cell, task: t.task, try: t.frontier?.attempt ?? Number(/\/[ar](\d+)$/.exec(t.trial_id)?.[1]),
-    outcome: t.termination === 'exam_fault' ? 'not_scored' : t.grade === 'pass' ? 'pass' : t.grade === 'n/a' && !['harness_error', 'timeout'].includes(t.termination) ? 'not_scored' : /_error$/.test(t.termination) ? 'error' : 'fail',
+    outcome: t.grade === 'pass' ? 'pass' : ['model_error', 'infra_error', 'exam_fault'].includes(t.termination) ? 'not_scored' : t.termination === 'harness_error' ? 'error' : 'fail',
     timed_out: t.termination === 'timeout', usd: t.usage?.usd ?? null, wall_s: typeof t.wall_ms === 'number' ? t.wall_ms / 1000 : null,
     model_answered: models.includes(t.model) ? t.model : models.join(' and ') || null,
     effort_sent: levels.length ? levels.join(' and ') : null,
