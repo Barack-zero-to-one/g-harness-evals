@@ -103,6 +103,12 @@ export function runContents(resultsDir: string, manifest: RunManifest): RunConte
   return { base: manifest.run_id, trials: ids.map(trialKey), traces: sha256(canonicalJson(logs)) };
 }
 
+/** What each cell was given, as the analyst sees it. */
+export const armsOf = (manifest: RunManifest): BlindArm[] => manifest.cells.map((c) => ({
+  id: c.id, harness: safeToken(c.harness), model: safeToken(c.model),
+  settings: Object.fromEntries(Object.entries(c).filter(([k]) => !NOT_SETTINGS.has(k)).map(([k, v]) => [safeToken(k), sha256(canonicalJson(v)).slice(0, 12)])),
+}));
+
 export function blindRun(resultsDir: string, manifest: RunManifest, traces: boolean): BlindRun {
   const records = readTrials(resultsDir);
   // An install trial's planned turns are the most it may take (runner/trial/install.ts), so ending below them is no lost turn.
@@ -123,9 +129,5 @@ export function blindRun(resultsDir: string, manifest: RunManifest, traces: bool
     };
   });
   const ran = new Set(trials.map((t) => t.arm));
-  const arms = manifest.cells.filter((c) => ran.has(c.id)).map((c): BlindArm => ({
-    id: c.id, harness: safeToken(c.harness), model: safeToken(c.model),
-    settings: Object.fromEntries(Object.entries(c).filter(([k]) => !NOT_SETTINGS.has(k)).map(([k, v]) => [safeToken(k), sha256(canonicalJson(v)).slice(0, 12)])),
-  }));
-  return { planned: manifest.trials.length, trials, arms, stopped: trials.length < manifest.trials.length || records.some((r) => r.cap_stop === true) };
+  return { planned: manifest.trials.length, trials, arms: armsOf(manifest).filter((a) => ran.has(a.id)), stopped: trials.length < manifest.trials.length || records.some((r) => r.cap_stop === true) };
 }

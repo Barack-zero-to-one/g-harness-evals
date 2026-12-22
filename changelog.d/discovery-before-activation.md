@@ -1,1 +1,1 @@
-- The nightly discovery job reads exactly the commit `main` is at, keeps one policy for the whole night, and reports its problems in an alert of its own after the canary's.
+- The nightly discovery job reads exactly the commit `main` is at, keeps one policy for the whole night, and reports its problems in an alert of its own after the canary's. Each export says which runs finished since the last one, or that none did; the first is a baseline. Two copies of a run that name different models stop the export until a person says which is right.

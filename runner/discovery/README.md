@@ -32,25 +32,35 @@ Two setups on one model where one needs at least twice the model requests on mos
 
 ## The nightly job
 
-`main` alone decides what counts. Each night the job fetches it, unpacks `docs/benchmarks` into a scratch folder, analyses every finished run there in an empty database and throws both away. It keeps nothing it needs again, so a new machine gives the same export as the old one.
+`main` alone decides what counts. Each night the job fetches it, unpacks `docs/benchmarks` into a scratch folder, analyses every finished run there in an empty database and throws both away. The only thing it needs from earlier nights is which runs they had seen, and that is on the project drive, so a new machine gives the same export as the old one.
 
 - **To correct a run,** merge the corrected results to `main`.
 - **To withdraw a run,** add `{ "run": "<folder under docs/benchmarks>", "reason": "<why>" }` to `docs/benchmarks/withdrawn-runs.json` on `main`. The name covers everything below that folder, so it can name one shard or a whole benchmark. Any other folder that holds one of its trials is left out too: a merged run, a shard, a second reading. The night file says how many other trials that costs. A test in CI fails when a name has no results that can be read. The list is public, so the reason must be too.
+- **When two copies of a run disagree,** because they hold the same trial and name another model, harness or setting for it, nothing on `main` says which is right. The job then exports nothing and names the run, both folders and what differs. Delete the wrong copy from `main`. The same CI test fails on such a pair. Copies that differ only in their trials' numbers are not compared: the rule for copies below picks one.
 
 In ordinary use the job promises four things. A withdrawn or outdated result is in no export of a night that started after the merge. A valid result that does not count is listed with the reason. Nothing private leaves the discovery folder. The job loses no result, grade or earlier export.
 
-An export is written only by a night that could read and analyse everything. If `main` or one of its folders cannot be read, the list has an unknown name, a trial has no `trial_id`, or a run waits or fails, the job says so, exits 1 and leaves the last export as it is.
+An export is written only by a night that could read and analyse everything. If `main` or one of its folders cannot be read, the list has an unknown name, a trial has no `trial_id`, two copies of a run disagree, or a run waits or fails, the job says so, exits 1 and leaves the last export as it is.
 
 It writes to `<project drive>/discovery/` and nowhere else:
 
 | Path | What it holds |
 |---|---|
 | `nights/` | One file per job: the commit of `main`, every run that counted with its outcome and whether its grade files stayed the same, what was left out and why, results with no manifest, the problems and the export. A file that still says "the job started and has not finished" is a job that was cut short. |
-| `exports/<ISO week>/` | One file per night that has an export, under the same name as its night file. It holds the start time, the commit of `main` and the findings. |
+| `exports/<ISO week>/` | One file per night that has an export, under the same name as its night file. It holds the start time, the commit of `main`, which runs are new, and the findings. |
 
 Nothing there is overwritten. Names sort by when each job started. **To read the export, take the newest week's folder that is not empty and the last name in it.** A withdrawn finding stays in older files.
 
 To switch the job off, put a file named `consumer-disabled` in that folder. No job that starts while it is there reads or exports anything. One that is already running finishes and may still add its export.
+
+**Which runs are new** is under `new_runs`, with one line in words under `says`:
+
+- The first export is the baseline. It calls no run new.
+- Each later one lists the runs that finished since the last export, or says "No runs finished since" that export's start time. A failed, unfinished or switched-off night has no such list and is never compared with.
+- Finished means that every planned trial has a record and the results are on `main`. The time is when they reached `main`, because results do not say when a run ended. New results with trials missing, or with no manifest to tell, are listed apart as `unfinished`.
+- A run is known by its set of trials. Correcting, moving, copying or withdrawing it does not make it new.
+- When earlier nights are there but none with an export can be read, the job exports nothing. To start a new baseline, move `nights/` and `exports/` away.
+- `status: historical` on a finding says that it was not checked against today's harness versions. It says nothing about the age of a run.
 
 What to know when you read an export:
 
@@ -62,7 +72,7 @@ What to know when you read an export:
 - Two jobs may overlap. Each adds its own file, and the one that started later has the newer name, whichever ends last. On a synced drive its file may arrive late; until then the last name is an older export.
 - `version` counts within one night only.
 
-`scripts/canary/run.sh` calls the job at the end of a nightly run that held the lock and was given a drive directory, with a limit of 120 seconds. Counted nightly runs use a pinned checkout, so the calls start only when that pin moves to a commit that has the job. A problem does not reach the canary's alert yet.
+`scripts/canary/run.sh` calls the job at the end of a nightly run that held the lock and was given a drive directory, with a limit of 120 seconds. Counted nightly runs use a pinned checkout, so the calls start only when that pin moves to a commit that has the job. When the job exits 1, `run.sh` prints an alert of its own after the canary's.
 
 ## Settings
 

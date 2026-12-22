@@ -952,6 +952,14 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(leftOut(benchmarks).problems).toEqual([]);
   });
 
+  test('the two runs on main that have a second copy of their results name the same setup in both, so they do not stop the export', () => {
+    const { problems, folders } = leftOut(join(ROOT, 'docs', 'benchmarks')), key = (run: string) => folders.get(run)?.key;
+    for (const [one, other] of [['2026-10-25-company-brain/results', '2026-10-25-company-brain/results/rereading-preregistered-rule'], ['2026-11-26-gstack-cheap-model/results/merged', '2026-11-26-gstack-cheap-model/results/merged-first-run']] as const) {
+      expect([key(one)!.length, key(one) === key(other)]).toEqual([16, true]);
+    }
+    expect(problems).toEqual([]);
+  });
+
   test('a withdrawn list that names no results, cannot be followed or cannot be read stops the export, and so does a trial with no id', () => {
     const bad: Array<[string, (main: string) => void]> = [
       ['names typo', (main) => withdraw(main, 'run', 'typo')],
@@ -1037,6 +1045,83 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     // A clock that is a week behind does not put a job before one it can see.
     withdraw(main);
     expect([night(drive, main, MON - 7 * DAY).file! > inner!.file!, exported(drive)]).toEqual([true, [EFFORT]]);
+  });
+
+  test('the first export is a baseline; each later one lists the runs that finished since the last export, or says there were none', () => {
+    const [drive, main] = places(), at = (d: number) => new Date(MON + d * DAY).toISOString(), news = () => handoffIn(drive).new_runs!;
+    wasteful('august', { dir: join(main, 'august', 'results') });
+    makeRun({ runId: 'half', dir: join(main, 'half', 'results'), arms: { alpha: tasks(3, { requests: 3 }) }, planned: 6 });
+    expect(night(drive, main, MON).new_runs).toEqual({ baseline: true, since: null, finished: [], unfinished: [], says: 'Baseline: there is no earlier export here, so no run is called new. 1 finished run on main.' });
+    const quiet = night(drive, main, MON + DAY);
+    expect(quiet.new_runs).toEqual({ baseline: false, since: at(0), finished: [], unfinished: [], says: `No runs finished since ${at(0)}.` });
+    expect(news()).toEqual(quiet.new_runs!);
+    // One run that ended with every trial, one that did not, and one that was unfinished and now is.
+    wasteful('december', { dir: join(main, 'december', 'results') });
+    makeRun({ runId: 'stopped', dir: join(main, 'stopped', 'results'), arms: { alpha: tasks(2, { requests: 3 }) }, planned: 9 });
+    makeRun({ runId: 'half', dir: join(main, 'half', 'results'), arms: { alpha: tasks(6, { requests: 3 }) } });
+    // A night that fails, is cut short or is switched off is not one to compare with, and says nothing about new runs.
+    for (const o of [{ skill: () => null }, { unpack: () => { throw new Error('no network'); } }, { enabled: () => false }] as Array<Partial<NightOptions>>) expect(night(drive, main, MON + 2 * DAY, o)).toMatchObject({ export: null, new_runs: null, known: [] });
+    night(drive, main, MON + 3 * DAY);
+    expect(news()).toEqual({
+      baseline: false, since: at(1), says: `2 runs finished since ${at(1)}. 1 new result not finished, or with no manifest to tell.`,
+      finished: [{ run: 'december/results', run_id: 'december', counted: true, findings: [EFFORT] }, { run: 'half/results', run_id: 'half', counted: true, findings: [] }],
+      unfinished: [{ run: 'stopped/results', run_id: 'stopped', counted: true, findings: [] }],
+    });
+    // Corrected, moved, copied, withdrawn and brought back: none of it is a run that finished.
+    makeRun({ runId: 'december', dir: join(main, 'december', 'results'), arms: { alpha: tasks(6, { requests: 4 }), beta: tasks(6, { requests: 4 }) } });
+    renameSync(join(main, 'august'), join(main, 'moved'));
+    keepTasks(copyOf(join(main, 'moved', 'results'), join(main, 'moved', 'part')), /\/t[0-2]\//);
+    withdraw(main, 'half');
+    night(drive, main, MON + 4 * DAY);
+    expect(news()).toMatchObject({ since: at(3), finished: [], unfinished: [] });
+    withdraw(main);
+    night(drive, main, MON + 5 * DAY);
+    expect(news()).toMatchObject({ since: at(4), says: `No runs finished since ${at(4)}.` });
+  });
+
+  test('when the earlier nights cannot be read there is no export, never a second baseline', () => {
+    const [drive, main] = places(), nights = join(drive, 'nights');
+    wasteful('run', { dir: join(main, 'run', 'results') });
+    const first = night(drive, main, MON).file!, second = night(drive, main, MON + DAY).file!, whole = readFileSync(first, 'utf8');
+    writeFileSync(second, '{"ok":');
+    expect(night(drive, main, MON + 2 * DAY).new_runs).toMatchObject({ baseline: false, since: '2026-12-21T09:30:00.000Z' });
+    for (const spoil of [() => writeFileSync(first, '{'), () => rmSync(nights, { recursive: true }), () => { mkdirSync(nights, { recursive: true }); writeFileSync(first, whole.replace('"known"', '"other"')); }]) {
+      for (const f of existsSync(nights) ? readdirSync(nights) : []) if (join(nights, f) !== first) rmSync(join(nights, f));
+      spoil();
+      const n = night(drive, main, MON + 3 * DAY);
+      expect([n.ok, n.export, n.new_runs, n.problems[0]!.includes('which runs are new is unknown')]).toEqual([false, null, null, true]);
+    }
+  });
+
+  test('two copies of a run that name different models stop the export and are named; the last export and what it compares with stay', () => {
+    const [drive, main] = places(), dir = wasteful('run', { dir: join(main, 'run', 'results') });
+    // A second copy with other numbers and the same setup is no conflict, like the two on main today; nor is a part of the run.
+    const again = copyOf(dir, join(main, 'run', 'reread')), numbers = join(again, 'trials.jsonl');
+    writeFileSync(numbers, readFileSync(numbers, 'utf8').replaceAll('"termination":"completed"', '"termination":"model_error"'));
+    keepTasks(copyOf(dir, join(main, 'run', 'part')), /\/t[0-2]\//);
+    expect(night(drive, main, MON)).toMatchObject({ ok: true, problems: [] });
+    const good = hashes(join(drive, 'exports')), fixed = join(main, 'run', 'results-corrected');
+    const change = (to: string, from: string, by: string) => writeFileSync(join(to, 'manifest.json'), readFileSync(join(dir, 'manifest.json'), 'utf8').replaceAll(from, by));
+    wasteful('new', { dir: join(main, 'new', 'results') });
+    const cases: Array<[string, string, string]> = [
+      ['"model":"anthropic:model-a"', '"model":"anthropic:model-b"', 'model anthropic:model-a in the first, anthropic:model-b in the second'],
+      ['"harness":"beta"', '"harness":"gamma"', 'harness beta in the first, gamma in the second'],
+      ['"slice":"multiuser"', '"slice":"multiuser","config":"x"', 'config not the same'],
+    ];
+    for (const [from, by, says] of cases) for (const part of [false, true]) {
+      copyOf(dir, fixed); change(fixed, from, by);
+      if (part) keepTasks(fixed, /\/t0\//);
+      const n = night(drive, main, MON + DAY);
+      expect([n.ok, n.export, n.new_runs, n.known, hashes(join(drive, 'exports'))]).toEqual([false, null, null, [], good]);
+      expect(n.problems).toContain(`run run has two copies that disagree, run/results and run/results-corrected: ${says}. Say which is right and delete the other from main`);
+      rmSync(fixed, { recursive: true });
+    }
+    // Once a person has said which is right, the next night compares with the last good one.
+    expect(night(drive, main, MON + 2 * DAY).new_runs).toMatchObject({ since: '2026-12-21T09:30:00.000Z', finished: [{ run_id: 'new' }] });
+    // A withdrawn copy is not read against anything.
+    copyOf(dir, fixed); change(fixed, cases[0]![0], cases[0]![1]);
+    withdraw(main, 'run');
+    expect(night(drive, main, MON + 3 * DAY)).toMatchObject({ ok: true, counted: [{ run_id: 'new' }] });
   });
 
   test('results with no manifest are listed with their trial count, in the night and in the export, and stop nothing', () => {
