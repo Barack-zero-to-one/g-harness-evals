@@ -1,0 +1,4 @@
+- The README and CLAUDE.md state the project's two-part mission: answer our own real decisions and share early, reproducible guidance; and prevent lock-in by measuring whether gstack and gbrain still work and still help after a model or harness change. The repeatable check behind the second part is `docs/switching-check.md`.
+- Added `anthropic:claude-opus-5-6` to the dated price table (`runner/pricing/prices-2026-12-22.json`), the budget ledger and the frontier Harbor path (Claude Code, Hermes, OpenClaw and Pi).
+- A frontier Harbor cell can set its own `effort`. The level must be one `runner/proxy/effort-levels.json` documents for the model and one the harness has been seen sending; anything else stops with HE-FRONTIER-017 before a run. Runs that name no level are unchanged.
+- Fixed Pi sending `high` when a cell asked for `xhigh` or `max` on Claude or OpenAI models, and the proxy logging Gemini's `xhigh` as unrecognized.

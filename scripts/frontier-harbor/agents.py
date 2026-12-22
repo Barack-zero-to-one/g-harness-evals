@@ -99,11 +99,14 @@ class _Frontier:
     The kwarg week (week_arms.py, the always-on-engineer week run, Claude Code and Codex only) sets one ticket of a
     week-run: the arm's bundles uploaded and its setup script run right after the harness install, Claude Code's
     CLAUDE_CONFIG_DIR and Codex's CODEX_HOME moved into the persisted home folder, and the probe again after the agent.
-    Without it nothing here changes."""
+    Without it nothing here changes.
+
+    The kwarg effort (a cell's effort field) runs the cell at another level than pin.json's effort.level, after
+    frontier_settings.check_effort has checked that the model documents it and the harness can send it."""
 
     HARNESS = ""
     LAUNCH = ""
-    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context", "ideal")
+    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context", "ideal", "effort")
     GSTACK_REMOTE_TAR = "/tmp/gstack-arm.tar.gz"
     _frontier_week: dict[str, Any] | None = None
     _frontier_context: dict[str, Any] | None = None
@@ -113,7 +116,7 @@ class _Frontier:
     def parse_options(cls, kwargs: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Any:
         return super().parse_options({k: v for k, v in (kwargs or {}).items() if k not in cls.KWARGS}, env)
 
-    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, ideal: dict[str, Any] | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, ideal: dict[str, Any] | None = None, effort: str | None = None, **kwargs: Any) -> None:
         if week is not None and (gstack is not None or delivery is not None):
             raise wk.WeekRefused("HE-WEEK-001", "a week ticket takes no gstack or delivery kwarg: its arm is the week kwarg's")
         self._frontier_week = wk.resolve(self.HARNESS, week) if week is not None else None
@@ -124,6 +127,8 @@ class _Frontier:
         model = cell_model(kwargs.get("model_name"))
         self._frontier_context = cx.resolve(self.HARNESS, context) if context is not None else None
         self._frontier_ideal = ia.resolve(self.HARNESS, ideal, model) if ideal is not None else None
+        if effort is not None:
+            fs.use_effort(self.HARNESS, model, effort)
         kwargs.update(fs.harbor_kwargs(self.HARNESS, model))
         release = gstack is not None and fs.is_gstack_release(gstack)
         if release:

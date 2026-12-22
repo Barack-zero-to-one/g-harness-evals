@@ -54,6 +54,9 @@
 //     "kept_task_list": { "file": "<repo path>", "sha256": "<optional>" },
 //     "stages": [{ "name": "stage0", "trials": { "<cell>": { "attempts": [1], "tasks": { "from": 0, "to": 6 } } } }],
 //     "harness_versions": { "claude-code": "2.1.322" } }
+//   A cell's "effort" (optional) runs it at another effort level than pin.json's effort.level. The level must be one
+//   runner/proxy/effort-levels.json documents for the model and one the harness has been seen sending (HE-FRONTIER-017), and
+//   to-trials.ts then checks every agent-loop request against it. Two cells may share a model and harness when their levels differ.
 //   harness_versions (optional) runs a harness at another version pin.json pins for it (harnesses.<h>.releases); every
 //   job of that harness then names it, and agents.py checks the installed binary against that release.
 //   A cell may also carry "task_list": { "file", "sha256"? } (its own pinned task list; its range then indexes that list's
@@ -119,6 +122,7 @@ import { RunnerError } from '../../runner/errors.ts';
 import { OPENROUTER_XAI_REASONING_CEILING, XAI_REASONING_CEILING } from '../../runner/ledger/budget-ledger.ts';
 import { CANONICAL_PRICING, priceAtPromptSize, priceOnDate } from '../../runner/pricing/model-pricing.ts';
 import { loadPin, sharedOrder, SOURCE_PIN_SCHEMA, type FrontierPin, type SourcePin } from './materialize.ts';
+import { requireEffort } from '../../runner/proxy/effort.ts';
 import { checkCellGstack, checkPin, type CellGstack, type GstackPin } from './gstack-arm.ts';
 import { readDebit, recoveryFiles } from './recovery.ts';
 
@@ -138,6 +142,20 @@ const PROVIDERS: Record<string, string[]> = { 'claude-code': ['anthropic'], code
 export const UNMETERED = new Set(['cursor']);
 const ENVIRONMENTS: Record<string, string> = { cursor: 'egress:CursorBlocklistDockerEnvironment' };
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** The harnesses a cell may run at another effort than pin.json's (frontier_settings.py EFFORT_HARNESSES), and the levels a
+ *  harness has not been seen sending to a provider (EFFORT_NOT_CARRIED). */
+export const EFFORT_HARNESSES = ['claude-code', 'codex', 'hermes', 'openclaw', 'pi', 'gemini-cli', 'qm'] as const;
+export const EFFORT_NOT_CARRIED: Readonly<Record<string, readonly string[]>> = { 'pi google': ['xhigh', 'max'], 'hermes google': ['xhigh', 'max'], 'openclaw google': ['xhigh', 'max'] };
+
+/** Refuses with HE-FRONTIER-017 a cell effort its model does not document or its harness cannot send. */
+export function checkCellEffort(c: Pick<Cell, 'id' | 'harness' | 'model' | 'effort'>, pin: Pick<FrontierPin, 'effort'>): void {
+  if (c.effort === undefined || c.effort === pin.effort.level) return;
+  requireEffort(c.model, c.effort);
+  const provider = c.model.split(':')[0]!;
+  if (!(EFFORT_HARNESSES as readonly string[]).includes(c.harness)) throw new RunnerError('HE-FRONTIER-017', `cell ${c.id}: a ${c.harness} cell runs only at pin.json's effort ${pin.effort.level}, not ${c.effort}`);
+  if (EFFORT_NOT_CARRIED[c.harness + ' ' + provider]?.includes(c.effort)) throw new RunnerError('HE-FRONTIER-017', `cell ${c.id}: ${c.harness} has not been seen sending effort ${c.effort} to ${provider}, so the cell would run at another level; use a harness that sends it`);
+}
 
 export const ARMS = ['none', 'skill', 'hook', 'startup', 'placebo'] as const;
 /** The gstack_delivery arms (delivery.py BUILD_CHECK_ARMS): no gstack, gstack installed from the bundle, and installed plus told. */
@@ -159,6 +177,8 @@ export interface Cell {
   task_list?: { file: string; sha256?: string }; gstack?: AblationGstack | ReleaseGstack; arm?: (typeof ARMS)[number] | (typeof BUILD_CHECK_ARMS)[number];
   context?: CellContext;
   ideal?: CellIdeal;
+  /** The effort level the cell runs at when it is not pin.json's effort.level; checked against the model's documented levels. */
+  effort?: string;
 }
 /** A D1 context arm (context_arms.py): how the cell manages a context window squeezed to budget tokens. */
 export interface CellContext { arm: (typeof CONTEXT_ARMS)[number]; budget: (typeof CONTEXT_BUDGETS)[number] }
@@ -324,6 +344,7 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
     if (!allowed.includes(spec.provider)) bad('cell ' + c.id + ': ' + c.harness + ' runs only on ' + allowed.join(', ') + ' models');
     if (ENVIRONMENTS[c.harness] && source.name !== TB21_SOURCE) bad('cell ' + c.id + ': ' + c.harness + ' runs in ' + ENVIRONMENTS[c.harness] + ', which has only the Terminal-Bench 2.1 blocklist, so ' + c.harness + ' cells are Terminal-Bench 2.1 only; the task list is the ' + source.name + ' source');
     if (!Number.isInteger(c.attempts) || c.attempts < 1) bad('cell ' + c.id + ': attempts must be a positive integer');
+    if (c.effort !== undefined) checkCellEffort(c, pin);
     if (!STAGES.includes(c.stage)) bad('cell ' + c.id + ': stage must be ' + STAGES.join(', '));
     if (!Number.isFinite(c.priority)) bad('cell ' + c.id + ': priority must be a number');
     if (isAblationArm(c.gstack)) checkCellGstack(c.id, c.harness, c.gstack, p.gstack_pin);
@@ -422,10 +443,11 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
       hasSg ? (c.ideal.stop_gate_max_reminds ?? 2) : null,
     ]);
   };
+  const effortKey = (c: Cell) => c.effort ?? pin.effort.level;
   const armKey = (g: Cell['gstack']) => (g === undefined ? null : isAblationArm(g) ? 'arm:' + g.arm : 'sha:' + g.sha);
   for (const [i, a] of cells.entries()) {
-    const twin = cells.slice(i + 1).find((b) => b.model === a.model && b.harness === a.harness && b.arm === a.arm && armKey(a.gstack) === armKey(b.gstack) && ctxKey(a) === ctxKey(b) && idealKey(a) === idealKey(b) && !coreAndKept(a, b));
-    if (twin) bad('cells ' + a.id + ' and ' + twin.id + ' are the same model and harness' + (a.arm ? ' and arm' : '') + (a.gstack ? ' and gstack arm' : '') + (a.context ? ' and context arm and budget' : '') + (a.ideal ? ' and ideal arm' : '') + ' (only one core and one kept cell may share them; cells with different gstack arms, context blocks or ideal arms may)');
+    const twin = cells.slice(i + 1).find((b) => b.model === a.model && b.harness === a.harness && b.arm === a.arm && armKey(a.gstack) === armKey(b.gstack) && ctxKey(a) === ctxKey(b) && idealKey(a) === idealKey(b) && effortKey(a) === effortKey(b) && !coreAndKept(a, b));
+    if (twin) bad('cells ' + a.id + ' and ' + twin.id + ' are the same model and harness' + (a.arm ? ' and arm' : '') + (a.gstack ? ' and gstack arm' : '') + (a.context ? ' and context arm and budget' : '') + (a.ideal ? ' and ideal arm' : '') + ' (only one core and one kept cell may share them; cells with different gstack arms, context blocks, ideal arms or effort levels may)');
   }
   if (!p.shards?.length) bad('no shards');
   const seen = new Map<string, string>();
@@ -755,6 +777,7 @@ export function shardJobs(plan: Plan, name: string, run: string, brokerUrl: stri
           : { version: String(plan.prereg.harness_versions?.[c.harness] ?? pin.harnesses[c.harness]!.version), broker_url: brokerUrl, cell: c.id, attempt,
             ...(c.context ? { context: { arm: c.context.arm, budget: c.context.budget } } : {}),
             ...(c.ideal ? { ideal: { ...c.ideal } } : {}),
+            ...(c.effort ? { effort: c.effort } : {}),
             ...(c.gstack ? { gstack: isAblationArm(c.gstack) ? { ...c.gstack, manifest: join(run, 'gstack', 'cells', c.id + '.json') } : c.gstack } : {}),
             ...(gd === undefined ? {} : { delivery: gstackDelivery(c, tasks) }),
             ...(repo === undefined ? {} : { delivery: { arm: c.arm, cards: repo.cards, ...(repo.card_sha256 ? { card_sha256: repo.card_sha256 } : {}),

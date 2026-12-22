@@ -38,7 +38,7 @@ const ADDED_AFTER_FIXTURE = ['openai:gpt-6-astra', 'anthropic:claude-fable-5-2',
   'google:gemini-4-carbon', 'openrouter:google/gemini-4-carbon', 'openrouter:google/gemini-4-hydrogen', 'openrouter:meta/muse-wonder',
   'openrouter:moonshotai/kimi-k3.1-pro', 'openrouter:z-ai/glm-5.3', 'xai:grok-4.7', 'openrouter:google/gemini-3-flash-preview',
   'openrouter:google/gemini-3.1-pro-preview-customtools', 'xai:grok-4.6', 'openai:gpt-6.2-sol', 'openai:gpt-6.2-astra', 'openai:gpt-6.3-astra', 'google:gemini-4-neon', 'google:gemini-4-hydrogen',
-  'openrouter:particle-ai/particle-1', 'openrouter:meta/muse-spark-1.3', 'openrouter:x-ai/grok-4.20', 'xai:grok-4.20-0309-reasoning', 'xai:grok-4.20-0309-non-reasoning'];
+  'openrouter:particle-ai/particle-1', 'openrouter:meta/muse-spark-1.3', 'openrouter:x-ai/grok-4.20', 'xai:grok-4.20-0309-reasoning', 'xai:grok-4.20-0309-non-reasoning', 'anthropic:claude-opus-5-6'];
 
 /** Rows a later dated table repriced on purpose, each reviewed in its own test: prices-2026-11-16 bills claude-sonnet-5-5 cache hits at
  *  0.05x input, as Anthropic's pricing page lists them (tests/price-table-2026-11-16.test.ts). Their fixture cases are skipped here. */
@@ -126,7 +126,7 @@ describe('the price table file', () => {
   });
 
   test('every anthropic: row follows the cache multipliers, with the listed cache-read exceptions', () => {
-    const cacheReadExceptions: Record<string, number> = { 'anthropic:claude-fable-5-1': 0.025, 'anthropic:claude-fable-5-2': 0.025, 'anthropic:claude-opus-5-5': 0.05, 'anthropic:claude-sonnet-5-5': 0.05 };
+    const cacheReadExceptions: Record<string, number> = { 'anthropic:claude-fable-5-1': 0.025, 'anthropic:claude-fable-5-2': 0.025, 'anthropic:claude-opus-5-5': 0.05, 'anthropic:claude-opus-5-6': 0.05, 'anthropic:claude-sonnet-5-5': 0.05 };
     expect(ANTHROPIC_CACHE_READ_MULT_OVERRIDES).toEqual(cacheReadExceptions);
     for (const [key, p] of Object.entries(CANONICAL_PRICING).filter(([k]) => k.startsWith('anthropic:'))) {
       if (p.long_prompt) expect(p.long_prompt.threshold_tokens).toBe(ANTHROPIC_LONG_PROMPT_THRESHOLD_TOKENS);

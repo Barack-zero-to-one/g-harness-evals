@@ -2,14 +2,38 @@
  * Reasoning effort on the metering proxy's usage lines (internal-task). Record only: the proxy never refuses or rewrites a
  * request for its effort, so the fields a line records are the fields that went to the provider.
  */
+import { readFileSync } from 'node:fs';
+import { RunnerError } from '../errors.ts';
 import type { UsageLine } from './metering-proxy.ts';
 
 /** The values a usage line records verbatim. Any other value is never logged, since it could be a private marker; the line
  *  names the field in `unrecognized_effort_fields` instead. `ultra` is a gpt-6-astra effort (harnesses/ablation/coding/items.json). */
 export const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
 export const THINKING_TYPES = ['enabled', 'disabled', 'adaptive'] as const;
-/** Gemini's `generationConfig.thinkingConfig.thinkingLevel` values (ai.google.dev/gemini-api/docs/thinking), recorded lower-case. */
-export const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'] as const;
+/** Gemini's `generationConfig.thinkingConfig.thinkingLevel` values (ai.google.dev/gemini-api/docs/thinking), recorded lower-case.
+ *  `xhigh` is documented for Gemini 4 Neon, Gemini 4 Hydrogen and Gemini Helium (read 2026-12-22). */
+export const THINKING_LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh'] as const;
+
+/** One model's row in effort-levels.json: the levels its provider documents and the one it applies when a request names none. */
+export interface EffortRow { levels: string[]; default: string; field: string; source_url: string; source_date: string }
+export const EFFORT_LEVELS_FILE = 'runner/proxy/effort-levels.json';
+export const EFFORT_LEVELS: Readonly<Record<string, EffortRow>> =
+  (JSON.parse(readFileSync(new URL('./effort-levels.json', import.meta.url), 'utf8')) as { models: Record<string, EffortRow> }).models;
+
+/** Whether a model documents an effort level: `unknown` when effort-levels.json has no row for the model, so nothing is assumed. */
+export function effortSupport(model: string, level: string): 'supported' | 'unsupported' | 'unknown' {
+  const row = Object.hasOwn(EFFORT_LEVELS, model) ? EFFORT_LEVELS[model]! : null;
+  return row ? (row.levels.includes(level) ? 'supported' : 'unsupported') : 'unknown';
+}
+
+/** The level itself when the model documents it, else HE-FRONTIER-017. It never returns another level in its place. */
+export function requireEffort(model: string, level: string): string {
+  const support = effortSupport(model, level);
+  if (support === 'supported') return level;
+  throw new RunnerError('HE-FRONTIER-017', support === 'unknown'
+    ? `${model} has no row in ${EFFORT_LEVELS_FILE}, so effort ${JSON.stringify(level)} cannot be checked; add the model's documented levels with their source first`
+    : `${model} does not support effort ${JSON.stringify(level)}; ${EFFORT_LEVELS_FILE} lists ${EFFORT_LEVELS[model]!.levels.join(', ')}. No other level is substituted: name one of these, or record the setting as unsupported`);
+}
 
 export type EffortFields = Pick<UsageLine, 'reasoning_effort' | 'output_config_effort' | 'thinking_type' | 'thinking_budget_tokens' | 'thinking_level' | 'unrecognized_effort_fields'>;
 
