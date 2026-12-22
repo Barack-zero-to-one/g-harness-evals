@@ -1,0 +1,1 @@
+- The nightly discovery job reads exactly the commit `main` is at, keeps one policy for the whole night, and reports its problems in an alert of its own after the canary's.

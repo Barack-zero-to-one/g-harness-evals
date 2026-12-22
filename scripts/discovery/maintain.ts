@@ -48,8 +48,9 @@ export function unpackMain(into: string, repo = REPO): string {
     if (r.status !== 0) throw new Error(`main could not be read (${what} ${r.error || r.signal ? 'did not end in time' : `exited ${r.status}`})`);
     return r.stdout.trim();
   };
-  run('git fetch', 'git', ['-C', repo, 'fetch', '-q', '--refmap=', 'origin', 'main'], 60_000);
-  const sha = run('git rev-parse', 'git', ['-C', repo, 'rev-parse', 'FETCH_HEAD'], 10_000);
+  // The commit comes from the remote itself: another fetch in this checkout can replace FETCH_HEAD at any moment.
+  const sha = run('git ls-remote', 'git', ['-C', repo, 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'], 30_000).split('\t')[0]!;
+  run('git fetch', 'git', ['-C', repo, 'fetch', '-q', '--no-write-fetch-head', '--refmap=', 'origin', sha], 60_000);
   run('unpacking', 'bash', ['-c', 'set -o pipefail; git -C "$1" archive "$2" docs/benchmarks | tar -x -C "$3"', 'unpack', repo, sha, into], 60_000);
   return sha;
 }
@@ -87,7 +88,7 @@ export function leftOut(benchmarks: string): { left_out: LeftOut[]; no_manifest:
 }
 
 export function runNight(o: NightOptions): Night & { file: string | null } {
-  const clock = o.now ?? Date.now, policyOf = o.policy ?? loadPolicy, nights = join(o.shared, 'nights'), at = clock();
+  const clock = o.now ?? Date.now, nights = join(o.shared, 'nights'), at = clock();
   // A clock that is behind does not put this job before one it can see.
   const before = existsSync(nights) ? readdirSync(nights).filter((f) => /^\d{13}-[0-9a-f]{16}\.json$/.test(f)) : [], stamp = Math.max(at, ...before.map((f) => Number(f.slice(0, 13)) + 1)), week = isoWeekKey(stamp);
   const name = `${String(stamp).padStart(13, '0')}-${randomBytes(8).toString('hex')}.json`, file = join(nights, name);
@@ -97,20 +98,22 @@ export function runNight(o: NightOptions): Night & { file: string | null } {
   const work = mkdtempSync(join(tmpdir(), 'he-discovery-night-'));
   let store: DiscoveryStore | null = null;
   try {
+    // Read once: a policy that cannot be read later on would leave findings out without a word.
+    const policy = (o.policy ?? loadPolicy)();
     if ((o.enabled ?? (() => consumerEnabled(o.shared)))()) {
       const main_sha = (o.unpack ?? unpackMain)(work), root = join(work, 'docs', 'benchmarks'), { left_out, no_manifest, problems } = leftOut(root);
       for (const l of left_out) rmSync(join(root, l.run, 'manifest.json'), { force: true });
       store = new DiscoveryStore(join(work, 'state'), clock);
       const found = reconcile(store, [root], { now: at, code: night.code_sha });
       if (!found.scanned && !left_out.length) throw new Error('there are no results on main');
-      drain({ store, policy: policyOf, skill: o.skill, enabled: () => true, now: clock, code: night.code_sha, autonomous: true });
+      drain({ store, policy: () => policy, skill: o.skill, enabled: () => true, now: clock, code: night.code_sha, autonomous: true });
       const db = store, jobs = new Map(db.jobs().map((j) => [db.claim(j.claim_key)!.run_id, j])), records = new Map(db.records().map((r) => { const body = JSON.parse(r.body) as RunDiscoveryRecord; return [body.run_id, body]; }));
       const counted = found.queued.sort().map((run_id): CountedRun => {
         const r = records.get(run_id);
         return { run_id, outcome: jobs.get(run_id)?.state ?? 'queued', grades_unchanged: r?.verdict_unchanged ?? null, verdict_digest: r?.verdict_digest_after ?? null, coverage: r?.coverage ?? null, evidence_gaps: r?.evidence_gaps ?? [], findings: r?.findings.map((f) => f.canonical_finding_id) ?? [] };
       });
       const total = (k: 'inspected_traces' | 'eligible_trials') => counted.reduce((sum, r) => sum + (r.coverage?.[k] ?? 0), 0);
-      const handoff = weeklyHandoff(db, policyOf(), SCOPE, AUDIENCE, at, { started_at: night.started_at, main_sha, no_manifest, note: `Made from the results on main, where ${total('inspected_traces')} of ${total('eligible_trials')} trials have a tool-call log. A repeated read is found only in a log, so no repeated read here does not mean that none happened. no_manifest lists results on main that are not in here because they have no manifest.` });
+      const handoff = weeklyHandoff(db, policy, SCOPE, AUDIENCE, at, { started_at: night.started_at, main_sha, no_manifest, note: `Made from the results on main, where ${total('inspected_traces')} of ${total('eligible_trials')} trials have a tool-call log. A repeated read is found only in a log, so no repeated read here does not mean that none happened. no_manifest lists results on main that are not in here because they have no manifest.` });
       const not = counted.filter((r) => r.outcome !== 'done' && r.outcome !== 'unknown');
       if (found.unreadable.length) problems.push(`these results folders could not be read: ${found.unreadable.map((d) => relative(root, d)).join(', ')}`);
       if (found.duplicate_ids.length) problems.push(`two folders with other trials have one run name: ${found.duplicate_ids.join(', ')}`);

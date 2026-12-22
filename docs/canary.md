@@ -55,7 +55,7 @@ Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is 
 
 ## The alert
 
-On anything but OK, `run.sh` prints the alert between `CANARY_ALERT_BEGIN` and `CANARY_ALERT_END`. The automation sends it to internal-task-a word for word, who relays it to internal-task-b (gstack) or internal-task-c (gbrain). Lines whose data does not apply are left out.
+On anything but OK, `run.sh` prints the alert between `CANARY_ALERT_BEGIN` and `CANARY_ALERT_END`. The automation sends it to internal-task-a word for word, who relays it to internal-task-b (gstack) or internal-task-c (gbrain). Lines whose data does not apply are left out. When the discovery job after a nightly run fails, `run.sh` prints a second alert between the same markers, also on an OK night; the exit code stays the canary's.
 
     Harness Evals canary: <BROKEN|REGRESSION|WATCH|INCOMPLETE> in <gstack|gbrain> stable <new version> (<new sha>), previous <prev version> (<prev sha>)
     - What moved: <model> in <harness>: pass <prev x>/<n> -> <new y>/<n> (<b> tasks got worse, <c> got better; screen p <p>; confirm <diff> points [<lo>, <hi>])

@@ -1006,6 +1006,16 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect([night(drive, aside, MON + 9 * DAY).ok, exported(drive, '2026-W53'), readdirSync(join(drive, 'nights')).length]).toEqual([true, [EFFORT], 11]);
   });
 
+  test('a policy that cannot be read for a moment never leaves a finding out of an export that says ok', () => {
+    const [drive, main] = places();
+    wasteful('run', { dir: join(main, 'run', 'results') });
+    for (let bad = 1; bad <= 8; bad++) {
+      let reads = 0;
+      const n = night(drive, main, MON + bad * DAY, { policy: () => (++reads === bad ? UNAVAILABLE : policy()) });
+      expect([bad, n.ok, n.export?.findings.length ?? null]).toEqual(n.ok ? [bad, true, 1] : [bad, false, null]);
+    }
+  });
+
   test('a night that cannot save its export does not say ok, and one whose own file fails afterwards leaves a good export', () => {
     const [drive, main] = places();
     wasteful('run', { dir: join(main, 'run', 'results') });
@@ -1075,8 +1085,16 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     const drive = fresh('drive'), refs = () => [g(pinned, 'for-each-ref'), g(pinned, 'rev-parse', 'HEAD'), g(pinned, 'status', '--porcelain')], before = refs(), go = () => night(drive, '', MON, { unpack: (into) => unpackMain(into, pinned) });
     expect(go()).toMatchObject({ ok: true, main_sha: g(origin, 'rev-parse', 'main'), counted: [{ run_id: 'later' }], left_out: [{ run: 'before/results' }] });
     expect(refs()).toEqual(before);
+    // Someone else fetches an older branch into the same checkout right after each fetch of the job.
+    g(origin, 'branch', 'old', 'main~1');
+    const bin = fresh('bin'), git = Bun.which('git')!, path = process.env.PATH;
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'git'), `#!/bin/sh\n"${git}" "$@" || exit $?\ncase " $* " in *" fetch "*) echo x >> "${bin}/fetches"; exec "${git}" -C "${pinned}" fetch -q --refmap= origin old;; esac\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}:${path}`;
+    try { expect(go()).toMatchObject({ ok: true, main_sha: g(origin, 'rev-parse', 'main'), counted: [{ run_id: 'later' }], left_out: [{ run: 'before/results' }] }); } finally { process.env.PATH = path; }
+    expect(readFileSync(join(bin, 'fetches'), 'utf8')).toBe('x\n');
     renameSync(origin, `${origin}-away`);
-    expect(go()).toMatchObject({ ok: false, export: null, problems: ['the job stopped: main could not be read (git fetch exited 128)'] });
+    expect(go()).toMatchObject({ ok: false, export: null, problems: ['the job stopped: main could not be read (git ls-remote exited 128)'] });
     expect(exported(drive)).toEqual([EFFORT]);
   });
 

@@ -48,7 +48,7 @@ It writes to `<project drive>/discovery/` and nowhere else:
 | `nights/` | One file per job: the commit of `main`, every run that counted with its outcome and whether its grade files stayed the same, what was left out and why, results with no manifest, the problems and the export. A file that still says "the job started and has not finished" is a job that was cut short. |
 | `exports/<ISO week>/` | One file per night that has an export, under the same name as its night file. It holds the start time, the commit of `main` and the findings. |
 
-Nothing there is overwritten. Names sort by when each job started. **To read the export, take the newest week's folder and the last name in it.** A withdrawn finding stays in older files.
+Nothing there is overwritten. Names sort by when each job started. **To read the export, take the newest week's folder that is not empty and the last name in it.** A withdrawn finding stays in older files.
 
 To switch the job off, put a file named `consumer-disabled` in that folder. No job that starts while it is there reads or exports anything. One that is already running finishes and may still add its export.
 

@@ -469,7 +469,10 @@ describe('the discovery maintenance call at the end of a nightly run', () => {
     const quiet = nightly(r, 'n0', '2026-11-10T21:00:00Z'), before = r.history().length;
     expect([quiet.code, calls()]).toEqual([0, []]);
     const n1 = real('n1', '2026-11-11T09:00:00Z');
-    expect([n1.code, n1.out]).toEqual([quiet.code, quiet.out]);
+    // What went wrong gets an alert of its own, after the canary's, in the output and in the drive copy.
+    const alert = (why: string) => `Harness Evals discovery: the nightly export needs a person (the canary result stands)\n${why}\n- What to check first: discovery/nights/ on the project drive\n`;
+    expect([n1.code, n1.out]).toEqual([quiet.code, `${quiet.out}CANARY_ALERT_BEGIN\n${alert('- The job stopped before it could say why (exit 137)')}CANARY_ALERT_END\n`]);
+    expect(readFileSync(join(r.base, 'drive/canary/runs/n1/alert.md'), 'utf8')).toBe(quiet.out + alert('- The job stopped before it could say why (exit 137)'));
     expect(n1.err).toContain('discovery maintenance exited 137 (non-fatal');
     expect(calls()).toEqual([{ args: ['--shared', join(r.base, 'drive/discovery')], tmp: join(r.base, 'work/n1/discovery') }]);
     expect([existsSync(join(r.base, 'work/n1/discovery')), existsSync(join(r.base, 'work/n1/out/discovery.log'))]).toEqual([false, true]);
@@ -478,5 +481,9 @@ describe('the discovery maintenance call at the end of a nightly run', () => {
     expect(real('n3', '2026-11-13T09:00:00Z', {}, []).code).toBe(0);
     expect(real('n4', '2026-11-14T09:00:00Z', { CANARY_RECEIPTS_REMOTE: join(r.base, 'missing.git') }).code).toBe(30);
     expect(calls()).toHaveLength(1);
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), `console.error('discovery maintenance: one; no export was written\\ndiscovery maintenance: two; no export was written'); process.exitCode = 1;\n`);
+    expect(real('n5', '2026-11-15T09:00:00Z')).toMatchObject({ code: 0, out: `${quiet.out}CANARY_ALERT_BEGIN\n${alert('- one; no export was written\n- two; no export was written')}CANARY_ALERT_END\n` });
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), '');
+    expect(real('n6', '2026-11-16T09:00:00Z')).toMatchObject({ code: 0, out: quiet.out });
   }, 120_000);
 });
