@@ -1,1 +1,10 @@
+# Check every text file out with LF on every OS, so a Windows clone hashes the same receipt bytes as CI and `bun run verify`
+# rebuilds the same sha256 values (tests/gitattributes-eol.test.ts).
+* text=auto eol=lf
 docs/benchmarks/2026-11-06-qm-s1-edition/*/trials/** -diff
+# Stored with CRLF or mixed endings: keep their bytes as they are.
+docs/benchmarks/2026-12-c2-standing-rules/results/trials-summary.csv -text
+scripts/rules-at-scale/corpus/LICENSES/s93-johnpapa--vscode-peacock.txt -text
+tasks/mcp-at-scale/catalog/LICENSES/microsoft__playwright-mcp/LICENSE -text
+tasks/repo/return-v1/LICENSES/boltons.txt -text
+tasks/repo/rules-fix-v1/LICENSES/boltons.txt -text
