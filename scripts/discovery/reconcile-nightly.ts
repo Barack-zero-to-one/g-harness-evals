@@ -15,8 +15,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SUITE, generationOf } from '../../runner/discovery/contract.ts';
 import { PRODUCERS, SCOPE, consumerEnabled, enqueueRun, retentionFrom, startWorker, stateDir } from '../../runner/discovery/enqueue.ts';
-import { isWithheld, readManifest, readTrials, runDigests, runKeyOf } from '../../runner/discovery/evidence.ts';
-import { DiscoveryStore } from '../../runner/discovery/store.ts';
+import { isWithheld, readManifest, readTrials, runDigests, runKeyOf, type RunDigests, type RunManifest } from '../../runner/discovery/evidence.ts';
+import { DiscoveryStore, type Revision } from '../../runner/discovery/store.ts';
 import { drain } from '../../runner/discovery/worker.ts';
 
 /** limited: runs --limit left for later, which are also in pending. */
@@ -33,7 +33,7 @@ export function resultDirs(root: string): string[] {
   return found.sort();
 }
 
-export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: number; dryRun?: boolean; backfill?: boolean; now?: number; code?: string; corrected?: (from: string, to: string) => boolean } = {}): Reconciled {
+export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: number; dryRun?: boolean; backfill?: boolean; now?: number; code?: string; replaced?: (held: Revision, dir: string, manifest: RunManifest, digests: RunDigests) => boolean } = {}): Reconciled {
   const r: Reconciled = { limited: [], scanned: 0, analysed: 0, queued: [], pending: [], incomplete: [], changed: [], covered: [], duplicate_ids: [], unreadable: [] };
   const seen = new Set<string>(), generation = generationOf(), now = o.now ?? Date.now();
   const room = (id: string) => { if (r.queued.length < (o.limit ?? Infinity)) return true; r.pending.push(id); r.limited.push(id); return false; };
@@ -56,8 +56,8 @@ export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: n
       const recorded = new Set(readTrials(dir).map((t) => t.trial_id)).size;
       if (recorded < manifest.trials.length) r.incomplete.push(id);
       if (!recorded) continue;
-      const rev = store.latestRevision(SCOPE, SUITE, id), changed = !!rev && rev.evidence_digest !== digests.evidence;
-      const corrected = changed && !!o.corrected?.(rev.evidence_digest, digests.evidence);
+      const rev = store.latestRevision(SCOPE, SUITE, id), corrected = !!rev && !!o.replaced?.(rev, dir, manifest, digests);
+      const changed = !!rev && (corrected || rev.evidence_digest !== digests.evidence);
       if (changed && !corrected) r.changed.push(id);
       if (rev && !changed && !o.dryRun && !isWithheld(manifest)) store.renew(rev, retentionFrom(now));
       if (rev && !changed && store.hasCompleted(rev, generation)) { r.analysed += 1; continue; }

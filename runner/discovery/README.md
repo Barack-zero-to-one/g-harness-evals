@@ -35,11 +35,19 @@ Two setups on one model where one needs at least twice the model requests on mos
 SQLite's lock holds between processes on one machine. A synced drive settles two machines' writes to one file by keeping one of them, so the live database never sits on a drive. Whole-file snapshots do:
 
 - An ordinary run saves `<project drive>/discovery/machines/<id>.sqlite`, one file per machine, when it ends and again when its analysis finishes. With no project drive mounted, the state stays on that machine only.
+- A withdrawal or correction also writes one small record to `<project drive>/discovery/changes/` (`changes.ts`), under a name of its own. No record is ever rewritten or deleted, so a machine that is cloned, restored or replaced takes none back.
 - The nightly job keeps `<drive dir>/discovery/nightly.sqlite` and refuses to replace a copy that changed while it ran. It saves that file before it writes an export, and leaves its last result in `nightly-status.json` beside it.
 
-Each night starts by reading every machine's snapshot for withdrawals and corrections. A run withdrawn or corrected on any machine leaves the nightly state, whatever folder it sits in, and leaves the current week's export if it was already written. Earlier weeks' files are not changed. While analysis is off, withdrawals wait too. If one snapshot cannot be read, no export is written, because it may hold a withdrawal. A withdrawal made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so.
+Each night starts with those records. For each run the newest one decides, whatever results the machine that wrote it had:
 
-Only withdrawals and corrections travel this way. The nightly job reads results directories for everything else, so a run whose results it cannot reach is missing from the weekly export. A run that waits while analysis is off or the skill is missing keeps waiting for as long as the nightly job finds its results on disk.
+- **Withdrawn:** the run stops counting. A later correction that changes the results ends the withdrawal; one that reports the same results again does not.
+- **Corrected:** only the results the record names count. Anything else held for that run stops counting, and the run is listed under `awaiting` until the named results are where the nightly job looks. Correcting a run back to its earlier results makes them count again.
+
+A record covers its run, and any copy or shard whose trials are all in it. It does not cover a merged run that holds more trials: withdraw or correct that one too. After a merged run is corrected, its shards stop counting. A run resumed with new trials leaves the same record as a correction, when it is resumed on the machine that first registered it.
+
+A run that stops counting leaves the nightly state, `latest.json` and the current week's file, even on a night with no new export. Earlier weeks' files are not changed. If one record cannot be read, no new export is written, because it may be a withdrawal. While analysis is off, withdrawals wait too. A withdrawal or correction made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so. Other machines' own stores do not read the records; only the nightly job does.
+
+The nightly job reads results directories for everything else, so a run whose results it cannot reach is missing from the weekly export. A run that waits while analysis is off or the skill is missing keeps waiting for as long as the nightly job finds its results on disk.
 
 `scripts/canary/run.sh` calls the nightly job at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
 

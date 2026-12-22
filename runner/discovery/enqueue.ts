@@ -4,12 +4,14 @@
 //
 // HARNESS_DISCOVERY: "on" (the default), "enqueue-only" (events are kept, no worker starts; the rollback switch) or "off".
 // HARNESS_DISCOVERY_DIR: the live private state directory on local disk (default $XDG_STATE_HOME or ~/.local/state/harness-evals/discovery; never inside the checkout or on a synced drive).
-// With the default directory and a mounted project drive, each run also saves a lasting snapshot there (snapshot.ts).
+// With the default directory and a mounted project drive, each run also saves a lasting snapshot there (snapshot.ts), and
+// each withdrawal or correction a record the nightly job reads (changes.ts).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
+import { recordChange } from './changes.ts';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
 import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
 import { machineSnapshot, publishSnapshot } from './snapshot.ts';
@@ -133,7 +135,7 @@ export function setConsumer(enabled: boolean, dir = stateDir(), shared: string |
     if (enabled) rmSync(marker, { force: true }); else writePrivateAtomic(marker, '');
   }
 }
-/** The project drive's discovery folder, whose switch and snapshots every machine shares; null with an explicit state directory or no drive. */
+/** The project drive's discovery folder, whose switch, change records and snapshots every machine shares; null with an explicit state directory or no drive. */
 export function sharedDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | null {
   if (env.HARNESS_DISCOVERY_SNAPSHOT) return dirname(dirname(env.HARNESS_DISCOVERY_SNAPSHOT));
   const drive = env.HARNESS_DISCOVERY_DIR?.trim() ? null : mountedProjectDrive(home);
@@ -152,7 +154,8 @@ export interface EnqueueOptions {
   now?: number;
   code?: string;
 }
-/** saved: whether the lasting snapshot, which is how the nightly job learns of a withdrawal or correction, holds the event; null when there is none to save. */
+/** saved: whether the project drive holds the event: the change record for a withdrawal or correction, which is how the nightly job learns of it, and the
+ *  lasting snapshot for anything else. null when there is no drive to save to. */
 export interface Enqueued { event_id: string; duplicate: boolean; run_id: string; revision: string; evidence_digest: string; saved?: boolean | null }
 
 function envelopeOf(rev: Revision, evidence: string, o: Pick<EnqueueOptions, 'kind' | 'producer' | 'reason' | 'now'>): TriggerEnvelope {
@@ -164,7 +167,7 @@ function envelopeOf(rev: Revision, evidence: string, o: Pick<EnqueueOptions, 'ki
     ...(o.reason ? { explicit_invalidation_reason: o.reason } : {}),
   };
 }
-/** Withdraw a revision another machine withdrew or replaced, from this store. */
+/** Withdraw a revision from this store because a change record says it no longer counts. */
 export function withdrawRevision(store: DiscoveryStore, rev: Revision, reason: string, now?: number): void {
   store.enqueue(envelopeOf(rev, rev.evidence_digest, { kind: 'invalidation', producer: PRODUCERS.corrections, reason, now }));
 }
@@ -182,6 +185,11 @@ export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   const rev = known ?? o.store.registerRevision({ scope: SCOPE, suite: SUITE, run_id, results_dir: dir, digests: digests!, contents: runContents(dir, manifest!), supersedes: o.supersedes ?? false, code: o.code ?? codeSha() });
   const envelope = envelopeOf(rev, known ? known.evidence_digest : digests!.evidence, o);
   return { ...o.store.enqueue(envelope), run_id, revision: rev.revision, evidence_digest: envelope.evidence_digest };
+}
+
+/** The trials in a directory now, which can be more than the registry last saw there. */
+function trialsAt(dir: string): string[] {
+  try { const m = readManifest(resolve(dir)); return m ? runContents(resolve(dir), m).trials : []; } catch { return []; }
 }
 
 /** Start the worker and leave it. It gets the paths it needs and no provider key. */
@@ -202,15 +210,21 @@ export function notifyDiscovery(resultsDir: string, o: Omit<EnqueueOptions, 'sto
     let e: Enqueued, snapshot: string | null = null, saved: boolean | null = null;
     try {
       e = enqueueRun(resultsDir, { ...o, store });
+      const rev = store.latestRevision(SCOPE, SUITE, e.run_id)!, shared = sharedDir();
+      const told = o.kind === 'invalidation' || o.kind === 'correction', travels = told || (!!o.supersedes && rev.seq > 1);
+      if (travels && shared) try {
+        recordChange(join(shared, 'changes'), rev, { kind: o.kind === 'invalidation' ? 'withdrawn' : 'current', producer: o.producer, reason: o.reason, trials: o.kind === 'invalidation' ? trialsAt(resultsDir) : [] });
+        saved = true;
+      } catch (err) { saved = false; log(`discovery: the change record was not saved (${err instanceof Error ? err.message : String(err)})`); }
       if (!process.env.HARNESS_DISCOVERY_DIR?.trim()) try {
         snapshot = machineSnapshot(dir);
-        if (snapshot) { publishSnapshot(store, snapshot); saved = true; }
-      } catch (err) { saved = false; log(`discovery: the lasting snapshot was not saved (${err instanceof Error ? err.message : String(err)}); the event is kept on this machine`); }
+        if (snapshot) { publishSnapshot(store, snapshot); saved ??= true; }
+      } catch (err) { saved ??= false; log(`discovery: the lasting snapshot was not saved (${err instanceof Error ? err.message : String(err)}); the event is kept on this machine`); }
     } finally { store.close(); }
     const consumer = consumerEnabled(dir);
     if (consumer) startWorker(dir, snapshot);
     log(`discovery: ${o.kind} of ${e.run_id} ${e.duplicate ? 'already queued' : 'queued'} as ${e.revision}${consumer ? '' : ' (consumer off; the event is kept)'}`);
-    if (saved !== true && (o.kind === 'invalidation' || o.kind === 'correction')) log(`discovery: the nightly job does not know of this ${o.kind}, because no snapshot on a project drive holds it`);
+    if (saved !== true && (o.kind === 'invalidation' || o.kind === 'correction')) log(`discovery: the nightly job does not know of this ${o.kind}, because no record of it is on a project drive`);
     return { ...e, saved };
   } catch (err) {
     log(`discovery: not queued (${err instanceof Error ? err.message : String(err)}); the results are unchanged${o.kind === 'invalidation' ? ', and the run is not withdrawn' : ' and scripts/discovery/reconcile-nightly.ts finds the run again'}`);

@@ -194,10 +194,10 @@ export class DiscoveryStore {
     return others.filter((o) => { const ids = JSON.parse(o.trials) as string[]; return ids.length > 0 && ids.every((t) => trials.has(t)); })
       .flatMap((o) => this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE claim_key=?', o.claim_key));
   }
-  /** Whether another reading already counts all of this revision's trials, or was withdrawn with them in it. */
+  /** Whether another reading already counts all of this revision's trials, or was withdrawn with them in it. A withdrawn revision that has a newer one decides nothing. */
   private coveredElsewhere(r: Revision): boolean {
     const ids = JSON.parse(r.trials) as string[];
-    return ids.length > 0 && this.all<{ trials: string }>('SELECT o.trials FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (k.active_job IS NOT NULL OR k.invalidated IS NOT NULL)', r.scope, r.suite, r.base, r.run_id)
+    return ids.length > 0 && this.all<{ trials: string }>('SELECT o.trials FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (CASE WHEN k.invalidated IS NULL THEN k.active_job IS NOT NULL ELSE NOT EXISTS (SELECT 1 FROM revisions n WHERE n.scope=k.scope AND n.suite=k.suite AND n.run_id=k.run_id AND n.seq>k.seq) END)', r.scope, r.suite, r.base, r.run_id)
       .some((o) => { const theirs = new Set(JSON.parse(o.trials) as string[]); return ids.every((t) => theirs.has(t)); });
   }
 
@@ -382,6 +382,18 @@ export class DiscoveryStore {
     return runs(JSON.parse(was.body) as Finding).some((k) => !now.has(k));
   }
   latestRevisions(): Revision[] { return this.all<Revision>('SELECT * FROM revisions r WHERE seq=(SELECT MAX(seq) FROM revisions o WHERE o.scope=r.scope AND o.suite=r.suite AND o.run_id=r.run_id) ORDER BY scope, suite, run_id'); }
+  /** Whether this revision was withdrawn, or a withdrawal of it is waiting to be read. */
+  withdrawn(r: Revision): boolean {
+    return !!this.claim(claimKeyOf(r.scope, r.suite, r.run_id, r.revision))?.invalidated
+      || !!this.one("SELECT 1 FROM events WHERE state='pending' AND json_extract(envelope,'$.trigger_kind')='invalidation' AND json_extract(envelope,'$.scope')=? AND json_extract(envelope,'$.suite')=? AND json_extract(envelope,'$.run_id')=? AND json_extract(envelope,'$.authoritative_revision')=?", r.scope, r.suite, r.run_id, r.revision);
+  }
+  /** Count a withdrawn revision's results again, as the run's next revision: a withdrawal is never undone in place. */
+  restore(r: Revision, code: string): void {
+    this.tx(() => {
+      const seq = this.latestRevision(r.scope, r.suite, r.run_id)!.seq + 1;
+      this.run('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', r.scope, r.suite, r.run_id, seq, `r${seq}.${code}`, r.manifest_digest, r.evidence_digest, r.verdict_digest, r.results_dir, iso(this.now()), r.base, r.trials, r.traces);
+    });
+  }
   /** Requeue a run whose results were found after nobody could read them. */
   requeueUnknown(r: Revision, generation: string, resultsDir: string, retentionExpiresAt: string): boolean {
     const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);

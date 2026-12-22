@@ -1,15 +1,13 @@
 // The lasting copy of the discovery state. SQLite's lock holds between processes on one machine only, and a synced drive settles two
 // machines' writes to one file by keeping one of them, so the live database stays on local disk and the drive gets whole-file snapshots:
 // one file per machine for ordinary runs, one for the nightly job. A snapshot is replaced in one rename, never written in place.
-import { Database } from 'bun:sqlite';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { claimKeyOf, sha256, type TriggerEnvelope } from './contract.ts';
-import { assertPrivateTarget, mountedProjectDrive, withdrawRevision, writePrivateAtomic } from './enqueue.ts';
-import type { Policy } from './policy.ts';
-import { DiscoveryStore, type Revision } from './store.ts';
+import { sha256 } from './contract.ts';
+import { assertPrivateTarget, mountedProjectDrive, writePrivateAtomic } from './enqueue.ts';
+import { DiscoveryStore } from './store.ts';
 
 const digestOf = (file: string): string | null => (existsSync(file) ? sha256(readFileSync(file)) : null);
 
@@ -48,48 +46,4 @@ export function openSnapshot(target: string): WorkingCopy {
       publishSnapshot(opened, file);
     } };
   } catch (err) { close(); throw err; }
-}
-
-/** What the machines' snapshots say is out of date. The key is the evidence digest, because the same results can sit under another folder, and so another run key, elsewhere. */
-export interface Outdated { machines: number; unreadable: string[]; reasons: Map<string, string>; replacedBy: Map<string, Set<string>>; withdrawn: Revision[] }
-
-/** Read every machine's withdrawals and corrections. A file that cannot be read is named, never skipped quietly: it may hold a withdrawal. */
-export function readOutdated(dir: string, policy: Policy): Outdated {
-  const out: Outdated = { machines: 0, unreadable: [], reasons: new Map(), replacedBy: new Map(), withdrawn: [] };
-  if (!existsSync(dir)) return out;
-  for (const name of readdirSync(dir).filter((f) => f.endsWith('.sqlite')).sort()) {
-    let db: Database | null = null;
-    try {
-      db = new Database(assertPrivateTarget(join(dir, name), 'file'), { readonly: true });
-      if ((db.query('PRAGMA quick_check').get() as { quick_check: string }).quick_check !== 'ok') throw new Error('damaged');
-      const runs = new Map<string, Revision[]>(), keyOf = (r: { scope: string; suite: string; run_id: string }) => JSON.stringify([r.scope, r.suite, r.run_id]);
-      for (const r of db.query('SELECT * FROM revisions ORDER BY seq').all() as Revision[]) runs.set(keyOf(r), [...(runs.get(keyOf(r)) ?? []), r]);
-      const gone = new Map<string, { seq: number; reason: string }>();
-      for (const { envelope } of db.query("SELECT envelope FROM events WHERE state IN ('pending','done')").all() as Array<{ envelope: string }>) {
-        const e = JSON.parse(envelope) as TriggerEnvelope;
-        if (e.trigger_kind !== 'invalidation' || !policy.scopes.get(e.scope)?.producers.has(e.producer_id)) continue;
-        const seq = runs.get(keyOf(e))?.find((r) => r.revision === e.authoritative_revision)?.seq;
-        if (seq !== undefined && seq > (gone.get(keyOf(e))?.seq ?? 0)) gone.set(keyOf(e), { seq, reason: e.explicit_invalidation_reason ?? 'withdrawn' });
-      }
-      for (const [key, revs] of runs) {
-        const last = revs.at(-1)!, w = gone.get(key), live = w && w.seq >= last.seq ? null : last.evidence_digest;
-        for (const r of revs) {
-          if (r.evidence_digest === live) continue;
-          out.reasons.set(r.evidence_digest, w && r.seq <= w.seq ? w.reason : 'replaced by a correction');
-          if (live) out.replacedBy.set(r.evidence_digest, new Set([...(out.replacedBy.get(r.evidence_digest) ?? []), live]));
-        }
-        if (!live) out.withdrawn.push(last);
-      }
-      out.machines += 1;
-    } catch { out.unreadable.push(name); } finally { db?.close(); }
-  }
-  return out;
-}
-
-/** Withdraw from this store what another machine withdrew or replaced. Run it after reconciliation and before the queue is worked. */
-export function applyOutdated(store: DiscoveryStore, o: Outdated, now: number): number {
-  for (const r of o.withdrawn) if (!store.latestRevision(r.scope, r.suite, r.run_id)) store.registerRevision({ scope: r.scope, suite: r.suite, run_id: r.run_id, results_dir: r.results_dir, digests: { manifest: r.manifest_digest, evidence: r.evidence_digest, verdict: r.verdict_digest }, contents: { base: r.base, trials: JSON.parse(r.trials) as string[], traces: r.traces }, supersedes: false, code: 'withdrawn' });
-  const due = store.latestRevisions().filter((r) => o.reasons.has(r.evidence_digest) && !store.claim(claimKeyOf(r.scope, r.suite, r.run_id, r.revision))?.invalidated);
-  for (const r of due) withdrawRevision(store, r, o.reasons.get(r.evidence_digest)!, now);
-  return due.length;
 }
