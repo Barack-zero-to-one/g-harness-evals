@@ -20,7 +20,7 @@ describe('prices-2026-12-10', () => {
   test('is prices-2026-11-29 with the four Muse Spark 1.3 and Grok 4.20 rows added and no existing rates changed', () => {
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-11.json this test accepts every table that has replaced the one it covers
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-10.json this test accepts every table that has replaced the one it covers
-    expect(['prices-2026-12-10.json', 'prices-2026-12-11.json']).toContain(PRICE_TABLE_FILE);
+    expect(['prices-2026-12-10.json', 'prices-2026-12-11.json', 'prices-2026-12-22.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json the new table is checked against the table it replaces
     const before = read('prices-2026-11-29.json');
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-10.json this test reads and validates the 2026-12-10 table directly

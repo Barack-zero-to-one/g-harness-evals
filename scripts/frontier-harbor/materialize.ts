@@ -313,6 +313,7 @@ export interface FrontierPin {
   kept_selection?: { rule: string; threshold: number; seed: string; count: number; tree_sha256: string; order: string[]; tasks: Record<string, PinTask> };
   harnesses: Record<string, Record<string, unknown>>;
   models: Record<string, PinModel>;
+  effort: { level: string; [k: string]: unknown };
   egress: { blocklist: string[]; [k: string]: unknown };
   [k: string]: unknown;
 }

@@ -166,6 +166,10 @@ A `gbrain-install` cell asks a freshly set-up harness to install gbrain, then ch
 
 ## Changelog
 
+### 2026-12-22: Claude Opus 5.6, and a cell's own effort level
+
+`prices-2026-12-22.json` is `prices-2026-12-11.json` plus `anthropic:claude-opus-5-6` ($4 in, $20 out, $0.20 cache read, $5 cache write per million tokens, read from Anthropic's pricing page). `runner/proxy/effort-levels.json` lists the effort levels each provider documents for a model, and `requireEffort` refuses any other with HE-FRONTIER-017. The proxy now records Gemini's `xhigh` thinking level, which Google documents for Gemini 4 Neon; before, it was logged as an unrecognized value.
+
 ### 2026-12-22: gzip files in the workspace sanitizer
 
 `runner/sanitize-workspace.ts` looks inside gzip data, recognised by its magic bytes whatever the file is called: it decompresses up to `maxGzipBytes` (64 MiB by default), matches with the same rules as plain text and recompresses in place. A gzip file that cannot be read in full (corrupt, past the cap, more than four layers deep, or binary data named `.gz`) is quarantined with a `gzipProblem`, and `--dry-run` counts it as unreadable. Files packed inside a `tar` or `zip` archive are not unpacked: a match in a `.tar.gz` quarantines the whole archive. `runner/knowing-doing/run.ts` and `runner/orchestration/executor.ts` call the sanitizer. Before this, a key inside a gzip file was not found; the gap was reproduced with synthetic keys, and no real leak was observed.

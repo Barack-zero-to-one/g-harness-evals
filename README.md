@@ -2,6 +2,11 @@
 
 **When the model and tasks stay fixed, how much does the harness change what an agent can solve, how reliably and safely it works, and what each success costs in time and money?** A harness supplies the model's instructions, tools, memory, access rules and scheduling. Changing any of them can change the outcome of a model evaluation.
 
+**What this project is for:**
+
+1. **Answer our own real decisions, and share the answers early.** When a promising model comes out, we test which jobs it suits, in which harness and at which effort level, for software work and for OpenClaw as an assistant. We publish early guidance others can reproduce and use, say how sure we are, and update it as more runs come in.
+2. **Prevent lock-in.** We keep measuring whether [gstack](https://github.com/garrytan/gstack) and [gbrain](https://github.com/garrytan/gbrain) still work, and still help, when people change models or harnesses. The [switching check](docs/switching-check.md) reports those two questions separately and sends failures to the product's owner with steps to reproduce.
+
 [Interactive Pareto Scoreboard](https://garrytan.github.io/g-harness-evals/) · [Research Journal](docs/research-journal/README.md) · [Versioned Reports Index](docs/reports-index.md) · [Inaugural 8-Part Study](docs/benchmarks/2026-12-simplify-278121/report.md) · [Generated Harness Rankings](docs/rankings.md)
 
 [Report Standard](docs/report-standard.md) · [Backfill Inventory](docs/backfill-inventory.md) · [Practitioner Quickstart](docs/quickstart.md) · [Citation](CITATION.cff)
@@ -106,6 +111,7 @@ Terminal-Bench 2.1 and v0.3 development tasks were visible during development. C
 ## Documentation map
 
 - **Research:** [Research journal](docs/research-journal/README.md), [versioned reports](docs/reports-index.md), [findings](findings/README.md), [report template](docs/report-template.md), [glossary](docs/glossary.md) and <a id="corrections"></a>[docs/corrections.md](docs/corrections.md).
+- **Switching models or harnesses:** [The switching check](docs/switching-check.md) for gstack and gbrain.
 - **Replication:** [Offline verification](docs/verify.md), [container replication](docs/replicate.md) and [adapter contract](docs/test-your-harness.md).
 - **Harness design:** [Copy-paste recipes](docs/recipes/README.md), [harness anatomy](docs/harness-anatomy/README.md), [teardowns](docs/harness-anatomy/teardowns.md) and [Ideal Harness](docs/harness-anatomy/ideal-harness.md).
 - **Contributing:** [Checks and contribution policy](CONTRIBUTING.md).
