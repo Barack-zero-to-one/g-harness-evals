@@ -343,20 +343,25 @@ function inspectFile(
   secretValues: Record<string, string>,
   maxGzipBytes: number,
 ): FileInspection {
+  // Bytes decoded as latin1 hold a non-ASCII value as the latin1 reading of its UTF-8 bytes.
+  const latin1Values = Object.fromEntries(
+    Object.entries(secretValues)
+      .filter(([, value]) => typeof value === 'string' && value.length >= 8)
+      .map(([name, value]) => [name, Buffer.from(value, 'utf8').toString('latin1')]),
+  );
   const layers: TextScan[] = [];
   let content = buf;
   let gzipProblem: GzipProblem | undefined;
   while (isGzip(content) && !gzipProblem) {
     // A gzip header can carry a file name or comment in the clear. Recompressing drops it.
-    const header = scanAndRedactText(content.toString('latin1'), patterns, secretValues);
-    layers.push(header.matched ? header : scanAndRedactText(content.toString('utf8'), patterns, secretValues));
+    layers.push(scanAndRedactText(content.toString('latin1'), patterns, latin1Values));
     const inner = layers.length > MAX_GZIP_LAYERS ? 'nested_too_deep' : gunzipWhole(content, maxGzipBytes);
     if (typeof inner === 'string') gzipProblem = inner;
     else content = inner;
   }
   const gzipLayers = layers.length;
   const binary = gzipProblem !== undefined || isBinaryOrNonUtf8(content);
-  if (!gzipProblem) layers.push(scanAndRedactText(content.toString(binary ? 'latin1' : 'utf8'), patterns, secretValues));
+  if (!gzipProblem) layers.push(scanAndRedactText(content.toString(binary ? 'latin1' : 'utf8'), patterns, binary ? latin1Values : secretValues));
   if (binary && gzipLayers === 0 && /\.t?gz$/i.test(relPath)) gzipProblem = 'not_gzip';
   return {
     matched: layers.some((l) => l.matched),

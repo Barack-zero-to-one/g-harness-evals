@@ -402,14 +402,22 @@ describe('runner/sanitize-workspace.ts gzip files', () => {
     expect(scanWorkspaceForSecrets({ rootDir: dir }).matches).toHaveLength(0);
   });
 
-  test('a non-ASCII secret value in a gzip header is found', () => {
-    const dir = session('gz-header-utf8');
+  test('a non-ASCII secret value is found in a gzip header and in binary contents, compressed or not', () => {
+    const dir = session('gz-utf8-value');
+    const quarantineDir = join(tmp, 'gz-utf8-value-q');
     const value = 'fake-sécret-value-1234567890';
     const gz = gzipSync('clean contents\n');
     gz[3] = 0x08;
-    writeFileSync(join(dir, 'header.gz'), Buffer.concat([gz.subarray(0, 10), Buffer.from(`${value}\0`), gz.subarray(10)]));
-    const report = sanitizeWorkspace({ rootDir: dir, secretValues: { FAKE_VALUE: value } });
-    expect(report.findings).toMatchObject([{ relPath: 'header.gz', action: 'redacted', valueNames: ['FAKE_VALUE'] }]);
+    writeFileSync(join(dir, 'header.gz'), Buffer.concat([gz.subarray(0, 10), Buffer.from(`${FAKE_ANTHROPIC} ${value}\0`), gz.subarray(10)]));
+    writeFileSync(join(dir, 'core.gz'), gzipSync(Buffer.concat([Buffer.from([0]), Buffer.from(value)])));
+    writeFileSync(join(dir, 'core.bin'), Buffer.concat([Buffer.from([0]), Buffer.from(value)]));
+    const report = sanitizeWorkspace({ rootDir: dir, quarantineDir, secretValues: { FAKE_VALUE: value } });
+    expect(Object.fromEntries(report.findings.map((f) => [f.relPath, [f.action, f.patterns, f.valueNames, f.spanCount]]))).toEqual({
+      'header.gz': ['redacted', ['anthropic'], ['FAKE_VALUE'], 2],
+      'core.gz': ['quarantined', [], ['FAKE_VALUE'], 1],
+      'core.bin': ['quarantined', [], ['FAKE_VALUE'], 1],
+    });
+    expect(gunzipSync(readFileSync(join(dir, 'header.gz'))).toString()).toBe('clean contents\n');
     expect(readFileSync(join(dir, 'header.gz')).includes(Buffer.from(value))).toBe(false);
   });
 
