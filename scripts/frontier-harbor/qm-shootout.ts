@@ -79,6 +79,7 @@ export function behindTasks(qm: Rec[], comparators: Rec[][], facts: Facts): stri
 }
 
 export function analyzeQm(qm: Rec[], cmp: Rec[], facts: Facts, spec: QmSpec) {
+  checkTimeoutRule(spec);
   const s = statsSpec(spec);
   const cellRecs = (id: string, from: Rec[]) => from.filter((r) => r.cell === id);
   const run = spec.models.filter((m) => !(m.id in spec.left_out));

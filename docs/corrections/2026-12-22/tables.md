@@ -128,7 +128,7 @@ Planned rule: `fail`. Tries whose score depends on the rule: 10.
 
 ## Removing gstack skills (2026-11-10)
 
-Planned rule: `fail`. Tries whose score depends on the rule: 16.
+Planned rule: `fail`. Tries whose score depends on the rule: 16, 2 of them before the main stage, which these tables leave out.
 
 | Pair | Passes, published | Passes, corrected | Pass rate, published | Pass rate, corrected | Cost per solve, published | Cost per solve, corrected |
 | --- | --- | --- | --- | --- | --- | --- |

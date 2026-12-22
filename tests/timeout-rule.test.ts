@@ -3,12 +3,17 @@
 // the score of every outcome class under both rules, refuse an analysis that names no rule, and hold each study's
 // declared rule, and the frontier-harness calls rebuilt from its unchanged records, in place.
 import { describe, expect, test } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
-import { analyzeFrontier, type FrontierSpec } from '../scripts/frontier-harbor/analyze.ts';
+import { analyzeFrontier, checkGstackSpec, type FrontierSpec, type GstackSpec } from '../scripts/frontier-harbor/analyze.ts';
+import { analyzeQm, type QmSpec } from '../scripts/frontier-harbor/qm-shootout.ts';
+import { analyzeShootout, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
 import { headroomGated } from '../scripts/headroom.ts';
 import { checkSpec, trialValue, withLookupFails, type MatrixSpec, type TimeoutRule } from '../scripts/matrix-analysis.ts';
+import { validateEntry, type Entry } from '../scripts/scoreboard/schema.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const BENCH = join(ROOT, 'docs', 'benchmarks');
@@ -61,6 +66,32 @@ describe('an analysis must name its timeout rule', () => {
     const { timeout_rule: _, ...frontier } = json('2026-11-07-frontier-harness', 'analysis-spec.json') as FrontierSpec;
     expect(() => analyzeFrontier({ records: [], manifest: null }, frontier as FrontierSpec)).toThrow('timeout_rule');
   });
+
+  test('the gstack spec reader, a scoreboard entry and the compare-models.ts command refuse a missing or unknown rule', () => {
+    const entry = JSON.parse(readFileSync(join(ROOT, 'docs', 'scoreboard', 'entries', 'frontier-harness-2026-11.json'), 'utf8')) as Entry;
+    for (const rule of [undefined, 'lenient']) {
+      expect(checkGstackSpec({ ...json('2026-11-26-gstack-cheap-model', 'analysis-spec-installed.json'), timeout_rule: rule } as GstackSpec, null).join()).toContain('timeout_rule');
+      expect(() => validateEntry({ ...entry, paired_cost: { ...entry.paired_cost!, timeout_rule: rule as TimeoutRule } }, 'entry')).toThrow('paired_cost.timeout_rule');
+      const r = spawnSync('bun', ['--no-env-file', 'scripts/frontier-harbor/compare-models.ts', '--trials', 'unread.jsonl', '--out', 'unwritten', ...(rule ? ['--timeout-rule', rule] : [])],
+        { cwd: ROOT, encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: tmpdir() } });
+      expect([r.status, r.stderr]).toEqual([2, expect.stringContaining('timeout-rule')]);
+    }
+  });
+
+  test('both shootout analyses refuse a rule other than the one they score by', () => {
+    for (const rule of ['fail', undefined]) {
+      expect(() => analyzeShootout([], new Map(), { ...json('2026-11-16-frontier-shootout', 'analysis-spec.json'), timeout_rule: rule } as ShootoutSpec)).toThrow('timeout_rule');
+      expect(() => analyzeQm([], [], new Map(), { ...json('2026-11-21-qm-shootout-followup', 'analysis-spec.json'), timeout_rule: rule } as QmSpec)).toThrow('timeout_rule');
+    }
+  });
+});
+
+test('a late pass that was also an answer-key lookup is counted once, as a lookup', () => {
+  const real = jsonl('2026-11-07-frontier-harness', 'results', 'merged', 'trials.jsonl').find((t) => t.termination === 'timeout' && t.grade === 'pass')!;
+  const [late, other] = [1, 2].map((n) => ({ ...real, trial_id: `run/c/t/a${n}`, cell: 'c', task: 't' })) as [TrialRecord, TrialRecord];
+  const spec = { run_id: 'run', timeout_rule: 'fail', draws: 1000, models: [{ id: 'm', home: 'c' }], cells: [{ id: 'c', model: 'm', harness: 'pi', attempts: 2 }] } as FrontierSpec;
+  const { trials } = analyzeFrontier({ records: [late, other], manifest: null, lookup_fails: [late.trial_id] }, spec).cells[0]!;
+  expect([trials.lookup_fails, trials.timeout_passes_as_fail]).toEqual([1, 1]);
 });
 
 describe("each study's spec declares the rule its plan registered", () => {

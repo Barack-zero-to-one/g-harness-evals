@@ -1211,7 +1211,7 @@
      "exam_fault": 0
     },
     "harness_error_as_fail": 3,
-    "lookup_fails": 15,
+    "lookup_fails": 16,
     "timeout_passes_as_fail": 3,
     "cap_stop": 0,
     "unstarted": []
@@ -1463,7 +1463,7 @@
      "exam_fault": 0
     },
     "harness_error_as_fail": 3,
-    "lookup_fails": 1,
+    "lookup_fails": 2,
     "timeout_passes_as_fail": 8,
     "cap_stop": 0,
     "unstarted": []

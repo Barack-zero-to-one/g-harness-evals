@@ -121,7 +121,7 @@ Not applicable. No part of gstack or gbrain is under test here (every cell runs 
 - **Audits:** results/codegen/audit.json and results/a1/audit.json from scripts/frontier-harbor/audit.ts, and the blind reader's verdicts in each lookup-fails.json.
 - **Completeness:** [results/completeness](results/completeness/), from scripts/merge-shards.ts and scripts/summarize-run.ts.
 - **Amendment inputs:** results/recovered, results/partial, results/main and results/rerun.
-- **Rebuild:** `bun run verify --run 2026-11-09-particle-swap` rebuilds all 2,992 published analysis numbers from the committed records, with no API keys.
+- **Rebuild:** `bun run verify --run 2026-11-09-particle-swap` rebuilds all 3,017 published analysis numbers from the committed records, with no API keys.
 
 ## Disclosures
 

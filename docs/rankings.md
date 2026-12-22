@@ -453,5 +453,6 @@ Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, whic
 
 ## Changelog
 
+- **2026-12-22:** Corrected how the November frontier harness study scores tries that ran out of time. Its plan counts them as fails, and five had counted as passes. On Opus 5.5, Pi moves from rank 1 to rank 2 because its pass rate now tests as clearly behind Claude Code, which holds rank 1 alone, and OpenClaw against Claude Code moves from behind to inconclusive. Pass rates and costs in that study's tables change with it. See the [correction](corrections/2026-12-22/README.md).
 - **2026-12-13:** Added the contemporaneous GPT-6.3 Astra refresh table (`openclaw-2026-12-10-astra-refresh-2026-12`) comparing OpenClaw `2026.12.10`, QM `main@cca4ad07`, and Codex `0.165.0` across 52 Terminal-Bench 2.1 tasks, where OpenClaw's earlier OOM and daemon failures did not recur while Codex kept the lowest metered cost point estimate and stayed the recommended GPT-6.3 Astra harness.
 - **2026-12-09:** Created `docs/rankings.md` by relocating the 17 receipt-generated harness ranking tables, per-harness notes, `gstack` and `gbrain` summary, and glossary excerpt from `README.md` so the root README stays a concise front door while `scripts/scoreboard/build.ts` continues to generate and verify every ranking table.

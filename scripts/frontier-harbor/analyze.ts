@@ -360,7 +360,7 @@ export function analyzeFrontier(input: FrontierInput, spec: FrontierSpec) {
       trials: {
         planned: input.manifest ? input.manifest.trials.filter((t) => t.cell === c.id).length : null, recorded: d.rows.length, scored: scoredTrials.length,
         excluded: { model_error: terminations.model_error, infra_error: terminations.infra_error, exam_fault: terminations.exam_fault },
-        harness_error_as_fail: terminations.harness_error, lookup_fails: d.rows.filter((t) => lookups.has(t.trial_id) && trialValue(t, spec.timeout_rule) === 1).length,
+        harness_error_as_fail: terminations.harness_error, lookup_fails: d.rows.filter((t) => lookups.has(t.trial_id) && trialValue(t, 'verifier_decides') === 1).length,
         ...(timeoutFails ? { timeout_passes_as_fail: d.rows.filter((t) => t.termination === 'timeout' && withLookupFails(t, lookups, 'verifier_decides') === 1).length } : {}),
         cap_stop: d.rows.filter((t) => t.cap_stop).length, unstarted: d.unstarted,
       },

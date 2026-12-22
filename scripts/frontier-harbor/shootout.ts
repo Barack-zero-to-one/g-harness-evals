@@ -54,8 +54,8 @@ export interface ShootoutSpec {
   comparator: string; models: ShootoutModel[]; cells: ShootoutCell[]; primary: ShootoutCall[]; secondary: ShootoutCall[]; cross_tier: { harnesses: string[] };
 }
 
-/** The rule both shootout plans registered: a trial that hit its time limit keeps its hidden-test grade. The commands refuse a
- *  spec that names another. */
+/** The rule both shootout plans registered: a trial that hit its time limit keeps its hidden-test grade. The analyses
+ *  refuse a spec that names another. */
 export const SHOOTOUT_TIMEOUT_RULE: TimeoutRule = 'verifier_decides';
 export function checkTimeoutRule(spec: { timeout_rule: TimeoutRule }): void {
   if (spec.timeout_rule !== SHOOTOUT_TIMEOUT_RULE) throw new Error(TIMEOUT_RULE_PROBLEM + '; this script scores ' + SHOOTOUT_TIMEOUT_RULE);
@@ -205,6 +205,7 @@ export function family(calls: ShootoutCall[], byCall: (k: ShootoutCall) => Retur
 }
 
 export function analyzeShootout(records: Rec[], facts: Map<string, TrialFacts>, spec: ShootoutSpec) {
+  checkTimeoutRule(spec);
   const byCell = new Map<string, Rec[]>();
   for (const r of records) byCell.set(r.cell, [...(byCell.get(r.cell) ?? []), r]);
   const cellOf = (model: string, harness: string, set: string) => spec.cells.find((c) => c.model === model && c.harness === harness && c.set === set && !c.own_harness);

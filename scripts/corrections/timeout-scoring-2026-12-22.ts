@@ -166,13 +166,15 @@ const costText = (c: Cell) => (c.usd_per_solve === null ? 'not computed' : `${us
 const testText = (x: Pair) => (x.p === null ? 'no test' : `${p(x.p)} / ${x.holm_p === null ? 'none' : p(x.holm_p)}`);
 const niText = (x: Pair) => (x.ni_p === null ? 'none' : `${p(x.ni_p)} / ${x.holm_ni_p === null ? 'none' : p(x.holm_ni_p)}`);
 
+const stage0 = new Set<string>(json(abs(`${BENCH}/${ABL}/results/merged/stages.json`)).stage0);
 const table = (s: (typeof studies)[number]): string => {
   const strict = s.preregistered_rule === 'fail';
   const old = s.verifier_decides, now = s.fail;
   const [a, b] = strict ? ['published', 'corrected'] : ['planned rule', 'time limit as a fail'];
   const cells = old.cells.map((c, i) => [c, now.cells[i]!] as const).map(([x, y]) => `| ${x.label} | ${x.passes}/${x.scored} | ${y.passes}/${y.scored} | ${cellText(x)} | ${cellText(y)} | ${costText(x)} | ${costText(y)} |`);
   const pairs = old.pairs.map((c, i) => [c, now.pairs[i]!] as const).map(([x, y]) => `| ${x.label} | ${pts(x.delta)} ${range(x.ci95, pts)} | ${pts(y.delta)} ${range(y.ci95, pts)} | ${testText(x)} | ${testText(y)} | ${niText(x)} | ${niText(y)} | ${x.call ?? 'none'} | ${y.call ?? 'none'} |`);
-  return [`## ${s.title}`, '', `Planned rule: \`${s.preregistered_rule}\`. Tries whose score depends on the rule: ${s.changed_trials}.`, '',
+  const early = Object.values(s.trials_by_cell).flat().filter((id) => stage0.has(id)).length;
+  return [`## ${s.title}`, '', `Planned rule: \`${s.preregistered_rule}\`. Tries whose score depends on the rule: ${s.changed_trials}${early ? `, ${early} of them before the main stage, which these tables leave out` : ''}.`, '',
     `| Pair | Passes, ${a} | Passes, ${b} | Pass rate, ${a} | Pass rate, ${b} | Cost per solve, ${a} | Cost per solve, ${b} |`, '| --- | --- | --- | --- | --- | --- | --- |', ...cells, '',
     `| Comparison | Difference, ${a} | Difference, ${b} | p / Holm p, ${a} | p / Holm p, ${b} | Not-worse p / Holm p, ${a} | Not-worse p / Holm p, ${b} | Call, ${a} | Call, ${b} |`,
     '| --- | --- | --- | --- | --- | --- | --- | --- | --- |', ...pairs, ''].join('\n');
