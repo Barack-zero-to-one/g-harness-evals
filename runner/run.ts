@@ -1625,6 +1625,7 @@ async function main(argv: string[]): Promise<number> {
       writeFileSync(join(dirname(path), 'task-half.json'), JSON.stringify({ half: Number(half), tasks: onlyTasks }) + '\n');
     }
     const { executeRun, readRecords } = await import('./trial/run.ts');
+    const { notifyTerminal } = await import('./discovery/enqueue.ts');
     const runDir = dirname(resolve(path));
     const existingRecords = existsSync(join(runDir, 'trials.jsonl')) ? readRecords(runDir) : [];
     if (!has('--resume') && existingRecords.length > 0) {
@@ -1675,6 +1676,7 @@ async function main(argv: string[]): Promise<number> {
       newLease: has('--new-lease'), maxOutputTokens: flag('--max-output-tokens') ? Number(flag('--max-output-tokens')) : undefined, preamblePath: flag('--preamble'),
       readyTimeoutS: flag('--ready-timeout-s') ? Number(flag('--ready-timeout-s')) : undefined, turnGraceS: flag('--turn-grace-s') ? Number(flag('--turn-grace-s')) : undefined,
       harnessEnv, capture, log: sealed ? sealedProgress() : (line) => console.log(line),
+      ...(capture ? {} : { onTerminal: notifyTerminal }),
       ...(cursorRun ? { cursor: { key: offline ? offlineCanary() : cursorKey!, offline } } : {}),
     });
     return result.exit;

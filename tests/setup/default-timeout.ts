@@ -5,6 +5,10 @@ import { setDefaultTimeout } from 'bun:test';
 
 setDefaultTimeout(30_000);
 
+// No test, and no process a test starts with this environment, queues discovery events in the user's own state directory; the
+// discovery tests set the variable themselves.
+process.env.HARNESS_DISCOVERY ??= 'off';
+
 Bun.plugin({
   name: 'default-timeout',
   setup(build) {

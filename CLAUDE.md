@@ -24,6 +24,7 @@ Explain the task, the setting that changed the outcome, and the limit of the res
 - `docs/site/`: zero-backend static decision guide (a pick per engineering job, then the comparison chart and table, the tests in plain English, design rules and recipes) compiled from committed receipts by `scripts/scoreboard/build-site.ts` and deployed to GitHub Pages by `.github/workflows/pages.yml`. The pick rules and plain-English wording live in `scripts/scoreboard/site-guide.ts`; the page, styles and browser script in `site-render.ts`, `site-styles.ts` and `site-app.ts`. Every figure on the page is derived from committed results, never typed in.
 - `docs/harness-anatomy/`: per-harness prompt, tool and context captures, deterministic cross-harness teardowns (`docs/harness-anatomy/teardowns.md`, built by `scripts/anatomy/build-teardown.ts`), and the evidence-backed Ideal Harness blueprint (`docs/harness-anatomy/ideal-harness.md`).
 - `findings/`: one file per public claim, each tied to receipts at a pinned commit; `findings/README.md` is the index.
+- `runner/discovery/`: the adapter that reads a finished run once more, outside the scoring path, and writes a private record of product opportunities ([runner/discovery/README.md](runner/discovery/README.md)).
 - `runner/stats/`: the statistics kit (vendored from gbrain-evals, MIT).
 - `runner/prereg/`: the preregistration checker: order, pins at the run commit, and the eval-loop practices every new plan states (docs/methodology.md item 16).
 - `tests/`: `bun test ./tests/`.
