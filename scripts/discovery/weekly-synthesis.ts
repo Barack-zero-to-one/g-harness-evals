@@ -6,9 +6,8 @@
 //   bun scripts/discovery/weekly-synthesis.ts [--scope org-internal] [--audience factory-evals] [--out <file>]
 //
 // Exit codes: 0; 1 when the audience is not cleared or authorization is unavailable (nothing is written); 2 on a usage error.
-import { writeFileSync } from 'node:fs';
 import { CONTRACT_VERSION, SKILL_SHA256, canonicalJson, sha256 } from '../../runner/discovery/contract.ts';
-import { SCOPE, stateDir } from '../../runner/discovery/enqueue.ts';
+import { SCOPE, stateDir, writePrivateAtomic } from '../../runner/discovery/enqueue.ts';
 import { loadPolicy, type Policy } from '../../runner/discovery/policy.ts';
 import { DiscoveryStore } from '../../runner/discovery/store.ts';
 
@@ -18,6 +17,17 @@ export interface Handoff { contract_version: string; skill_sha256: string; scope
 
 /** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */
 const runsOf = (f: Record<string, unknown>) => new Set((f.observed as Array<{ suite: string; run_id: string }>).map((o) => `${o.suite}|${o.run_id.split(':')[0]}`)).size;
+
+/** ISO-8601 week label in UTC (for example 2026-W52), used to keep weekly exports idempotent across daily ticks. */
+export function isoWeekKey(nowMs: number): string {
+  const d = new Date(nowMs);
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((utc.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
 
 export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now()): Handoff | null {
   if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return null;
@@ -37,5 +47,5 @@ if (import.meta.main) {
   store.close();
   if (!handoff) { console.error('discovery: this audience is not cleared for this scope, or authorization is unavailable; nothing was exported'); process.exit(1); }
   const out = arg('out');
-  if (out) { writeFileSync(out, JSON.stringify(handoff, null, 1) + '\n'); console.log(`${handoff.findings.length} findings, ${handoff.findings.filter((f) => f.recurring).length} recurring, sha256 ${handoff.sha256}`); } else console.log(JSON.stringify(handoff, null, 1));
+  if (out) { writePrivateAtomic(out, JSON.stringify(handoff, null, 1) + '\n'); console.log(`${handoff.findings.length} findings, ${handoff.findings.filter((f) => f.recurring).length} recurring, sha256 ${handoff.sha256}`); } else console.log(JSON.stringify(handoff, null, 1));
 }

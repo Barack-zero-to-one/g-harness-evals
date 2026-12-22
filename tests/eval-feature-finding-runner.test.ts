@@ -8,20 +8,21 @@
 // useful, or that a model-backed analyst would agree.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Manifest } from '../runner/run.ts';
 import { analyze } from '../runner/discovery/analyst.ts';
 import { SKILL_BYTES, SKILL_SHA256, SUITE, claimKeyOf, compareGenerations, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
-import { PRODUCERS, SCOPE, enqueueRun, notifyTerminal, setConsumer, consumerEnabled } from '../runner/discovery/enqueue.ts';
+import { PRODUCERS, SCOPE, assertPrivateTarget, consumerEnabled, enqueueRun, isEphemeralPath, notifyTerminal, setConsumer, stateDir, writePrivateAtomic } from '../runner/discovery/enqueue.ts';
 import { blindRun, readManifest, runKeyOf } from '../runner/discovery/evidence.ts';
 import { UNAVAILABLE, loadPolicy, parsePolicy, type Policy } from '../runner/discovery/policy.ts';
 import { DiscoveryStore, MAX_ATTEMPTS, type NewContribution } from '../runner/discovery/store.ts';
 import { drain, type DrainOptions } from '../runner/discovery/worker.ts';
+import { runMaintenance } from '../scripts/discovery/maintain.ts';
 import { reconcile } from '../scripts/discovery/reconcile-nightly.ts';
-import { weeklyHandoff } from '../scripts/discovery/weekly-synthesis.ts';
+import { isoWeekKey, weeklyHandoff, type Handoff } from '../scripts/discovery/weekly-synthesis.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const tmp = mkdtempSync(join(tmpdir(), 'he-discovery-'));
@@ -755,5 +756,219 @@ describe.skipIf(!canonical)('the canonical contract', () => {
     expect(c.status).toBe('claimed');
     expect(engine.commitAnalysis({ claim_key: c.claim_key, analysis_generation: r.analysis_generation, skill_sha256: r.skill_sha256, verdict_digest_after: r.verdict_digest_after, trace_available: true, contributions: r.findings, auth, nowUtc: '2026-01-05T00:00:00Z' })).toMatchObject({ ok: true, status: 'committed' });
     expect(engine.findings.get(f.canonical_finding_id).support_count).toBe(s.finding(f.canonical_finding_id)!.support_count);
+  });
+});
+
+describe('lasting private storage, scheduler maintenance and machine replacement', () => {
+  test('stateDir prefers a mounted project drive, falls back to XDG/local state, and refuses checkout, symlinks and ephemeral defaults', () => {
+    const fakeHome = fresh('fake-home');
+    mkdirSync(join(fakeHome, '.capy', 'drive', 'org-example'), { recursive: true });
+    mkdirSync(join(fakeHome, '.capy', 'drive', 'project-user-example'), { recursive: true });
+    mkdirSync(join(fakeHome, '.capy', 'drive', 'project-evals'), { recursive: true });
+    // Mounted project-* (not project-user-*) drive wins when HARNESS_DISCOVERY_DIR is unset.
+    expect(() => stateDir({}, fakeHome, ROOT)).toThrow('ephemeral scratch');
+    // Use a non-ephemeral fake home (outside tmpdir) by testing with a real non-tmp path check via explicit XDG/env:
+    expect(isEphemeralPath(join(tmpdir(), 'anything'))).toBe(true);
+    expect(isEphemeralPath(join(homedir(), '.capy', 'work', 'scratch'), homedir())).toBe(true);
+    expect(isEphemeralPath(join(homedir(), '.local', 'state', 'harness-evals', 'discovery'), homedir())).toBe(false);
+
+    // On a host with a mounted project-* drive, unset HARNESS_DISCOVERY_DIR resolves into it automatically.
+    const realDrives = join(homedir(), '.capy', 'drive');
+    const hasProjectDrive = existsSync(realDrives) && readdirSync(realDrives).some((d) => /^project-(?!user-)/.test(d));
+    if (hasProjectDrive) {
+      const resolved = stateDir({}, homedir(), ROOT);
+      expect(resolved.startsWith(join(realDrives, 'project-'))).toBe(true);
+      expect(resolved.endsWith(join('', 'discovery'))).toBe(true);
+      expect(isEphemeralPath(resolved, homedir())).toBe(false);
+    }
+
+    // Symlink pointing into the checkout is refused even when given via HARNESS_DISCOVERY_DIR.
+    const linkIntoRepo = fresh('link-into-repo');
+    symlinkSync(join(ROOT, 'runner'), linkIntoRepo);
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: linkIntoRepo }, fakeHome, ROOT)).toThrow('inside the checkout');
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: join(linkIntoRepo, 'nested') }, fakeHome, ROOT)).toThrow('inside the checkout');
+
+    // Direct symlink as state dir (live or broken) is refused.
+    const realOutside = fresh('real-outside');
+    mkdirSync(realOutside, { recursive: true });
+    const liveLink = fresh('live-link');
+    symlinkSync(realOutside, liveLink);
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: liveLink }, fakeHome, ROOT)).toThrow('symbolic link');
+    const brokenLink = fresh('broken-link');
+    symlinkSync(join(tmp, 'does-not-exist-target'), brokenLink);
+    expect(() => stateDir({ HARNESS_DISCOVERY_DIR: brokenLink }, fakeHome, ROOT)).toThrow('symbolic link');
+
+    // Symlinked database file is refused by DiscoveryStore.
+    const badDbDir = fresh('bad-db-dir');
+    mkdirSync(badDbDir, { recursive: true });
+    symlinkSync(join(realOutside, 'other.sqlite'), join(badDbDir, 'discovery.sqlite'));
+    expect(() => new DiscoveryStore(badDbDir)).toThrow('symbolic link');
+
+    // Atomic private write refuses checkout paths and symlinks, and sets 0600 permissions.
+    expect(() => writePrivateAtomic(join(ROOT, 'results', 'leak.json'), '{}', ROOT)).toThrow('inside the checkout');
+    const outLink = fresh('out-link');
+    symlinkSync(join(realOutside, 'target.json'), outLink);
+    expect(() => writePrivateAtomic(outLink, '{}', ROOT)).toThrow('symbolic link');
+    const goodOut = join(fresh('atomic-out'), 'weekly.json');
+    writePrivateAtomic(goodOut, '{"ok":true}\n', ROOT);
+    expect(statSync(goodOut).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(goodOut)).mode & 0o777).toBe(0o700);
+    expect(assertPrivateTarget(goodOut, 'file', ROOT)).toBe(goodOut);
+  });
+
+  test('DiscoveryStore enforces 0700/0600 permissions and single-file DELETE journal mode with no WAL/SHM sidecars', () => {
+    const dir = fresh('durable-store');
+    const s = new DiscoveryStore(dir, tick);
+    try {
+      const mode = (s.db.query('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode;
+      expect(mode.toLowerCase()).toBe('delete');
+      put(s, wasteful('durable-1'));
+      work(s);
+    } finally {
+      s.close();
+    }
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(statSync(join(dir, 'discovery.sqlite')).mode & 0o777).toBe(0o600);
+    expect(existsSync(join(dir, 'discovery.sqlite-wal'))).toBe(false);
+    expect(existsSync(join(dir, 'discovery.sqlite-shm'))).toBe(false);
+  });
+
+  test('runMaintenance schedules nightly recovery + once-per-ISO-week private export idempotently', () => {
+    const state = fresh('maint-state'), root = fresh('maint-root'), s = store(state);
+    wasteful('maint-run-1', { dir: join(root, 'results', 'maint-run-1') });
+    const mon = Date.parse('2026-12-21T09:30:00Z'); // ISO 2026-W52, Monday
+    const tue = Date.parse('2026-12-22T09:30:00Z'); // ISO 2026-W52, Tuesday
+    const nextMon = Date.parse('2026-12-28T09:30:00Z'); // ISO 2026-W53, Monday
+    expect(isoWeekKey(mon)).toBe('2026-W52');
+    expect(isoWeekKey(nextMon)).toBe('2026-W53');
+
+    // Before weeklyDay (if weeklyDay = 3 Wednesday, Monday skips export).
+    const r0 = runMaintenance({ store: s, roots: [root], now: mon, weeklyDay: 3, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(r0.reconciled.queued).toEqual(['maint-run-1']);
+    expect(r0.drained?.jobs).toEqual(['committed']);
+    expect(r0.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'before_weekly_day' });
+
+    // Default weeklyDay = 1 (Monday): Tuesday catches up and writes 2026-W52.json + latest.json.
+    const r1 = runMaintenance({ store: s, roots: [root], now: tue, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(r1.reconciled.queued).toEqual([]);
+    expect(r1.reconciled.analysed).toBe(1);
+    expect(r1.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recurring: 0, skipped_reason: null });
+    expect(existsSync(r1.weekly.path)).toBe(true);
+    expect(existsSync(r1.weekly.latest_path)).toBe(true);
+    expect(statSync(r1.weekly.path).mode & 0o777).toBe(0o600);
+
+    // Second tick in the same ISO week skips duplicate export.
+    const r2 = runMaintenance({ store: s, roots: [root], now: tue + 3_600_000, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(r2.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'already_exported_this_week' });
+
+    // Next ISO week writes a new weekly digest.
+    const r3 = runMaintenance({ store: s, roots: [root], now: nextMon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    expect(r3.weekly).toMatchObject({ ran: true, week: '2026-W53', findings: 1, skipped_reason: null });
+  });
+
+  test('machine-replacement recovery proof: persisted records survive full ephemeral wipe, nightly recovery drains unrecovered runs, weekly export is valid, and grades stay byte-identical', async () => {
+    const { executeRun } = await import('../runner/trial/run.ts');
+    // Persistent storage & shared results live outside both VMs' ephemeral disks.
+    const lastingStore = fresh('lasting-private-store');
+    const sharedResults = fresh('shared-results');
+    const run1Dir = wasteful('vm1-finished', { dir: join(sharedResults, 'results', 'vm1-finished') });
+    const run2Dir = wasteful('vm1-unrecovered', { dir: join(sharedResults, 'results', 'vm1-unrecovered') });
+    const run3Dir = wasteful('vm1-expired-lease', { dir: join(sharedResults, 'results', 'vm1-expired-lease') });
+    const gradesBefore = {
+      run1: hashes(run1Dir),
+      run2: hashes(run2Dir),
+      run3: hashes(run3Dir),
+    };
+
+    // --- Machine 1 (ephemeral HOME / local state / work) ---
+    const vm1 = fresh('vm1-ephemeral');
+    const vm1Home = join(vm1, 'home'), vm1Work = join(vm1, 'work');
+    mkdirSync(vm1Home, { recursive: true });
+    mkdirSync(vm1Work, { recursive: true });
+
+    // Run 1 finishes via the real runner hook (executeRun -> notifyTerminal) into lastingStore.
+    const m1 = JSON.parse(readFileSync(join(run1Dir, 'manifest.json'), 'utf8')) as Manifest;
+    const prevEnv = { mode: process.env.HARNESS_DISCOVERY, dir: process.env.HARNESS_DISCOVERY_DIR };
+    process.env.HARNESS_DISCOVERY = 'enqueue-only';
+    process.env.HARNESS_DISCOVERY_DIR = lastingStore;
+    try {
+      const exec = await executeRun(m1, join(run1Dir, 'manifest.json'), { harnessMode: 'scripted', resume: true, repoRoot: ROOT, onTerminal: notifyTerminal });
+      expect(exec.exit).toBe(0);
+    } finally {
+      if (prevEnv.mode === undefined) delete process.env.HARNESS_DISCOVERY; else process.env.HARNESS_DISCOVERY = prevEnv.mode;
+      if (prevEnv.dir === undefined) delete process.env.HARNESS_DISCOVERY_DIR; else process.env.HARNESS_DISCOVERY_DIR = prevEnv.dir;
+    }
+
+    // Drain Run 1 on Machine 1; simulate Run 3 being leased when Machine 1 dies mid-flight; Run 2 was never queued before crash.
+    const s1 = new DiscoveryStore(lastingStore, () => Date.parse('2026-12-21T01:00:00Z'));
+    try {
+      expect(drain({ store: s1, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true, now: () => Date.parse('2026-12-21T01:00:00Z'), code: 'vm1000000001', autonomous: true }).jobs).toEqual(['committed']);
+      put(s1, run3Dir, { now: Date.parse('2026-12-21T01:00:00Z'), code: 'vm1000000001' });
+      s1.accept(s1.pendingEvents()[0]!, policy(), generationOf());
+      const leased = s1.lease(60_000);
+      expect(leased?.state).toBe('leased');
+    } finally {
+      s1.close();
+    }
+    expect(existsSync(join(lastingStore, 'discovery.sqlite-wal'))).toBe(false);
+    expect(existsSync(join(lastingStore, 'discovery.sqlite-shm'))).toBe(false);
+
+    // --- Complete Machine 1 wipe / replacement ---
+    rmSync(vm1, { recursive: true, force: true });
+    expect(existsSync(vm1)).toBe(false);
+
+    // --- Machine 2 boots fresh with clean ephemeral dirs, mounting the same lastingStore ---
+    const vm2 = fresh('vm2-ephemeral');
+    const vm2Home = join(vm2, 'home');
+    mkdirSync(vm2Home, { recursive: true });
+
+    // Persisted Run 1 record survived intact before Machine 2 even runs maintenance.
+    const s2Check = new DiscoveryStore(lastingStore);
+    try {
+      const surviving = s2Check.records().map((r) => (JSON.parse(r.body) as RunDiscoveryRecord).run_id);
+      expect(surviving).toEqual(['vm1-finished']);
+      expect(s2Check.receipts()).toHaveLength(2); // Run 1 finished + Run 3 leased
+    } finally {
+      s2Check.close();
+    }
+
+    // Machine 2 runs the scheduled maintenance CLI (reconcile + synchronous drain + weekly private export).
+    const cliEnv: Record<string, string> = {
+      PATH: process.env.PATH ?? '',
+      HOME: vm2Home,
+      HARNESS_DISCOVERY: 'on',
+      HARNESS_DISCOVERY_DIR: lastingStore,
+      ...(canonical ? { HARNESS_DISCOVERY_SKILL: join(canonical, 'SKILL.md') } : {}),
+    };
+    if (canonical) {
+      const res = spawnSync(process.execPath, ['--no-install', join(ROOT, 'scripts', 'discovery', 'maintain.ts'), '--root', sharedResults, '--now', '2026-12-21T09:30:00Z'], { cwd: ROOT, encoding: 'utf8', env: cliEnv });
+      expect(res.status).toBe(0);
+      const out = JSON.parse(res.stdout) as { reconciled: { analysed: number; queued: string[] }; drained: { jobs: string[] }; weekly: { ran: boolean; week: string; path: string; sha256: string; findings: number; recurring: number } };
+      expect(out.reconciled.analysed).toBe(1); // vm1-finished already done
+      expect(out.reconciled.queued).toEqual(['vm1-expired-lease', 'vm1-unrecovered']); // expired-lease + unrecovered both seen; duplicate job prevented by accept()
+      expect(out.drained.jobs).toEqual(['committed', 'committed']); // expired lease on vm1-expired-lease + newly queued vm1-unrecovered
+      expect(out.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recurring: 1 });
+      const exported = JSON.parse(readFileSync(out.weekly.path, 'utf8')) as Handoff;
+      expect(exported.sha256).toBe(out.weekly.sha256);
+      expect(exported.findings).toHaveLength(1);
+      expect(exported.findings[0]!.recurring).toBe(true);
+      expect(statSync(out.weekly.path).mode & 0o777).toBe(0o600);
+    } else {
+      const s2 = new DiscoveryStore(lastingStore, () => Date.parse('2026-12-21T09:30:00Z'));
+      try {
+        const out = runMaintenance({ store: s2, roots: [sharedResults], now: Date.parse('2026-12-21T09:30:00Z'), policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+        expect(out.reconciled.analysed).toBe(1);
+        expect(out.reconciled.queued).toEqual(['vm1-expired-lease', 'vm1-unrecovered']);
+        expect(out.drained?.jobs).toEqual(['committed', 'committed']);
+        expect(out.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recurring: 1 });
+      } finally {
+        s2.close();
+      }
+    }
+
+    // Every study/grade file across all three runs is byte-identical (run1 only gained its runner log line before recovery, never any grade change).
+    expect(sha256(readFileSync(join(run1Dir, 'trials.jsonl')))).toBe(gradesBefore.run1[join(run1Dir, 'trials.jsonl')]);
+    expect(hashes(run2Dir)).toEqual(gradesBefore.run2);
+    expect(hashes(run3Dir)).toEqual(gradesBefore.run3);
   });
 });

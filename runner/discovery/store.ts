@@ -6,7 +6,7 @@
 // evidence digest -> a job per (claim, digest, generation) under a fenced lease -> contributions, findings and outbox rows in one commit
 // -> an audience's view.
 import { Database } from 'bun:sqlite';
-import { chmodSync, existsSync, mkdirSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { canonicalJson, claimKeyOf, compareGenerations, contributionKeyOf, contributionProblem, envelopeProblem, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from './contract.ts';
 import type { RunContents, RunDigests } from './evidence.ts';
@@ -49,10 +49,24 @@ const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export class DiscoveryStore {
   readonly db: Database;
   constructor(readonly dir: string, private readonly now: () => number = Date.now) {
+    try {
+      const st = lstatSync(dir);
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('the discovery state directory must be a real directory, not a symbolic link');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+    }
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
     const file = join(dir, 'discovery.sqlite');
+    try {
+      const st = lstatSync(file);
+      if (st.isSymbolicLink() || !st.isFile()) throw new Error('the discovery database must be a regular file, not a symbolic link');
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+    }
     this.db = new Database(file, { create: true });
-    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+    // Single-file rollback journal with FULL sync: every commit lands in discovery.sqlite with no -wal/-shm sidecars that can desync across mounts or machine replacement.
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;');
     this.db.exec(SCHEMA);
     chmodSync(file, 0o600);
   }

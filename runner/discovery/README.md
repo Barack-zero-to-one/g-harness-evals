@@ -25,17 +25,16 @@ Two setups on one model where one needs at least twice the model requests on mos
 | `bun runner/discovery/worker.ts show [<run id>]` | The discovery records. |
 | `bun runner/discovery/worker.ts drain` | Work through pending events now. |
 | `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. `consumer on` resumes. |
-| `bun scripts/discovery/reconcile-nightly.ts` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. |
-| `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Export the findings the common audience may read, for the weekly comparison across suites. |
+| `bun scripts/discovery/reconcile-nightly.ts [--drain]` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. `--drain` finishes the queue in-process before exiting. |
+| `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Atomically export the findings the common audience may read, for the weekly comparison across suites (refuses symlinks and paths inside the checkout). |
+| `bun scripts/discovery/maintain.ts` | Nightly recovery (`reconcile` + synchronous `drain`) and once-per-ISO-week private export into `<state>/exports/weekly/`, invoked non-fatally at the end of nightly `scripts/canary/run.sh` when a lasting drive directory is given. |
 | `bun scripts/corrections/notify-discovery.ts --results <dir> --kind correction` | Report a correction; `invalidation` (with `--reason`) withdraws a run; `retrospective` reads a past one. |
-
-Nothing in this repository schedules the nightly and weekly commands.
 
 ## Settings
 
 | Variable | Meaning |
 |---|---|
 | `HARNESS_DISCOVERY` | `on` (the default), `enqueue-only` or `off`. The test suite sets `off`. |
-| `HARNESS_DISCOVERY_DIR` | The private state directory; default `~/.local/state/harness-evals/discovery`. It must be outside the checkout. |
+| `HARNESS_DISCOVERY_DIR` | The lasting private state directory. When unset, defaults to a mounted persistent project drive's `discovery/` folder when present, else `$XDG_STATE_HOME` or `~/.local/state/harness-evals/discovery`. Always refuses paths inside the checkout (including through symlinks) and symlinks as the target; default resolution also refuses ephemeral scratch (`/tmp`, `~/.capy/work`). |
 | `HARNESS_DISCOVERY_SKILL` | Path of the canonical `SKILL.md`; default the copy on a mounted drive. Without the pinned bytes a job waits, listed under gaps. |
 | `HARNESS_DISCOVERY_POLICY` | Producers and audiences per scope; default `policy.json` here. An unreadable policy stops every claim, commit, delivery and read. |
