@@ -18,7 +18,7 @@ export interface Handoff { contract_version: string; skill_sha256: string; scope
 /** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */
 const runsOf = (f: Record<string, unknown>) => new Set((f.observed as Array<{ suite: string; run_id: string }>).map((o) => `${o.suite}|${o.run_id.split(':')[0]}`)).size;
 
-/** ISO-8601 week label in UTC (for example 2026-W52), used to keep weekly exports idempotent across daily ticks. */
+/** ISO-8601 week label in UTC (for example 2026-W52), the name of a week's export. */
 export function isoWeekKey(nowMs: number): string {
   const d = new Date(nowMs);
   const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
@@ -29,15 +29,19 @@ export function isoWeekKey(nowMs: number): string {
   return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
 
-/** only: leave out every finding but these. */
-export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now(), only?: ReadonlySet<string>): Handoff | null {
+export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now()): Handoff | null {
   if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return null;
   const findings = store.view(scope, audience, policy).filter((v) => v.kind === 'upsert' && v.payload).map((v) => ({ id: v.finding_id, version: v.version, f: JSON.parse(v.payload!) as Record<string, unknown> }))
-    .filter((v) => v.f.state === 'active' && (!only || only.has(v.id)))
+    .filter((v) => v.f.state === 'active')
     .map((v) => ({ canonical_finding_id: v.id, version: v.version, recurring: runsOf(v.f) >= 2, ...Object.fromEntries(FIELDS.map((k) => [k, v.f[k]])) }))
     .sort((a, b) => Number(b.recurring) - Number(a.recurring) || (a.canonical_finding_id < b.canonical_finding_id ? -1 : 1));
   const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), findings };
   return { ...body, sha256: sha256(canonicalJson(body)) };
+}
+/** The same handoff without some of its findings. */
+export function without(h: Handoff, gone: (findingId: string) => boolean): Handoff {
+  const { sha256: _old, ...body } = h, kept = { ...body, findings: h.findings.filter((f) => !gone(f.canonical_finding_id)) };
+  return { ...kept, sha256: sha256(canonicalJson(kept)) };
 }
 
 if (import.meta.main) {

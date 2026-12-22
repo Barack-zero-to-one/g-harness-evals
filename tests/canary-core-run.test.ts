@@ -456,7 +456,7 @@ describe('run.sh end to end with stub suites', () => {
 });
 
 describe('the discovery maintenance call at the end of a nightly run', () => {
-  test('it gets the drive snapshot and its failure changes neither the exit code nor the receipts; off, no drive or no lock skips it', () => {
+  test('it gets the discovery folder on the drive and its failure changes neither the exit code nor the receipts; off, no drive or no lock skips it', () => {
     const r = rig();
     expect(baseline(r).code).toBe(0);
     const seen = join(r.base, 'maintain.args');
@@ -470,7 +470,7 @@ describe('the discovery maintenance call at the end of a nightly run', () => {
     const n1 = real('n1', '2026-11-11T09:00:00Z');
     expect([n1.code, n1.out]).toEqual([quiet.code, quiet.out]);
     expect(n1.err).toContain('discovery maintenance exited 1 (non-fatal');
-    expect(args()).toEqual([['--snapshot', join(r.base, 'drive/discovery/nightly.sqlite'), '--now', '2026-11-11T09:00:00Z']]);
+    expect(args()).toEqual([['--shared', join(r.base, 'drive/discovery')]]);
     expect(r.history().length).toBe(before + 1);
     expect(real('n2', '2026-11-12T09:00:00Z', { HARNESS_DISCOVERY: 'off' }).code).toBe(0);
     expect(real('n3', '2026-11-13T09:00:00Z', {}, []).code).toBe(0);

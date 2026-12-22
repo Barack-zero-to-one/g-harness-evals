@@ -14,9 +14,6 @@ import type { Policy } from './policy.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const LEASE_MS = 10 * 60_000;
-/** The two gaps of a run nobody read. Finding its results on disk settles either; any other unknown stands. */
-export const RESULTS_ELSEWHERE = 'the results are no longer on this machine';
-export const RETENTION_ENDED = 'the retention window ended before the analysis';
 
 export interface Revision { scope: string; suite: SuiteId; run_id: string; seq: number; revision: string; manifest_digest: string; evidence_digest: string; verdict_digest: string; results_dir: string; created_at: string; base: string; trials: string; traces: string }
 export interface Claim { claim_key: string; scope: string; suite: SuiteId; run_id: string; revision: string; seq: number; evidence_digest: string; verdict_digest: string; active_job: number | null; invalidated: string | null }
@@ -52,30 +49,16 @@ const byId = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export class DiscoveryStore {
   readonly db: Database;
   constructor(readonly dir: string, private readonly now: () => number = Date.now) {
-    try {
-      const st = lstatSync(dir);
-      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error('the discovery state directory must be a real directory, not a symbolic link');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
-    }
+    const file = join(dir, 'discovery.sqlite');
+    for (const path of [dir, file]) if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('the discovery state must not be a symbolic link');
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     chmodSync(dir, 0o700);
-    const file = join(dir, 'discovery.sqlite');
-    try {
-      const st = lstatSync(file);
-      if (st.isSymbolicLink() || !st.isFile()) throw new Error('the discovery database must be a regular file, not a symbolic link');
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
-    }
     this.db = new Database(file, { create: true });
-    // Single-file rollback journal with FULL sync: every commit lands in discovery.sqlite with no -wal/-shm sidecars.
-    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;');
+    this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
     this.db.exec(SCHEMA);
     chmodSync(file, 0o600);
   }
   close() { this.db.close(); }
-  /** Run fn while no other process on this machine can write. */
-  exclusive<T>(fn: () => T): T { return this.tx(fn); }
 
   private tx<T>(fn: () => T): T { return this.db.transaction(fn).immediate(); }
   private all<T>(sql: string, ...args: Array<string | number | null>): T[] { return this.db.query(sql).all(...args) as T[]; }
@@ -103,6 +86,10 @@ export class DiscoveryStore {
   }
   latestRevision(scope: string, suite: SuiteId, runId: string): Revision | null {
     return this.one<Revision>('SELECT * FROM revisions WHERE scope=? AND suite=? AND run_id=? ORDER BY seq DESC LIMIT 1', scope, suite, runId);
+  }
+  /** Every trial any revision of the run held: a correction may have removed some. */
+  trialsEver(scope: string, suite: SuiteId, runId: string): string[] {
+    return [...new Set(this.all<{ trials: string }>('SELECT trials FROM revisions WHERE scope=? AND suite=? AND run_id=?', scope, suite, runId).flatMap((r) => JSON.parse(r.trials) as string[]))];
   }
   /** The run last registered from a results directory, for a withdrawal after the directory is gone. */
   runAt(resultsDir: string): string | null {
@@ -194,10 +181,10 @@ export class DiscoveryStore {
     return others.filter((o) => { const ids = JSON.parse(o.trials) as string[]; return ids.length > 0 && ids.every((t) => trials.has(t)); })
       .flatMap((o) => this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE claim_key=?', o.claim_key));
   }
-  /** Whether another reading already counts all of this revision's trials, or was withdrawn with them in it. A withdrawn revision that has a newer one decides nothing. */
+  /** Whether another reading already counts all of this revision's trials, or was withdrawn with them in it. */
   private coveredElsewhere(r: Revision): boolean {
     const ids = JSON.parse(r.trials) as string[];
-    return ids.length > 0 && this.all<{ trials: string }>('SELECT o.trials FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (CASE WHEN k.invalidated IS NULL THEN k.active_job IS NOT NULL ELSE NOT EXISTS (SELECT 1 FROM revisions n WHERE n.scope=k.scope AND n.suite=k.suite AND n.run_id=k.run_id AND n.seq>k.seq) END)', r.scope, r.suite, r.base, r.run_id)
+    return ids.length > 0 && this.all<{ trials: string }>('SELECT o.trials FROM claims k JOIN revisions o ON o.scope=k.scope AND o.suite=k.suite AND o.run_id=k.run_id AND o.seq=k.seq WHERE o.scope=? AND o.suite=? AND o.base=? AND o.run_id<>? AND (k.active_job IS NOT NULL OR k.invalidated IS NOT NULL)', r.scope, r.suite, r.base, r.run_id)
       .some((o) => { const theirs = new Set(JSON.parse(o.trials) as string[]); return ids.every((t) => theirs.has(t)); });
   }
 
@@ -239,7 +226,7 @@ export class DiscoveryStore {
         if (p) return end('refused', p);
       }
       const body = JSON.stringify(a.record);
-      this.run('INSERT OR REPLACE INTO records VALUES (?,?,?,?,?,?)', j.job_id, c.claim_key, j.generation, body, sha256(body), iso(this.now()));
+      this.run('INSERT INTO records VALUES (?,?,?,?,?,?)', j.job_id, c.claim_key, j.generation, body, sha256(body), iso(this.now()));
       if (a.outcome === 'unknown') return end('unknown', 'unknown');
       const prior = [...this.all<Support>('SELECT key, finding_id, channel, basis FROM contributions WHERE scope=? AND suite=? AND run_id=?', c.scope, c.suite, c.run_id), ...this.supportWithin(rev)];
       const fresh = new Set(a.contributions.map((n) => n.body.canonical_finding_id)), seen = new Set(a.seen), trials = new Set(JSON.parse(rev.trials) as string[]);
@@ -348,67 +335,9 @@ export class DiscoveryStore {
   revocations(): Array<Record<string, unknown>> { return this.all('SELECT * FROM revocations ORDER BY id'); }
   gaps(): Array<{ claim_key: string; reason: string }> { return this.all('SELECT claim_key, reason FROM gaps ORDER BY claim_key, reason'); }
   jobs(): Job[] { return this.all<Job>('SELECT * FROM jobs ORDER BY job_id'); }
-  /** Whether the run's latest revision has a completed analysis (done) or was invalidated. */
-  hasCompleted(r: Revision, generation: string): boolean {
-    const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);
-    return !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state='done'", key, generation) || !!this.claim(key)?.invalidated;
-  }
   /** Whether the run's latest revision has a finished analysis of this generation (completed, or known to be unknown). */
   analysed(r: Revision, generation: string): boolean {
-    return this.hasCompleted(r, generation) || !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state='unknown'", claimKeyOf(r.scope, r.suite, r.run_id, r.revision), generation);
-  }
-  /** Results still on disk may still be read, so the work waiting on them does not run out of time while the switch is off or the skill is missing. */
-  renew(r: Revision, until: string): void {
-    this.tx(() => {
-      this.run("UPDATE jobs SET retention_expires_at=? WHERE claim_key=? AND state IN ('queued','leased') AND retention_expires_at<?", until, claimKeyOf(r.scope, r.suite, r.run_id, r.revision), until);
-      for (const e of this.all<{ event_id: string; envelope: string }>("SELECT event_id, envelope FROM events WHERE state='pending'")) {
-        const v = JSON.parse(e.envelope) as TriggerEnvelope;
-        if (v.run_id === r.run_id && v.scope === r.scope && v.suite === r.suite && v.authoritative_revision === r.revision && v.retention_expires_at_utc < until) this.run('UPDATE events SET envelope=? WHERE event_id=?', JSON.stringify({ ...v, retention_expires_at_utc: until }), e.event_id);
-      }
-    });
-  }
-  /** Whether the run ended unknown only because nobody read its results. */
-  unread(r: Revision, generation: string): boolean {
-    const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision), c = this.claim(key);
-    const held = this.one<{ body: string }>("SELECT r.body FROM records r JOIN jobs j ON j.job_id=r.job_id WHERE j.claim_key=? AND j.generation=? AND j.state='unknown'", key, generation);
-    return !!c && !c.invalidated && !!held && (JSON.parse(held.body) as RunDiscoveryRecord).evidence_gaps.some((g) => g === RESULTS_ELSEWHERE || g === RETENTION_ENDED);
-  }
-  /** Whether a run that supported this version of a finding no longer does. A version this store never had counts as lost. */
-  supportLost(id: string, version: number): boolean {
-    const was = this.one<{ body: string }>('SELECT body FROM history WHERE finding_id=? AND version=?', id, version), is = this.finding(id);
-    if (!was || !is) return true;
-    const runs = (f: Finding) => (f.fields.observed as Array<{ suite: string; run_id: string; revision: string }>).map((o) => `${o.suite}|${o.run_id}|${o.revision}`);
-    const now = new Set(is.state === 'retracted' ? [] : runs(is));
-    return runs(JSON.parse(was.body) as Finding).some((k) => !now.has(k));
-  }
-  latestRevisions(): Revision[] { return this.all<Revision>('SELECT * FROM revisions r WHERE seq=(SELECT MAX(seq) FROM revisions o WHERE o.scope=r.scope AND o.suite=r.suite AND o.run_id=r.run_id) ORDER BY scope, suite, run_id'); }
-  /** Whether this revision was withdrawn, or a withdrawal of it is waiting to be read. */
-  withdrawn(r: Revision): boolean {
-    return !!this.claim(claimKeyOf(r.scope, r.suite, r.run_id, r.revision))?.invalidated
-      || !!this.one("SELECT 1 FROM events WHERE state='pending' AND json_extract(envelope,'$.trigger_kind')='invalidation' AND json_extract(envelope,'$.scope')=? AND json_extract(envelope,'$.suite')=? AND json_extract(envelope,'$.run_id')=? AND json_extract(envelope,'$.authoritative_revision')=?", r.scope, r.suite, r.run_id, r.revision);
-  }
-  /** Whether this revision's own results were ever found. A restored one has no event until they are. */
-  found(r: Revision): boolean {
-    return !!this.one("SELECT 1 FROM events WHERE json_extract(envelope,'$.scope')=? AND json_extract(envelope,'$.suite')=? AND json_extract(envelope,'$.run_id')=? AND json_extract(envelope,'$.authoritative_revision')=? AND json_extract(envelope,'$.evidence_digest')=?", r.scope, r.suite, r.run_id, r.revision, r.evidence_digest);
-  }
-  /** Count a withdrawn revision's results again, as the run's next revision: a withdrawal is never undone in place. */
-  restore(r: Revision, code: string): void {
-    this.tx(() => {
-      const seq = this.latestRevision(r.scope, r.suite, r.run_id)!.seq + 1;
-      this.run('INSERT INTO revisions VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)', r.scope, r.suite, r.run_id, seq, `r${seq}.${code}`, r.manifest_digest, r.evidence_digest, r.verdict_digest, r.results_dir, iso(this.now()), r.base, r.trials, r.traces);
-    });
-  }
-  /** Requeue a run whose results were found after nobody could read them. */
-  requeueUnknown(r: Revision, generation: string, resultsDir: string, retentionExpiresAt: string): boolean {
-    const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);
-    return this.tx(() => {
-      if (!this.unread(r, generation)) return false;
-      const changed = this.run("UPDATE jobs SET state='queued', attempts=0, last_error=NULL, lease_until=NULL, retention_expires_at=? WHERE claim_key=? AND generation=? AND state='unknown'", retentionExpiresAt, key, generation);
-      if (changed > 0 && r.results_dir !== resultsDir) {
-        this.run('UPDATE revisions SET results_dir=? WHERE scope=? AND suite=? AND run_id=? AND seq=?', resultsDir, r.scope, r.suite, r.run_id, r.seq);
-      }
-      return changed > 0;
-    });
+    return !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state IN ('done','unknown')", claimKeyOf(r.scope, r.suite, r.run_id, r.revision), generation) || !!this.claim(claimKeyOf(r.scope, r.suite, r.run_id, r.revision))?.invalidated;
   }
   status(): Record<string, unknown> {
     const count = (table: string, col: string) => Object.fromEntries(this.all<{ k: string; n: number }>(`SELECT ${col} k, COUNT(*) n FROM ${table} GROUP BY ${col}`).map((r) => [r.k, r.n]));

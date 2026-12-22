@@ -25,37 +25,50 @@ Two setups on one model where one needs at least twice the model requests on mos
 | `bun runner/discovery/worker.ts show [<run id>]` | The discovery records. |
 | `bun runner/discovery/worker.ts drain` | Work through pending events now. |
 | `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. With a project drive mounted it covers every machine on that drive and the nightly job; without one, this machine only. `consumer on` resumes. |
-| `bun scripts/discovery/reconcile-nightly.ts [--drain]` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. `--drain` finishes the queue in-process before exiting. |
+| `bun scripts/discovery/reconcile-nightly.ts` | Queue every finished run this machine's own state has no analysis of; list incomplete, changed and unreadable ones. |
 | `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Atomically export the findings the common audience may read, for the weekly comparison across suites (refuses symlinks and paths inside the checkout). |
-| `bun scripts/discovery/maintain.ts [--snapshot <file>]` | Nightly recovery (`reconcile` and a synchronous `drain`) and one private export per ISO week. With `--snapshot` it works on a local copy of that file, saves it back and puts exports beside it. |
+| `bun scripts/discovery/maintain.ts [--shared <dir>] [--dry-run]` | The nightly job: read and analyse every finished run, and write one private export per ISO week. `--dry-run` writes nothing. |
 | `bun scripts/corrections/notify-discovery.ts --results <dir> --kind correction` | Report a correction; `invalidation` (with `--reason`) withdraws a run; `retrospective` reads a past one. |
 
-## Where the state lasts
+## What lasts, and where
 
-SQLite's lock holds between processes on one machine. A synced drive settles two machines' writes to one file by keeping one of them, so the live database never sits on a drive. Whole-file snapshots do:
+Each machine keeps its own database on local disk, for `status`, `show` and the analysis that follows a run. Nothing on the project drive is a copy of it, and a new machine does not need one: the results, the change records and the night files are enough to work everything out again. The shared folder is `<project drive>/discovery/`:
 
-- An ordinary run saves `<project drive>/discovery/machines/<id>.sqlite`, one file per machine, when it ends and again when its analysis finishes. With no project drive mounted, the state stays on that machine only.
-- A withdrawal or correction also writes one small record to `<project drive>/discovery/changes/` (`changes.ts`), under a name of its own. No record is ever rewritten or deleted, so a machine that is cloned, restored or replaced takes none back.
-- The nightly job keeps `<drive dir>/discovery/nightly.sqlite` and refuses to replace a copy that changed while it ran. It saves that file before it writes an export, and leaves its last result in `nightly-status.json` beside it.
+| Path | What it holds |
+|---|---|
+| `changes/` | One small record per withdrawal or correction, under a name of its own, never rewritten. |
+| `nights/` | One file per nightly job, which no other job writes. It lists every run that counted with its outcome and whether its grade files stayed the same, what was left out and why, what is missing, and the export. The newest 14 stay, and always the last finished one and the last with an export. |
+| `exports/weekly/` | `latest.json` and one file per ISO week, copied from the newest night that has an export. The current week's file follows each night; earlier weeks are never written again. |
 
-Each night starts with those records. For each run the newest one decides, whatever results the machine that wrote it had:
+## The nightly job
 
-- **Withdrawn:** the run stops counting. A later correction that changes the results ends the withdrawal; one that reports the same results again does not.
-- **Corrected:** only the results the record names count. Anything else held for that run stops counting, and the run is listed under `awaiting` until the named results are where the nightly job looks. Correcting a run back to its earlier results makes them count again.
+It starts from nothing each night. The results folders and the change records alone decide what counts:
 
-A record covers its run, and any copy or shard whose trials are all in it. It does not cover a merged run that holds more trials: withdraw or correct that one too. After a merged run is corrected, its shards stop counting. A run resumed with new trials leaves the same record as a correction, when it is resumed on the machine that first registered it.
+1. A record is about a folder when both name the same run, or when they share a trial. So it also covers copies, shards and a merged run that holds one of its trials.
+2. The newest record about a folder decides. **Withdrawn:** the folder does not count. **Corrected:** it counts only if it holds exactly the results the record names. With no record, it counts.
+3. A correction that names the same results as the withdrawal before it changed nothing, so the withdrawal stands.
+4. Of the folders left, one whose trials are all in another is a copy or a shard and is not counted twice.
 
-A run that stops counting leaves the nightly state, `latest.json` and the current week's file, even on a night with no new export. Earlier weeks' files are not changed. If one record cannot be read, no new export is written, because it may be a withdrawal. While analysis is off, withdrawals wait too. A withdrawal or correction made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so. Other machines' own stores do not read the records; only the nightly job does.
+A copy without its tool-call logs is taken for the same results. If trials in a folder that was left out count nowhere else and no record names them, the job says so: correct or withdraw that folder too. A run resumed after its correction leaves a new record by itself when it is resumed on the machine that has the corrected results. After a withdrawal it does not, and neither does a rerun under the same run id: report a correction when the new results should count. To take back a withdrawal made by mistake, delete its record.
 
-The nightly job reads results directories for everything else, so a run whose results it cannot reach is missing from the weekly export. A run that waits while analysis is off or the skill is missing keeps waiting for as long as the nightly job finds its results on disk.
+The night file also lists:
 
-`scripts/canary/run.sh` calls the nightly job at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
+- **awaiting:** corrections whose results are in no folder the job reads. After 7 days that is a problem. Missing tool-call logs alone are listed and are no problem.
+- **missing:** runs that counted last night and have trials on disk nowhere tonight, with the reason if it is known. A missing run is in no new export. It is named every night until its results are back or it is withdrawn. Last night's list is used for nothing else.
+
+No new export is written while a change record cannot be read, a run waits for analysis or results changed under the job. The last export stays, without any finding that rests on a run a record has since withdrawn or replaced. While analysis is off, no export is touched.
+
+Two jobs may overlap. The one that started later decides, whichever ends last. On a synced drive a job may not see the other's file yet; the next night puts that right.
+
+Limits. A correction that removed trials covers an old copy of them only if the machine that made it had seen them. A `version` in an export counts within one night only. Two machines that write records about one run in the same millisecond are ordered by file name. A withdrawal or correction made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so.
+
+The job exits 1 and lists `problems` when it needs a person. A file that still says "the job started and has not finished" is a job that was cut short. `scripts/canary/run.sh` calls it at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
 
 ## Settings
 
 | Variable | Meaning |
 |---|---|
 | `HARNESS_DISCOVERY` | `on` (the default), `enqueue-only` or `off`. The test suite sets `off`. |
-| `HARNESS_DISCOVERY_DIR` | The live private state directory, on local disk; default `$XDG_STATE_HOME` or `~/.local/state/harness-evals/discovery`. Paths inside the checkout, on a synced drive (`~/.capy/drive`) or through a symlink are refused, and the default is refused in ephemeral scratch. Setting it turns off the automatic snapshot. |
+| `HARNESS_DISCOVERY_DIR` | The live private state directory, on local disk; default `$XDG_STATE_HOME` or `~/.local/state/harness-evals/discovery`. Paths inside the checkout, on a synced drive (`~/.capy/drive`) or through a symlink are refused, and the default is refused in ephemeral scratch. With it set, no change record is written to the project drive. |
 | `HARNESS_DISCOVERY_SKILL` | Path of the canonical `SKILL.md`; default the copy on a mounted drive. Without the pinned bytes a job waits, listed under gaps. |
 | `HARNESS_DISCOVERY_POLICY` | Producers and audiences per scope; default `policy.json` here. An unreadable policy stops every claim, commit, delivery and read. |

@@ -14,15 +14,14 @@ import { dirname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Manifest } from '../runner/run.ts';
 import { analyze } from '../runner/discovery/analyst.ts';
-import { readChanges, recordChange } from '../runner/discovery/changes.ts';
-import { SKILL_BYTES, SKILL_SHA256, SUITE, claimKeyOf, compareGenerations, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
-import { PRODUCERS, SCOPE, assertPrivateTarget, consumerEnabled, enqueueRun, isEphemeralPath, notifyTerminal, setConsumer, sharedDir, stateDir, writePrivateAtomic } from '../runner/discovery/enqueue.ts';
+import { NO_LOGS, awaited, readChanges, recordChange } from '../runner/discovery/changes.ts';
+import { SKILL_BYTES, SKILL_SHA256, SUITE, canonicalJson, claimKeyOf, compareGenerations, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
+import { PRODUCERS, SCOPE, assertPrivateTarget, consumerEnabled, enqueueRun, isEphemeralPath, notifyDiscovery, notifyTerminal, setConsumer, sharedDir, stateDir, writePrivateAtomic } from '../runner/discovery/enqueue.ts';
 import { blindRun, readManifest, runKeyOf } from '../runner/discovery/evidence.ts';
 import { UNAVAILABLE, loadPolicy, parsePolicy, type Policy } from '../runner/discovery/policy.ts';
-import { machineSnapshot, openSnapshot, publishSnapshot } from '../runner/discovery/snapshot.ts';
 import { DiscoveryStore, MAX_ATTEMPTS, type NewContribution } from '../runner/discovery/store.ts';
 import { drain, type DrainOptions } from '../runner/discovery/worker.ts';
-import { runMaintenance } from '../scripts/discovery/maintain.ts';
+import { choose, publish, readFolders, runNight, type Night, type NightOptions } from '../scripts/discovery/maintain.ts';
 import { reconcile } from '../scripts/discovery/reconcile-nightly.ts';
 import { isoWeekKey, weeklyHandoff, type Handoff } from '../scripts/discovery/weekly-synthesis.ts';
 
@@ -821,541 +820,502 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(statSync(existingParent).mode & 0o777).toBe(beforeMode);
   });
 
-  test('DiscoveryStore enforces 0700/0600 permissions and single-file DELETE journal mode with no WAL/SHM sidecars', () => {
+  test('the state directory and its database are private to this user', () => {
     const dir = fresh('durable-store');
-    const s = new DiscoveryStore(dir, tick);
-    try {
-      const mode = (s.db.query('PRAGMA journal_mode').get() as { journal_mode: string }).journal_mode;
-      expect(mode.toLowerCase()).toBe('delete');
-      put(s, wasteful('durable-1'));
-      work(s);
-    } finally {
-      s.close();
-    }
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(statSync(join(dir, 'discovery.sqlite')).mode & 0o777).toBe(0o600);
-    expect(existsSync(join(dir, 'discovery.sqlite-wal'))).toBe(false);
-    expect(existsSync(join(dir, 'discovery.sqlite-shm'))).toBe(false);
-  });
-
-  test('runMaintenance schedules nightly recovery + once-per-ISO-week private export idempotently', () => {
-    const state = fresh('maint-state'), root = fresh('maint-root'), s = store(state);
-    wasteful('maint-run-1', { dir: join(root, 'results', 'maint-run-1') });
-    const mon = Date.parse('2026-12-21T09:30:00Z'); // ISO 2026-W52, Monday
-    const tue = Date.parse('2026-12-22T09:30:00Z'); // ISO 2026-W52, Tuesday
-    const nextMon = Date.parse('2026-12-28T09:30:00Z'); // ISO 2026-W53, Monday
-    expect(isoWeekKey(mon)).toBe('2026-W52');
-    expect(isoWeekKey(nextMon)).toBe('2026-W53');
-
-    // Before weeklyDay (if weeklyDay = 3 Wednesday, Monday skips export).
-    const r0 = runMaintenance({ store: s, roots: [root], now: mon, weeklyDay: 3, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(r0.reconciled.queued).toEqual(['maint-run-1']);
-    expect(r0.drained?.jobs).toEqual(['committed']);
-    expect(r0.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'before_weekly_day' });
-
-    // Default weeklyDay = 1 (Monday): Tuesday catches up and writes 2026-W52.json + latest.json.
-    const r1 = runMaintenance({ store: s, roots: [root], now: tue, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(r1.reconciled.queued).toEqual([]);
-    expect(r1.reconciled.analysed).toBe(1);
-    expect(r1.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recurring: 0, skipped_reason: null });
-    expect(existsSync(r1.weekly.path)).toBe(true);
-    expect(existsSync(r1.weekly.latest_path)).toBe(true);
-    expect(statSync(r1.weekly.path).mode & 0o777).toBe(0o600);
-
-    // Second tick in the same ISO week skips duplicate export.
-    const r2 = runMaintenance({ store: s, roots: [root], now: tue + 3_600_000, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(r2.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'already_exported_this_week' });
-
-    // When consumer is disabled, weekly export is skipped so un-drained invalidations are never exported as fresh.
-    const rDisabled = runMaintenance({ store: s, roots: [root], now: nextMon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => false });
-    expect(rDisabled.drained?.disabled).toBe(true);
-    expect(rDisabled.weekly).toMatchObject({ ran: false, week: '2026-W53', skipped_reason: 'consumer_disabled' });
-
-    // Once re-enabled, next ISO week writes latest.json and 2026-W53.json cleanly.
-    const r3 = runMaintenance({ store: s, roots: [root], now: nextMon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(r3.weekly).toMatchObject({ ran: true, week: '2026-W53', findings: 1, skipped_reason: null });
-  });
-
-  test('machine-replacement recovery proof: persisted records survive full ephemeral wipe, nightly recovery drains unrecovered runs, weekly export is valid, and grades stay byte-identical', async () => {
-    const { executeRun } = await import('../runner/trial/run.ts');
-    // The snapshot and the results outlive both machines; each live database does not.
-    const drive = fresh('drive'), snapshot = join(drive, 'discovery', 'nightly.sqlite');
-    const vm1State = fresh('vm1-state');
-    const sharedResults = fresh('shared-results');
-    const run1Dir = wasteful('vm1-finished', { dir: join(sharedResults, 'results', 'vm1-finished') });
-    const run2Dir = wasteful('vm1-unrecovered', { dir: join(sharedResults, 'results', 'vm1-unrecovered') });
-    const run3Dir = wasteful('vm1-expired-lease', { dir: join(sharedResults, 'results', 'vm1-expired-lease') });
-    const gradesBefore = {
-      run1: hashes(run1Dir),
-      run2: hashes(run2Dir),
-      run3: hashes(run3Dir),
-    };
-
-    // --- Machine 1 (ephemeral HOME / local state / work) ---
-    const vm1 = fresh('vm1-ephemeral');
-    const vm1Home = join(vm1, 'home'), vm1Work = join(vm1, 'work');
-    mkdirSync(vm1Home, { recursive: true });
-    mkdirSync(vm1Work, { recursive: true });
-
-    // Run 1 finishes via the real runner hook (executeRun -> notifyTerminal).
-    const m1 = JSON.parse(readFileSync(join(run1Dir, 'manifest.json'), 'utf8')) as Manifest;
-    const prevEnv = { mode: process.env.HARNESS_DISCOVERY, dir: process.env.HARNESS_DISCOVERY_DIR };
-    process.env.HARNESS_DISCOVERY = 'enqueue-only';
-    process.env.HARNESS_DISCOVERY_DIR = vm1State;
-    try {
-      const exec = await executeRun(m1, join(run1Dir, 'manifest.json'), { harnessMode: 'scripted', resume: true, repoRoot: ROOT, onTerminal: notifyTerminal });
-      expect(exec.exit).toBe(0);
-    } finally {
-      if (prevEnv.mode === undefined) delete process.env.HARNESS_DISCOVERY; else process.env.HARNESS_DISCOVERY = prevEnv.mode;
-      if (prevEnv.dir === undefined) delete process.env.HARNESS_DISCOVERY_DIR; else process.env.HARNESS_DISCOVERY_DIR = prevEnv.dir;
-    }
-
-    // Drain Run 1 on Machine 1; simulate Run 3 being leased when Machine 1 dies mid-flight; Run 2 was never queued before crash.
-    const s1 = new DiscoveryStore(vm1State, () => Date.parse('2026-12-21T01:00:00Z'));
-    try {
-      expect(drain({ store: s1, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true, now: () => Date.parse('2026-12-21T01:00:00Z'), code: 'vm1000000001', autonomous: true }).jobs).toEqual(['committed']);
-      put(s1, run3Dir, { now: Date.parse('2026-12-21T01:00:00Z'), code: 'vm1000000001' });
-      s1.accept(s1.pendingEvents()[0]!, policy(), generationOf());
-      const leased = s1.lease(60_000);
-      expect(leased?.state).toBe('leased');
-      publishSnapshot(s1, snapshot);
-    } finally {
-      s1.close();
-    }
-    expect(existsSync(join(vm1State, 'discovery.sqlite-wal'))).toBe(false);
-    expect(existsSync(join(vm1State, 'discovery.sqlite-shm'))).toBe(false);
-
-    // --- Complete Machine 1 wipe / replacement ---
-    rmSync(vm1, { recursive: true, force: true });
-    rmSync(vm1State, { recursive: true, force: true });
-    expect(existsSync(vm1)).toBe(false);
-
-    // --- Machine 2 boots fresh: all it has from Machine 1 is the snapshot on the drive ---
-    const vm2 = fresh('vm2-ephemeral');
-    const vm2Home = join(vm2, 'home');
-    mkdirSync(vm2Home, { recursive: true });
-
-    // Persisted Run 1 record survived intact before Machine 2 even runs maintenance.
-    const s2Check = openSnapshot(snapshot);
-    try {
-      const surviving = s2Check.store.records().map((r) => (JSON.parse(r.body) as RunDiscoveryRecord).run_id);
-      expect(surviving).toEqual(['vm1-finished']);
-      expect(s2Check.store.receipts()).toHaveLength(2); // Run 1 finished + Run 3 leased
-    } finally {
-      s2Check.close();
-    }
-
-    // Machine 2 runs the scheduled maintenance CLI (reconcile + synchronous drain + weekly private export).
-    const cliEnv: Record<string, string> = {
-      PATH: process.env.PATH ?? '',
-      HOME: vm2Home,
-      HARNESS_DISCOVERY: 'on',
-      ...(canonical ? { HARNESS_DISCOVERY_SKILL: join(canonical, 'SKILL.md') } : {}),
-    };
-    if (canonical) {
-      const res = spawnSync(process.execPath, ['--no-install', join(ROOT, 'scripts', 'discovery', 'maintain.ts'), '--snapshot', snapshot, '--root', sharedResults, '--now', '2026-12-21T09:30:00Z'], { cwd: ROOT, encoding: 'utf8', env: cliEnv });
-      expect(res.status).toBe(0);
-      const saved = openSnapshot(snapshot);
-      try { expect(saved.store.records()).toHaveLength(3); } finally { saved.close(); }
-      const out = JSON.parse(res.stdout) as { reconciled: { analysed: number; queued: string[] }; drained: { jobs: string[] }; weekly: { ran: boolean; week: string; path: string; sha256: string; findings: number; recurring: number } };
-      expect(out.reconciled.analysed).toBe(1); // vm1-finished already done
-      expect(out.reconciled.queued).toEqual(['vm1-expired-lease', 'vm1-unrecovered']); // expired-lease + unrecovered both seen; duplicate job prevented by accept()
-      expect(out.drained.jobs).toEqual(['committed', 'committed']); // expired lease on vm1-expired-lease + newly queued vm1-unrecovered
-      expect(out.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recurring: 1 });
-      const exported = JSON.parse(readFileSync(out.weekly.path, 'utf8')) as Handoff;
-      expect(exported.sha256).toBe(out.weekly.sha256);
-      expect(exported.findings).toHaveLength(1);
-      expect(exported.findings[0]!.recurring).toBe(true);
-      expect(statSync(out.weekly.path).mode & 0o777).toBe(0o600);
-    } else {
-      const s2 = openSnapshot(snapshot);
-      try {
-        const out = runMaintenance({ store: s2.store, exportDir: join(drive, 'exports'), roots: [sharedResults], now: Date.parse('2026-12-21T09:30:00Z'), policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-        expect(out.reconciled.analysed).toBe(1);
-        expect(out.reconciled.queued).toEqual(['vm1-expired-lease', 'vm1-unrecovered']);
-        expect(out.drained?.jobs).toEqual(['committed', 'committed']);
-        expect(out.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recurring: 1 });
-      } finally {
-        s2.close();
-      }
-    }
-
-    // Every study/grade file across all three runs is byte-identical (run1 only gained its runner log line before recovery, never any grade change).
-    expect(sha256(readFileSync(join(run1Dir, 'trials.jsonl')))).toBe(gradesBefore.run1[join(run1Dir, 'trials.jsonl')]);
-    expect(hashes(run2Dir)).toEqual(gradesBefore.run2);
-    expect(hashes(run3Dir)).toEqual(gradesBefore.run3);
-  });
-
-  test('cross-machine recovery: an unknown commit from another machine is requeued when matching results exist on disk, and drain_incomplete defers weekly export', () => {
-    const state = fresh('cross-machine-state'), root = fresh('cross-machine-root');
-    const dir = wasteful('cross-a', { dir: join(root, 'results', 'cross-a') });
-    const hidden = join(root, 'hidden-cross-a');
-    const s = store(state);
-    // Machine A queues cross-a into the shared store.
-    put(s, dir);
-    // Machine B cannot see Machine A's local path and drains -> commits as unknown.
-    renameSync(dir, hidden);
-    const mon = Date.parse('2026-12-21T09:30:00Z');
-    const fromB = runMaintenance({ store: s, roots: [join(root, 'empty')], now: mon, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(fromB.drained?.jobs).toEqual(['unknown']);
-    expect(s.findings()).toHaveLength(0);
-
-    // Restore results where Machine A (or a machine with the results) can read them; reconciliation requeues the unknown job and commits it.
-    renameSync(hidden, dir);
-    // First try with skill unavailable: drain leaves job queued and defers weekly export (drain_incomplete) instead of freezing an empty week marker.
-    const state2 = fresh('defer-weekly-state'), s2 = store(state2);
-    const blocked = runMaintenance({ store: s2, roots: [root], now: mon, policy: () => policy(), skill: () => null, enabled: () => true });
-    expect(blocked.drained?.jobs).toEqual(['canonical_skill_unavailable']);
-    expect(blocked.weekly).toMatchObject({ ran: false, week: '2026-W52', skipped_reason: 'drain_incomplete' });
-    expect(existsSync(blocked.weekly.path)).toBe(false);
-    // Once skill returns, same week drains and writes the weekly digest cleanly.
-    const recovered2 = runMaintenance({ store: s2, roots: [root], now: mon + 60_000, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(recovered2.drained?.jobs).toEqual(['committed']);
-    expect(recovered2.weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, skipped_reason: null });
-
-    // Back on the shared store s: reconciliation requeues the prior unknown job and commits the finding cleanly.
-    const fromA = runMaintenance({ store: s, roots: [root], now: mon + 120_000, forceWeekly: true, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    expect(fromA.reconciled.queued).toEqual(['cross-a']);
-    expect(fromA.drained?.jobs).toEqual(['committed']);
-    expect(s.finding(EFFORT)?.state).toBe('active');
-    expect(fromA.weekly).toMatchObject({ ran: true, findings: 1 });
-  });
-
-  test('two machines saving at once keep both states, one file each', () => {
-    const home = fresh('two-home'), states = [fresh('vm-a'), fresh('vm-b')];
-    mkdirSync(join(home, '.capy', 'drive', 'project-evals'), { recursive: true });
-    expect(machineSnapshot(fresh('no-drive'), fresh('empty-home'))).toBeNull();
-    const [a, b] = states.map((dir) => store(dir)) as [DiscoveryStore, DiscoveryStore];
-    put(a, wasteful('only-on-a')); put(b, wasteful('only-on-b'));
-    work(a); work(b);
-    const files = states.map((dir) => machineSnapshot(dir, home)!) as [string, string];
-    expect(new Set(files).size).toBe(2);
-    expect(machineSnapshot(states[0]!, home)).toBe(files[0]);
-    publishSnapshot(a, files[0]); publishSnapshot(b, files[1]);
-    const runs = files.map((f) => { const c = openSnapshot(f); try { return c.store.records().map((r) => (JSON.parse(r.body) as RunDiscoveryRecord).run_id); } finally { c.close(); } });
-    expect(runs).toEqual([['only-on-a'], ['only-on-b']]);
-    for (const f of files) expect(statSync(f).mode & 0o777).toBe(0o600);
-  });
-
-  test('a snapshot another writer replaced, or a damaged one, is never overwritten', () => {
-    const file = join(fresh('snap'), 'nightly.sqlite'), first = openSnapshot(file);
-    put(first.store, wasteful('snap-1')); first.publish(); first.close();
-    const slow = openSnapshot(file), fast = openSnapshot(file);
-    try {
-      put(fast.store, wasteful('snap-fast')); fast.publish();
-      const newer = sha256(readFileSync(file));
-      put(slow.store, wasteful('snap-slow'));
-      expect(() => slow.publish()).toThrow('changed while this job ran');
-      expect(sha256(readFileSync(file))).toBe(newer);
-    } finally { slow.close(); fast.close(); }
-    writeFileSync(file, 'not a database, but long enough to be read as one'.repeat(40));
-    const damaged = sha256(readFileSync(file));
-    expect(() => openSnapshot(file)).toThrow();
-    expect(sha256(readFileSync(file))).toBe(damaged);
-  });
-
-  test('a run that was read and measured nothing stays unknown and is not analysed again every night', () => {
-    const root = fresh('honest-unknown'), s = store();
-    makeRun({ runId: 'no-usage', dir: join(root, 'no-usage'), arms: { alpha: tasks(3, { requests: 3, usage: null }) } });
-    const night = (now: number) => runMaintenance({ store: s, roots: [root], now, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
-    const mon = Date.parse('2026-12-21T09:30:00Z');
-    expect(night(mon).drained?.jobs).toEqual(['unknown']);
-    const before = s.records();
-    const again = night(mon + 86_400_000);
-    expect(again.reconciled).toMatchObject({ queued: [], pending: [], analysed: 1 });
-    expect(s.records()).toEqual(before);
+    mkdirSync(dir, { mode: 0o755 });
+    const s = store(dir);
+    put(s, wasteful('durable-1'));
+    work(s);
+    expect([statSync(dir).mode & 0o777, statSync(join(dir, 'discovery.sqlite')).mode & 0o777]).toEqual([0o700, 0o600]);
   });
 
   const MON = Date.parse('2026-12-21T09:30:00Z'), DAY = 86_400_000;
-  const ready = { policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true };
-  /** One night on a fresh machine: all it shares with the last one is the drive. */
-  const night = (drive: string, root: string, now: number, o: Partial<Parameters<typeof runMaintenance>[0]> = {}) => {
-    const copy = openSnapshot(join(drive, 'nightly.sqlite'));
-    try { return runMaintenance({ store: copy.store, roots: [root], exportDir: join(drive, 'exports'), changesDir: join(drive, 'changes'), publish: copy.publish, now, ...ready, ...o }); } finally { copy.close(); }
-  };
-  const exported = (drive: string) => (JSON.parse(readFileSync(join(drive, 'exports', 'latest.json'), 'utf8')) as Handoff).findings.map((f) => f.canonical_finding_id);
+  /** One night on a new machine: all it shares with the last one is the drive and the results. */
+  const night = (drive: string, root: string, now: number, o: Partial<NightOptions> = {}) => runNight({ shared: drive, roots: [root], now: () => now, code: 'test', policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true, ...o });
+  const handoffIn = (drive: string, file = 'latest') => JSON.parse(readFileSync(join(drive, 'exports', 'weekly', `${file}.json`), 'utf8')) as Handoff;
+  const exported = (drive: string, file?: string) => handoffIn(drive, file).findings.map((f) => f.canonical_finding_id);
+  const ran = (n: Night) => n.counted.map((r) => r.run_id);
   const withdrawal = { kind: 'invalidation', producer: PRODUCERS.corrections, reason: 'withdrawn' } as const;
   const correction = { kind: 'correction', producer: PRODUCERS.corrections, supersedes: true } as const;
-  /** What notifyDiscovery does on a machine with this drive: its own store, then one record. */
-  const tell = (drive: string, s: DiscoveryStore, dir: string, o: typeof withdrawal | typeof correction) => {
-    const e = put(s, dir, o);
-    return recordChange(join(drive, 'changes'), s.latestRevision(SCOPE, SUITE, e.run_id)!, { kind: o.kind === 'invalidation' ? 'withdrawn' : 'current', producer: o.producer, reason: 'reason' in o ? o.reason : undefined }, tick());
+  /** The real command's path on a machine of its own: its local state, then one record on the drive. */
+  const onMachine = <T>(drive: string, state: string, fn: () => T): T => {
+    const set = { HARNESS_DISCOVERY: 'enqueue-only', HARNESS_DISCOVERY_DIR: state, HARNESS_DISCOVERY_SHARED: drive }, was = Object.fromEntries(Object.keys(set).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, set);
+    try { return fn(); } finally { for (const [k, v] of Object.entries(was)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  };
+  const tell = (drive: string, dir: string, o: typeof withdrawal | typeof correction, state = fresh('machine-state')) => {
+    const said: string[] = [], e = onMachine(drive, state, () => notifyDiscovery(dir, o, (l) => said.push(l)));
+    expect([e?.saved, said.join().includes(join(drive, 'changes'))]).toEqual([true, true]);
   };
   const edit = (dir: string) => writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8').replace('"pass"', '"fail"'));
-  const copyOf = (dir: string) => { const to = join(fresh('machine'), 'results'); cpSync(dir, to, { recursive: true }); return to; };
+  const keepTasks = (dir: string, re: RegExp) => { const f = join(dir, 'trials.jsonl'); writeFileSync(f, readFileSync(f, 'utf8').split('\n').filter((l) => re.test(l)).join('\n') + '\n'); return dir; };
+  const copyOf = (dir: string, to = join(fresh('machine'), 'results')) => { cpSync(dir, to, { recursive: true }); return to; };
+  const drives = () => [fresh('drive'), fresh('nightly-root')] as const;
 
-  test('a run withdrawn on any machine is never exported, whatever folder it sits in, and leaves a week already exported', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store();
-    const mine = wasteful('leaky', { dir: join(fresh('machine-a'), 'other-folder') });
-    wasteful('leaky', { dir: join(root, 'results') });
-    put(a, mine); work(a);
-    expect(night(drive, root, MON).weekly).toMatchObject({ ran: true, findings: 1 });
-    expect(exported(drive)).toEqual([EFFORT]);
-    tell(drive, a, mine, withdrawal);
-    const next = night(drive, root, MON + DAY);
-    expect([next.changes, next.weekly.ran, next.problems]).toEqual([{ read: 1, unreadable: [], withdrawn: 1, restored: 0, awaiting: [] }, true, []]);
-    expect(exported(drive)).toEqual([]);
-    expect(night(drive, root, MON + 2 * DAY)).toMatchObject({ changes: { withdrawn: 0 }, weekly: { ran: false, skipped_reason: 'already_exported_this_week' } });
-    expect(night(drive, root, MON + 7 * DAY).weekly).toMatchObject({ ran: true, findings: 0 });
-    // Withdrawn before the nightly job ever saw it.
-    const late = fresh('late-drive');
-    tell(late, a, mine, withdrawal);
-    expect(night(late, root, MON).weekly).toMatchObject({ ran: true, findings: 0 });
+  test('a night analyses every finished run and leaves one file; the week\'s export follows the newest night and earlier weeks stay as they were', () => {
+    const [drive, root] = drives();
+    expect([isoWeekKey(MON), isoWeekKey(MON + 7 * DAY)]).toEqual(['2026-W52', '2026-W53']);
+    wasteful('w1', { dir: join(root, 'w1', 'results') });
+    makeRun({ runId: 'no-usage', dir: join(root, 'no-usage', 'results'), arms: { alpha: tasks(3, { requests: 3, usage: null }) } });
+    const first = night(drive, root, MON);
+    expect(first).toMatchObject({ ok: true, finished: true, week: '2026-W52', no_export: null, problems: [], missing: [], left_out: [] });
+    expect(first.counted.map((r) => [r.run_id, r.outcome, r.grades_unchanged, r.findings])).toEqual([['no-usage', 'unknown', true, []], ['w1', 'done', true, [EFFORT]]]);
+    expect(JSON.parse(readFileSync(first.file!, 'utf8'))).toMatchObject({ finished: true, ok: true, export: { support: { [EFFORT]: ['w1'] } } });
+    expect([exported(drive), exported(drive, '2026-W52'), handoffIn(drive).findings[0]!.recurring]).toEqual([[EFFORT], [EFFORT], false]);
+    wasteful('w2', { dir: join(root, 'w2', 'results') });
+    night(drive, root, MON + DAY);
+    expect([handoffIn(drive, '2026-W52').findings[0]!.recurring, readdirSync(join(drive, 'nights')).length]).toEqual([true, 2]);
+    const old = hashes(join(drive, 'exports'))[join(drive, 'exports', 'weekly', '2026-W52.json')];
+    tell(drive, join(root, 'w1', 'results'), withdrawal);
+    tell(drive, join(root, 'w2', 'results'), withdrawal);
+    expect(night(drive, root, MON + 7 * DAY)).toMatchObject({ ok: true, week: '2026-W53' });
+    expect([exported(drive), exported(drive, '2026-W53')]).toEqual([[], []]);
+    expect(hashes(join(drive, 'exports'))[join(drive, 'exports', 'weekly', '2026-W52.json')]).toBe(old);
+    for (const f of Object.keys(hashes(drive)).filter((f) => !f.includes('changes'))) expect(statSync(f).mode & 0o777).toBe(0o600);
   });
 
-  test('a correction on another machine drops the old evidence, and the corrected results count once they are here', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), old = wasteful('fixed', { dir: join(root, 'results') }), copy = join(fresh('machine-a'), 'results');
-    cpSync(old, copy, { recursive: true });
-    put(a, copy); work(a);
-    expect(night(drive, root, MON).weekly.findings).toBe(1);
-    const corrected = readFileSync(join(copy, 'trials.jsonl'), 'utf8').replace('"pass"', '"fail"');
-    writeFileSync(join(copy, 'trials.jsonl'), corrected);
-    tell(drive, a, copy, correction);
-    expect(night(drive, root, MON + DAY)).toMatchObject({ changes: { withdrawn: 1, awaiting: ['fixed'] }, weekly: { ran: true, findings: 0 } });
-    writeFileSync(join(old, 'trials.jsonl'), corrected);
-    const seen = night(drive, root, MON + 7 * DAY);
-    expect([seen.reconciled.changed, seen.drained?.jobs, seen.weekly.findings]).toEqual([[], ['committed'], 1]);
+  test('machine-replacement recovery proof: a finished run is recovered from its results alone after its machine is wiped, with the grades byte for byte the same', async () => {
+    const { executeRun } = await import('../runner/trial/run.ts');
+    const [drive, root] = drives(), state = fresh('vm1-state');
+    const dirs = ['finished', 'never-queued', 'died-mid-analysis'].map((id) => wasteful(id, { dir: join(root, id, 'results') }));
+    const grades = () => dirs.map((d) => sha256(readFileSync(join(d, 'trials.jsonl')))), before = grades();
+    const env = { mode: process.env.HARNESS_DISCOVERY, dir: process.env.HARNESS_DISCOVERY_DIR };
+    process.env.HARNESS_DISCOVERY = 'enqueue-only'; process.env.HARNESS_DISCOVERY_DIR = state;
+    try {
+      const m = JSON.parse(readFileSync(join(dirs[0]!, 'manifest.json'), 'utf8')) as Manifest;
+      expect((await executeRun(m, join(dirs[0]!, 'manifest.json'), { harnessMode: 'scripted', resume: true, repoRoot: ROOT, onTerminal: notifyTerminal })).exit).toBe(0);
+    } finally { for (const [k, v] of [['HARNESS_DISCOVERY', env.mode], ['HARNESS_DISCOVERY_DIR', env.dir]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+    const vm1 = new DiscoveryStore(state);
+    expect(work(vm1).jobs).toEqual(['committed']);
+    put(vm1, dirs[2]!);
+    vm1.accept(vm1.pendingEvents()[0]!, policy(), generationOf());
+    expect(vm1.lease()).not.toBeNull();
+    vm1.close();
+    rmSync(state, { recursive: true });
+    const n = night(drive, root, MON);
+    expect(n.counted.map((r) => [r.run_id, r.outcome, r.grades_unchanged])).toEqual([['died-mid-analysis', 'done', true], ['finished', 'done', true], ['never-queued', 'done', true]]);
+    expect(n.export!.support[EFFORT]).toEqual(['died-mid-analysis', 'finished', 'never-queued']);
+    expect(grades()).toEqual(before);
+    // The second machine is lost as well: a third needs nothing but the results.
+    rmSync(drive, { recursive: true });
+    expect(night(drive, root, MON + DAY).export!.handoff.findings).toEqual(n.export!.handoff.findings);
   });
 
-  test('a withdrawal from a producer the policy does not name is ignored, and an unreadable record stops the export', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('kept', { dir: join(root, 'results') });
-    put(a, dir);
-    recordChange(join(drive, 'changes'), a.latestRevisions()[0]!, { kind: 'withdrawn', producer: 'stranger', reason: 'no' });
-    const read = readChanges(join(drive, 'changes'), policy());
-    expect([read.read, read.unreadable, read.newest.size]).toEqual([1, [], 0]);
-    writeFileSync(join(drive, 'changes', 'torn.json'), '{"schema_version":1,"kind":"withdr');
-    const out = night(drive, root, MON, { forceWeekly: true });
-    expect(out.weekly).toMatchObject({ ran: false, skipped_reason: 'change_record_unreadable' });
-    expect(out.changes.withdrawn).toBe(0);
-    expect(out.problems.join()).toContain('torn.json');
-    expect(existsSync(join(drive, 'exports', 'latest.json'))).toBe(false);
-  });
-
-  test('a withdrawal counts when the withdrawing machine holds different results for the run, in the same folder or another', () => {
-    for (const [folder, fewer] of [['results', false], ['results', true], ['elsewhere', false]] as const) {
-      const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('differs', { dir: join(root, 'results') }), mine = join(fresh('machine-a'), folder);
-      expect(night(drive, root, MON).weekly.findings).toBe(1);
-      cpSync(dir, mine, { recursive: true });
-      if (fewer) writeFileSync(join(mine, 'trials.jsonl'), readFileSync(join(mine, 'trials.jsonl'), 'utf8').split('\n').slice(0, 3).join('\n') + '\n'); else edit(mine);
-      tell(drive, a, mine, withdrawal);
-      expect(night(drive, root, MON + DAY)).toMatchObject({ changes: { read: 1, withdrawn: 1 }, weekly: { ran: true, findings: 0 }, problems: [] });
-      expect(exported(drive)).toEqual([]);
+  test('a withdrawn run is never exported, whatever folder it sits in and whatever results the withdrawing machine held', () => {
+    for (const [folder, change] of [['results', null], ['results', 'fewer'], ['results', 'edited'], ['elsewhere', null], ['elsewhere', 'edited'], ['elsewhere', 'fewer']] as const) for (const late of [false, true]) {
+      const [drive, root] = drives(), dir = wasteful('leaky', { dir: join(root, 'results') }), mine = copyOf(dir, join(fresh('machine-a'), folder));
+      if (change === 'fewer') keepTasks(mine, /\/t[0-2]\//); else if (change) edit(mine);
+      if (!late) { night(drive, root, MON); expect(exported(drive)).toEqual([EFFORT]); }
+      tell(drive, mine, withdrawal);
+      const n = night(drive, root, MON + DAY);
+      expect([ran(n), n.left_out.map((l) => l.why), exported(drive), exported(drive, '2026-W52')]).toEqual([[], ['withdrawn: withdrawn'], [], []]);
+      // Six of the nightly copy's trials were not in the withdrawal: they go too, and the job says so.
+      expect(n.problems.map((p) => p.split(' ')[0])).toEqual(change === 'fewer' ? ['6'] : []);
     }
   });
 
-  test('a correction counts when the correcting machine never saw the old results, and the corrected results are read when they arrive', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('unseen', { dir: join(root, 'results') });
-    expect(night(drive, root, MON).weekly.findings).toBe(1);
-    const mine = copyOf(dir);
-    edit(mine);
-    tell(drive, a, mine, correction);
-    expect(a.latestRevisions().map((r) => r.seq)).toEqual([1]);
-    expect(night(drive, root, MON + DAY)).toMatchObject({ changes: { withdrawn: 1, awaiting: ['unseen'] }, weekly: { ran: true, findings: 0 } });
-    edit(dir);
-    const landed = night(drive, root, MON + 7 * DAY);
-    expect([landed.reconciled.changed, landed.drained?.jobs, landed.changes.awaiting, landed.weekly.findings, landed.problems]).toEqual([[], ['committed'], [], 1, []]);
+  test('a withdrawn shard takes the merged run that holds its trials out too, and the other way round; the shards that hold none stay', () => {
+    const [drive, root] = drives(), merged = wasteful('split', { dir: join(root, 'results', 'merged') });
+    for (const [s, re] of [['s01', /\/t[0-2]\//], ['s02', /\/t[345]\//]] as const) keepTasks(copyOf(merged, join(root, 'results', 'shards', s)), re);
+    expect(ran(night(drive, root, MON))).toEqual(['split']);
+    tell(drive, join(root, 'results', 'shards', 's01'), withdrawal);
+    expect(night(drive, root, MON + DAY)).toMatchObject({ problems: [], counted: [{ run_id: 'split:shards:s02' }] });
+    tell(drive, merged, withdrawal);
+    expect(ran(night(drive, root, MON + 2 * DAY))).toEqual([]);
+    // Without the other shard on disk, its trials count nowhere, and that is said.
+    const [d2, r2] = drives(), only = copyOf(merged, join(r2, 'results', 'merged'));
+    tell(d2, join(root, 'results', 'shards', 's01'), withdrawal);
+    expect(night(d2, r2, MON).problems.join()).toContain(`6 trials in ${only} count nowhere`);
   });
 
-  test('a corrected tool-call log counts on another machine, and a copy without its logs is not taken for a correction', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = quiet('logged', { calls: ['a', 'a', 'a'] }), here = join(root, 'results');
-    cpSync(dir, here, { recursive: true });
-    expect(night(drive, root, MON).weekly.findings).toBe(2);
-    const bare = copyOf(dir);
-    rmSync(join(bare, 'trials'), { recursive: true });
-    tell(drive, a, bare, correction);
-    expect(night(drive, root, MON + DAY).changes).toMatchObject({ withdrawn: 0, awaiting: [] });
-    quiet('logged');
-    tell(drive, a, dir, correction);
-    expect(night(drive, root, MON + 2 * DAY)).toMatchObject({ changes: { withdrawn: 1, awaiting: ['logged'] }, weekly: { findings: 0 } });
-    cpSync(dir, here, { recursive: true });
-    expect(night(drive, root, MON + 3 * DAY)).toMatchObject({ changes: { withdrawn: 0, awaiting: [] }, drained: { jobs: ['committed_zero'] } });
-  });
-
-  test('a correction that is corrected back leaves the run counted, also when its results moved meanwhile', () => {
-    for (const moved of [false, true]) {
-      const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('undone', { dir: join(root, 'first') }), original = readFileSync(join(dir, 'trials.jsonl'), 'utf8'), mine = copyOf(dir);
-      put(a, mine);
-      expect(night(drive, root, MON).weekly.findings).toBe(1);
+  test('corrected results count wherever they arrive, also in a folder with another name, and the old ones stop at once', () => {
+    for (const arrives of ['results', 'corrected', 'results-v2/run']) for (const oldStays of [true, false]) for (const seenBefore of [true, false]) {
+      const [drive, root] = drives(), dir = wasteful('fixed', { dir: join(root, 'results') }), mine = copyOf(dir);
+      if (seenBefore) night(drive, root, MON);
       edit(mine);
-      tell(drive, a, mine, correction);
-      expect(night(drive, root, MON + DAY).weekly.findings).toBe(0);
-      writeFileSync(join(mine, 'trials.jsonl'), original);
-      tell(drive, a, mine, correction);
-      if (moved) renameSync(dir, join(root, 'second'));
-      const back = night(drive, root, MON + 7 * DAY);
-      expect([back.changes.restored, back.changes.awaiting, back.drained?.jobs, back.weekly.findings, back.problems]).toEqual([1, [], ['committed'], 1, []]);
-      expect(night(drive, root, MON + 8 * DAY)).toMatchObject({ changes: { withdrawn: 0, restored: 0 }, reconciled: { analysed: 1, queued: [], pending: [] }, drained: { jobs: [] } });
+      tell(drive, mine, correction);
+      const waits = night(drive, root, MON + DAY);
+      expect([ran(waits), waits.awaiting.map((w) => [w.run_id, w.missing]), waits.missing, exported(drive)]).toEqual([[], [['fixed', 'results']], [], []]);
+      if (!oldStays || arrives === 'results') rmSync(dir, { recursive: true });
+      copyOf(mine, join(root, arrives));
+      const landed = night(drive, root, MON + 2 * DAY);
+      expect([landed.counted.map((r) => r.dir), landed.awaiting, landed.problems, exported(drive)]).toEqual([[join(root, arrives)], [], [], [EFFORT]]);
     }
   });
 
-  test('a run corrected back while its original results are not here is listed until they return', () => {
-    for (const away of ['gone', 'still the corrected copy']) {
-      const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('away', { dir: join(root, 'results') }), original = readFileSync(join(dir, 'trials.jsonl'), 'utf8'), mine = copyOf(dir);
+  test('a correction of a second reading of the same trials leaves the run counted, with the corrected reading', () => {
+    const [drive, root] = drives(), dir = wasteful('twice', { dir: join(root, 'results') }), second = copyOf(copyOf(dir), join(root, 'results', 'reread'));
+    edit(second);
+    expect(night(drive, root, MON)).toMatchObject({ problems: [], counted: [{ run_id: 'twice' }], left_out: [{ why: 'another reading of the same trials counted in twice' }] });
+    edit(second); writeFileSync(join(second, 'trials.regraded.jsonl'), '{}\n');
+    tell(drive, second, correction);
+    expect(night(drive, root, MON + DAY)).toMatchObject({ problems: [], awaiting: [], counted: [{ run_id: 'twice:reread' }] });
+    expect(exported(drive)).toEqual([EFFORT]);
+    // The run's own correction is newer, so it counts again.
+    edit(dir); writeFileSync(join(dir, 'trials.regraded.jsonl'), '{"n":1}\n');
+    tell(drive, dir, correction);
+    expect(ran(night(drive, root, MON + 2 * DAY))).toEqual(['twice']);
+  });
+
+  test('corrected tool-call logs count although an earlier night read the run without any, and a copy without logs is no correction', () => {
+    const [drive, root] = drives(), here = join(root, 'results'), dir = quiet('logged'), bare = copyOf(dir, here);
+    rmSync(join(bare, 'trials'), { recursive: true });
+    const zero = night(drive, root, MON);
+    expect([zero.counted[0]!.traces, exported(drive)]).toEqual([NO_LOGS, []]);
+    quiet('logged', { calls: ['a', 'a', 'a'] });
+    tell(drive, dir, correction);
+    expect(night(drive, root, MON + DAY)).toMatchObject({ problems: [], counted: [{ run_id: 'logged' }], awaiting: [{ run_id: 'logged', missing: 'logs' }] });
+    cpSync(dir, here, { recursive: true });
+    expect(night(drive, root, MON + 2 * DAY).awaiting).toEqual([]);
+    expect(exported(drive)).toHaveLength(2);
+    // Old logs beside a correction that named new ones do not count, also after a machine without logs corrects the run again.
+    quiet('logged');
+    tell(drive, dir, correction);
+    tell(drive, (() => { const c = copyOf(dir); rmSync(join(c, 'trials'), { recursive: true }); return c; })(), correction);
+    expect(night(drive, root, MON + 3 * DAY)).toMatchObject({ counted: [], awaiting: [{ run_id: 'logged', missing: 'results' }] });
+    expect(exported(drive)).toEqual([]);
+  });
+
+  test('a run corrected back counts again when its results are here, and is listed until then', () => {
+    for (const away of [false, true]) {
+      const [drive, root] = drives(), dir = wasteful('undone', { dir: join(root, 'first') }), original = readFileSync(join(dir, 'trials.jsonl'), 'utf8'), mine = copyOf(dir, join(fresh('m'), 'first')), state = fresh('m-state');
       night(drive, root, MON);
       edit(mine);
-      tell(drive, a, mine, correction);
-      expect(night(drive, root, MON + DAY).changes).toMatchObject({ withdrawn: 1, awaiting: ['away'] });
+      tell(drive, mine, correction, state);
+      expect(ran(night(drive, root, MON + DAY, { enabled: () => false }))).toEqual([]);
       writeFileSync(join(mine, 'trials.jsonl'), original);
-      tell(drive, a, mine, correction);
-      if (away === 'gone') renameSync(dir, join(drive, 'kept')); else edit(dir);
-      expect(night(drive, root, MON + 2 * DAY).changes).toMatchObject({ restored: 1, awaiting: ['away'] });
-      expect(night(drive, root, MON + 3 * DAY).changes).toMatchObject({ restored: 0, awaiting: ['away'] });
-      if (away === 'gone') renameSync(join(drive, 'kept'), dir); else writeFileSync(join(dir, 'trials.jsonl'), original);
-      expect(night(drive, root, MON + 7 * DAY)).toMatchObject({ changes: { awaiting: [] }, weekly: { ran: true, findings: 1 }, problems: [] });
+      if (away) renameSync(dir, join(drive, 'kept'));
+      tell(drive, mine, correction, state);
+      if (away) {
+        expect(night(drive, root, MON + 2 * DAY)).toMatchObject({ counted: [], awaiting: [{ run_id: 'undone:first' }] });
+        renameSync(join(drive, 'kept'), join(root, 'second'));
+      }
+      expect(night(drive, root, MON + 3 * DAY)).toMatchObject({ ok: true, awaiting: [], counted: [{ outcome: 'done' }] });
+      expect(exported(drive)).toEqual([EFFORT]);
     }
-  });
-
-  test('a correction undone while analysis was off is not lost to the withdrawal still waiting', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('paused-undo', { dir: join(root, 'results') }), original = readFileSync(join(dir, 'trials.jsonl'), 'utf8'), mine = copyOf(dir);
-    night(drive, root, MON);
-    edit(mine);
-    tell(drive, a, mine, correction);
-    expect(night(drive, root, MON + DAY, { enabled: () => false }).changes.withdrawn).toBe(1);
-    writeFileSync(join(mine, 'trials.jsonl'), original);
-    tell(drive, a, mine, correction);
-    expect(night(drive, root, MON + 7 * DAY)).toMatchObject({ changes: { restored: 1 }, weekly: { ran: true, findings: 1 }, problems: [] });
   });
 
   test('a withdrawal stands when the same results are reported again, and ends when a correction changes them', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), dir = wasteful('regraded', { dir: join(root, 'results') }), mine = copyOf(dir);
-    night(drive, root, MON);
-    tell(drive, store(), mine, withdrawal);
-    tell(drive, store(), mine, correction);
-    expect(night(drive, root, MON + DAY)).toMatchObject({ changes: { read: 2, withdrawn: 1, restored: 0 }, weekly: { findings: 0 } });
+    const [drive, root] = drives(), dir = wasteful('regraded', { dir: join(root, 'results') }), mine = copyOf(dir);
+    tell(drive, mine, withdrawal);
+    tell(drive, mine, correction);
+    expect(night(drive, root, MON)).toMatchObject({ changes: { read: 2 }, counted: [], awaiting: [] });
     edit(mine); edit(dir);
-    tell(drive, store(), mine, correction);
-    expect(night(drive, root, MON + 7 * DAY)).toMatchObject({ changes: { withdrawn: 0, awaiting: [] }, drained: { jobs: ['committed'] }, weekly: { findings: 1 } });
+    tell(drive, mine, correction);
+    expect(night(drive, root, MON + DAY)).toMatchObject({ ok: true, awaiting: [], counted: [{ run_id: 'regraded' }] });
+    // Withdrawn after an edit its machine had not registered: the record says what was on disk, so reporting that again changes nothing.
+    const state = fresh('m-state'), s = new DiscoveryStore(state);
+    put(s, mine); s.close();
+    edit(mine); edit(dir);
+    tell(drive, mine, withdrawal, state);
+    tell(drive, mine, correction, state);
+    expect(night(drive, root, MON + 2 * DAY)).toMatchObject({ counted: [], awaiting: [] });
   });
 
-  test('a cloned or restored machine takes no withdrawal back, and a slow clock does not put a record behind one its writer saw', () => {
-    const home = fresh('clone-home'), state = fresh('original'), clone = fresh('clone');
-    mkdirSync(join(home, '.capy', 'drive', 'project-evals'), { recursive: true });
-    const root = fresh('nightly-root'), dir = wasteful('cloned', { dir: join(root, 'results') }), a = store(state);
-    put(a, dir);
-    const file = machineSnapshot(state, home)!, drive = dirname(dirname(file));
-    cpSync(state, clone, { recursive: true });
-    const b = store(clone);
-    expect(machineSnapshot(clone, home)).toBe(file);
+  test('a correction that removes trials covers a copy that still has them, and one nobody could know about is named as missing', () => {
+    for (const knew of [true, false]) {
+      const [drive, root] = drives(), dir = wasteful('cut', { dir: join(root, 'results') }), mine = copyOf(dir), state = fresh('m-state');
+      keepTasks(copyOf(dir, join(root, 'late')), /\/t5\//);
+      const old = night(drive, root, MON);
+      expect(ran(old)).toEqual(['cut']);
+      if (knew) { const s = new DiscoveryStore(state); put(s, mine); s.close(); }
+      keepTasks(mine, /\/t[0-4]\//);
+      tell(drive, mine, correction, state);
+      rmSync(join(root, 'late'), { recursive: true }); rmSync(dir, { recursive: true });
+      copyOf(mine, join(root, 'results'));
+      const n = night(drive, root, MON + DAY);
+      expect([ran(n), n.missing.map((m) => [m.run_id, m.gone, m.of])]).toEqual([['cut'], knew ? [] : [['cut', 2, 12]]]);
+      keepTasks(copyOf(wasteful('cut'), join(root, 'late')), /\/t5\//);
+      expect(ran(night(drive, root, MON + 2 * DAY))).toEqual(knew ? ['cut'] : ['cut', 'cut:late']);
+    }
+  });
+
+  test('a run resumed after its correction counts with its new trials; one resumed after a withdrawal, or where nobody knew of the correction, waits for a person', () => {
+    for (const [after, knew] of [[correction, true], [withdrawal, true], [correction, false]] as const) {
+      const [drive, root] = drives(), dir = wasteful('resumed', { dir: join(root, 'results') }), state = fresh('m-state');
+      const full = readFileSync(join(dir, 'trials.jsonl'), 'utf8');
+      keepTasks(dir, /\/t[0-4]\//);
+      const s = new DiscoveryStore(state); put(s, dir); s.close();
+      if (knew) { edit(dir); tell(drive, dir, after, state); } else { const other = copyOf(dir); edit(other); tell(drive, other, after); }
+      writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8') + full.split('\n').filter((l) => l.includes('/t5/')).join('\n') + '\n');
+      onMachine(drive, state, () => notifyTerminal(dir, { stopped: false, new_trials: true }, () => {}));
+      const n = night(drive, root, MON);
+      expect(ran(n)).toEqual(after === correction && knew ? ['resumed'] : []);
+      expect(n.problems.some((p) => p.includes('2 trials in') && p.includes('count nowhere'))).toBe(!n.counted.length);
+    }
+  });
+
+  test('a run that counted last night and is on disk nowhere tonight is named every night until it is back or withdrawn', () => {
+    const [drive, root] = drives(), dir = wasteful('gone', { dir: join(root, 'gone', 'results') }), away = fresh('away');
+    wasteful('stays', { dir: join(root, 'stays', 'results') });
     night(drive, root, MON);
-    const gone = tell(drive, a, dir, withdrawal);
-    publishSnapshot(a, file); publishSnapshot(b, file);
-    expect(night(drive, root, MON + DAY)).toMatchObject({ changes: { read: 1, withdrawn: 1 }, weekly: { findings: 0 } });
-    const late = recordChange(join(drive, 'changes'), b.latestRevisions()[0]!, { kind: 'withdrawn', producer: PRODUCERS.corrections, reason: 'again' }, 0);
-    expect(Date.parse(late.at_utc)).toBe(Date.parse(gone.at_utc) + 1);
-    expect(readdirSync(join(drive, 'changes'))).toHaveLength(2);
-  });
-
-  test('a withdrawn merged run takes its shards with it; a withdrawn shard leaves the merged run', () => {
-    for (const [part, left] of [['merged', 0], ['shards/s01', 1]] as const) {
-      const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), results = join(fresh('machine-a'), 'results');
-      wasteful('split', { dir: join(results, 'merged') });
-      const shard = wasteful('split', { dir: join(results, 'shards', 's01') });
-      const rows = readFileSync(join(shard, 'trials.jsonl'), 'utf8').split('\n').filter((l) => l && !l.includes('/t5/'));
-      writeFileSync(join(shard, 'trials.jsonl'), rows.join('\n') + '\n');
-      cpSync(join(results, part === 'merged' ? 'shards' : 'merged'), join(root, 'results', part === 'merged' ? 'shards' : 'merged'), { recursive: true });
-      expect(night(drive, root, MON).weekly.findings).toBe(1);
-      tell(drive, a, join(results, part), withdrawal);
-      night(drive, root, MON + DAY);
-      expect(exported(drive)).toHaveLength(left);
+    renameSync(dir, away);
+    for (const d of [1, 2, 3]) {
+      const n = night(drive, root, MON + d * DAY);
+      expect([ran(n), n.missing.map((m) => [m.run_id, m.since, m.gone, m.of, m.why, m.settled]), n.ok]).toEqual([['stays'], [['gone', '2026-12-22T09:30:00.000Z', 12, 12, 'its folder is gone', false]], false]);
+      expect(n.problems.join()).toContain('gone is missing since 2026-12-22');
     }
+    // Back under another name, it is not missing.
+    renameSync(away, join(root, 'found'));
+    expect(night(drive, root, MON + 4 * DAY)).toMatchObject({ ok: true, missing: [] });
+    // Some trials lost, an unreadable folder, a sealed one, and a withdrawal before the folder went.
+    const at = join(root, 'found'), text = readFileSync(join(at, 'trials.jsonl'), 'utf8'), manifest = readFileSync(join(at, 'manifest.json'), 'utf8');
+    keepTasks(at, /\/t[0-3]\//);
+    expect(night(drive, root, MON + 5 * DAY)).toMatchObject({ ok: false, missing: [{ gone: 4, of: 12, why: 'its folder no longer holds them', since: '2026-12-26T09:30:00.000Z' }] });
+    writeFileSync(join(at, 'trials.jsonl'), '{');
+    expect(night(drive, root, MON + 6 * DAY)).toMatchObject({ ok: false, unreadable: [at], missing: [{ gone: 12, of: 12, why: 'its folder cannot be read' }, { gone: 8, of: 8 }] });
+    writeFileSync(join(at, 'trials.jsonl'), text);
+    expect(night(drive, root, MON + 7 * DAY)).toMatchObject({ ok: true, missing: [] });
+    writeFileSync(join(at, 'manifest.json'), JSON.stringify({ ...JSON.parse(manifest), sealed: true }));
+    expect(night(drive, root, MON + 8 * DAY)).toMatchObject({ ok: true, missing: [{ why: 'its results are sealed now', settled: true }] });
+    writeFileSync(join(at, 'manifest.json'), manifest);
+    expect(night(drive, root, MON + 9 * DAY)).toMatchObject({ ok: true, missing: [] });
+    tell(drive, at, withdrawal);
+    rmSync(at, { recursive: true });
+    expect(night(drive, root, MON + 10 * DAY)).toMatchObject({ ok: true, missing: [{ why: 'withdrawn: withdrawn', settled: true }] });
+    expect(night(drive, root, MON + 11 * DAY)).toMatchObject({ ok: true, missing: [] });
   });
 
-  test('latest.json drops a withdrawn finding across a week change while another run waits, and gains nothing', () => {
-    const drive = fresh('drive'), root = fresh('nightly-root'), a = store(), dir = wasteful('last-week', { dir: join(root, 'last-week', 'results') });
-    expect(night(drive, root, MON).weekly).toMatchObject({ ran: true, week: '2026-W52', findings: 1, recalled: [] });
-    const lastWeek = readFileSync(join(drive, 'exports', '2026-W52.json'), 'utf8');
-    tell(drive, a, copyOf(dir), withdrawal);
-    wasteful('waiting', { dir: join(root, 'waiting', 'results'), model: 'anthropic:model-b' });
-    const next = night(drive, root, MON + 7 * DAY, { skill: () => null });
-    expect(next.weekly).toMatchObject({ ran: false, week: '2026-W53', skipped_reason: 'drain_incomplete', recalled: [join(drive, 'exports', 'latest.json')] });
-    expect(next.problems.join()).toContain('drain_incomplete');
-    expect(exported(drive)).toEqual([]);
-    expect(existsSync(join(drive, 'exports', '2026-W53.json'))).toBe(false);
-    expect(readFileSync(join(drive, 'exports', '2026-W52.json'), 'utf8')).toBe(lastWeek);
-    expect(night(drive, root, MON + 8 * DAY).weekly).toMatchObject({ ran: true, week: '2026-W53', findings: 1 });
-    // A record that cannot be read stops new exports, not the removal of what is known to be withdrawn.
-    tell(drive, a, copyOf(join(root, 'waiting', 'results')), withdrawal);
-    writeFileSync(join(drive, 'changes', 'torn.json'), '{');
-    wasteful('new', { dir: join(root, 'new', 'results'), model: 'anthropic:model-c' });
-    expect(night(drive, root, MON + 9 * DAY).weekly).toMatchObject({ ran: false, skipped_reason: 'change_record_unreadable', recalled: [join(drive, 'exports', 'latest.json'), join(drive, 'exports', '2026-W53.json')] });
-    expect(exported(drive)).toEqual([]);
+  test('a run that is corrected while its results are nowhere is both missing and awaited, and is late after a week', () => {
+    const [drive, root] = drives(), dir = wasteful('late', { dir: join(root, 'results') });
+    night(drive, root, MON);
+    const mine = copyOf(dir);
+    edit(mine);
+    const f = readFolders([mine]).folders[0]!;
+    recordChange(join(drive, 'changes'), f, { kind: 'current', producer: PRODUCERS.corrections }, MON + 1);
+    expect(night(drive, root, MON + DAY)).toMatchObject({ ok: true, awaiting: [{ run_id: 'late' }], missing: [] });
+    expect(night(drive, root, MON + 8 * DAY).problems).toEqual(['late has waited for its corrected results since 2026-12-21T09:30:00.001Z']);
+    rmSync(dir, { recursive: true });
+    expect(night(drive, root, MON + 9 * DAY)).toMatchObject({ missing: [] });
+    // Counted, corrected and removed between two nights.
+    const [d2, r2] = drives(), again = copyOf(wasteful('late'), join(r2, 'results'));
+    night(d2, r2, MON);
+    recordChange(join(d2, 'changes'), f, { kind: 'current', producer: PRODUCERS.corrections }, MON + 1);
+    rmSync(again, { recursive: true });
+    expect(night(d2, r2, MON + DAY)).toMatchObject({ ok: false, awaiting: [{ run_id: 'late' }], missing: [{ run_id: 'late', why: 'its corrected results are not here yet' }] });
+    copyOf(mine, join(r2, 'results'));
+    expect(night(d2, r2, MON + 2 * DAY)).toMatchObject({ ok: true, awaiting: [], missing: [], counted: [{ run_id: 'late' }] });
   });
 
-  test('runs that waited past the retention window are still read when their results are on disk', () => {
-    for (const [name, blocked] of [['paused', { enabled: () => false }], ['no-skill', { skill: () => null }]] as const) {
-      const drive = fresh(name), root = fresh(`${name}-root`);
-      wasteful(name, { dir: join(root, 'results') });
-      const first = night(drive, root, MON, blocked);
-      expect([first.weekly.ran, first.problems.some((p) => p.includes('still waiting (canonical_skill_unavailable)'))]).toEqual([false, name === 'no-skill']);
-      expect(night(drive, root, MON + 15 * DAY)).toMatchObject({ drained: { jobs: ['committed'] }, weekly: { ran: true, findings: 1 }, problems: [] });
+  test('no export is written while a change record cannot be read, a run waits or its results change meanwhile, and what is withdrawn still leaves the last one', () => {
+    const [drive, root] = drives(), dir = wasteful('last-week', { dir: join(root, 'last-week', 'results') });
+    night(drive, root, MON);
+    const before = readFileSync(join(drive, 'exports', 'weekly', '2026-W52.json'), 'utf8');
+    wasteful('waits', { dir: join(root, 'waits', 'results'), model: 'anthropic:model-b' });
+    const stuck = night(drive, root, MON + 7 * DAY, { skill: () => null });
+    expect([stuck.no_export, stuck.problems.join().includes('2 runs are still waiting (canonical_skill_unavailable'), exported(drive), existsSync(join(drive, 'exports', 'weekly', '2026-W53.json'))]).toEqual(['runs_waiting', true, [EFFORT], false]);
+    tell(drive, copyOf(dir), withdrawal);
+    expect(night(drive, root, MON + 8 * DAY, { enabled: () => false })).toMatchObject({ ok: true, no_export: 'consumer_disabled', dropped: [] });
+    expect(exported(drive)).toEqual([EFFORT]);
+    expect(night(drive, root, MON + 9 * DAY, { skill: () => null }).dropped).toEqual([EFFORT]);
+    const cut = handoffIn(drive), { sha256: digest, ...body } = cut;
+    expect([cut.findings, digest]).toEqual([[], sha256(canonicalJson(body))]);
+    expect(night(drive, root, MON + 10 * DAY).export!.support).toMatchObject({ [exported(drive)[0]!]: ['waits'] });
+    // A record from a producer the policy does not name is named and not followed; one that cannot be read stops the export.
+    recordChange(join(drive, 'changes'), readFolders([join(root, 'waits')]).folders[0]!, { kind: 'withdrawn', producer: 'stranger' });
+    expect(night(drive, root, MON + 11 * DAY)).toMatchObject({ ok: false, no_export: null, changes: { ignored: [expect.any(String)] }, counted: [{ run_id: 'waits' }] });
+    writeFileSync(join(drive, 'changes', 'torn.json'), '{"schema_version":1,"kind":"withdr');
+    const torn = night(drive, root, MON + 14 * DAY);
+    expect([torn.no_export, torn.export, torn.problems.join().includes('torn.json'), exported(drive).length, existsSync(join(drive, 'exports', 'weekly', '2027-W01.json'))]).toEqual(['change_record_unreadable', null, true, 1, false]);
+    tell(drive, join(root, 'waits', 'results'), withdrawal);
+    night(drive, root, MON + 15 * DAY);
+    expect(exported(drive)).toEqual([]);
+    expect(readFileSync(join(drive, 'exports', 'weekly', '2026-W52.json'), 'utf8')).toBe(before);
+    // Results that change while the job reads them.
+    const [d2, r2] = drives(), moving = wasteful('moving', { dir: join(r2, 'results') });
+    expect(night(d2, r2, MON, { skill: () => { edit(moving); return { sha256: SKILL_SHA256 }; } })).toMatchObject({ ok: false, no_export: 'results_changed_meanwhile' });
+    expect(night(d2, r2, MON + DAY)).toMatchObject({ ok: true, no_export: null });
+  });
+
+  test('of two nightly jobs the one that started later decides, whichever ends last, and a job cut short says so', () => {
+    const [drive, root] = drives(), dir = wasteful('raced', { dir: join(root, 'results') });
+    night(drive, root, MON);
+    let inner: ReturnType<typeof night> | null = null;
+    // The older job has read the results and the records when the newer one starts, reads a withdrawal and ends.
+    const outer = night(drive, root, MON + DAY, { skill: () => {
+      if (!inner) {
+        const open = readdirSync(join(drive, 'nights')).sort().at(-1)!;
+        expect(JSON.parse(readFileSync(join(drive, 'nights', open), 'utf8'))).toMatchObject({ finished: false, ok: false, problems: ['the job started and has not finished'] });
+        tell(drive, dir, withdrawal);
+        inner = night(drive, root, MON + DAY);
+      }
+      return { sha256: SKILL_SHA256 };
+    } });
+    expect([ran(outer), ran(inner!), exported(drive), exported(drive, '2026-W52')]).toEqual([['raced'], [], [], []]);
+    // The same with nothing withdrawn: the older job sees fewer runs and must not put its shorter list back.
+    const [d2, r2] = drives();
+    wasteful('one', { dir: join(r2, 'one', 'results') });
+    let newer = '';
+    night(d2, r2, MON, { skill: () => { if (!newer) { newer = '-'; wasteful('two', { dir: join(r2, 'two', 'results') }); night(d2, r2, MON); newer = readFileSync(join(d2, 'exports', 'weekly', 'latest.json'), 'utf8'); } return { sha256: SKILL_SHA256 }; } });
+    expect([readFileSync(join(d2, 'exports', 'weekly', 'latest.json'), 'utf8') === newer, handoffIn(d2).findings[0]!.recurring]).toEqual([true, true]);
+    // The newer job ends between the older one's look at the nights and its write.
+    const [d3, r3] = drives();
+    wasteful('one', { dir: join(r3, 'one', 'results') });
+    night(d3, r3, MON);
+    rmSync(join(d3, 'exports'), { recursive: true });
+    let raced = false;
+    publish(d3, '2026-W52', () => { if (!raced) { raced = true; wasteful('two', { dir: join(r3, 'two', 'results') }); night(d3, r3, MON + DAY); } return policy(); });
+    expect([handoffIn(d3).findings[0]!.recurring, handoffIn(d3, '2026-W52').findings[0]!.recurring]).toEqual([true, true]);
+  });
+
+  test('an analysis that breaks, a torn night file and old nights: each is said, and the lists that are needed stay', () => {
+    const [drive, root] = drives(), dir = wasteful('kept', { dir: join(root, 'results') });
+    const first = night(drive, root, MON);
+    const broken = night(drive, root, MON + DAY, { skill: () => { throw new Error('no disk'); } });
+    expect([broken.finished, broken.problems.at(-1), exported(drive)]).toEqual([false, 'the job stopped: no disk', [EFFORT]]);
+    renameSync(dir, join(drive, 'away'));
+    for (let i = 0; i < 16; i++) night(drive, root, MON + 2 * DAY + i, { skill: () => null, enabled: () => { throw new Error('no disk'); } });
+    expect(readdirSync(join(drive, 'nights')).length).toBe(18);
+    // Sixteen failed nights later the last good list is still the one compared with.
+    const n = night(drive, root, MON + 3 * DAY, { enabled: () => false });
+    expect(n.missing.map((m) => m.run_id)).toEqual(['kept']);
+    const names = readdirSync(join(drive, 'nights'));
+    expect([names.length, names.includes(first.file!.split('/').at(-1)!)]).toEqual([15, true]);
+    writeFileSync(n.file!, '{"schema_version":1,');
+    expect(night(drive, root, MON + 4 * DAY).problems.join()).toContain('the last night files could not be read');
+    expect(night(drive, root, MON + 5 * DAY).problems.join()).not.toContain('night files');
+    // A clock that is behind does not put a job before one it can see.
+    expect(night(drive, root, MON).file! > n.file!).toBe(true);
+    writeFileSync(join(drive, 'exports', 'weekly', 'latest.json'), 'damaged');
+    renameSync(join(drive, 'away'), dir);
+    expect([night(drive, root, MON + 6 * DAY).ok, exported(drive)]).toEqual([true, [EFFORT]]);
+  });
+
+  test('a dry run writes nothing, and sealed results are not opened', () => {
+    const [drive, root] = drives(), dir = wasteful('sealed-1', { dir: join(root, 'results'), manifest: { sealed: true } });
+    writeFileSync(join(dir, 'trials.jsonl'), 'not to be parsed');
+    wasteful('open-1', { dir: join(root, 'open', 'results') });
+    const n = night(drive, root, MON, { dryRun: true });
+    expect([ran(n), n.left_out.map((l) => [l.run_id, l.why.split(' ')[0]]), n.unreadable, n.file, existsSync(drive)]).toEqual([['open-1'], [['sealed-1', 'sealed']], [], null, false]);
+  });
+
+  test('a cloned machine shares its original\'s state and overwrites nothing on the drive, and a slow clock does not put a record behind one its writer saw', () => {
+    const [drive, root] = drives(), state = fresh('original'), clone = fresh('clone'), dir = wasteful('cloned', { dir: join(root, 'results') });
+    const s = new DiscoveryStore(state); put(s, dir); s.close();
+    cpSync(state, clone, { recursive: true });
+    tell(drive, dir, withdrawal, state);
+    const first = hashes(join(drive, 'changes'));
+    onMachine(drive, clone, () => { notifyTerminal(dir, { stopped: false, new_trials: true }, () => {}); });
+    expect([hashes(join(drive, 'changes')), readdirSync(drive)]).toEqual([first, ['changes']]);
+    tell(drive, dir, withdrawal, clone);
+    expect(hashes(join(drive, 'changes'))).toMatchObject(first);
+    const times = () => readChanges(join(drive, 'changes'), policy()).of.get('cloned')!.map((c) => Date.parse(c.at_utc)), newest = times()[0]!;
+    recordChange(join(drive, 'changes'), readFolders([dir]).folders[0]!, { kind: 'withdrawn', producer: PRODUCERS.corrections }, 0);
+    expect(times()).toEqual([newest + 1, newest, expect.any(Number)]);
+    expect(night(drive, root, MON)).toMatchObject({ changes: { read: 3 }, counted: [] });
+  });
+
+  test('random runs, copies, corrections and withdrawals: the answer is the written rule\'s, whatever order the files arrived in and whatever earlier nights held', () => {
+    // The reference works on what the test did, not on digests: v stands for the results' content, logs for the tool-call logs' (0: none).
+    interface Copy { place: string; base: string; key: string; trials: number[]; v: number; logs: number }
+    interface Word { kind: 'withdrawn' | 'current'; t: number; copy: Copy }
+    const PLACES: Array<[string, string]> = [['results', ''], ['results/merged', ''], ['results/shards/s01', ':shards:s01'], ['spare', ':spare'], ['results/reread', ':reread']];
+    const SETS = [[0, 1, 2, 3], [0, 1], [2, 3], [1, 2], [0, 1, 2]];
+    const bytes = (a: Copy, b: Copy) => a.v === b.v && a.trials.join() === b.trials.join() && (a.logs === b.logs || !a.logs || !b.logs);
+    function verdict(copy: Copy, words: Word[]): Word | null {
+      const heard: Word[] = [];
+      for (const w of words) if (w.copy.base === copy.base && (w.copy.key === copy.key || w.copy.trials.some((x) => copy.trials.includes(x)))) heard.push(w);
+      heard.sort((a, b) => b.t - a.t);
+      if (!heard.length) return null;
+      const last = heard[0]!;
+      if (last.kind === 'withdrawn') return last;
+      for (const w of heard) { if (w.kind === 'current' && bytes(w.copy, last.copy)) continue; if (w.kind === 'withdrawn' && bytes(w.copy, last.copy)) return w; break; }
+      if (!last.copy.logs) for (const w of heard) if (w.kind === 'current' && w.copy.logs && bytes(w.copy, last.copy)) return w;
+      return last;
     }
-    // One the older rule already gave up on is read again.
-    const s = store(), root = fresh('given-up'), dir = wasteful('given-up', { dir: join(root, 'results') });
-    put(s, dir, { now: MON });
-    expect(drain({ store: s, ...ready, now: () => MON + 15 * DAY }).jobs).toEqual(['unknown']);
-    expect(runMaintenance({ store: s, roots: [root], now: MON + 16 * DAY, ...ready }).drained?.jobs).toEqual(['committed']);
-  });
+    const fine = (copy: Copy, words: Word[]) => { const w = verdict(copy, words); return !w || (w.kind === 'current' && bytes(w.copy, copy)); };
+    function expected(copies: Copy[], words: Word[]) {
+      const rank = (c: Copy) => [9 - c.trials.length, c.logs ? 0 : 1, c.place.length].map((x) => String(x).padStart(3, '0')).join() + c.place;
+      const taken: Copy[] = [];
+      for (const c of copies.filter((x) => fine(x, words)).sort((a, b) => (rank(a) < rank(b) ? -1 : 1))) if (!taken.some((k) => k.base === c.base && (k.key === c.key || c.trials.every((x) => k.trials.includes(x))))) taken.push(c);
+      const due = words.filter((w) => w.kind === 'current' && verdict(w.copy, words) === w && !copies.some((c) => c.base === w.copy.base && bytes(c, w.copy) && (!w.copy.logs || c.logs === w.copy.logs)));
+      return { counted: taken.map((c) => `${c.base}/${c.place}`).sort(), awaiting: due.map((w) => w.copy.key).sort() };
+    }
+    const build = (dir: string, c: Copy) => {
+      rmSync(join(dir, 'trials.jsonl'), { force: true }); rmSync(join(dir, 'trials'), { recursive: true, force: true });
+      const run = (requests: number) => Array.from({ length: 4 }, (_, i) => [{ requests, ...(c.logs && c.trials.includes(i) ? { calls: c.logs === 1 ? ['a', 'b'] : ['a', 'c'] } : {}) }]);
+      keepTasks(makeRun({ runId: c.base, dir, arms: { alpha: run(12), beta: run(4) } }), new RegExp(`/t[${c.trials.join('')}]/`));
+      writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8').replaceAll('"wall_ms":1', `"wall_ms":${c.v}`));
+    };
+    const seen = { counted: 0, awaiting: 0, ruled: 0 };
+    for (let seed = 1; seed <= 150; seed++) {
+      let x = seed * 2_654_435_761 >>> 0;
+      const rnd = (k: number) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % k; };
+      const shuffle = <T>(xs: T[]): T[] => { const a = [...xs]; for (let i = a.length - 1; i > 0; i--) { const j = rnd(i + 1); [a[i], a[j]] = [a[j]!, a[i]!]; } return a; };
+      const root = fresh('rand-root'), drive = fresh('rand-drive'), words: Word[] = [], files: Array<{ name: string; text: string }> = [];
+      const disk = new Map<string, Copy>(), machines: Copy[] = [];
+      const make = (): Copy => { const base = `r${rnd(2)}`, [place, tail] = PLACES[rnd(PLACES.length)]!; return { place, base, key: base + tail, trials: SETS[rnd(SETS.length)]!, v: 1 + rnd(2), logs: rnd(3) }; };
+      for (let step = 0, t = 1_000; step < 4 + rnd(8); step++) {
+        const c = rnd(3) && machines.length ? { ...machines[rnd(machines.length)]!, ...[{}, {}, { v: 1 + rnd(2) }, { logs: rnd(3) }][rnd(4)] } : make();
+        machines.push(c);
+        const act = rnd(4);
+        if (act < 2) disk.set(`${c.base}/${c.place}`, c);
+        else {
+          const from = fresh('rand-machine');
+          build(join(from, c.base, c.place), c);
+          const changes = fresh('rand-changes'), file = recordChange(changes, { ...readFolders([from]).folders[0]! }, { kind: act === 2 ? 'current' : 'withdrawn', producer: PRODUCERS.corrections }, t += 1 + rnd(3));
+          files.push({ name: file.split('/').at(-1)!, text: readFileSync(file, 'utf8') });
+          words.push({ kind: act === 2 ? 'current' : 'withdrawn', t, copy: c });
+        }
+      }
+      const want = expected([...disk.values()], words), answers: string[] = [];
+      for (let order = 0; order < 3; order++) {
+        rmSync(root, { recursive: true, force: true }); rmSync(join(drive, 'changes'), { recursive: true, force: true });
+        const arrivals = shuffle([...[...disk].map(([at, c]) => () => build(join(root, at), c)), ...files.map((f) => () => writePrivateAtomic(join(drive, 'changes', f.name), f.text))]);
+        const look = rnd(arrivals.length + 1);
+        // On the third pass a whole night runs somewhere in the middle, so earlier nights held something else.
+        arrivals.forEach((put, i) => { if (order === 2 && seed % 6 === 0 && i === look) night(drive, root, MON); put(); });
+        const found = readFolders([root]), changes = readChanges(join(drive, 'changes'), policy()), got = choose(found.folders, changes);
+        const full = order === 2 && seed % 6 === 0 ? night(drive, root, MON + DAY) : null;
+        const short = (dir: string) => dir.slice(root.length + 1);
+        expect({ seed, counted: got.counted.map((f) => short(f.dir)).sort(), awaiting: awaited(changes, found.folders).map((w) => w.run_id).sort() }).toEqual({ seed, ...want });
+        answers.push(JSON.stringify([got.counted.map((f) => [short(f.dir), f.evidence_digest]), got.left_out, got.problems, awaited(changes, found.folders)]));
+        if (full) {
+          expect(full.counted.map((r) => short(r.dir)).sort()).toEqual(want.counted);
+          expect(full.export!.support[EFFORT] ?? []).toEqual(full.counted.filter((r) => r.findings.includes(EFFORT)).map((r) => r.run_id));
+        }
+      }
+      expect(new Set(answers).size).toBe(1);
+      seen.counted += want.counted.length; seen.awaiting += want.awaiting.length; seen.ruled += [...disk.values()].filter((c) => !fine(c, words)).length;
+    }
+    for (const n of Object.values(seen)) expect(n).toBeGreaterThan(40);
+  }, 120_000);
 
-  test('a limited run does not close the week, and the state is saved before the export', () => {
-    const drive = fresh('drive'), root = fresh('root');
-    for (const id of ['lim-1', 'lim-2']) wasteful(id, { dir: join(root, id, 'results') });
-    expect(night(drive, root, MON, { limit: 1 })).toMatchObject({ reconciled: { queued: ['lim-1'], limited: ['lim-2'] }, weekly: { ran: false, skipped_reason: 'drain_incomplete' } });
-    expect(() => night(drive, root, MON, { publish: () => { throw new Error('changed while this job ran'); } })).toThrow('changed while');
-    expect(existsSync(join(drive, 'exports', 'latest.json'))).toBe(false);
-    expect(night(drive, root, MON)).toMatchObject({ reconciled: { queued: ['lim-2'], limited: [] }, weekly: { ran: true, findings: 1, recurring: 1 } });
-  });
-
-  test('on one machine: the hook and the worker save the snapshot, a withdrawal reaches the nightly command, and consumer off stops it', async () => {
+  test('on one machine: the commands leave a record and say where, the nightly command reads it, and one switch stops every machine', () => {
     // The default state directory refuses scratch, so this machine's home is a folder under the real one.
-    const home = mkdtempSync(join(homedir(), '.he-discovery-test-')), shared = join(home, '.capy', 'drive', 'project-evals', 'discovery'), snapshot = join(shared, 'nightly.sqlite');
+    const home = mkdtempSync(join(homedir(), '.he-discovery-test-')), shared = join(home, '.capy', 'drive', 'project-evals', 'discovery');
     try {
       mkdirSync(dirname(shared), { recursive: true });
       const root = join(home, 'runs'), dir = wasteful('hooked', { dir: join(root, 'results') });
-      const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: home, HARNESS_DISCOVERY: 'on', HARNESS_DISCOVERY_SKILL: canonical ? join(canonical, 'SKILL.md') : join(home, 'none') };
-      const cli = (script: string, ...args: string[]) => spawnSync(process.execPath, ['--no-install', join(ROOT, script), ...args], { encoding: 'utf8', env });
-      // No worker of its own, so nothing writes to this home after the test removes it.
-      const quietly = <T>(fn: () => T): T => { env.HARNESS_DISCOVERY = 'enqueue-only'; try { return fn(); } finally { env.HARNESS_DISCOVERY = 'on'; } };
-      const withdraw = () => quietly(() => cli('scripts/corrections/notify-discovery.ts', '--results', dir, '--kind', 'invalidation', '--reason', 'withdrawn'));
-      const newest = () => [...readChanges(join(shared, 'changes'), policy()).newest.values()].flat().map((c) => [c.kind, c.producer_id]);
-      const nightly = () => cli('scripts/discovery/maintain.ts', '--snapshot', snapshot, '--root', root, '--now', '2026-12-21T09:30:00Z');
-      const status = () => JSON.parse(readFileSync(join(shared, 'nightly-status.json'), 'utf8')) as { ok: boolean; problems: string[]; weekly: { skipped_reason: string | null } };
-      expect(cli('scripts/corrections/notify-discovery.ts', '--results', dir, '--kind', 'retrospective').status).toBe(0);
-      const file = join(shared, 'machines', readdirSync(join(shared, 'machines')).find((f) => f.endsWith('.sqlite'))!);
-      const saved = () => { const c = openSnapshot(file); try { return [c.store.jobs().length, c.store.records().length]; } finally { c.close(); } };
-      const want = [1, canonical ? 1 : 0];
-      for (let i = 0; i < 100 && saved().join() !== want.join(); i++) await Bun.sleep(100);
-      expect(saved()).toEqual(want);
+      const env: Record<string, string> = { PATH: process.env.PATH ?? '', HOME: home, HARNESS_DISCOVERY_SKILL: canonical ? join(canonical, 'SKILL.md') : join(home, 'none') };
+      const cli = (mode: string, script: string, ...args: string[]) => spawnSync(process.execPath, ['--no-install', join(ROOT, script), ...args], { encoding: 'utf8', env: { ...env, HARNESS_DISCOVERY: mode } });
+      const report = (kind: string) => cli('enqueue-only', 'scripts/corrections/notify-discovery.ts', '--results', dir, '--kind', kind, ...(kind === 'invalidation' ? ['--reason', 'withdrawn'] : []));
+      const nightly = () => cli('on', 'scripts/discovery/maintain.ts', '--root', root), out = () => JSON.parse(nightly().stdout) as Record<string, unknown>;
       const first = nightly();
-      expect([first.status, status().ok]).toEqual(canonical ? [0, true] : [1, false]);
-      if (!canonical) { expect(first.stderr).toContain('canonical_skill_unavailable'); expect(status().problems.join()).toContain('still waiting'); }
-      expect(cli('runner/discovery/worker.ts', 'consumer', 'off').stdout).toContain('the nightly job');
-      expect(sharedDir({}, home)).toBe(shared);
-      expect(JSON.parse(nightly().stdout)).toMatchObject({ drained: { disabled: true } });
-      expect(cli('runner/discovery/worker.ts', 'consumer', 'on').status).toBe(0);
-      expect(withdraw().status).toBe(0);
-      expect(JSON.parse(nightly().stdout)).toMatchObject({ changes: { read: 1, withdrawn: 1 }, weekly: { findings: 0 }, problems: [] });
-      expect(exportedIn(join(shared, 'exports', 'weekly'))).toEqual([]);
-      // A correction, then the runner's own hook after a resumed run added trials: each leaves a record too.
+      expect([first.status, JSON.parse(first.stdout)]).toEqual(canonical ? [0, expect.objectContaining({ ok: true, counted: 1, findings: 1 })] : [1, expect.objectContaining({ ok: false, no_export: 'runs_waiting' })]);
+      const local = join(home, '.local', 'state', 'harness-evals', 'discovery');
+      expect(cli('on', 'runner/discovery/worker.ts', 'consumer', 'off').stdout).toContain(`the nightly job (${shared})`);
+      expect([existsSync(join(shared, 'consumer-disabled')), existsSync(join(local, 'consumer-disabled')), out().no_export]).toEqual([true, false, 'consumer_disabled']);
+      expect(consumerEnabled(local, sharedDir({}, home))).toBe(false);
+      mkdirSync(local, { recursive: true });
+      writeFileSync(join(local, 'consumer-disabled'), '');
+      expect(cli('on', 'runner/discovery/worker.ts', 'consumer', 'on').status).toBe(0);
+      expect([existsSync(join(shared, 'consumer-disabled')), existsSync(join(local, 'consumer-disabled'))]).toEqual([false, false]);
+      expect(report('retrospective').stdout).not.toContain('recorded for the nightly job');
+      const withdrawn = report('invalidation');
+      expect([withdrawn.status, withdrawn.stdout.includes(`recorded for the nightly job in ${join(shared, 'changes')}`)]).toEqual([0, true]);
+      expect(out()).toMatchObject({ counted: 0, findings: 0, problems: [], changes: { read: 1 } });
       edit(dir);
-      expect(quietly(() => cli('scripts/corrections/notify-discovery.ts', '--results', dir, '--kind', 'correction')).status).toBe(0);
-      expect(newest()).toEqual([['current', PRODUCERS.corrections], ['withdrawn', PRODUCERS.corrections]]);
-      expect(JSON.parse(nightly().stdout)).toMatchObject({ changes: { read: 2, awaiting: [] }, reconciled: { changed: [], queued: ['hooked'] } });
-      edit(dir);
-      quietly(() => spawnSync(process.execPath, ['--no-install', '-e', `const { notifyTerminal } = await import(${JSON.stringify(join(ROOT, 'runner/discovery/enqueue.ts'))}); notifyTerminal(${JSON.stringify(dir)}, { stopped: false, new_trials: true }, () => {});`], { env }));
-      expect(newest()[0]).toEqual(['current', PRODUCERS.runner]);
-      // Trials added since the run was registered are in the withdrawal too.
-      writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8') + '{"trial_id":"hooked/late"}\n');
-      expect(withdraw().status).toBe(0);
-      expect([...readChanges(join(shared, 'changes'), policy()).newest.values()].flat().map((c) => c.trials.length)).toEqual([13, 12, 12, 12]);
-      writeFileSync(snapshot, 'damaged '.repeat(400));
-      expect(nightly().status).toBe(1);
-      expect(status()).toMatchObject({ ok: false, weekly: null });
+      expect(report('correction').status).toBe(0);
+      expect(out()).toMatchObject({ counted: 1, awaiting: [], changes: { read: 2 } });
       // A withdrawal that could not be saved where the nightly job reads it says so.
       rmSync(join(shared, 'changes'), { recursive: true });
       writeFileSync(join(shared, 'changes'), 'in the way');
-      const unsaved = withdraw();
+      const unsaved = report('invalidation');
       expect([unsaved.status, unsaved.stdout.includes('the nightly job does not know of this invalidation')]).toEqual([1, true]);
+      expect(nightly().status).toBe(1);
+      rmSync(dirname(shared), { recursive: true });
+      expect(nightly()).toMatchObject({ status: 2, stderr: expect.stringContaining('no project drive is mounted') });
     } finally { rmSync(home, { recursive: true, force: true }); }
   }, 60_000);
-  const exportedIn = (dir: string) => (JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8')) as Handoff).findings;
 });
