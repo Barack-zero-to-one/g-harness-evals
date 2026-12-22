@@ -146,7 +146,7 @@ const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The harnesses a cell may run at another effort than pin.json's (frontier_settings.py EFFORT_HARNESSES), and the levels a
  *  harness has not been seen sending to a provider (EFFORT_NOT_CARRIED). */
 export const EFFORT_HARNESSES = ['claude-code', 'codex', 'hermes', 'openclaw', 'pi', 'gemini-cli', 'qm'] as const;
-export const EFFORT_NOT_CARRIED: Readonly<Record<string, readonly string[]>> = { 'pi google': ['xhigh', 'max'], 'hermes google': ['xhigh', 'max'], 'openclaw google': ['xhigh', 'max'] };
+export const EFFORT_NOT_CARRIED: Readonly<Record<string, readonly string[]>> = { 'hermes openai': ['max'], 'pi google': ['xhigh', 'max'], 'hermes google': ['xhigh', 'max'], 'openclaw google': ['xhigh', 'max'] };
 
 /** Refuses with HE-FRONTIER-017 a cell effort its model does not document or its harness cannot send. */
 export function checkCellEffort(c: Pick<Cell, 'id' | 'harness' | 'model' | 'effort'>, pin: Pick<FrontierPin, 'effort'>): void {
