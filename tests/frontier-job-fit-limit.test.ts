@@ -1,13 +1,14 @@
 // The $40 limit of docs/benchmarks/2026-12-frontier-job-fit holds for the whole study, however often it is started. The controller, the
 // ledgers and the metering proxies are the real ones; only the harnesses and the model are stand-ins, and every worker spends until
 // it is refused. JOB_FIT_TREE=<another checkout> runs the same cases on that checkout.
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readLedgerRunSpend } from '../runner/ledger/budget-ledger.ts';
 import { CAP_USD, MACHINES_USD } from '../scripts/frontier-job-fit/cost.ts';
-import { spentUsd, type State } from '../scripts/frontier-job-fit/run.ts';
+import { PAID_LOCK, spentUsd, type State } from '../scripts/frontier-job-fit/run.ts';
 
 const TREE = resolve(process.env.JOB_FIT_TREE ?? join(import.meta.dir, '..')), WORKER = join(import.meta.dir, 'fixtures/frontier-job-fit/worker.ts');
 
@@ -31,6 +32,13 @@ function study() {
   const sum = (all: Array<{ usd: number }>) => all.reduce((n, l) => n + l.usd, 0);
   return {
     one: folders[0]!, two: folders[1]!, lock, start,
+    /** The command of a paid run, with this HOME. It can pay for nothing: git, bun, bash and docker are stand-ins, and it gets no key. */
+    paid(folder: string, home: string, ...more: string[]) {
+      const git = join(bin, 'git'), commit = 'a'.repeat(40);
+      if (!existsSync(git)) { writeFileSync(git, `#!/bin/sh\ncase "$1" in rev-parse) echo ${commit} ;; branch) echo '  origin/approved' ;; esac\n`); chmodSync(git, 0o755); }
+      mkdirSync(join(root, home), { recursive: true });
+      return Bun.spawn([process.execPath, runner, '--out', folder, '--commit', commit, ...more], { env: { PATH: bin, HOME: join(root, home) }, stdout: 'ignore', stderr: 'pipe' });
+    },
     /** Creates the study for its first folder. A checkout from before that step created it at the first start. */
     async create() { if (readFileSync(runner, 'utf8').includes("'--create'")) expect(await start(folders[0]!, '--create').exited).toBe(0); },
     /** Waits until a worker has spent this much. */
@@ -98,5 +106,24 @@ describe('the whole study stays at or under $40 when each worker spends all it m
     const r = await s.total('lock file deleted, then another folder', [a, s.start(s.two)]);
     holds(r);
     expect(r.refused).toBe(1);
+  }, 240_000);
+  // Uses the real place of the paid lock file, so it steps aside when a study is there and removes only its own file.
+  test.skipIf(existsSync(PAID_LOCK))('a paid study, then another one in another folder with another HOME', async () => {
+    const s = study();
+    try {
+      expect(await s.paid(s.one, 'home-a', '--create').exited).toBe(0);
+      const a = s.paid(s.one, 'home-a');
+      await a.exited;
+      const again = await s.paid(s.two, 'home-b', '--create').exited;
+      const r = await s.total('paid commands, another HOME', [a, s.paid(s.two, 'home-b')]);
+      holds(r);
+      expect([again, r.refused]).toEqual([1, 1]);
+    } finally {
+      if (existsSync(PAID_LOCK)) {
+        const db = new Database(PAID_LOCK, { readonly: true }), mine = (db.query('SELECT out FROM study').get() as { out: string }).out === s.one;
+        db.close();
+        if (mine) rmSync(PAID_LOCK);
+      }
+    }
   }, 240_000);
 });

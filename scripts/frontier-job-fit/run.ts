@@ -7,14 +7,13 @@
 // Before each block it adds up what every earlier block spent, by their ledgers, and gives the block's metering proxy a lease of what
 // is left, so no request can pass the limit. It starts no block whose projected cost, or whose first requests, do not fit. After batch
 // 1 it applies the stop rule to each kind of work. <out>/blocks.json lists every started block. Run again with the same --out, it goes
-// on after the last started block and never repeats one. --create makes the study's lock file, ~/.frontier-job-fit.lock for a paid
+// on after the last started block and never repeats one. --create makes the study's lock file, PAID_LOCK for a paid
 // run, and blocks.json, once and for one folder. A start holds that lock file and never makes either: if one is missing or empty, it
 // refuses, because the study may have spent money already. A block that was cut off is closed first, so a worker left over from it can
 // spend nothing more.
 import { Database } from 'bun:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { closeRun, initLedger, readLedgerRunKeySpends, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { CAPTURE_RUN_PREFIX } from '../../runner/trial/capture.ts';
@@ -24,6 +23,8 @@ import { CAP_USD, MACHINES_USD } from './cost.ts';
 import { BLOCKS, cellId, FIRST_REQUEST_TOKENS, harnessOf, MAX_OUTPUT_TOKENS, MODELS, NAMES, preregOf, REPO, STUDY, VERSIONS, type Block, type Kind, type ModelName } from './plan.ts';
 import { goOn } from './rule.ts';
 
+/** One place on the machine for every user and every HOME, on the disk and not in /tmp, which a restart empties. */
+export const PAID_LOCK = '/var/tmp/frontier-job-fit.lock';
 export const OPENCLAW_IMAGE = `harness-eval/openclaw:${VERSIONS.openclaw}`;
 /** The rented machine deletes itself 8 hours after it starts, so no block starts in its last 2 hours. */
 export const LAST_START_HOURS = 6;
@@ -267,7 +268,7 @@ async function main(argv: string[]) {
   if ((only || flag('--lock')) && !fake) throw new Error('--only and --lock are for --fake');
   const problem = fake ? null : commitProblem(flag('--commit'));
   if (problem) { console.error(problem); return 2; }
-  const lock = fake ? resolve(flag('--lock') ?? `${out}.lock`) : join(homedir(), '.frontier-job-fit.lock');
+  const lock = fake ? resolve(flag('--lock') ?? `${out}.lock`) : PAID_LOCK;
   if (argv.includes('--create')) {
     create(lock, out);
     mkdirSync(out, { recursive: true });
