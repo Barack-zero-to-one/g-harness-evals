@@ -10,12 +10,14 @@
  * upstream test fixtures containing key-shaped test strings) are skipped
  * untouched. Plain-text .git metadata (config, COMMIT_EDITMSG, FETCH_HEAD,
  * packed-refs, description, MERGE_MSG, logs/**) is also scanned so tokens in
- * remote URLs or commit logs are never left behind. Never deletes parent or
- * session directories.
+ * remote URLs or commit logs are never left behind. Gzip files are decompressed
+ * under a size cap, scanned with the same rules and recompressed; one that cannot
+ * be read in full is quarantined. Never deletes parent or session directories.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   lstatSync,
@@ -28,6 +30,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { ALLOW, TOKEN_PATTERNS } from '../scripts/publish-audit.ts';
 
 export type SanitizeMode = 'redact' | 'quarantine';
@@ -51,7 +54,12 @@ export interface SanitizeWorkspaceOptions {
   extraPatterns?: Record<string, RegExp>;
   /** Directory basenames to skip completely while walking (default: empty; .git is walked selectively for plain-text metadata). */
   skipDirs?: ReadonlySet<string>;
+  /** Largest decompressed size, in bytes, a gzip file may reach before it is treated as unreadable (default: 64 MiB). */
+  maxGzipBytes?: number;
 }
+
+/** Why a gzip file could not be read in full: bad or truncated data, past maxGzipBytes, wrapped in more than MAX_GZIP_LAYERS gzips, or binary data under a .gz name. */
+export type GzipProblem = 'corrupt' | 'oversized' | 'nested_too_deep' | 'not_gzip';
 
 export interface SanitizedFileRecord {
   relPath: string;
@@ -60,6 +68,8 @@ export interface SanitizedFileRecord {
   valueNames: string[];
   spanCount: number;
   quarantinedTo?: string;
+  /** Set when a gzip file was quarantined because its contents could not be checked. */
+  gzipProblem?: GzipProblem;
 }
 
 export interface SanitizeWorkspaceReport {
@@ -90,6 +100,8 @@ export interface WorkspaceScanReport {
 }
 
 const DEFAULT_SKIP_DIRS = new Set<string>();
+const DEFAULT_MAX_GZIP_BYTES = 64 * 1024 * 1024;
+const MAX_GZIP_LAYERS = 4;
 const GIT_TEXT_METADATA_FILES = new Set([
   'config',
   'COMMIT_EDITMSG',
@@ -246,11 +258,19 @@ function isUnchangedBaseBlob(relPath: string, buf: Buffer, base: ResolvedBaseBlo
   return false;
 }
 
+interface TextScan {
+  matched: boolean;
+  patterns: string[];
+  valueNames: string[];
+  spanCount: number;
+  redactedText: string;
+}
+
 function scanAndRedactText(
   text: string,
   patterns: Record<string, RegExp>,
   secretValues: Record<string, string>,
-): { matched: boolean; patterns: string[]; valueNames: string[]; spanCount: number; redactedText: string } {
+): TextScan {
   const matchedPatterns = new Set<string>();
   const matchedValues = new Set<string>();
   let spanCount = 0;
@@ -286,6 +306,49 @@ function scanAndRedactText(
     spanCount,
     redactedText: redacted,
   };
+}
+
+interface FileInspection extends TextScan {
+  /** The match cannot be redacted in place (binary or non-UTF-8 bytes, or a gzip header). */
+  binary: boolean;
+  /** How many gzip layers wrap redactedText. */
+  gzipLayers: number;
+  gzipProblem?: GzipProblem;
+}
+
+function isGzip(buf: Buffer): boolean {
+  return buf.length >= 3 && buf[0] === 0x1f && buf[1] === 0x8b && buf[2] === 0x08;
+}
+
+/** Scan a file's bytes, looking inside gzip data (recognised by its magic bytes, whatever the file is called). */
+function inspectFile(
+  relPath: string,
+  buf: Buffer,
+  patterns: Record<string, RegExp>,
+  secretValues: Record<string, string>,
+  maxGzipBytes: number,
+): FileInspection {
+  let content = buf;
+  let gzipLayers = 0;
+  let wrapperMatch: TextScan | undefined;
+  while (isGzip(content)) {
+    // A gzip header can carry a file name or comment in the clear, so the compressed bytes are scanned too.
+    const wrapper = scanAndRedactText(content.toString('latin1'), patterns, secretValues);
+    if (wrapper.matched) wrapperMatch ??= wrapper;
+    if (gzipLayers === MAX_GZIP_LAYERS) return { ...wrapper, binary: true, gzipLayers, gzipProblem: 'nested_too_deep' };
+    try {
+      content = gunzipSync(content, { maxOutputLength: maxGzipBytes });
+    } catch (err) {
+      const oversized = (err as NodeJS.ErrnoException)?.code === 'ERR_BUFFER_TOO_LARGE';
+      return { ...wrapper, binary: true, gzipLayers, gzipProblem: oversized ? 'oversized' : 'corrupt' };
+    }
+    gzipLayers += 1;
+  }
+  const binary = isBinaryOrNonUtf8(content);
+  const res = scanAndRedactText(content.toString(binary ? 'latin1' : 'utf8'), patterns, secretValues);
+  if (binary && gzipLayers === 0 && /\.t?gz$/i.test(relPath)) return { ...res, binary, gzipLayers, gzipProblem: 'not_gzip' };
+  if (!res.matched && wrapperMatch) return { ...wrapperMatch, binary: true, gzipLayers };
+  return { ...res, binary, gzipLayers };
 }
 
 function walkWorkspaceFiles(
@@ -386,13 +449,14 @@ function walkWorkspaceFiles(
 
 /** Read-only workspace secret scan: reports matched files and pattern/value names without mutating disk or printing secrets. */
 export function scanWorkspaceForSecrets(
-  opts: Pick<SanitizeWorkspaceOptions, 'rootDir' | 'baseRepoDir' | 'baseRef' | 'baseBlobHashes' | 'secretValues' | 'extraPatterns' | 'skipDirs'>,
+  opts: Pick<SanitizeWorkspaceOptions, 'rootDir' | 'baseRepoDir' | 'baseRef' | 'baseBlobHashes' | 'secretValues' | 'extraPatterns' | 'skipDirs' | 'maxGzipBytes'>,
 ): WorkspaceScanReport {
   const rootAbs = resolve(opts.rootDir);
   const baseBlobs = resolveBaseBlobs(rootAbs, opts);
   const patterns: Record<string, RegExp> = { ...TOKEN_PATTERNS, ...(opts.extraPatterns ?? {}) };
   const secretValues = opts.secretValues ?? {};
   const skipDirs = opts.skipDirs ?? DEFAULT_SKIP_DIRS;
+  const maxGzipBytes = opts.maxGzipBytes ?? DEFAULT_MAX_GZIP_BYTES;
 
   const report: WorkspaceScanReport = {
     rootDir: rootAbs,
@@ -419,16 +483,15 @@ export function scanWorkspaceForSecrets(
         report.skipped_base_blobs += 1;
         return;
       }
-      const binary = isBinaryOrNonUtf8(buf);
-      const text = buf.toString(binary ? 'latin1' : 'utf8');
-      const res = scanAndRedactText(text, patterns, secretValues);
+      const res = inspectFile(rel, buf, patterns, secretValues, maxGzipBytes);
+      if (res.gzipProblem) report.unreadable_files += 1;
       if (res.matched) {
         report.matches.push({
           relPath: rel,
           patterns: res.patterns,
           valueNames: res.valueNames,
           spanCount: res.spanCount,
-          binary,
+          binary: res.binary,
         });
       }
     },
@@ -445,6 +508,7 @@ export function scanWorkspaceForSecrets(
  * - Unchanged base-repo blobs (matching both path and SHA-256 at baseRef in a separate baseRepoDir) are skipped untouched.
  * - Plain-text .git metadata files (config, COMMIT_EDITMSG, FETCH_HEAD, packed-refs, description, MERGE_MSG, logs/**) are scanned and sanitized.
  * - In 'redact' mode: valid UTF-8 text files are atomically redacted in-place; binary or non-UTF-8 matches are quarantined individually outside rootDir.
+ * - Gzip files follow the same rules on their decompressed contents; one that cannot be read in full (corrupt, past maxGzipBytes, nested too deep, or binary data named .gz) is quarantined in either mode with a gzipProblem.
  * - In 'quarantine' mode: each matched file is moved individually into quarantineDir (outside rootDir) preserving its relative path.
  */
 export function sanitizeWorkspace(opts: SanitizeWorkspaceOptions): SanitizeWorkspaceReport {
@@ -467,6 +531,7 @@ export function sanitizeWorkspace(opts: SanitizeWorkspaceOptions): SanitizeWorks
   const patterns: Record<string, RegExp> = { ...TOKEN_PATTERNS, ...(opts.extraPatterns ?? {}) };
   const secretValues = opts.secretValues ?? {};
   const skipDirs = opts.skipDirs ?? DEFAULT_SKIP_DIRS;
+  const maxGzipBytes = opts.maxGzipBytes ?? DEFAULT_MAX_GZIP_BYTES;
 
   const report: SanitizeWorkspaceReport = {
     rootDir: rootAbs,
@@ -498,12 +563,10 @@ export function sanitizeWorkspace(opts: SanitizeWorkspaceOptions): SanitizeWorks
         return;
       }
 
-      const binary = isBinaryOrNonUtf8(buf);
-      const text = buf.toString(binary ? 'latin1' : 'utf8');
-      const res = scanAndRedactText(text, patterns, secretValues);
-      if (!res.matched) return;
+      const res = inspectFile(rel, buf, patterns, secretValues, maxGzipBytes);
+      if (!res.matched && !res.gzipProblem) return;
 
-      if (mode === 'quarantine' || binary) {
+      if (mode === 'quarantine' || res.binary) {
         const dest = join(quarantineRoot, rel);
         moveIndividualFile(full, dest);
         report.quarantined_files += 1;
@@ -514,11 +577,15 @@ export function sanitizeWorkspace(opts: SanitizeWorkspaceOptions): SanitizeWorks
           valueNames: res.valueNames,
           spanCount: res.spanCount,
           quarantinedTo: dest,
+          ...(res.gzipProblem ? { gzipProblem: res.gzipProblem } : {}),
         });
       } else {
         const tmpFile = `${full}.sanitize-${process.pid}-${randomUUID().slice(0, 8)}.tmp`;
+        let data: Buffer = Buffer.from(res.redactedText, 'utf8');
+        for (let i = 0; i < res.gzipLayers; i++) data = gzipSync(data);
         try {
-          writeFileSync(tmpFile, res.redactedText, { encoding: 'utf8', mode: st.mode & 0o777 });
+          writeFileSync(tmpFile, data, { mode: st.mode & 0o777 });
+          chmodSync(tmpFile, st.mode & 0o777);
           renameSync(tmpFile, full);
         } catch (err) {
           try { unlinkSync(tmpFile); } catch { /* ignore cleanup error */ }

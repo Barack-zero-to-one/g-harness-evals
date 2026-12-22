@@ -76,6 +76,8 @@ UPLOAD = "/tmp/he-week"
 GSTACK_TARBALL = UPLOAD + "/gstack-bundle.tgz"
 GBRAIN_TARBALL = UPLOAD + "/gbrain-bundle.tgz"
 LOGS = "/logs/agent/week"
+# collect_script's exit code when teardown was clean and the post-ticket gbrain archive failed.
+ARCHIVE_FAILED_EXIT = 76
 AGENT_PGID_PATH = LOGS + "/agent.pgid"
 EMBED_COVERAGE_MIN_PCT = 95
 # Read-only host bind mount of the ticket's instruction.md (week.ts): avoids Linux's 128 KB MAX_ARG_STRLEN on docker exec.
@@ -774,7 +776,9 @@ def collect_script(harness: str, r: dict[str, Any], marker: str, require_pgid: b
     child holding the PGLite lock after a 1200s timeout), then run the probe again, copy this ticket's Claude Code
     transcripts where Harbor reads them (CLAUDE_CONFIG_DIR is the persisted ~/.claude, not Harbor's
     /logs/agent/sessions), and in gbrain arms run a live transcript archive + embedding pass
-    (gbrain transcripts archive run --embed --quiet-minutes 0) before stats."""
+    (gbrain transcripts archive run --embed --quiet-minutes 0) before stats. Exits with the teardown's code when that
+    failed, with ARCHIVE_FAILED_EXIT when the archive failed (its own code is archive_exit in gbrain-archive-after.log),
+    and 0 otherwise, a gbrain without the archive flags included (archive_skipped)."""
     q = shlex.quote
     is_gbrain = r["arm"] in GBRAIN_ARMS
     lines = [
@@ -790,20 +794,23 @@ def collect_script(harness: str, r: dict[str, Any], marker: str, require_pgid: b
     if is_gbrain:
         lines.append(f'cd {q(r["repo"])} 2>/dev/null || true')
         lines.append(
-            'if [ "$TD_RC" = 0 ]; then '
-            'ARCHIVE_HELP=$("$HOME/.local/bin/gbrain" transcripts archive --help 2>/dev/null || true); '
+            'a=0; if [ "$TD_RC" = 0 ]; then '
+            'ARCHIVE_HELP=$("$HOME/.local/bin/gbrain" transcripts archive --help 2>/dev/null); h=$?; '
+            'if [ "$h" -ge 126 ]; then a=$h; echo "archive_exit=$a" > $L/gbrain-archive-after.log; else '
             'case "$ARCHIVE_HELP" in *--embed*--quiet-minutes*|*--quiet-minutes*--embed*) '
-            'a=0; for attempt in 1 2 3; do '
+            'for attempt in 1 2 3; do '
             '"$HOME/.local/bin/gbrain" transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-after.log 2>&1; a=$?; '
             '[ "$a" = 0 ] && break; '
             'grep -qiE "pglite_busy|lock|busy" $L/gbrain-archive-after.log || break; '
             'sleep 2; done; '
             'echo "archive_exit=$a" >> $L/gbrain-archive-after.log ;; '
-            '*) echo "archive_skipped=unsupported_flags" > $L/gbrain-archive-after.log ;; esac; '
+            '*) echo "archive_skipped=unsupported_flags" > $L/gbrain-archive-after.log ;; esac; fi; '
             'else echo "archive_exit=skipped_teardown_failed" > $L/gbrain-archive-after.log; fi'
         )
         lines.append('"$HOME/.local/bin/gbrain" stats > $L/gbrain-stats-after.txt 2>&1 || true')
     lines.append('chmod -R a+rX /logs/agent 2>/dev/null || true; [ "$TD_RC" = 0 ] || exit "$TD_RC"')
+    if is_gbrain:
+        lines.append(f'[ "$a" = 0 ] || exit {ARCHIVE_FAILED_EXIT}')
     return "\n".join(lines) + "\n"
 
 

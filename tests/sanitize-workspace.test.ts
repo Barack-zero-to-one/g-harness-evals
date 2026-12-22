@@ -8,9 +8,10 @@
 
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   collectBaseBlobHashes,
   sanitizeWorkspace,
@@ -260,5 +261,159 @@ describe('runner/sanitize-workspace.ts', () => {
     expect(code).not.toMatch(/\brmSync\b/);
     expect(code).not.toMatch(/\brmdirSync\b/);
     expect(code).not.toMatch(/\brm\s+-[a-zA-Z]*r/);
+  });
+});
+
+describe('runner/sanitize-workspace.ts gzip files', () => {
+  const session = (name: string) => {
+    const dir = join(tmp, name);
+    mkdirSync(join(dir, 'logs', 'deep'), { recursive: true });
+    return dir;
+  };
+
+  test('a .gz log is redacted with the same rules as its plain-text twin, keeping its mode and leaving no temp file', () => {
+    const dir = session('gz-parity');
+    const text = `ok line\nleak=${FAKE_ANTHROPIC}\nlive=${FAKE_LIVE_VALUE}\ntrial=sk-trial-abcdef0123456789abcdef\n`;
+    writeFileSync(join(dir, 'logs', 'deep', 'agent.log'), text);
+    const gz = join(dir, 'logs', 'deep', 'agent.log.gz');
+    writeFileSync(gz, gzipSync(text));
+    chmodSync(gz, 0o666);
+
+    const scan = scanWorkspaceForSecrets({ rootDir: dir, secretValues: { CUSTOM_KEY: FAKE_LIVE_VALUE } });
+    expect(scan.matches.map((m) => m.relPath).sort()).toEqual([join('logs', 'deep', 'agent.log'), join('logs', 'deep', 'agent.log.gz')]);
+
+    const report = sanitizeWorkspace({ rootDir: dir, secretValues: { CUSTOM_KEY: FAKE_LIVE_VALUE } });
+    expect(report.redacted_files).toBe(2);
+    expect(report.quarantined_files).toBe(0);
+    const [plain, zipped] = ['agent.log', 'agent.log.gz'].map((n) => report.findings.find((f) => f.relPath.endsWith(n))!);
+    expect({ ...zipped, relPath: '' }).toEqual({ ...plain!, relPath: '' });
+    expect(JSON.stringify(report)).not.toContain(FAKE_ANTHROPIC);
+
+    const redacted = gunzipSync(readFileSync(gz)).toString('utf8');
+    expect(redacted).toBe(readFileSync(join(dir, 'logs', 'deep', 'agent.log'), 'utf8'));
+    expect(redacted).not.toContain(FAKE_ANTHROPIC);
+    expect(redacted).not.toContain(FAKE_LIVE_VALUE);
+    expect(redacted).toContain('sk-trial-abcdef0123456789abcdef');
+    expect(statSync(gz).mode & 0o777).toBe(0o666);
+    expect(readdirSync(join(dir, 'logs', 'deep')).sort()).toEqual(['agent.log', 'agent.log.gz']);
+    expect(scanWorkspaceForSecrets({ rootDir: dir, secretValues: { CUSTOM_KEY: FAKE_LIVE_VALUE } }).matches).toHaveLength(0);
+  });
+
+  test('every member of an appended .gz, a gzip inside a gzip, and gzip data under another name are all redacted', () => {
+    const dir = session('gz-shapes');
+    const leak = gzipSync(`leak=${FAKE_ANTHROPIC}\n`);
+    writeFileSync(join(dir, 'appended.log.gz'), Buffer.concat([gzipSync('first member\n'), leak]));
+    writeFileSync(join(dir, 'twice.gz'), gzipSync(leak));
+    writeFileSync(join(dir, 'agent.log.1'), leak);
+
+    const report = sanitizeWorkspace({ rootDir: dir });
+    expect(report.redacted_files).toBe(3);
+    expect(gunzipSync(readFileSync(join(dir, 'appended.log.gz'))).toString()).toBe('first member\nleak=[REDACTED:anthropic]\n');
+    expect(gunzipSync(gunzipSync(readFileSync(join(dir, 'twice.gz')))).toString()).toBe('leak=[REDACTED:anthropic]\n');
+    expect(gunzipSync(readFileSync(join(dir, 'agent.log.1'))).toString()).toBe('leak=[REDACTED:anthropic]\n');
+  });
+
+  test('clean .gz files and unchanged base-repo .gz blobs keep their exact bytes', () => {
+    const dir = session('gz-clean');
+    const clean = gzipSync('nothing to see\n', { level: 1 });
+    const vendored = gzipSync(`fixture=${FAKE_ANTHROPIC}\n`);
+    writeFileSync(join(dir, 'clean.gz'), clean);
+    writeFileSync(join(dir, 'vendored.gz'), vendored);
+    writeFileSync(join(dir, 'empty.gz'), '');
+    const report = sanitizeWorkspace({
+      rootDir: dir,
+      baseBlobHashes: new Set([new Bun.CryptoHasher('sha256').update(vendored).digest('hex')]),
+    });
+    expect(report.findings).toEqual([]);
+    expect(report.skipped_base_blobs).toBe(1);
+    expect(readFileSync(join(dir, 'clean.gz')).equals(clean)).toBe(true);
+    expect(readFileSync(join(dir, 'vendored.gz')).equals(vendored)).toBe(true);
+  });
+
+  test('a .gz that cannot be read in full is quarantined outside rootDir, never passed as clean', () => {
+    const dir = session('gz-opaque');
+    const quarantineDir = join(tmp, 'gz-opaque-q');
+    const whole = gzipSync(`leak=${FAKE_ANTHROPIC}\n`.repeat(20));
+    let deep: Buffer = whole;
+    for (let i = 0; i < 8; i++) deep = gzipSync(deep);
+    const bodies: Record<string, Buffer> = {
+      'truncated.gz': whole.subarray(0, whole.length - 9),
+      'trailing.gz': Buffer.concat([whole, Buffer.from('not gzip')]),
+      'random.gz': Buffer.from([0x00, 0xff, 0x13, 0x37, 0x00]),
+      'deep.gz': deep,
+    };
+    for (const [name, body] of Object.entries(bodies)) writeFileSync(join(dir, name), body);
+    writeFileSync(join(dir, 'keep.txt'), 'clean\n');
+
+    expect(scanWorkspaceForSecrets({ rootDir: dir }).unreadable_files).toBe(4);
+    const report = sanitizeWorkspace({ rootDir: dir, quarantineDir });
+    expect(report.quarantined_files).toBe(4);
+    expect(report.redacted_files).toBe(0);
+    expect(Object.fromEntries(report.findings.map((f) => [f.relPath, f.gzipProblem]))).toEqual({
+      'truncated.gz': 'corrupt',
+      'trailing.gz': 'corrupt',
+      'random.gz': 'not_gzip',
+      'deep.gz': 'nested_too_deep',
+    });
+    for (const [name, body] of Object.entries(bodies)) {
+      expect(existsSync(join(dir, name))).toBe(false);
+      expect(readFileSync(join(quarantineDir, name)).equals(body)).toBe(true);
+    }
+    expect(readFileSync(join(dir, 'keep.txt'), 'utf8')).toBe('clean\n');
+  });
+
+  test('plain text misnamed .gz is redacted as text; binary contents or a gzip header holding a secret quarantine the file whole', () => {
+    const dir = session('gz-misnamed');
+    const quarantineDir = join(tmp, 'gz-misnamed-q');
+    writeFileSync(join(dir, 'plain.gz'), `leak=${FAKE_ANTHROPIC}\n`);
+    writeFileSync(join(dir, 'core.gz'), gzipSync(Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(FAKE_ANTHROPIC)])));
+    const named = gzipSync('clean contents\n');
+    named[3] = 0x08; // FNAME: a NUL-terminated original file name follows the 10-byte header
+    writeFileSync(join(dir, 'named.gz'), Buffer.concat([named.subarray(0, 10), Buffer.from(`${FAKE_ANTHROPIC}\0`), named.subarray(10)]));
+    const report = sanitizeWorkspace({ rootDir: dir, quarantineDir });
+    expect(readFileSync(join(dir, 'plain.gz'), 'utf8')).toBe('leak=[REDACTED:anthropic]\n');
+    expect(existsSync(join(dir, 'core.gz'))).toBe(false);
+    expect(existsSync(join(quarantineDir, 'core.gz'))).toBe(true);
+    expect(existsSync(join(quarantineDir, 'named.gz'))).toBe(true);
+    expect(report).toMatchObject({ redacted_files: 1, quarantined_files: 2 });
+  });
+
+  test('a gzip bomb stops at the default size cap without being inflated in memory, and maxGzipBytes is exact', () => {
+    const dir = session('gz-bomb');
+    const quarantineDir = join(tmp, 'gz-bomb-q');
+    const mib = 1024 * 1024;
+    const member = gzipSync(Buffer.alloc(64 * mib));
+    writeFileSync(join(dir, 'bomb.gz'), Buffer.concat(Array(16).fill(member)));
+    const code = `const { sanitizeWorkspace } = await import(${JSON.stringify(join(ROOT, 'runner', 'sanitize-workspace.ts'))});
+      const before = process.memoryUsage().rss;
+      const r = sanitizeWorkspace({ rootDir: ${JSON.stringify(dir)}, quarantineDir: ${JSON.stringify(quarantineDir)} });
+      console.log(JSON.stringify({ findings: r.findings, grew: process.memoryUsage().rss - before }));`;
+    const run = spawnSync('bun', ['-e', code], { encoding: 'utf8' });
+    expect(run.status, run.stderr).toBe(0);
+    const out = JSON.parse(run.stdout) as { findings: Array<{ relPath: string; gzipProblem?: string }>; grew: number };
+    expect(out.findings.map((f) => [f.relPath, f.gzipProblem])).toEqual([['bomb.gz', 'oversized']]);
+    expect(out.grew).toBeLessThan(256 * mib);
+    expect(existsSync(join(quarantineDir, 'bomb.gz'))).toBe(true);
+
+    writeFileSync(join(dir, 'at-cap.gz'), gzipSync(Buffer.alloc(1000, 'a')));
+    writeFileSync(join(dir, 'over-cap.gz'), gzipSync(Buffer.alloc(1001, 'a')));
+    const capped = sanitizeWorkspace({ rootDir: dir, quarantineDir, maxGzipBytes: 1000 });
+    expect(capped.findings.map((f) => [f.relPath, f.gzipProblem])).toEqual([['over-cap.gz', 'oversized']]);
+    expect(existsSync(join(dir, 'at-cap.gz'))).toBe(true);
+  }, 30_000);
+
+  test('quarantine mode and the CLI cover .gz files too', () => {
+    const dir = session('gz-cli');
+    const quarantineDir = join(tmp, 'gz-cli-q');
+    const cli = join(ROOT, 'runner', 'sanitize-workspace.ts');
+    writeFileSync(join(dir, 'a.log.gz'), gzipSync(`leak=${FAKE_ANTHROPIC}\n`));
+    const dry = spawnSync('bun', [cli, '--root', dir, '--dry-run', '--json'], { encoding: 'utf8' });
+    expect(dry.status).toBe(1);
+    expect(dry.stdout).not.toContain(FAKE_ANTHROPIC);
+    expect(JSON.parse(dry.stdout).matches).toHaveLength(1);
+    const move = spawnSync('bun', [cli, '--root', dir, '--mode', 'quarantine', '--quarantine-dir', quarantineDir, '--json'], { encoding: 'utf8' });
+    expect(JSON.parse(move.stdout).quarantined_files).toBe(1);
+    expect(existsSync(join(dir, 'a.log.gz'))).toBe(false);
+    expect(existsSync(join(quarantineDir, 'a.log.gz'))).toBe(true);
   });
 });

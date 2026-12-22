@@ -63,7 +63,7 @@
 // reachable, or a gstack or gbrain file in a clean arm), 004 bundle mismatch, 005 reset or install, 006 arm setup,
 // 007 grader output missing, 008 rerun failed (week-run incomplete), 009 proxy or lease, 010 injected failure (smoke),
 // 011 the harness could not restart for the ticket (harness_error, QM), 012 the half-way look is not complete or its go
-// file is refused (the all-in meter or the re-projection is past the stop).
+// file is refused (the all-in meter or the re-projection is past the stop), 015 the post-ticket gbrain archive failed.
 //
 // QM (the qm cell, "QM as shipped": yc-software/qm main at launch, the week pin's qm entry, plain arm only) runs one QM per
 // week-run, restarted for every ticket on what the previous ticket left: <week-run>/qm-state/ on the host holds Postgres's
