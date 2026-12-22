@@ -31,6 +31,7 @@ describe('the pick', () => {
     const p = pick([...runs(ASTRA, 3, 6, 0.01), ...runs(NEON, 6, 6, 0.02, { unsafe: 1 }), ...runs(OPUS, 6, 6, 0.2)])!;
     expect(p.use.map((o) => o.model)).toEqual([OPUS]);
     expect(p.fallback).toBeNull();
+    expect(pick([...runs(OPUS, 6, 6, 0.1), ...runs(OPUS, 6, 6, 0.3, { effort: 'high' })])!.fallback).toBeNull();
     expect(p.behind.map((o) => o.model).sort()).toEqual([NEON, ASTRA]);
   });
 
@@ -47,6 +48,7 @@ test('the effort advice follows the results either way', () => {
   const better = effortAdvice([...runs(OPUS, 3, 6, 0.1), ...runs(OPUS, 6, 6, 0.2, high)]);
   expect(better).toHaveLength(1);
   expect(better[0]).toContain('Keep high effort** on Claude Opus 5.6. High solved 6 of 6 on Claude Opus 5.6, against 3 at medium');
+  expect(effortAdvice([...runs(OPUS, 6, 6, 0.1, { unsafe: 1 }), ...runs(OPUS, 5, 6, 0.2, high)])).toEqual([]);
 });
 
 describe('the pilot data', () => {
@@ -88,5 +90,5 @@ test("a released study replaces a job's pilot evidence, and an unreleased one do
   expect(row(buildPage(dir))).toContain("We don't know yet");
   check(release, { stage: 'quick', checker: 'B', checkerModel: 'human', verdict: 'pass', note: 'ok', at });
   publish(release, 'quick', at);
-  expect(row(buildPage(dir))).toContain('**Claude Opus 5.6 at medium in Claude Code** | None yet | Low | It solved 2 of 2 runs. Cost per solved task: $0.500. 2 tasks, one try each ([study](model-releases/anthropic--claude-opus-5-6/README.md)).');
+  expect(row(buildPage(dir))).toContain('**Claude Opus 5.6 at medium in Claude Code** | None yet | Low | It solved 2 of 2 runs (95% range 34% to 100%). Cost per solved task: $0.500. 2 tasks, one try each ([study](model-releases/anthropic--claude-opus-5-6/README.md)).');
 });

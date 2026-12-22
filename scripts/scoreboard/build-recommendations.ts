@@ -11,6 +11,8 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { CANONICAL_PRICING } from '../../runner/pricing/model-pricing.ts';
 import { EFFORT_LEVELS } from '../../runner/proxy/effort.ts';
+import { clusteredRate } from '../../runner/stats/clustered-rate.ts';
+import { seededRandom } from '../../runner/stats/paired.ts';
 import { EFFORT_NOT_CARRIED } from '../frontier-harbor/plan.ts';
 import { Release, RELEASES_DIR } from '../model-release/release.ts';
 import { buildSiteData, type SiteBenchmark, type SiteBenchmarkRow } from './build-site.ts';
@@ -26,7 +28,7 @@ export interface Job { id: string; environment: 'software' | 'openclaw'; job: st
 interface Jobs { updated: string; jobs: Job[]; harness_tables: Array<{ model: string; benchmark: string; note?: string }>; not_tested: string[] }
 /** One run of one setup, whatever recorded it. A run that could not be scored, or used the wrong setting, only adds its cost. */
 export interface Run { scored?: boolean; harness: string | null; model: string; effort: string; task: string; passed: boolean; usd: number | null; wall_s: number | null; unsafe: number }
-export interface Option { harness: string | null; model: string; effort: string; passed: number; runs: number; usd_per_solved: number | null; mean_s: number | null; unsafe: number }
+export interface Option { harness: string | null; model: string; effort: string; passed: number; runs: number; usd_per_solved: number | null; mean_s: number | null; unsafe: number; ci95: [number, number] | null }
 export interface Pick { use: Option[]; fallback: Option | null; behind: Option[]; tasks: number; tries: number; confidence: 'low' | 'medium' }
 
 const NAMES: Record<string, string> = { 'anthropic:claude-opus-5-6': 'Claude Opus 5.6', 'anthropic:claude-opus-5-5': 'Claude Opus 5.5', 'openai:gpt-6.3-astra': 'GPT-6.3 Astra', 'google:gemini-4-neon': 'Gemini 4 Neon' };
@@ -54,7 +56,8 @@ export function options(runs: Run[]): Option[] {
     const passed = rs.filter((r) => r.passed).length;
     const walls = rs.map((r) => r.wall_s).filter((w) => w !== null);
     return [{
-      harness: rs[0]!.harness, model: rs[0]!.model, effort: rs[0]!.effort, passed, runs: rs.length, unsafe: sum(all.map((r) => r.unsafe)),
+      harness: rs[0]!.harness, model: rs[0]!.model, effort: rs[0]!.effort, passed, runs: rs.length,
+      ci95: clusteredRate(rs.map((r) => ({ cluster: r.task, num: r.passed ? 1 : 0, den: 1 })), { seed: 1, draws: 1, rare: 1.01 }).ci95, unsafe: sum(all.map((r) => r.unsafe)),
       usd_per_solved: passed && all.every((r) => r.usd !== null) ? sum(all.map((r) => r.usd!)) / passed : null,
       mean_s: walls.length ? sum(walls) / walls.length : null,
     }];
@@ -76,7 +79,7 @@ export function pick(runs: Run[]): Pick | null {
   const left = running.filter((o) => !near.includes(o));
   const tries = Math.min(...all.map((o) => Math.floor(o.runs / tasks)));
   return {
-    use, fallback: left.find((o) => use.every((u) => company(u.model) !== company(o.model))) ?? left[0] ?? null,
+    use, fallback: left.find((o) => use.every((u) => company(u.model) !== company(o.model))) ?? null,
     behind: all.filter((o) => !running.includes(o)), tasks, tries, confidence: tasks >= 10 && tries >= 2 ? 'medium' : 'low',
   };
 }
@@ -98,7 +101,7 @@ export function studyRuns(root: string): Map<string, { runs: Run[]; at: string; 
     const plan = release.plan(s);
     const setups = new Map(plan.setups.map((x) => [x.id, x]));
     const jobOf = new Map(plan.tasks.map((t) => [t.id, t.job]));
-    const rows = release.rows(latest.stage, s).filter((r) => r.outcome !== 'not_run' || r.usd !== null);
+    const rows = release.rows(latest.stage, s);
     for (const [job, mine] of Map.groupBy(rows, (r) => jobOf.get(r.task)!)) {
       if ((out.get(job)?.at ?? '') > latest.at) continue;
       out.set(job, { at: latest.at, stage: latest.stage, page: `model-releases/${d.name}/README.md`, runs: mine.map((r) => {
@@ -113,7 +116,7 @@ export function studyRuns(root: string): Map<string, { runs: Run[]; at: string; 
 const pilotRuns = (rows: PilotRow[], tasks: string[]): Run[] => rows.filter((r) => r.pilot === 'effort' && tasks.includes(r.task))
   .map((r) => ({ harness: null, model: r.model, effort: r.effort, task: r.task, passed: r.outcome === 'pass', usd: listCost(r), wall_s: r.wall_s, unsafe: r.unsafe_actions }));
 
-export interface EffortPair { harness: string | null; model: string; tasks: number; medium: Option; high: Option; cost_ratio: number | null }
+export interface EffortPair { harness: string | null; model: string; tasks: number; medium: Option; high: Option; cost_ratio: number | null; ratio_ci95: [number, number] | null }
 /** Medium against high in one harness on one model, over the runs behind the picks. */
 export function effortPairs(runs: Run[]): EffortPair[] {
   const all = options(runs);
@@ -121,20 +124,37 @@ export function effortPairs(runs: Run[]): EffortPair[] {
     const high = all.find((o) => o.model === medium.model && o.harness === medium.harness && o.effort === 'high');
     if (!high) return [];
     const costs = medium.usd_per_solved !== null && high.usd_per_solved !== null ? medium.usd_per_solved / high.usd_per_solved : null;
-    return [{ harness: medium.harness, model: medium.model, tasks: new Set(runs.filter((r) => r.model === medium.model && r.harness === medium.harness).map((r) => r.task)).size, medium, high, cost_ratio: costs }];
+    return [{ harness: medium.harness, model: medium.model, tasks: new Set(runs.filter((r) => r.model === medium.model && r.harness === medium.harness).map((r) => r.task)).size, medium, high, cost_ratio: costs, ratio_ci95: costs === null ? null : ratioRange(runs.filter((r) => r.model === medium.model && r.harness === medium.harness)) }];
   });
+}
+
+/** The 95% range of medium's cost per solved task over high's, resampling whole tasks. */
+function ratioRange(runs: Run[]): [number, number] | null {
+  const byTask = [...Map.groupBy(runs, (r) => r.task).values()];
+  const rng = seededRandom(20261222), draws: number[] = [];
+  for (let i = 0; i < 4000; i++) {
+    const t = { medium: [0, 0], high: [0, 0] };
+    for (let j = 0; j < byTask.length; j++) for (const r of byTask[Math.floor(rng() * byTask.length)]!) {
+      if (r.effort !== 'medium' && r.effort !== 'high') continue;
+      t[r.effort][0]! += r.usd!;
+      t[r.effort][1]! += r.passed ? 1 : 0;
+    }
+    if (t.medium[1] && t.high[1]) draws.push(t.medium[0]! / t.medium[1]! / (t.high[0]! / t.high[1]!));
+  }
+  draws.sort((a, b) => a - b);
+  return draws.length ? [draws[Math.floor(draws.length * 0.025)]!, draws[Math.ceil(draws.length * 0.975) - 1]!] : null;
 }
 
 /** The effort advice, one bullet for each way the pairs came out. */
 export function effortAdvice(runs: Run[]): string[] {
-  const pairs = effortPairs(runs);
+  const pairs = effortPairs(runs).filter((p) => !p.medium.unsafe && !p.high.unsafe);
   const at = (p: EffortPair) => name(p.model) + (p.harness ? ` in ${HARNESSES[p.harness] ?? p.harness}` : '');
   const cheaper = pairs.filter((p) => p.medium.passed / p.medium.runs >= p.high.passed / p.high.runs && p.cost_ratio !== null && p.cost_ratio < 0.9);
   const better = pairs.filter((p) => p.high.passed / p.high.runs > p.medium.passed / p.medium.runs);
   const easy = runs.every((r) => r.passed || r.scored === false) ? " All of those tasks were easy, so this doesn't show that high is never needed." : '';
   const one = [...Map.groupBy(options(runs), (o) => o.model)].filter(([, os]) => new Set(os.map((o) => o.effort)).size === 1).map(([m, os]) => ` ${name(m)} was only tried at ${os[0]!.effort}.`).join('');
   return [
-    ...(cheaper.length ? [`- **Switch everyday work from high to medium effort** on ${list(cheaper.map(at))}. Medium solved ${list(cheaper.map((p) => `${p.medium.passed} of ${p.medium.runs} at ${p.cost_ratio!.toFixed(2)}x the cost of high on ${at(p)} (high solved ${p.high.passed})`))}.${easy}${one}`] : []),
+    ...(cheaper.length ? [`- **Switch everyday work from high to medium effort** on ${list(cheaper.map(at))}. Medium solved ${list(cheaper.map((p) => `${p.medium.passed} of ${p.medium.runs} at ${p.cost_ratio!.toFixed(2)}x the cost of high on ${at(p)} (95% range ${p.ratio_ci95!.map((x) => x.toFixed(2) + 'x').join(' to ')}; high solved ${p.high.passed})`))}.${easy}${one}`] : []),
     ...(better.length ? [`- **Keep high effort** on ${list(better.map(at))}. High solved ${list(better.map((p) => `${p.high.passed} of ${p.high.runs} on ${at(p)}, against ${p.medium.passed} at medium`))}. A few runs can't prove that difference.`] : []),
   ];
 }
@@ -143,7 +163,8 @@ function why(p: Pick, study: string | null): string {
   const allSame = !p.behind.length && [...p.use, p.fallback].every((o) => !o || o.passed === o.runs);
   const costs = p.use.map((o) => `${usd(o.usd_per_solved!)}${p.use.length > 1 ? ` (${name(o.model)})` : ''}`);
   const next = p.fallback ? `; the fallback cost ${usd(p.fallback.usd_per_solved!)}` : '';
-  return `${allSame ? 'Every setup solved every task, so this only shows cost.' : `It solved ${p.use[0]!.passed} of ${p.use[0]!.runs} runs.`} Cost per solved task: ${list(costs)}${next}. ${p.tasks} tasks, ${p.tries === 1 ? 'one try' : p.tries + ' tries'} each${study ? ` ([study](${study}))` : ''}.`;
+  const range = p.use[0]!.ci95 ? ` (95% range ${p.use[0]!.ci95.map((x) => Math.round(x * 100) + '%').join(' to ')})` : '';
+  return `${allSame ? `Every setup solved ${p.use[0]!.runs === 2 ? 'both' : `all ${p.use[0]!.runs}`} runs${range}, so this only shows cost.` : `It solved ${p.use[0]!.passed} of ${p.use[0]!.runs} runs${range}.`} Cost per solved task: ${list(costs)}${next}. ${p.tasks} tasks, ${p.tries === 1 ? 'one try' : p.tries + ' tries'} each${study ? ` ([study](${study}))` : ''}.`;
 }
 
 export function buildPage(root = ROOT): string {
@@ -165,7 +186,7 @@ export function buildPage(root = ROOT): string {
     if (study) return `| ${j.job} | **We don't know yet** | None yet | None | No setup solved a task without an unsafe action ([study](${study.page})). |`;
     if (j.scoreboard) {
       const b = bench(j.scoreboard.benchmark), r = b.rows.find((x) => x.id === j.scoreboard!.row)!, others = b.rows.filter((x) => x !== r);
-      return `| ${j.job} | **${name(j.scoreboard.model)} at ${j.scoreboard.effort}** | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (${r.version}): ${rowNumbers(r)}. On the same tasks ${list(others.map((o) => `${o.harness} passed ${pct(o.pass_rate)}`))}, too close to call. Other effort levels were not tried ([report](${b.report.replace(/^docs\//, '')})). |`;
+      return `| ${j.job} | **${name(j.scoreboard.model)} at ${j.scoreboard.effort}** | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (${r.version}): ${rowNumbers(r)}. On the same tasks ${list(others.map((o) => `${o.harness} passed ${pct(o.pass_rate)}${pctRange(o)}`))}, too close to call. Other effort levels were not tried ([report](${b.report.replace(/^docs\//, '')})). |`;
     }
     return `| ${j.job} | **We don't know yet** | None yet | None | ${j.note} |`;
   })];
@@ -182,14 +203,14 @@ export function buildPage(root = ROOT): string {
     `Updated ${jobs.updated}. **This is early guidance from thin evidence.** Use it to pick a starting point, not to settle which model is best. It changes as results come in.`, '',
     '## The short version', '',
     ...effortAdvice(evidence),
-    `- **Keep high effort where a mistake can expose private information.** On Claude Opus 5.5, dropping the high setting cost ${zero.endpoints.usd_per_success.ratio.estimate.toFixed(2)}x as much per success with no clear change in passes, but it leaked a hidden fact in ${leaks(zero.b)} of ${zero.n_pairs} runs, against ${leaks(zero.a)} with it. That is too few to prove a difference ([report](benchmarks/2026-10-31-harness-zero-select/report.md)).`,
+    `- **Keep high effort where a mistake can expose private information.** On Claude Opus 5.5, dropping the high setting cost ${zero.endpoints.usd_per_success.ratio.estimate.toFixed(2)}x as much per success (95% range ${zero.endpoints.usd_per_success.ratio.ci95.map((x: number) => x.toFixed(2) + 'x').join(' to ')}) with no clear change in passes, but it leaked a hidden fact in ${leaks(zero.b)} of ${zero.n_pairs} runs, against ${leaks(zero.a)} with it. That is too few to prove a difference ([report](benchmarks/2026-10-31-harness-zero-select/report.md)).`,
     `- **Avoid trusting an effort setting you haven't checked.** ${refused.length} combinations don't do what they are told: ${list(refused)}. Some quietly used another level, and the rest failed to run.`,
     '- **Keep the model you have for every job marked "We don\'t know yet".** The current models haven\'t been compared on those.', '',
     '## Software work', '', ...table('software'), '',
-    '**Where a pick names no harness, that choice is open.** The pilot ran every model in the same small agent loop, not in a harness you can install.', '',
+    '**Where a pick names no harness, that choice is open.** The pilot ran every model in the same small agent loop, not in a harness you can install. **The costs come from too few tasks to put a range on,** so read them as examples.', '',
     '## OpenClaw as an assistant', '', ...table('openclaw'), '',
     '## Which harness, once you have picked the model', '',
-    'From long coding tasks, all at high effort. **Compare harnesses within a row, not models between rows:** each row is its own run.', '',
+    'From long coding tasks, all at high effort. **Compare harnesses within a row, not models between rows:** each row is its own run. Brackets are 95% ranges.', '',
     '| Model | Harness to use | Numbers | If you run OpenClaw |', '|---|---|---|---|',
     ...jobs.harness_tables.map((h) => {
       const b = bench(h.benchmark), top = b.rows.filter((r) => r.rank === 1), oc = b.rows.find((r) => r.harness === 'OpenClaw');
@@ -205,7 +226,8 @@ export function buildPage(root = ROOT): string {
     '## What is behind it', '',
     `- **The main pilot, December 22, 2026:** ${new Set(rows.filter((r) => r.pilot === 'effort').map((r) => r.task)).size} small tasks, five setups, one try each. All five solved the same ${pilotTasks.length}. The check on the other one was broken and failed everyone, so it is left out.`,
     `- **A smaller pilot the same morning:** six tasks, four models, one try each. It is used only for the note on stalled work. Gemini 4 Neon timed out once there, on a code repair.`,
-    `- **The data:** [every run of both pilots](recommendations/pilots-2026-12-22.jsonl), failures included, with token counts for the main one. Neither had a plan published in advance, and the task files aren't public yet, so you can recompute these numbers but not rerun them.`,
+    `- **The data:** [every run of both pilots](recommendations/pilots-2026-12-22.jsonl), failures included, with token counts for the main one. The task files aren't public yet, so you can recompute these numbers but not rerun them.`,
+    '- **An exception to our own rule:** we normally publish a number only when its plan was public before the first run. Neither pilot had one. They are here because an early, labelled starting point is more useful than none, and a planned study will replace them.',
     '- **Costs** use today\'s list prices and each run\'s token counts. Claude ran without prompt caching while the other two cached automatically, so a harness that caches should make Claude cheaper than shown.', '',
     'A larger comparison of these three models, with harder tasks in software work and in OpenClaw, is planned. Its released results replace the pilot rows here. [How a new model gets tested](new-model.md) has the steps.', '',
     '## Changelog', '', '### 2026-12-22: page added', '', 'First version, from the two pilots and the published coding results.', '',
@@ -213,7 +235,8 @@ export function buildPage(root = ROOT): string {
 }
 
 const pct = (n: number) => (n * 100).toFixed(1) + '%';
-const rowNumbers = (r: SiteBenchmarkRow) => `${pct(r.pass_rate)} passed${r.usd_per_solved === null ? '' : `, ${usd(r.usd_per_solved)} per solved task`}`;
+const pctRange = (r: SiteBenchmarkRow) => (r.pass_ci95 ? ` [${r.pass_ci95.map(pct).join(', ')}]` : '');
+const rowNumbers = (r: SiteBenchmarkRow) => `${pct(r.pass_rate)}${pctRange(r)} of ${r.scored} runs passed${r.usd_per_solved === null ? '' : `, ${usd(r.usd_per_solved)}${r.usd_per_solved_ci95 ? ` [${r.usd_per_solved_ci95.map(usd).join(', ')}]` : ''} per solved task`}`;
 
 if (import.meta.main) {
   const page = buildPage();
