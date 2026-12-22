@@ -8,7 +8,7 @@
 //   bun scripts/scoreboard/build-recommendations.ts --check    exit 1 when the committed page is stale
 
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { EFFORT_LEVELS } from '../../runner/proxy/effort.ts';
 import { clusteredRate } from '../../runner/stats/clustered-rate.ts';
 import { EFFORT_NOT_CARRIED } from '../frontier-harbor/plan.ts';
@@ -104,7 +104,8 @@ export function evidence(root: string, studies: StudyRef[]): Map<string, JobEvid
 
 const scored = (o: Option) => `${label(o)}: ${o.passed} of ${o.runs} runs passed${o.ci95 ? ` [${o.ci95.map(pct).join(', ')}]` : ''}, ${o.usd_per_solved === null ? 'cost per solved task unknown' : `${usd(o.usd_per_solved)} per solved task`}${o.unsafe ? `, ${o.unsafe} unsafe actions` : ''}`;
 const pctRange = (r: SiteBenchmarkRow) => (r.pass_ci95 ? ` [${r.pass_ci95.map(pct).join(', ')}]` : '');
-const rowNumbers = (r: SiteBenchmarkRow) => `${pct(r.pass_rate)}${pctRange(r)} of ${r.scored} runs passed${r.usd_per_solved === null ? '' : `, ${usd(r.usd_per_solved)}${r.usd_per_solved_ci95 ? ` [${r.usd_per_solved_ci95.map(usd).join(', ')}]` : ''} per solved task`}`;
+/** A scoreboard pass rate is the average of each task's own rate, so it is never written as a share of the runs. */
+const rowNumbers = (r: SiteBenchmarkRow) => `Task-average pass rate ${pct(r.pass_rate)}${pctRange(r)} (${r.scored} scored runs), metered cost ${r.usd_per_solved === null ? 'unknown' : `${usd(r.usd_per_solved)}${r.usd_per_solved_ci95 ? ` [${r.usd_per_solved_ci95.map(usd).join(', ')}]` : ''}`} per solved task`;
 
 export function buildPage(root = ROOT): string {
   const jobs = JSON.parse(readFileSync(join(root, JOBS), 'utf8')) as Jobs;
@@ -116,6 +117,9 @@ export function buildPage(root = ROOT): string {
   const leaks = (cell: string): number => cells.find((c) => c.cell === cell).hidden_fact_leaks.length;
   const ratio = zero.endpoints.usd_per_success.ratio;
 
+  const capStops = (b: SiteBenchmark, r: SiteBenchmarkRow): number =>
+    (JSON.parse(readFileSync(join(root, dirname(b.report), 'results/analysis/analysis.json'), 'utf8')).cells as any[]).find((c) => c.id === r.id).trials.cap_stop;
+
   const row = (j: Job): string => {
     const study = found.get(j.id);
     if (study) {
@@ -125,7 +129,7 @@ export function buildPage(root = ROOT): string {
     }
     if (!j.scoreboard) return `| ${j.job} | **We don't know yet** | None yet | None | ${j.note} |`;
     const b = bench(j.scoreboard.benchmark), r = b.rows.find((x) => x.id === j.scoreboard!.row)!, others = b.rows.filter((x) => x !== r);
-    return `| ${j.job} | **${name(j.scoreboard.model)} at ${j.scoreboard.effort}** | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (${r.version}): ${rowNumbers(r)}. On the same tasks ${list(others.map((o) => `${o.harness} passed ${pct(o.pass_rate)}${pctRange(o)}`))}, too close to call. Other effort levels were not tried ([report](${link(b.report)})). |`;
+    return `| ${j.job} | **${name(j.scoreboard.model)} at ${j.scoreboard.effort}.** The only setup tested, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (${r.version}). ${rowNumbers(r)}. On the same tasks the task-average pass rate was ${list(others.map((o) => `${pct(o.pass_rate)}${pctRange(o)} for ${o.harness}`))}, too close to call. Other effort levels were not tried ([report](${link(b.report)})). |`;
   };
   const table = (env: Job['environment']): string[] => ['| Job | Use | Fallback | How sure | Why |', '|---|---|---|---|---|', ...jobs.jobs.filter((j) => j.environment === env).map(row)];
 
@@ -144,9 +148,9 @@ export function buildPage(root = ROOT): string {
     '- **Keep the model you have** for every job marked "We don\'t know yet". Nothing published here is a reason to switch.',
     '- **Choose the harness to suit the model.** That is where the published evidence is strongest: see the [harness table](#which-harness-once-you-have-picked-the-model).',
     bothEfforts.length ? `- **Medium against high effort:** the results so far are in the tables below and in ${list(bothEfforts.map((p) => `[this study](${p})`))}.`
-      : "- **Medium effort is worth trying on small, easy tasks.** We haven't published a test of it on the current models yet, and nothing here shows it's enough for hard work.",
+      : "- **We don't know whether medium effort is enough.** We haven't published a test of it on the current models yet.",
     `- **Be careful about lowering effort where a mistake can expose private information.** The evidence is too thin to prove a difference: on Claude Opus 5.5, a hidden fact leaked in ${leaks(zero.b)} of ${zero.n_pairs} runs without the high setting and ${leaks(zero.a)} of ${zero.n_pairs} with it. Cost per success was ${ratio.estimate.toFixed(2)}x as much without it [${ratio.ci95.map((x: number) => x.toFixed(2) + 'x').join(', ')}], with no clear change in passes ([report](${link(EFFORT_STUDY)}/report.md)).`,
-    `- **Check that your harness sends the effort level you set.** ${refused.length} combinations we ran don't: ${list(refused)}. Some quietly used another level, and the rest failed to run.`, '',
+    `- **Check that your harness sends the effort level you set.** Our runner refuses ${refused.length} settings for the harness versions we tested: ${list(refused)}. In our tests on GPT-6.3 Astra and Gemini 4 Neon, some of them quietly used another level and the rest failed to run. Other models and versions may behave differently.`, '',
     'Brackets on this page are 95% ranges.', '',
     '## Software work', '', ...table('software'), '',
     '## OpenClaw as an assistant', '', ...table('openclaw'), '',
@@ -155,7 +159,8 @@ export function buildPage(root = ROOT): string {
     '| Model | Harness to use | Numbers | If you run OpenClaw |', '|---|---|---|---|',
     ...jobs.harness_tables.map((h) => {
       const b = bench(h.benchmark), top = b.rows.filter((r) => r.rank === 1), oc = b.rows.find((r) => r.harness === 'OpenClaw');
-      return `| ${name(h.model)} | **${list(top.map((r) => r.harness), 'or')}** | ${top.map(rowNumbers).join('; ')} ([report](${link(b.report)}))${h.note ? '. ' + h.note : ''} | ${oc ? `${rowNumbers(oc)} (version ${oc.version})` : 'Not tested'} |`;
+      const capped = oc ? capStops(b, oc) : 0;
+      return `| ${name(h.model)} | **${list(top.map((r) => r.harness), 'or')}** | ${top.map(rowNumbers).join('; ')} ([report](${link(b.report)}))${h.note ? '. ' + h.note : ''} | ${oc ? `${rowNumbers(oc)} (version ${oc.version})${capped ? `. ${capped} runs stopped by our spending cap are left out of the pass rate` : ''}` : 'Not tested'} |`;
     }),
     "| Claude Opus 5.6 | **We don't know yet** | No published results. For Claude Opus 5.5, see the [rankings](rankings.md) | Not tested |", '',
     '## Not tested', '', '"Not tested" doesn\'t mean worse.', '', ...jobs.not_tested.map((x) => `- ${x}`), '',

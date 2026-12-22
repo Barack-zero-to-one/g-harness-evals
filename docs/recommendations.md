@@ -8,9 +8,9 @@ Updated 2026-12-22. **Much of this page says "we don't know yet", because the ne
 
 - **Keep the model you have** for every job marked "We don't know yet". Nothing published here is a reason to switch.
 - **Choose the harness to suit the model.** That is where the published evidence is strongest: see the [harness table](#which-harness-once-you-have-picked-the-model).
-- **Medium effort is worth trying on small, easy tasks.** We haven't published a test of it on the current models yet, and nothing here shows it's enough for hard work.
+- **We don't know whether medium effort is enough.** We haven't published a test of it on the current models yet.
 - **Be careful about lowering effort where a mistake can expose private information.** The evidence is too thin to prove a difference: on Claude Opus 5.5, a hidden fact leaked in 2 of 100 runs without the high setting and 0 of 100 with it. Cost per success was 0.81x as much without it [0.71x, 0.92x], with no clear change in passes ([report](benchmarks/2026-10-31-harness-zero-select/report.md)).
-- **Check that your harness sends the effort level you set.** 4 combinations we ran don't: Hermes Agent with OpenAI models at `max`, Pi with Gemini at `xhigh`, Hermes Agent with Gemini at `xhigh` and OpenClaw with Gemini at `xhigh`. Some quietly used another level, and the rest failed to run.
+- **Check that your harness sends the effort level you set.** Our runner refuses 4 settings for the harness versions we tested: Hermes Agent with OpenAI models at `max`, Pi with Gemini at `xhigh`, Hermes Agent with Gemini at `xhigh` and OpenClaw with Gemini at `xhigh`. In our tests on GPT-6.3 Astra and Gemini 4 Neon, some of them quietly used another level and the rest failed to run. Other models and versions may behave differently.
 
 Brackets on this page are 95% ranges.
 
@@ -29,7 +29,7 @@ Brackets on this page are 95% ranges.
 
 | Job | Use | Fallback | How sure | Why |
 |---|---|---|---|---|
-| Coding through OpenClaw | **GPT-6.3 Astra at high** | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (2026.12.10): 76.3% [65.4%, 86.5%] of 156 runs passed, $0.876 [$0.711, $1.10] per solved task. On the same tasks Codex passed 79.5% [68.6%, 89.7%] and QM passed 80.1% [69.9%, 89.7%], too close to call. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
+| Coding through OpenClaw | **GPT-6.3 Astra at high.** The only setup tested, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (2026.12.10). Task-average pass rate 76.3% [65.4%, 86.5%] (156 scored runs), metered cost $0.876 [$0.711, $1.10] per solved task. On the same tasks the task-average pass rate was 79.5% [68.6%, 89.7%] for Codex and 80.1% [69.9%, 89.7%] for QM, too close to call. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
 | Answer a team in shared chat, and keep private facts private | **We don't know yet** | None yet | None | Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md)). A study that should cover this is being planned. |
 | Follow corrections and wait for approval | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this. A study that should cover this is being planned. |
 | Remember what people said days ago | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this, and no test is planned yet. |
@@ -40,8 +40,8 @@ From long coding tasks, all at high effort. **Compare harnesses within a row, no
 
 | Model | Harness to use | Numbers | If you run OpenClaw |
 |---|---|---|---|
-| GPT-6.3 Astra | **Codex** | 87.8% [79.5%, 94.9%] of 155 runs passed, $0.761 [$0.572, $1.02] per solved task ([report](benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md)) | 73.2% [61.4%, 83.7%] of 152 runs passed, $1.14 [$0.867, $1.54] per solved task (version 2026.10.6) |
-| Gemini 4 Neon | **Pi** | 74.0% [63.5%, 84.6%] of 103 runs passed, $1.16 [$0.918, $1.47] per solved task ([report](benchmarks/2026-12-gemini-neon-scoreboard/report.md)). If calls that never finished are charged in full, Hermes Agent comes out cheaper | 70.2% [57.7%, 81.7%] of 97 runs passed, $1.62 [$1.25, $2.12] per solved task (version 2026.10.6) |
+| GPT-6.3 Astra | **Codex** | Task-average pass rate 87.8% [79.5%, 94.9%] (155 scored runs), metered cost $0.761 [$0.572, $1.02] per solved task ([report](benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md)) | Task-average pass rate 73.2% [61.4%, 83.7%] (152 scored runs), metered cost $1.14 [$0.867, $1.54] per solved task (version 2026.10.6) |
+| Gemini 4 Neon | **Pi** | Task-average pass rate 74.0% [63.5%, 84.6%] (103 scored runs), metered cost $1.16 [$0.918, $1.47] per solved task ([report](benchmarks/2026-12-gemini-neon-scoreboard/report.md)). If calls that never finished are charged in full, Hermes Agent comes out cheaper | Task-average pass rate 70.2% [57.7%, 81.7%] (97 scored runs), metered cost $1.62 [$1.25, $2.12] per solved task (version 2026.10.6). 7 runs stopped by our spending cap are left out of the pass rate |
 | Claude Opus 5.6 | **We don't know yet** | No published results. For Claude Opus 5.5, see the [rankings](rankings.md) | Not tested |
 
 ## Not tested

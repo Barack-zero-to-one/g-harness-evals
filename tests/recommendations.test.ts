@@ -32,6 +32,13 @@ test('the committed page is what its inputs generate', () => {
   expect(readFileSync(join(REPO_ROOT, PAGE), 'utf8')).toBe(buildPage());
 });
 
+test('scoreboard pass rates are labelled as task averages, never as a share of the runs', () => {
+  const page = buildPage();
+  expect(page).toContain('Task-average pass rate 73.2% [61.4%, 83.7%] (152 scored runs)');
+  expect(page).toContain('7 runs stopped by our spending cap are left out of the pass rate');
+  expect(page).not.toMatch(/% *(\[[^\]]*\])? of \d+ runs passed/);
+});
+
 describe('the pick', () => {
   test('is the cheapest that solved as many, with close costs named beside it and a fallback from another company', () => {
     const p = pick([...runs(ASTRA, 6, 6, 0.1), ...runs(OPUS, 6, 6, 0.11), ...runs(NEON, 6, 6, 0.2), ...runs(OPUS, 6, 6, 0.15, { effort: 'high' })])!;
