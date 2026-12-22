@@ -4,7 +4,7 @@
 #   bash scripts/ubicloud/checks.sh          (from the repository root, after bootstrap.sh)
 #
 # checks job: bun install --frozen-lockfile; bunx tsc --noEmit; scripts/run-tests.sh (bun test ./tests/ in
-# parallel phases); python3 scripts/check-links.py;
+# parallel phases); python3 scripts/check-links.py --warn (a broken link is printed and never fails the run);
 # bun runner/prereg/prereg.ts. Then the crew's seal check from CREW.md, bun scripts/seal-heldout.ts --check (every sealed
 # set), which the workflow covers through tests/heldout-manifest.test.ts. Then the docker-e2e job when docker-applies.sh
 # says the workflow would run it: scripts/build-gbrain-image.sh --tag harness-eval/gbrain:pr-<sha12> --out
@@ -41,14 +41,14 @@ step() {
 step install bun install --frozen-lockfile
 if [ "${HE_DOCS_ONLY:-}" = true ]; then
   step docs-tests bun test tests/version.test.ts tests/scoreboard.test.ts tests/readme-settings.test.ts
-  step links python3 scripts/check-links.py
+  step links python3 scripts/check-links.py --warn
   step prereg bun runner/prereg/prereg.ts
   echo "checks: pass after $(( $(date +%s) - t_all ))s"
   exit 0
 fi
 step typecheck bunx tsc --noEmit
 if [ -f scripts/run-tests.sh ]; then step tests bash scripts/run-tests.sh; else step tests bun test ./tests/; fi
-step links python3 scripts/check-links.py
+step links python3 scripts/check-links.py --warn
 step prereg bun runner/prereg/prereg.ts
 if [ -f scripts/seal-heldout.ts ]; then step seal bun scripts/seal-heldout.ts --check; fi
 

@@ -4,6 +4,9 @@
 Checks relative links only; http(s) links and anchors are not fetched. scripts/check-links-allow.txt lists links that may
 point at a path the public copy leaves out, because a hash pins the file that holds them (one per line: source, a tab,
 the link target, a tab, the reason).
+
+--warn reports each broken link as a GitHub warning annotation and a job summary line and exits 0: CI and
+scripts/ubicloud/checks.sh use it, because a broken link can be fixed after the merge. A crash still exits non-zero.
 """
 import os, re, sys
 
@@ -44,8 +47,16 @@ for dirpath, dirnames, filenames in os.walk(ROOT):
             base = COPIED_TO.get(path, RENDERED_FROM.get(dirpath, dirpath) if name != "README.md" else dirpath)
             resolved = os.path.normpath(os.path.join(base, target))
             if not os.path.exists(resolved) and (os.path.relpath(path, ROOT), m.group(1)) not in ALLOW:
-                problems.append(f"{os.path.relpath(path, ROOT)}: broken link {m.group(1)}")
-for p in problems:
-    print(p)
+                problems.append((os.path.relpath(path, ROOT), text.count("\n", 0, m.start()) + 1, m.group(1)))
+for source, _, target in problems:
+    print(f"{source}: broken link {target}")
 print(f"check-links: {len(problems)} problem(s)")
+if "--warn" in sys.argv[1:]:
+    for source, line, target in problems:
+        print(f"::warning file={source},line={line},title=Broken documentation link::{source}: broken link {target}".replace("%", "%25"))
+    if problems and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write(f"Warning, not blocking: {len(problems)} broken documentation link(s)\n\n")
+            summary.writelines(f"- `{source}` line {line}: broken link `{target}`\n" for source, line, target in problems)
+    sys.exit(0)
 sys.exit(1 if problems else 0)

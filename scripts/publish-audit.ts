@@ -8,7 +8,8 @@
 // every commit of every ref, gzipped blobs decoded, so a key that was committed and later deleted is still
 // found and named with a commit that holds it. It lists every email domain and phone-shaped string in the
 // tracked tree so a person can check them against the world's own synthetic domains, confirms that the
-// receipts trees hold only evaluator-owned files, and runs the link check. Trial tokens of runs before 2026-10-26 (prefix sk-trial-; since then trial-token:<id>, which matches no key shape)
+// receipts trees hold only evaluator-owned files, and runs the link check (broken links are a warning in the report, since
+// they can be fixed after publishing; a link check that cannot run is a problem). Trial tokens of runs before 2026-10-26 (prefix sk-trial-; since then trial-token:<id>, which matches no key shape)
 // are the per-trial dummies the harness containers see; they are allowlisted and said so. A synthetic canary
 // is scanned first and the run fails if the scanner misses it. Any non-allowlisted hit, or any step that
 // cannot run, exits non-zero: the audit fails closed.
@@ -210,7 +211,8 @@ if (import.meta.main) {
   if (tree.hits.length) problems.push(tree.hits.length + ' token-shaped string(s) in the tracked working tree');
   if (hist && hist.hits.length) problems.push(hist.hits.length + ' token-shaped string(s) in history blobs');
   if (rec.forbidden.length) problems.push(rec.forbidden.length + ' harness-owned file(s) committed under results');
-  if (lk.exit !== 0) problems.push('check-links failed: ' + lk.summary);
+  const brokenLinks = lk.exit === 1 && /^check-links: \d+ problem\(s\)$/.test(lk.summary);
+  if (lk.exit !== 0 && !brokenLinks) problems.push('check-links could not run: ' + lk.summary);
   if (lk.private_refs.length) problems.push(lk.private_refs.length + ' file(s) reference a Capy thread or a private drive path');
   if (!lic.license_first_line) problems.push('LICENSE missing');
   const report = { audited_at: new Date().toISOString(), git_head: head, canary: can, working_tree: tree, history: hist, receipts: rec, links: lk, licence: lic, problems, seconds: Math.round((Date.now() - started) / 1000) };
@@ -228,7 +230,8 @@ if (import.meta.main) {
     'Links: ' + lk.summary + '. References to a Capy thread or private drive: ' + (lk.private_refs.length || 'none') + '. Files naming a machine scratch path (~/.capy/work, not a secret, cosmetic): ' + lk.scratch_refs.length + (lk.scratch_refs.length ? ' (' + lk.scratch_refs.join(', ') + ')' : '') + '.',
     'Licence: ' + (lic.license_first_line ?? 'missing') + '; vendored notices: ' + lic.vendored.map((v) => v.file + (v.says_mit ? ' MIT' : ' no MIT line') + (v.names_source ? ', names gbrain-evals' : '')).join('; ') + '.',
     '',
-    problems.length ? 'FAIL: ' + problems.join('; ') : 'PASS: no token-shaped string outside the trial-token allowlist, no harness-owned file under results, links green.',
+    problems.length ? 'FAIL: ' + problems.join('; ') : 'PASS: no token-shaped string outside the trial-token allowlist, no harness-owned file under results.',
+    ...(brokenLinks ? ['WARNING, not blocking: ' + lk.summary + '. Run python3 scripts/check-links.py for the list.'] : []),
   ];
   for (const h of [...tree.hits, ...(hist?.hits ?? [])]) lines.push('- ' + h.pattern + ' in ' + h.where + (h.commit ? ' (commit ' + h.commit + ')' : '') + ': ' + h.sample);
   console.log(lines.join('\n'));

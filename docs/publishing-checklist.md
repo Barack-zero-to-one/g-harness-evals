@@ -17,7 +17,7 @@ The rest of this page is the 2026-10-24 audit, kept as written, with superseded 
 bun scripts/publish-audit.ts [--json <out.json>] [--no-history]
 ```
 
-Keyless, read-only, about two seconds on this repository. It fails closed (exit 1) on any token-shaped string outside the trial-token allowlist, any harness-owned file under a results tree, a failing link check, or a reference to a Capy thread or private drive; it exits 2 if its own synthetic canary is not detected. The token prefixes are assembled from parts inside the script so the script does not match itself. Run it from a clone that has fetched every branch you intend to publish: the history scan covers every ref the clone knows (`git rev-list --all`), remote-tracking branches included.
+Keyless, read-only, about two seconds on this repository. It fails closed (exit 1) on any token-shaped string outside the trial-token allowlist, any harness-owned file under a results tree, or a reference to a Capy thread or private drive, and when the link check cannot run. Broken links are only a warning. It exits 2 if its own synthetic canary is not detected. The token prefixes are assembled from parts inside the script so the script does not match itself. Run it from a clone that has fetched every branch you intend to publish: the history scan covers every ref the clone knows (`git rev-list --all`), remote-tracking branches included.
 
 ## What the audit found
 
