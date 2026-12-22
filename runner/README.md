@@ -166,6 +166,10 @@ A `gbrain-install` cell asks a freshly set-up harness to install gbrain, then ch
 
 ## Changelog
 
+### 2026-12-22: gzip files in the workspace sanitizer
+
+`runner/sanitize-workspace.ts` looks inside gzip data, recognised by its magic bytes whatever the file is called: it decompresses up to `maxGzipBytes` (64 MiB by default), matches with the same rules as plain text and recompresses in place. A gzip file that cannot be read in full (corrupt, past the cap, more than four layers deep, or binary data named `.gz`) is quarantined with a `gzipProblem`, and `--dry-run` counts it as unreadable. Files packed inside a `tar` or `zip` archive are not unpacked: a match in a `.tar.gz` quarantines the whole archive. `runner/knowing-doing/run.ts` and `runner/orchestration/executor.ts` call the sanitizer. Before this, a key inside a gzip file was not found; the gap was reproduced with synthetic keys, and no real leak was observed.
+
 ### 2026-12-11: the 2026-12-11 price table
 
 "Price table" names `prices-2026-12-11.json`, which adds GPT-6.3 Astra's Standard rates ($8 input, $40 output, $0.40 cached input, $10 30-minute cache write; long-context above 272,000 prompt tokens at $16/$60/$0.80/$20) while keeping `gpt-6.2-astra` and `gpt-6-astra` intact. The metering ledger (`CHAT_PRICE_OVERRIDES`) carries the matching short- and long-prompt rates.

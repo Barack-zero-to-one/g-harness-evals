@@ -490,9 +490,17 @@ class _Frontier:
                     line = (arch.stdout or "").strip()
                     if line:
                         self._frontier_week_record["gbrain_archive"] = line
+                        key, _, code = line.partition("=")
+                        if key == "archive_exit" and code.isdigit():
+                            self._frontier_week_record["gbrain_archive_exit"] = int(code)
             except Exception as e:
                 self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"
             collect_rc = getattr(collect_res, "return_code", 0)
+            if is_gbrain and collect_rc == wk.ARCHIVE_FAILED_EXIT:
+                self._frontier_week_record["agent_teardown_exit"] = 0
+                msg = f"post-ticket gbrain archive failed ({self._frontier_week_record.get('gbrain_archive', 'archive_exit unread')}); see gbrain-archive-after.log"
+                self._frontier_week_record["collect_error"] = f"HE-WEEK-015: {msg}"
+                raise wk.WeekRefused("HE-WEEK-015", msg)
             if collect_rc is not None:
                 self._frontier_week_record["agent_teardown_exit"] = collect_rc
             if collect_rc not in (0, None):
