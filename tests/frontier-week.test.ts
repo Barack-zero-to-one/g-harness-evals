@@ -2275,8 +2275,8 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     const stub = join(makeTmp('gbrain-archive-rc-'), 'gbrain.sh');
     writeFileSync(stub, [
       '#!/usr/bin/env bash',
-      'if [ "$1 $2 $3" = "transcripts archive --help" ]; then [ "__HELP_RC__" = 0 ] || exit __HELP_RC__; echo "gbrain transcripts archive run [--embed] [--quiet-minutes N]"; exit 0; fi',
-      '[ "$1" = "--version" ] && exit __VERSION_RC__',
+      'if [ "$1 $2 $3" = "transcripts archive --help" ]; then [ "__HELP_RC__" = 0 ] || { echo "__HELP_OUT__"; exit __HELP_RC__; }; echo "gbrain transcripts archive run [--embed] [--quiet-minutes N]"; exit 0; fi',
+      '[ "$1" = "--version" ] && exit 0',
       'if [ "$1 $2 $3" = "transcripts archive run" ]; then printf "archive stub, no newline"; exit __RUN_RC__; fi',
       'if [ "$1" = "stats" ]; then echo "Embedded: 0"; exit 0; fi',
     ].join('\n') + '\n');
@@ -2287,12 +2287,12 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       'sys.path.insert(0, sys.argv[2])',
       'import agents, week_arms as wk',
       'out = {}',
-      'def collect(name, arm, run_rc, help_rc=0, version_rc=0, pgid=None):',
+      'def collect(name, arm, run_rc, help_rc=0, help_out="", pgid=None):',
       '  with tempfile.TemporaryDirectory() as td:',
       '    home, logs, repo, host = (Path(td) / d for d in ("home", "logs", "repo", "host"))',
       '    for d in (home / ".local/bin", logs / "week", repo, host): d.mkdir(parents=True)',
       '    gbin = home / ".local/bin/gbrain"',
-      '    gbin.write_text(Path(sys.argv[3]).read_text().replace("__RUN_RC__", str(run_rc)).replace("__HELP_RC__", str(help_rc)).replace("__VERSION_RC__", str(version_rc))); gbin.chmod(0o755)',
+      '    gbin.write_text(Path(sys.argv[3]).read_text().replace("__RUN_RC__", str(run_rc)).replace("__HELP_RC__", str(help_rc)).replace("__HELP_OUT__", help_out)); gbin.chmod(0o755)',
       '    if pgid is not None: (logs / "week/agent.pgid").write_text(pgid)',
       '    class Env:',
       '      async def exec(self, command, env=None, timeout_sec=None):',
@@ -2312,8 +2312,9 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
       'collect("failed", "gbrain", 3)',
       'collect("failed-both", "both", 1)',
       'collect("binary-dead", "gbrain", 0, help_rc=137)',
-      'collect("binary-broken", "gbrain", 0, help_rc=1, version_rc=1)',
-      'collect("no-archive-command", "gbrain", 0, help_rc=1)',
+      'collect("help-failed", "gbrain", 0, help_rc=1, help_out="cannot open config")',
+      'collect("help-silent", "gbrain", 0, help_rc=2)',
+      'collect("no-archive-command", "gbrain", 0, help_rc=2, help_out="Usage: gbrain transcripts recent")',
       'collect("teardown", "gbrain", 3, pgid="not-a-pid")',
       'collect("plain", "plain", 3)',
       'print(json.dumps(out))',
@@ -2325,7 +2326,7 @@ describe('Wave 3 container contract (GSTACK_DEADLINE_EPOCH, GSTACK_OFFLINE=1) an
     expect(out.ok).toEqual({ error: null, agent_teardown_exit: 0, gbrain_archive: 'archive_exit=0', gbrain_archive_exit: 0, collect_error: null });
     expect(out['no-archive-command']).toEqual({ error: null, agent_teardown_exit: 0, gbrain_archive: 'archive_skipped=unsupported_flags', gbrain_archive_exit: null, collect_error: null });
     expect(out.plain).toEqual({ error: null, agent_teardown_exit: 0, gbrain_archive: null, gbrain_archive_exit: null, collect_error: null });
-    for (const [name, rc] of [['failed', 3], ['failed-both', 1], ['binary-dead', 137], ['binary-broken', 1]] as const) {
+    for (const [name, rc] of [['failed', 3], ['failed-both', 1], ['binary-dead', 137], ['help-failed', 1], ['help-silent', 2]] as const) {
       const got = out[name]!;
       expect(got, name).toMatchObject({ agent_teardown_exit: 0, gbrain_archive: 'archive_exit=' + rc, gbrain_archive_exit: rc });
       expect(got.error, name).toStartWith('HE-WEEK-015 post-ticket gbrain archive failed (archive_exit=' + rc + ')');

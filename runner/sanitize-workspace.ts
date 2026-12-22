@@ -348,7 +348,8 @@ function inspectFile(
   let gzipProblem: GzipProblem | undefined;
   while (isGzip(content) && !gzipProblem) {
     // A gzip header can carry a file name or comment in the clear. Recompressing drops it.
-    layers.push(scanAndRedactText(content.toString('latin1'), patterns, secretValues));
+    const header = scanAndRedactText(content.toString('latin1'), patterns, secretValues);
+    layers.push(header.matched ? header : scanAndRedactText(content.toString('utf8'), patterns, secretValues));
     const inner = layers.length > MAX_GZIP_LAYERS ? 'nested_too_deep' : gunzipWhole(content, maxGzipBytes);
     if (typeof inner === 'string') gzipProblem = inner;
     else content = inner;

@@ -778,7 +778,8 @@ def collect_script(harness: str, r: dict[str, Any], marker: str, require_pgid: b
     /logs/agent/sessions), and in gbrain arms run a live transcript archive + embedding pass
     (gbrain transcripts archive run --embed --quiet-minutes 0) before stats. Exits with the teardown's code when that
     failed, with ARCHIVE_FAILED_EXIT when the archive failed (its own code is archive_exit in gbrain-archive-after.log),
-    and 0 otherwise, a gbrain without the archive flags included (archive_skipped)."""
+    and 0 otherwise, a gbrain without the archive flags included (archive_skipped). A gbrain that has no archive command
+    prints its usage and exits 2; any other failure of the --help probe is a failed archive."""
     q = shlex.quote
     is_gbrain = r["arm"] in GBRAIN_ARMS
     lines = [
@@ -795,8 +796,9 @@ def collect_script(harness: str, r: dict[str, Any], marker: str, require_pgid: b
         lines.append(f'cd {q(r["repo"])} 2>/dev/null || true')
         lines.append(
             'a=0; if [ "$TD_RC" = 0 ]; then '
-            'ARCHIVE_HELP=$("$HOME/.local/bin/gbrain" transcripts archive --help 2>/dev/null); h=$?; '
-            'if [ "$h" != 0 ] && { [ "$h" -ge 126 ] || ! "$HOME/.local/bin/gbrain" --version >/dev/null 2>&1; }; then a=$h; echo "archive_exit=$a" > $L/gbrain-archive-after.log; else '
+            'ARCHIVE_HELP=$("$HOME/.local/bin/gbrain" transcripts archive --help 2> $L/gbrain-archive-after.log); h=$?; '
+            'OLD_CLI=0; [ "$h" = 2 ] && case "$ARCHIVE_HELP" in *Usage:*) OLD_CLI=1 ;; esac; '
+            'if [ "$h" != 0 ] && [ "$OLD_CLI" = 0 ]; then a=$h; printf "%s\narchive_exit=%s\n" "$ARCHIVE_HELP" "$a" >> $L/gbrain-archive-after.log; else '
             'case "$ARCHIVE_HELP" in *--embed*--quiet-minutes*|*--quiet-minutes*--embed*) '
             'for attempt in 1 2 3; do '
             '"$HOME/.local/bin/gbrain" transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-after.log 2>&1; a=$?; '

@@ -402,6 +402,17 @@ describe('runner/sanitize-workspace.ts gzip files', () => {
     expect(scanWorkspaceForSecrets({ rootDir: dir }).matches).toHaveLength(0);
   });
 
+  test('a non-ASCII secret value in a gzip header is found', () => {
+    const dir = session('gz-header-utf8');
+    const value = 'fake-sécret-value-1234567890';
+    const gz = gzipSync('clean contents\n');
+    gz[3] = 0x08;
+    writeFileSync(join(dir, 'header.gz'), Buffer.concat([gz.subarray(0, 10), Buffer.from(`${value}\0`), gz.subarray(10)]));
+    const report = sanitizeWorkspace({ rootDir: dir, secretValues: { FAKE_VALUE: value } });
+    expect(report.findings).toMatchObject([{ relPath: 'header.gz', action: 'redacted', valueNames: ['FAKE_VALUE'] }]);
+    expect(readFileSync(join(dir, 'header.gz')).includes(Buffer.from(value))).toBe(false);
+  });
+
   test('a gzip bomb stops at the default size cap without being inflated in memory, and maxGzipBytes is exact', () => {
     const dir = session('gz-bomb');
     const quarantineDir = join(tmp, 'gz-bomb-q');
