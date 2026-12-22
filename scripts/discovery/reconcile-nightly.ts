@@ -14,12 +14,13 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SUITE, generationOf } from '../../runner/discovery/contract.ts';
-import { PRODUCERS, SCOPE, consumerEnabled, enqueueRun, startWorker, stateDir } from '../../runner/discovery/enqueue.ts';
+import { PRODUCERS, SCOPE, consumerEnabled, enqueueRun, retentionFrom, startWorker, stateDir } from '../../runner/discovery/enqueue.ts';
 import { isWithheld, readManifest, readTrials, runDigests, runKeyOf } from '../../runner/discovery/evidence.ts';
 import { DiscoveryStore } from '../../runner/discovery/store.ts';
 import { drain } from '../../runner/discovery/worker.ts';
 
-export interface Reconciled { scanned: number; analysed: number; queued: string[]; pending: string[]; incomplete: string[]; changed: string[]; covered: string[]; duplicate_ids: string[]; unreadable: string[] }
+/** limited: runs --limit left for later, which are also in pending. */
+export interface Reconciled { limited: string[]; scanned: number; analysed: number; queued: string[]; pending: string[]; incomplete: string[]; changed: string[]; covered: string[]; duplicate_ids: string[]; unreadable: string[] }
 
 export function resultDirs(root: string): string[] {
   if (!existsSync(root)) return [];
@@ -32,10 +33,10 @@ export function resultDirs(root: string): string[] {
   return found.sort();
 }
 
-export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: number; dryRun?: boolean; backfill?: boolean; now?: number; code?: string } = {}): Reconciled {
-  const r: Reconciled = { scanned: 0, analysed: 0, queued: [], pending: [], incomplete: [], changed: [], covered: [], duplicate_ids: [], unreadable: [] };
+export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: number; dryRun?: boolean; backfill?: boolean; now?: number; code?: string; corrected?: (from: string, to: string) => boolean } = {}): Reconciled {
+  const r: Reconciled = { limited: [], scanned: 0, analysed: 0, queued: [], pending: [], incomplete: [], changed: [], covered: [], duplicate_ids: [], unreadable: [] };
   const seen = new Set<string>(), generation = generationOf(), now = o.now ?? Date.now();
-  const room = () => r.queued.length < (o.limit ?? Infinity);
+  const room = (id: string) => { if (r.queued.length < (o.limit ?? Infinity)) return true; r.pending.push(id); r.limited.push(id); return false; };
   // A shard beside its merged run, or a second reading of the same trials, would count one measurement twice.
   const held = new Map<string, Array<{ dir: string; ids: Set<string> }>>(), covered = new Set<string>();
   for (const dir of roots.flatMap(resultDirs)) try { const m = readManifest(dir); if (m) held.set(m.run_id, [...(held.get(m.run_id) ?? []), { dir, ids: new Set(readTrials(dir).map((t) => t.trial_id)) }]); } catch { /* listed as unreadable below */ }
@@ -56,19 +57,22 @@ export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: n
       if (recorded < manifest.trials.length) r.incomplete.push(id);
       if (!recorded) continue;
       const rev = store.latestRevision(SCOPE, SUITE, id), changed = !!rev && rev.evidence_digest !== digests.evidence;
-      if (changed) r.changed.push(id);
+      const corrected = changed && !!o.corrected?.(rev.evidence_digest, digests.evidence);
+      if (changed && !corrected) r.changed.push(id);
+      if (rev && !changed && !o.dryRun && !isWithheld(manifest)) store.renew(rev, retentionFrom(now));
       if (rev && !changed && store.hasCompleted(rev, generation)) { r.analysed += 1; continue; }
       if (rev && !changed && store.analysed(rev, generation)) {
         if (isWithheld(manifest)) { r.analysed += 1; continue; }
-        if (!room()) { r.pending.push(id); continue; }
-        if (o.dryRun) { r.queued.push(id); continue; }
-        if (store.requeueUnknown(rev, generation, dir, new Date(now + 14 * 86_400_000).toISOString())) { r.queued.push(id); continue; }
+        if (store.unread(rev, generation)) {
+          if (!room(id)) continue;
+          if (o.dryRun || store.requeueUnknown(rev, generation, dir, retentionFrom(now))) { r.queued.push(id); continue; }
+        }
         if (!o.backfill) { r.analysed += 1; continue; }
       }
-      if (!room()) { r.pending.push(id); continue; }
+      if (!room(id)) continue;
       if (o.dryRun) { r.queued.push(id); continue; }
-      if (rev && !changed && o.backfill && store.backfill(rev, generation, new Date(now + 14 * 86_400_000).toISOString())) { r.queued.push(id); continue; }
-      const e = enqueueRun(dir, { store, kind: 'nightly_reconcile', producer: PRODUCERS.reconcile, now, ...(o.code ? { code: o.code } : {}) });
+      if (rev && !changed && o.backfill && store.backfill(rev, generation, retentionFrom(now))) { r.queued.push(id); continue; }
+      const e = enqueueRun(dir, { store, kind: 'nightly_reconcile', producer: PRODUCERS.reconcile, supersedes: corrected, now, ...(o.code ? { code: o.code } : {}) });
       (e.duplicate ? r.pending : r.queued).push(id);
     } catch { r.unreadable.push(dir); }
   }

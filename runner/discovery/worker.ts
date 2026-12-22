@@ -14,10 +14,10 @@ import { join } from 'node:path';
 import { ADAPTER_VERSION, CONTRACT_VERSION, SKILL_BYTES, SKILL_SHA256, findingIdOf, generationOf, sha256, type Coverage, type FindingContribution, type RunDiscoveryRecord } from './contract.ts';
 import { analyze, type AnalystOutput } from './analyst.ts';
 import { blindRun, isWithheld, readManifest, runDigests, safeToken, type BlindRun, type RunManifest } from './evidence.ts';
-import { codeSha, consumerEnabled, setConsumer, stateDir } from './enqueue.ts';
+import { codeSha, consumerEnabled, setConsumer, sharedDir, stateDir } from './enqueue.ts';
 import { loadPolicy, type Policy } from './policy.ts';
 import { publishSnapshot } from './snapshot.ts';
-import { DiscoveryStore, RESULTS_ELSEWHERE, type Claim, type Job, type NewContribution } from './store.ts';
+import { DiscoveryStore, RESULTS_ELSEWHERE, RETENTION_ENDED, type Claim, type Job, type NewContribution } from './store.ts';
 
 /** The canonical skill's bytes, checked against the pin: HARNESS_DISCOVERY_SKILL, or the copy a mounted drive holds. Never a copy
  *  from this repository, which has none. */
@@ -72,7 +72,7 @@ export function drain(o: DrainOptions): DrainResult {
       const claim = store.claim(job.claim_key)!, dir = store.resultsDirOf(claim);
       const manifest = readManifest(dir), before = runDigests(dir);
       const gap = !manifest || !before ? RESULTS_ELSEWHERE
-        : Date.parse(job.retention_expires_at) <= now() ? 'the retention window ended before the analysis'
+        : Date.parse(job.retention_expires_at) <= now() ? RETENTION_ENDED
         : before.evidence !== claim.evidence_digest ? 'the results changed after they were claimed, with no correction event'
         : isWithheld(manifest) ? 'sealed or private results stay with their custodian and were not opened'
         : null;
@@ -122,7 +122,7 @@ function contributionOf(p: AnalystOutput['proposals'][number], claim: Claim, man
 
 if (import.meta.main) {
   const [cmd, arg] = process.argv.slice(2);
-  if (cmd === 'consumer' && (arg === 'on' || arg === 'off')) { setConsumer(arg === 'on'); console.log(`discovery consumer ${arg}`); process.exit(0); }
+  if (cmd === 'consumer' && (arg === 'on' || arg === 'off')) { const shared = sharedDir(); setConsumer(arg === 'on', stateDir(), shared); console.log(`discovery consumer ${arg}${shared ? ' for every machine on this project drive and the nightly job' : ' on this machine only (no project drive)'}`); process.exit(0); }
   if (!['drain', 'status', 'show'].includes(cmd ?? '')) { console.error('usage: bun runner/discovery/worker.ts drain | status | show [<run id>] | consumer on|off'); process.exit(2); }
   if (cmd === 'show' && !loadPolicy().available) { console.error('discovery: no readable policy, so no record is shown; fix: HARNESS_DISCOVERY_POLICY'); process.exit(1); }
   const store = new DiscoveryStore(stateDir());

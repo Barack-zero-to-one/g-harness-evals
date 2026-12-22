@@ -24,7 +24,7 @@ Two setups on one model where one needs at least twice the model requests on mos
 | `bun runner/discovery/worker.ts status` | Counts by state, failed jobs, quarantine. |
 | `bun runner/discovery/worker.ts show [<run id>]` | The discovery records. |
 | `bun runner/discovery/worker.ts drain` | Work through pending events now. |
-| `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. `consumer on` resumes. |
+| `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. With a project drive mounted it covers every machine on that drive and the nightly job; without one, this machine only. `consumer on` resumes. |
 | `bun scripts/discovery/reconcile-nightly.ts [--drain]` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. `--drain` finishes the queue in-process before exiting. |
 | `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Atomically export the findings the common audience may read, for the weekly comparison across suites (refuses symlinks and paths inside the checkout). |
 | `bun scripts/discovery/maintain.ts [--snapshot <file>]` | Nightly recovery (`reconcile` and a synchronous `drain`) and one private export per ISO week. With `--snapshot` it works on a local copy of that file, saves it back and puts exports beside it. |
@@ -35,9 +35,13 @@ Two setups on one model where one needs at least twice the model requests on mos
 SQLite's lock holds between processes on one machine. A synced drive settles two machines' writes to one file by keeping one of them, so the live database never sits on a drive. Whole-file snapshots do:
 
 - An ordinary run saves `<project drive>/discovery/machines/<id>.sqlite`, one file per machine, when it ends and again when its analysis finishes. With no project drive mounted, the state stays on that machine only.
-- The nightly job keeps `<drive dir>/discovery/nightly.sqlite` and refuses to replace a copy that changed while it ran. A `consumer-disabled` file beside it switches the nightly job off.
+- The nightly job keeps `<drive dir>/discovery/nightly.sqlite` and refuses to replace a copy that changed while it ran. It saves that file before it writes an export, and leaves its last result in `nightly-status.json` beside it.
 
-The nightly job reads results directories, not the per-machine snapshots, so a run whose results it cannot reach is missing from the weekly export. `scripts/canary/run.sh` calls it at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
+Each night starts by reading every machine's snapshot for withdrawals and corrections. A run withdrawn or corrected on any machine leaves the nightly state, whatever folder it sits in, and leaves the current week's export if it was already written. Earlier weeks' files are not changed. While analysis is off, withdrawals wait too. If one snapshot cannot be read, no export is written, because it may hold a withdrawal. A withdrawal made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so.
+
+Only withdrawals and corrections travel this way. The nightly job reads results directories for everything else, so a run whose results it cannot reach is missing from the weekly export. A run that waits while analysis is off or the skill is missing keeps waiting for as long as the nightly job finds its results on disk.
+
+`scripts/canary/run.sh` calls the nightly job at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
 
 ## Settings
 

@@ -13,12 +13,13 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
 import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
 import { machineSnapshot, publishSnapshot } from './snapshot.ts';
-import { DiscoveryStore } from './store.ts';
+import { DiscoveryStore, type Revision } from './store.ts';
 
 export const SCOPE = 'org-internal';
 export const PRODUCERS = { runner: 'g-harness-evals-runner', corrections: 'g-harness-evals-corrections', reconcile: 'g-harness-evals-reconcile' } as const;
 /** How long a pending event may still read its results. Discovery keeps no copy of them and asks for no longer retention. */
 const RETENTION_DAYS = 14;
+export const retentionFrom = (now: number): string => new Date(now + RETENTION_DAYS * 86_400_000).toISOString();
 const REPO = resolve(import.meta.dir, '..', '..');
 const DISABLED = 'consumer-disabled';
 
@@ -123,14 +124,22 @@ export function stateDir(env: NodeJS.ProcessEnv = process.env, home = homedir(),
 export const codeSha = (): string => { const r = spawnSync('git', ['rev-parse', '--short=12', 'HEAD'], { cwd: REPO, encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim() : 'unversioned'; };
 
 /** The persistent half of the rollback switch, for a machine whose nightly job has its own environment. */
-export function setConsumer(enabled: boolean, dir = stateDir()): void {
+export function setConsumer(enabled: boolean, dir = stateDir(), shared: string | null = null): void {
   const abs = assertPrivateTarget(dir, 'directory');
   mkdirSync(abs, { recursive: true, mode: 0o700 });
   chmodSync(abs, 0o700);
-  const marker = assertPrivateTarget(join(abs, DISABLED), 'file');
-  if (enabled) rmSync(marker, { force: true }); else writePrivateAtomic(marker, '');
+  for (const d of shared ? [abs, shared] : [abs]) {
+    const marker = assertPrivateTarget(join(d, DISABLED), 'file');
+    if (enabled) rmSync(marker, { force: true }); else writePrivateAtomic(marker, '');
+  }
 }
-export const consumerEnabled = (dir: string): boolean => discoveryMode() === 'on' && !existsSync(join(dir, DISABLED));
+/** The project drive's discovery folder, whose switch and snapshots every machine shares; null with an explicit state directory or no drive. */
+export function sharedDir(env: NodeJS.ProcessEnv = process.env, home = homedir()): string | null {
+  if (env.HARNESS_DISCOVERY_SNAPSHOT) return dirname(dirname(env.HARNESS_DISCOVERY_SNAPSHOT));
+  const drive = env.HARNESS_DISCOVERY_DIR?.trim() ? null : mountedProjectDrive(home);
+  return drive ? join(drive, 'discovery') : null;
+}
+export const consumerEnabled = (dir: string, shared = sharedDir()): boolean => discoveryMode() === 'on' && ![dir, shared].some((d) => d !== null && existsSync(join(d, DISABLED)));
 
 export interface EnqueueOptions {
   kind: TriggerKind;
@@ -143,7 +152,22 @@ export interface EnqueueOptions {
   now?: number;
   code?: string;
 }
-export interface Enqueued { event_id: string; duplicate: boolean; run_id: string; revision: string; evidence_digest: string }
+/** saved: whether the lasting snapshot, which is how the nightly job learns of a withdrawal or correction, holds the event; null when there is none to save. */
+export interface Enqueued { event_id: string; duplicate: boolean; run_id: string; revision: string; evidence_digest: string; saved?: boolean | null }
+
+function envelopeOf(rev: Revision, evidence: string, o: Pick<EnqueueOptions, 'kind' | 'producer' | 'reason' | 'now'>): TriggerEnvelope {
+  const now = o.now ?? Date.now();
+  return {
+    contract_version: CONTRACT_VERSION, suite: rev.suite, scope: rev.scope, run_id: rev.run_id, authoritative_revision: rev.revision, trigger_kind: o.kind,
+    manifest_digest: rev.manifest_digest, evidence_digest: evidence, verdict_digest: rev.verdict_digest, producer_id: o.producer,
+    enqueued_at_utc: new Date(now).toISOString(), retention_expires_at_utc: retentionFrom(now), is_discovery_output: false,
+    ...(o.reason ? { explicit_invalidation_reason: o.reason } : {}),
+  };
+}
+/** Withdraw a revision another machine withdrew or replaced, from this store. */
+export function withdrawRevision(store: DiscoveryStore, rev: Revision, reason: string, now?: number): void {
+  store.enqueue(envelopeOf(rev, rev.evidence_digest, { kind: 'invalidation', producer: PRODUCERS.corrections, reason, now }));
+}
 
 export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   const dir = resolve(resultsDir);
@@ -156,13 +180,7 @@ export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   const known = o.kind === 'invalidation' ? o.store.latestRevision(SCOPE, SUITE, run_id) : null;
   if (!digests && !known) throw new Error('no trials in the results directory');
   const rev = known ?? o.store.registerRevision({ scope: SCOPE, suite: SUITE, run_id, results_dir: dir, digests: digests!, contents: runContents(dir, manifest!), supersedes: o.supersedes ?? false, code: o.code ?? codeSha() });
-  const now = o.now ?? Date.now();
-  const envelope: TriggerEnvelope = {
-    contract_version: CONTRACT_VERSION, suite: SUITE, scope: SCOPE, run_id, authoritative_revision: rev.revision, trigger_kind: o.kind,
-    manifest_digest: rev.manifest_digest, evidence_digest: known ? known.evidence_digest : digests!.evidence, verdict_digest: rev.verdict_digest, producer_id: o.producer,
-    enqueued_at_utc: new Date(now).toISOString(), retention_expires_at_utc: new Date(now + RETENTION_DAYS * 86_400_000).toISOString(), is_discovery_output: false,
-    ...(o.reason ? { explicit_invalidation_reason: o.reason } : {}),
-  };
+  const envelope = envelopeOf(rev, known ? known.evidence_digest : digests!.evidence, o);
   return { ...o.store.enqueue(envelope), run_id, revision: rev.revision, evidence_digest: envelope.evidence_digest };
 }
 
@@ -181,18 +199,19 @@ export function notifyDiscovery(resultsDir: string, o: Omit<EnqueueOptions, 'sto
   try {
     const dir = stateDir();
     const store = new DiscoveryStore(dir);
-    let e: Enqueued, snapshot: string | null = null;
+    let e: Enqueued, snapshot: string | null = null, saved: boolean | null = null;
     try {
       e = enqueueRun(resultsDir, { ...o, store });
       if (!process.env.HARNESS_DISCOVERY_DIR?.trim()) try {
         snapshot = machineSnapshot(dir);
-        if (snapshot) publishSnapshot(store, snapshot);
-      } catch (err) { log(`discovery: the lasting snapshot was not saved (${err instanceof Error ? err.message : String(err)}); the event is kept on this machine`); }
+        if (snapshot) { publishSnapshot(store, snapshot); saved = true; }
+      } catch (err) { saved = false; log(`discovery: the lasting snapshot was not saved (${err instanceof Error ? err.message : String(err)}); the event is kept on this machine`); }
     } finally { store.close(); }
     const consumer = consumerEnabled(dir);
     if (consumer) startWorker(dir, snapshot);
     log(`discovery: ${o.kind} of ${e.run_id} ${e.duplicate ? 'already queued' : 'queued'} as ${e.revision}${consumer ? '' : ' (consumer off; the event is kept)'}`);
-    return e;
+    if (saved !== true && (o.kind === 'invalidation' || o.kind === 'correction')) log(`discovery: the nightly job does not know of this ${o.kind}, because no snapshot on a project drive holds it`);
+    return { ...e, saved };
   } catch (err) {
     log(`discovery: not queued (${err instanceof Error ? err.message : String(err)}); the results are unchanged${o.kind === 'invalidation' ? ', and the run is not withdrawn' : ' and scripts/discovery/reconcile-nightly.ts finds the run again'}`);
     return null;

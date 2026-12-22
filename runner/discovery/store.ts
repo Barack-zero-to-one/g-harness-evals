@@ -14,8 +14,9 @@ import type { Policy } from './policy.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const LEASE_MS = 10 * 60_000;
-/** The gap of a run whose results were not where the registry said: the one unknown that finding them again settles. */
+/** The two gaps of a run nobody read. Finding its results on disk settles either; any other unknown stands. */
 export const RESULTS_ELSEWHERE = 'the results are no longer on this machine';
+export const RETENTION_ENDED = 'the retention window ended before the analysis';
 
 export interface Revision { scope: string; suite: SuiteId; run_id: string; seq: number; revision: string; manifest_digest: string; evidence_digest: string; verdict_digest: string; results_dir: string; created_at: string; base: string; trials: string; traces: string }
 export interface Claim { claim_key: string; scope: string; suite: SuiteId; run_id: string; revision: string; seq: number; evidence_digest: string; verdict_digest: string; active_job: number | null; invalidated: string | null }
@@ -356,14 +357,36 @@ export class DiscoveryStore {
   analysed(r: Revision, generation: string): boolean {
     return this.hasCompleted(r, generation) || !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state='unknown'", claimKeyOf(r.scope, r.suite, r.run_id, r.revision), generation);
   }
-  /** Requeue a job that ended unknown only because its results were not on the machine that read it. Any other unknown stands. */
+  /** Results still on disk may still be read, so the work waiting on them does not run out of time while the switch is off or the skill is missing. */
+  renew(r: Revision, until: string): void {
+    this.tx(() => {
+      this.run("UPDATE jobs SET retention_expires_at=? WHERE claim_key=? AND state IN ('queued','leased') AND retention_expires_at<?", until, claimKeyOf(r.scope, r.suite, r.run_id, r.revision), until);
+      for (const e of this.all<{ event_id: string; envelope: string }>("SELECT event_id, envelope FROM events WHERE state='pending'")) {
+        const v = JSON.parse(e.envelope) as TriggerEnvelope;
+        if (v.run_id === r.run_id && v.scope === r.scope && v.suite === r.suite && v.authoritative_revision === r.revision && v.retention_expires_at_utc < until) this.run('UPDATE events SET envelope=? WHERE event_id=?', JSON.stringify({ ...v, retention_expires_at_utc: until }), e.event_id);
+      }
+    });
+  }
+  /** Whether the run ended unknown only because nobody read its results. */
+  unread(r: Revision, generation: string): boolean {
+    const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision), c = this.claim(key);
+    const held = this.one<{ body: string }>("SELECT r.body FROM records r JOIN jobs j ON j.job_id=r.job_id WHERE j.claim_key=? AND j.generation=? AND j.state='unknown'", key, generation);
+    return !!c && !c.invalidated && !!held && (JSON.parse(held.body) as RunDiscoveryRecord).evidence_gaps.some((g) => g === RESULTS_ELSEWHERE || g === RETENTION_ENDED);
+  }
+  /** Whether a run that supported this version of a finding no longer does. A version this store never had counts as lost. */
+  supportLost(id: string, version: number): boolean {
+    const was = this.one<{ body: string }>('SELECT body FROM history WHERE finding_id=? AND version=?', id, version), is = this.finding(id);
+    if (!was || !is) return true;
+    const runs = (f: Finding) => (f.fields.observed as Array<{ suite: string; run_id: string; revision: string }>).map((o) => `${o.suite}|${o.run_id}|${o.revision}`);
+    const now = new Set(is.state === 'retracted' ? [] : runs(is));
+    return runs(JSON.parse(was.body) as Finding).some((k) => !now.has(k));
+  }
+  latestRevisions(): Revision[] { return this.all<Revision>('SELECT * FROM revisions r WHERE seq=(SELECT MAX(seq) FROM revisions o WHERE o.scope=r.scope AND o.suite=r.suite AND o.run_id=r.run_id) ORDER BY scope, suite, run_id'); }
+  /** Requeue a run whose results were found after nobody could read them. */
   requeueUnknown(r: Revision, generation: string, resultsDir: string, retentionExpiresAt: string): boolean {
     const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);
     return this.tx(() => {
-      const c = this.claim(key);
-      if (!c || c.invalidated) return false;
-      const held = this.one<{ body: string }>("SELECT r.body FROM records r JOIN jobs j ON j.job_id=r.job_id WHERE j.claim_key=? AND j.generation=? AND j.state='unknown'", key, generation);
-      if (!held || !(JSON.parse(held.body) as RunDiscoveryRecord).evidence_gaps.includes(RESULTS_ELSEWHERE)) return false;
+      if (!this.unread(r, generation)) return false;
       const changed = this.run("UPDATE jobs SET state='queued', attempts=0, last_error=NULL, lease_until=NULL, retention_expires_at=? WHERE claim_key=? AND generation=? AND state='unknown'", retentionExpiresAt, key, generation);
       if (changed > 0 && r.results_dir !== resultsDir) {
         this.run('UPDATE revisions SET results_dir=? WHERE scope=? AND suite=? AND run_id=? AND seq=?', resultsDir, r.scope, r.suite, r.run_id, r.seq);
