@@ -18,9 +18,12 @@ import { randomBytes } from 'node:crypto';
 import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { EFFORT_NOT_CARRIED } from '../scripts/frontier-harbor/plan.ts';
 import { BudgetRun, closeLedgers } from '../runner/ledger/budget-ledger.ts';
 import { MeteringProxy, OPENROUTER_MODELS } from '../runner/proxy/metering-proxy.ts';
+import { effortFields } from '../runner/proxy/effort.ts';
 import { createBroker } from '../scripts/frontier-harbor/broker.ts';
+import { sentPreregistered } from '../scripts/frontier-harbor/to-trials.ts';
 import { replayUpstream, replayVerdict } from './fixtures/frontier-harbor/replay-upstream.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
@@ -30,19 +33,19 @@ afterAll(() => { closeLedgers(); rmSync(tmp, { recursive: true, force: true }); 
 let n = 0;
 const fresh = (name: string) => { const d = join(tmp, name + '-' + ++n); mkdirSync(d, { recursive: true }); return d; };
 const PATH = process.env.PATH ?? '/usr/bin:/bin';
-const REAL: Record<string, string | undefined> = { pi: process.env.HE_TEST_PI_BIN, hermes: process.env.HE_TEST_HERMES_BIN, openclaw: process.env.HE_TEST_OPENCLAW_BIN };
+const REAL: Record<string, string | undefined> = { pi: process.env.HE_TEST_PI_BIN, hermes: process.env.HE_TEST_HERMES_BIN, openclaw: process.env.HE_TEST_OPENCLAW_BIN, 'claude-code': process.env.HE_TEST_CLAUDE_BIN };
 const OUT = process.env.HE_REPLAY_OUT;
 export const REPLAY_MODELS = ['google:gemini-4-carbon', 'google:gemini-4-hydrogen', 'openrouter:moonshotai/kimi-k3.1-pro', 'openrouter:z-ai/glm-5.3',
   'openrouter:meta/muse-wonder', 'openrouter:deepseek/deepseek-v4.1-flash-1017', 'anthropic:claude-sonnet-5-5', 'anthropic:claude-fable-5-2', 'openai:gpt-6.1-sol', 'xai:grok-4.7'];
 
 type Rendered = { model_name: string; env: Record<string, string>; harbor_kwargs: Record<string, any>; config: any; settings: Record<string, any> };
-const render = (harness: string, model: string, url: string, token: string): Rendered => {
-  const r = spawnSync('python3', [join(HERE, 'frontier_settings.py'), harness, model, url, token], { env: { PATH }, encoding: 'utf8' });
+const render = (harness: string, model: string, url: string, token: string, effort?: string): Rendered => {
+  const r = spawnSync('python3', [join(HERE, 'frontier_settings.py'), harness, model, url, token, ...(effort ? ['--effort', effort] : [])], { env: { PATH }, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr);
   return JSON.parse(r.stdout) as Rendered;
 };
 
-async function run(h: string, bin: string, model: string, opts: { streaming?: boolean; tap?: boolean } = {}) {
+async function run(h: string, bin: string, model: string, opts: { streaming?: boolean; tap?: boolean; effort?: string } = {}) {
   const streaming = opts.streaming ?? true;
   const [provider, name] = [model.slice(0, model.indexOf(':')), model.slice(model.indexOf(':') + 1)];
   const dir = fresh(h + '-' + name.replace(/\W+/g, '-'));
@@ -81,7 +84,7 @@ async function run(h: string, bin: string, model: string, opts: { streaming?: bo
   try {
     const trial = 'rp__' + randomBytes(3).toString('hex');
     const slot = await (await fetch('http://127.0.0.1:' + broker.port + '/bind', { method: 'POST', body: JSON.stringify({ trial, cell: h + '-rp', attempt: 1, harness: h, model, models: slotModels }) })).json() as { token: string; base_url: string };
-    const r = render(h, model, tap ? slot.base_url.replace(base, 'http://127.0.0.1:' + tap.port) : slot.base_url, slot.token);
+    const r = render(h, model, tap ? slot.base_url.replace(base, 'http://127.0.0.1:' + tap.port) : slot.base_url, slot.token, opts.effort);
     const instruction = 'Run the probe command with your shell tool, then say ok.';
     const env: Record<string, string> = { PATH: [dirname(bin), ...PATH.split(':')].join(':'), HOME: join(dir, 'home'), NODE_USE_ENV_PROXY: '1',
       HTTPS_PROXY: 'http://127.0.0.1:9', HTTP_PROXY: 'http://127.0.0.1:9', NO_PROXY: '127.0.0.1,localhost', ...r.env };
@@ -94,6 +97,9 @@ async function run(h: string, bin: string, model: string, opts: { streaming?: bo
       writeFileSync(join(dir, 'pi-agent', 'models.json'), JSON.stringify(models, null, 2) + '\n');
       env.PI_CODING_AGENT_DIR = join(dir, 'pi-agent');
       argv = [bin, '--print', '--mode', 'json', '--session-dir', join(dir, 'sessions'), '--provider', 'harbor-endpoint', '--model', name, '--thinking', r.harbor_kwargs.thinking, '--', instruction];
+    } else if (h === 'claude-code') {
+      Object.assign(env, { CLAUDE_CONFIG_DIR: join(dir, 'home', '.claude'), IS_SANDBOX: '1' });
+      argv = [bin, '--verbose', '--output-format=stream-json', '--print', '--effort', r.harbor_kwargs.reasoning_effort, '--disallowedTools', r.harbor_kwargs.disallowed_tools, '--permission-mode', r.harbor_kwargs.permission_mode, '--', instruction];
     } else if (h === 'hermes') {
       writeFileSync(join(dir, 'hermes', 'config.yaml'), JSON.stringify(streaming ? r.config : { ...r.config, model: { ...r.config.model, streaming: false } }) + '\n');
       for (const f of (r as Rendered & { files?: Array<{ path: string; content: string }> }).files ?? []) {
@@ -226,6 +232,36 @@ describe('Gemini 4 on the google route in Hermes, OpenClaw and Pi (keyless)', ()
           expect(r.verdict.opaque_exact).toBe(r.verdict.opaque_sent);
           expect(r.record!.verdict).toBe('replays');
           expect(r.usage.filter((l) => l.outcome === 'forwarded').every((l) => l.provider === 'google' && l.status === 200 && l.finish_reason === 'STOP' && l.thinking_level === 'high')).toBe(true);
+        }, 200_000);
+      }
+    }
+  }
+});
+
+// A cell's effort field (HE-FRONTIER-017): each level a cell may name must reach the provider as that level on every agent
+// request, on the harness's real binary. This is what turns a silent change of level (an old model table, a clamp, a dropped
+// field) into a failure before any paid run. Opus 5.6 came out after every pinned harness build, so none of them lists it.
+export const EFFORT_SWEEP: Array<{ model: string; harnesses: string[]; levels: string[] }> = [
+  { model: 'anthropic:claude-opus-5-6', harnesses: ['claude-code', 'pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { model: 'openai:gpt-6.3-astra', harnesses: ['pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { model: 'google:gemini-4-neon', harnesses: ['pi', 'openclaw', 'hermes'], levels: ['low', 'medium', 'high', 'xhigh'] },
+];
+
+describe('a cell effort level reaches the provider unchanged (keyless)', () => {
+  for (const { model, harnesses, levels } of EFFORT_SWEEP) {
+    for (const h of harnesses) {
+      for (const level of levels) {
+        if (EFFORT_NOT_CARRIED[h + ' ' + model.split(':')[0]]?.includes(level)) continue;
+        test.skipIf(!REAL[h])(h + ' on ' + model + ' at ' + level, async () => {
+          const r = await run(h, REAL[h]!, model, { effort: level });
+          const name = model.slice(model.indexOf(':') + 1);
+          const agent = r.bodies.filter((b) => (b.body?.model === name || b.path.includes('/' + name + ':')) && Array.isArray(b.body?.tools) && b.body!.tools.length > 0).map((b) => effortFields(b.body!));
+          const sent = [...new Set(agent.map((f) => JSON.stringify(f)))];
+          const row = { check: 'cell-effort', harness: h, model, level, exit: r.exit, agent_requests: agent.length, sent };
+          if (OUT) appendFileSync(OUT, JSON.stringify(row) + '\n');
+          console.log('cell-effort ' + JSON.stringify(row));
+          expect(agent.length, r.out.slice(-3000)).toBeGreaterThanOrEqual(1);
+          for (const f of agent) expect(sentPreregistered(model.split(':')[0]!, f, level)).toBe(true);
         }, 200_000);
       }
     }

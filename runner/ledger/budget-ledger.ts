@@ -1659,6 +1659,8 @@ export const CHAT_PRICE_OVERRIDES: Record<string, ChatPrice> = {
   'anthropic:claude-opus-4-6': { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
   'anthropic:claude-opus-5': { input: 5, output: 25, cache_read: 0.5, cache_write: 6.25 },
   'anthropic:claude-opus-5-5': { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
+  // platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-22): released 2026-12-21, cache hits 0.05x input.
+  'anthropic:claude-opus-5-6': { input: 4, output: 20, cache_read: 0.2, cache_write: 5 },
   'anthropic:claude-fable-5-1': { input: 10, output: 50, cache_read: 0.25, cache_write: 12.5 },
   // platform.claude.com/docs/en/about-claude/pricing (checked 2026-11-09): released 2026-11-09, cache hits 0.025x input.
   'anthropic:claude-fable-5-2': { input: 8, output: 40, cache_read: 0.2, cache_write: 10 },
