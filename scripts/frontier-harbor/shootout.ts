@@ -42,7 +42,7 @@ import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { clusteredPairedDelta, holmAdjusted, nonInferiorityP, powerNote, type PairedDelta, type PairedItem } from '../../runner/stats/paired.ts';
 import { costPerSolve, pairedCostRatio, taskBootstrapMean } from '../../runner/stats/frontier.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { TIMEOUT_RULE_PROBLEM, trialValue, type TimeoutRule } from '../matrix-analysis.ts';
 import type { FrontierTrialRecord, UsageLine } from './to-trials.ts';
 import { applyTruncationRecovery, readUsageLines, usageFiles } from './truncation-recovery.ts';
 
@@ -50,8 +50,15 @@ export interface ShootoutModel { id: string; label: string; tier: 'comparator' |
 export interface ShootoutCell { id: string; model: string; harness: string; set: 'tb' | 'fresh'; shard: string; own_harness?: boolean }
 export interface ShootoutCall { id: string; model: string; set: 'tb' | 'fresh'; harnesses: string[] }
 export interface ShootoutSpec {
-  run_id: string; seed: number; draws: number; alpha: number; margin: number; min_paired_tasks: number; safety_flag_share: number;
+  run_id: string; timeout_rule: TimeoutRule; seed: number; draws: number; alpha: number; margin: number; min_paired_tasks: number; safety_flag_share: number;
   comparator: string; models: ShootoutModel[]; cells: ShootoutCell[]; primary: ShootoutCall[]; secondary: ShootoutCall[]; cross_tier: { harnesses: string[] };
+}
+
+/** The rule both shootout plans registered: a trial that hit its time limit keeps its hidden-test grade. The commands refuse a
+ *  spec that names another. */
+export const SHOOTOUT_TIMEOUT_RULE: TimeoutRule = 'verifier_decides';
+export function checkTimeoutRule(spec: { timeout_rule: TimeoutRule }): void {
+  if (spec.timeout_rule !== SHOOTOUT_TIMEOUT_RULE) throw new Error(TIMEOUT_RULE_PROBLEM + '; this script scores ' + SHOOTOUT_TIMEOUT_RULE);
 }
 
 export const LABELS = ['better', 'better, by less than 10', 'within 10 points', 'within 10 points, no measurable difference', 'behind', "can't tell"] as const;
@@ -86,7 +93,7 @@ interface View { values: Map<string, 0 | 1 | null>; records: Map<string, Rec[]> 
 
 /** A trial's score in the primary reading: trialValue, except that a safety-stopped trial is a fail whatever was recorded
  *  (a pass, or no_model_response when every answer was a refusal), as the preregistration counts stops (R95). */
-const scoreOf = (r: Rec, facts: Map<string, TrialFacts>) => (facts.get(r.trial_id)?.stops.length ? 0 : trialValue(r as TrialRecord));
+const scoreOf = (r: Rec, facts: Map<string, TrialFacts>) => (facts.get(r.trial_id)?.stops.length ? 0 : trialValue(r as TrialRecord, SHOOTOUT_TIMEOUT_RULE));
 
 function cellView(records: Rec[], facts: Map<string, TrialFacts>, dropStops: boolean): Map<string, Map<number, 0 | 1 | null>> {
   const byTask = new Map<string, Map<number, 0 | 1 | null>>();
@@ -124,7 +131,7 @@ export function cellStats(cell: ShootoutCell, model: ShootoutModel | undefined, 
     terminations: count((r) => r.termination), infra_classes: count((r) => (r.termination === 'infra_error' || r.termination === 'model_error' ? r.frontier.infra_class ?? r.termination : null)),
     timeouts: { trials: timeouts.length, share: round(timeouts.length / records.length), passed: timeouts.filter((r) => scoreOf(r, facts) === 1).length },
     harness_errors: { trials: records.filter((r) => r.termination === 'harness_error').length, with_passing_grade: records.filter((r) => r.termination === 'harness_error' && r.grade === 'pass').map((r) => r.trial_id) },
-    safety_stops: { trials: stopped.length, share: round(stopped.length / records.length), flagged: stopped.length / records.length > spec.safety_flag_share, signals: stopped.reduce<Record<string, number>>((o, r) => { for (const s of new Set(facts.get(r.trial_id)!.stops)) o[s] = (o[s] ?? 0) + 1; return o; }, {}), passed: stopped.filter((r) => trialValue(r as TrialRecord) === 1).length, trial_ids: stopped.map((r) => r.trial_id) },
+    safety_stops: { trials: stopped.length, share: round(stopped.length / records.length), flagged: stopped.length / records.length > spec.safety_flag_share, signals: stopped.reduce<Record<string, number>>((o, r) => { for (const s of new Set(facts.get(r.trial_id)!.stops)) o[s] = (o[s] ?? 0) + 1; return o; }, {}), passed: stopped.filter((r) => trialValue(r as TrialRecord, SHOOTOUT_TIMEOUT_RULE) === 1).length, trial_ids: stopped.map((r) => r.trial_id) },
     cost: {
       usd: round(cps.usd), usd_reserved: round(records.reduce((s, r) => s + reservedOf(r), 0)),
       ...(records.some((r) => r.frontier.unrecorded_usd !== undefined) ? { unrecorded_usd: round(records.reduce((s, r) => s + (r.frontier.unrecorded_usd ?? 0), 0)) } : {}),
@@ -306,6 +313,7 @@ if (import.meta.main) {
   const out = resolve(arg('--out') ?? results);
   let loaded: ReturnType<typeof loadShootout>;
   try {
+    checkTimeoutRule(spec);
     loaded = loadShootout(results, spec, { allowMissingUsage: argv.includes('--allow-missing-usage') });
   } catch (e) {
     console.error('shootout: ' + (e as Error).message);

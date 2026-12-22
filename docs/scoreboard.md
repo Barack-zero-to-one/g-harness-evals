@@ -10,17 +10,17 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 **Effort setting:** effort-pinned: high.
 
-23 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 7.5 to 13.3 points (8.7 to 15.3 at the first Holm step). Each harness is compared only with its model's home harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol.
+22 of 52 tasks scored the same in every cell; this run had less than an 80% chance to detect a gap smaller than 6.4 to 13.3 points (7.4 to 15.3 at the first Holm step). Each harness is compared only with its model's home harness: Claude Code on Opus 5.5, Codex on GPT-6.1 Sol.
 
-- **Opus 5.5:** 3 preregistered pairs: 2 within 15 points, 1 behind.
+- **Opus 5.5:** 3 preregistered pairs: 2 within 15 points, 1 can't tell apart.
 - **GPT-6.1 Sol:** 3 preregistered pairs: 3 within 15 points.
 
 | Harness | Version | Model | Pass rate [95% range] | Passes / scored | Cost per solved task [95% range] | Cost per trial | Median time per trial | Preregistered call |
 |---|---|---|---|---|---|---|---|---|
-| Claude Code | 2.1.312 | Opus 5.5 | 88.5% [79.8%, 96.2%] | 91 / 103 | $0.63 [$0.41, $0.89] | $0.550 | 252.0 s | at most 15 points ahead of Hermes Agent, Pi; ahead of OpenClaw |
+| Claude Code | 2.1.312 | Opus 5.5 | 86.5% [77.9%, 94.2%] | 89 / 103 | $0.64 [$0.42, $0.92] | $0.550 | 252.0 s | at most 15 points ahead of Hermes Agent, Pi; can't tell apart from OpenClaw |
 | Hermes Agent | v2026.9.24 | Opus 5.5 | 81.7% [72.1%, 91.3%] | 85 / 104 | $0.88 [$0.54, $1.38] | $0.723 | 427.0 s | within 15 points of Claude Code |
-| OpenClaw | 2026.10.6 | Opus 5.5 | 76.0% [64.4%, 86.5%] | 79 / 104 | $0.88 [$0.57, $1.29] | $0.668 | 287.8 s | behind Claude Code |
-| Pi | 1.5.0 | Opus 5.5 | 81.4% [71.6%, 90.2%] | 83 / 102 | $0.62 [$0.35, $0.95] | $0.494 | 196.4 s | within 15 points of Claude Code |
+| OpenClaw | 2026.10.6 | Opus 5.5 | 75.0% [63.5%, 85.6%] | 78 / 104 | $0.89 [$0.57, $1.33] | $0.668 | 287.8 s | can't tell apart from Claude Code |
+| Pi | 1.5.0 | Opus 5.5 | 79.4% [69.6%, 88.2%] | 81 / 102 | $0.63 [$0.35, $0.99] | $0.494 | 196.4 s | within 15 points of Claude Code |
 | Codex | 0.165.0 | GPT-6.1 Sol | 83.7% [74.0%, 92.3%] | 87 / 104 | $0.34 [$0.25, $0.46] | $0.283 | 279.2 s | at most 15 points ahead of Hermes Agent, OpenClaw, Pi |
 | Hermes Agent | v2026.9.24 | GPT-6.1 Sol | 85.6% [76.9%, 93.3%] | 88 / 103 | $0.43 [$0.31, $0.60] | $0.366 | 438.5 s | within 15 points of Codex |
 | OpenClaw | 2026.10.6 | GPT-6.1 Sol | 76.0% [64.4%, 86.5%] | 79 / 104 | $0.61 [$0.40, $0.95] | $0.464 | 325.6 s | within 15 points of Codex |
@@ -30,17 +30,18 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 
 - Dev tasks at these pins (public): a result here is not a held-out confirmation.
 - Claude Code on Opus is near the ceiling (90.4% at stage 0), so there is little room above it.
-- 353 of the 896 trials (kept sample included) hit a GitHub outage at grade time and 351 were rerun once; under amendment 4's classification alone three calls change (OpenClaw on Opus, OpenClaw on Sol, Pi on Sol).
-- OpenClaw on Opus's behind call depends on two choices: with every provider refusal removed, or under amendment 4's outage classification alone, it is inconclusive.
+- 353 of the 896 trials (kept sample included) hit a GitHub outage at grade time and 351 were rerun once; under amendment 4's classification alone two calls change (OpenClaw on Sol, Pi on Sol).
+- OpenClaw on Opus is inconclusive against Claude Code, not a tie: -11.5 points [-21.2, -2.9], with a Holm-adjusted p of 0.072 for a difference and 0.235 for being within 15 points. It was published as behind until the 2026-12-22 correction.
 - Trials ran 4 at a time per VM, so time per trial is contended.
-- Pi's pairs have 51 tasks: on pytorch-model-recovery Pi exited before sending any model request, so the preregistered rules leave that task out of both Pi comparisons. Scored as Pi fails, Pi passes 79.8% [69.2%, 89.4%] on Opus and 78.8% [68.3%, 88.5%] on Sol, and both stay within 15 points of the home harness, on Opus only just (Holm-adjusted p 0.043) (docs/corrections/2026-11-10/README.md).
+- Pi's pairs have 51 tasks: on pytorch-model-recovery Pi exited before sending any model request, so the preregistered rules leave that task out of both Pi comparisons. Scored as Pi fails, Pi passes 77.9% [67.3%, 87.5%] on Opus and 78.8% [68.3%, 88.5%] on Sol, and both stay within 15 points of the home harness (Holm-adjusted p 0.026 on Opus).
 - 4 Hermes trials (2 in these cells, 2 in the kept sample) are scored as fails after a reader blind to the harness confirmed they received the answer key through Hermes's web tools (one through a delegate_task sub-agent).
 - Every cell is a plain harness: no gstack, no gbrain.
 - Cost per solved task is the cell's recorded spend at list price through our metering proxy (excluded trials included) divided by its scored passes, leaving out the 351 outage runs a rerun replaced, whose passes are not counted either; the outage hit every cell but Codex. The report also gives the figure with all spend. Cost per trial divides the same spend by the cell's recorded trials.
 - Calls come only from the run's preregistered comparisons; rows are in the run's own order, which is not a ranking.
 - Corrected 2026-11-09 (docs/corrections/2026-11-09/README.md): without reservation charges for streams that never finished, cost per solved task on Sol is Codex $0.31 [$0.23, $0.40], Hermes Agent $0.38 [$0.29, $0.51] and OpenClaw $0.50 [$0.37, $0.68]. No call changes. The README's ranks are computed from the costs after this correction and the 2026-11-10 one, and on Sol they stay Pi 1, Codex 2, Hermes Agent 3 and OpenClaw 4.
 - Corrected 2026-11-10 (docs/corrections/2026-11-10/README.md): our egress sidecar cut Hermes Agent's slow, non-streamed calls on Sol at 15 s, and the run still paid for them. With all 39 cut charges removed (the upper bound; only 7 were resent), Hermes Agent's cost per solved task on Sol is $0.4247 [$0.3052, $0.5854], or $0.3741 [$0.2813, $0.4964] with the 2026-11-09 correction too; with only the 7 resent charges removed (the lower bound) it is $0.4313 [$0.3108, $0.5940]. No other cell was cut, and no call or rank changes.
-- Why null? verdict: **CUT-CANDIDATE**. See [the glossary below](#how-to-read-this) and the report.
+- Corrected 2026-12-22 (docs/corrections/2026-12-22/README.md): five trials here ran out of time but passed their tests, and we had counted them as passes. The run's plan counts a time limit as a fail. OpenClaw on Opus moves from behind to inconclusive, and the pass rates and costs per solved task of Claude Code, OpenClaw and Pi on Opus change. Nothing on Sol changes.
+- Why null? verdict: **FIX-METHOD**. See [the glossary below](#how-to-read-this) and the report.
 
 **Receipts:** [report](benchmarks/2026-11-07-frontier-harness/report.md) · [analysis.json](benchmarks/2026-11-07-frontier-harness/results/analysis/analysis.json) · results PR #337 · claim check: claim-check reader, Opus 5.5, round 2 (HIGH findings fixed before merge), then the /ship fix-check on the cost fix (3 informational findings, no number changed) on #337
 

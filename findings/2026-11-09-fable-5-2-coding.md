@@ -16,11 +16,13 @@ disclosures: "none: the file features Anthropic's models and Claude Code, and An
 
 **Status:** results and report in the tree, not posted. Claim check by the results pull request's /ship review; its correction is applied (see Claim check).
 
+> **Correction, 2026-12-22:** our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. The plan says a time limit is a fail. Fable 5.2 minus Opus 5.5 moves from -10.6 points [-18.3, -3.8] to -13.5 [-22.1, -5.8], and minus Fable 5.1 from +4.9 [-6.9, +16.7] to +2.0 [-10.8, +14.7]. Both calls stand. "Probably a little better than Fable 5.1", as first published, is withdrawn. Every figure below is the corrected one ([corrections/2026-12-22](../docs/corrections/2026-12-22/README.md)).
+
 ## What we found
 
-- **We learned that Fable 5.2 solved fewer coding tasks than Opus 5.5 and cost about 3 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code.** Pass rate 78.8% against 89.4% on 52 tasks: 10.6 points lower (95% range: 3.8 to 18.3 points lower). Fable 5.2 did worse on 8 tasks and better on none. Cost per solved task: $2.04 against $0.61, 3.34 times as much (95% range: 2.63 to 4.22 times).
-- **We learned that Opus 5.5 already solves almost 9 in 10 of these tasks, so this test had little room to show any model beating it. You should check a new model against Opus on harder tasks before believing it is better.** Fable 5.2 could have gained at most about 11 points here, and the smallest gap the run could reliably catch was about 10 points. A loss could show, and it did.
-- **We learned that Fable 5.2 is probably a little better than Fable 5.1, but this run could not prove it. You should not expect a clear gain from moving Fable 5.1 work to Fable 5.2.** +4.9 points (95% range: 6.9 lower to 16.7 higher) on the 51 tasks Fable 5.1 has scored, 10 tasks better and 7 worse, at a cost per solved task that is a little lower but not measurably so (0.81 times, 95% range 0.64 to 1.02). Fable 5.2 was steadier between its two attempts (they disagreed on 3.8% of tasks, against 18.0%).
+- **We learned that Fable 5.2 solved fewer coding tasks than Opus 5.5 and cost about 3 times as much per solved task. You should keep Opus 5.5 as your default coding model in Claude Code.** Pass rate 75.0% against 88.5% on 52 tasks: 13.5 points lower (95% range: 5.8 to 22.1 points lower). Fable 5.2 did worse on 11 tasks and better on 1. Cost per solved task: $2.15 against $0.62, 3.47 times as much (95% range: 2.70 to 4.42 times).
+- **We learned that Opus 5.5 already solves almost 9 in 10 of these tasks, so this test had little room to show any model beating it. You should check a new model against Opus on harder tasks before believing it is better.** Fable 5.2 could have gained at most about 12 points here, and the smallest gap the run could reliably catch was also about 12 points. A loss could show, and it did.
+- **We learned that this run shows no difference between Fable 5.2 and Fable 5.1. You should not expect a clear gain from moving Fable 5.1 work to Fable 5.2.** +2.0 points (95% range: 10.8 lower to 14.7 higher) on the 51 tasks Fable 5.1 has scored, 11 tasks better and 10 worse, at a cost per solved task that is a little lower but not measurably so (0.84 times, 95% range 0.64 to 1.09). Fable 5.2 was steadier between its two attempts (they disagreed on 7.7% of tasks, against 20.0%).
 
 ## How it works
 
@@ -34,9 +36,9 @@ The three models ran in Claude Code 2.1.312 with the same settings (effort high,
 
 | Model | Pass rate [95% range] | Cost per solved task [95% range] | Median minutes per attempt |
 |---|---|---|---|
-| Fable 5.2 | 78.8% [67.3%, 88.5%] | $2.04 [$1.30, $2.98] | 6.4 |
-| Fable 5.1 | 73.5% [62.7%, 83.3%] | $2.22 [$1.52, $3.11] | 6.1 |
-| Opus 5.5 | 89.4% [80.8%, 96.2%] | $0.61 [$0.41, $0.86] | 4.9 |
+| Fable 5.2 | 75.0% [63.5%, 85.6%] | $2.15 [$1.35, $3.18] | 6.4 |
+| Fable 5.1 | 72.5% [61.8%, 82.4%] | $2.25 [$1.52, $3.20] | 6.1 |
+| Opus 5.5 | 88.5% [79.8%, 95.2%] | $0.62 [$0.42, $0.87] | 4.9 |
 
 Rows are not a ranking.
 
@@ -57,10 +59,10 @@ Not applicable: this run compares models, not a gstack or gbrain part. The repor
 **What went wrong, and why it doesn't change the answer:**
 
 - **The first results were incomplete.** 5 of 12 cloud machines got no capacity at first, and those shards ran later, unchanged. The first results had Opus on only 24 tasks, and there Fable 5.2's gap to Opus did not show (-6.3 points, 95% range -16.7 to 0.0). The full design shows it.
-- **Safety filters.** Fable 5.2's cyber filter stopped it on 2 cryptanalysis tasks that Opus solved ([transcripts](../docs/benchmarks/2026-11-09-fable-5-2-coding/results/safeguard-stops/README.md)). Without those 2 tasks, Fable 5.2 is still 8.0 points below Opus (95% range: 2.0 to 15.0 lower; descriptive, chosen after the data).
+- **Safety filters.** Fable 5.2's cyber filter stopped it on 2 cryptanalysis tasks that Opus solved ([transcripts](../docs/benchmarks/2026-11-09-fable-5-2-coding/results/safeguard-stops/README.md)). Without those 2 tasks, Fable 5.2 is still 11.0 points below Opus (95% range: 4.0 to 19.0 lower; descriptive, chosen after the data).
 - **Claude Code 2.1.312 did not recognise Fable 5.2** and treated it as a 200K-token model, so it summarised the conversation early in 3 attempts. All 3 passed.
-- **The first launch's time stop cut off 3 Fable 5.1 attempts.** The analysis script excluded one and scored the other two as fails. The preregistration says attempts unfinished at the stop are not scored, so the numbers above leave all 3 out. Counted as fails, Fable 5.2's lead over Fable 5.1 would read +7.7 points instead of +4.9. The Opus comparison is the same either way.
-- **Our test's network proxy cut API calls that took more than 15 seconds to start replying.** Claude Code resent them, and the cut calls were still billed. That hit 24 Fable 5.2 calls and no others in the proxy records that survived (one interrupted Fable 5.1 shard lost $9.85 of its log). Without them, Fable 5.2 costs 3.29 times Opus per solved task (95% range 2.59 to 4.14) instead of 3.34 times. Separately, 3 calls that stalled (2 Fable 5.2, 1 Fable 5.1) were billed at their full worst-case reservation; without those too, the ratio is 3.06 times.
+- **The first launch's time stop cut off 3 Fable 5.1 attempts.** The analysis script excluded one and scored the other two as fails. The preregistration says attempts unfinished at the stop are not scored, so the numbers above leave all 3 out. Counted as fails, Fable 5.2's lead over Fable 5.1 would read +4.8 points instead of +2.0. The Opus comparison is the same either way.
+- **Our test's network proxy cut API calls that took more than 15 seconds to start replying.** Claude Code resent them, and the cut calls were still billed. That hit 24 Fable 5.2 calls and no others in the proxy records that survived (one interrupted Fable 5.1 shard lost $9.85 of its log). Without them, Fable 5.2 costs 3.42 times Opus per solved task (95% range 2.65 to 4.34) instead of 3.47 times. Separately, 3 calls that stalled (2 Fable 5.2, 1 Fable 5.1) were billed at their full worst-case reservation; without those too, the ratio is 3.18 times.
 
 ## Replicate it
 
@@ -79,6 +81,10 @@ The results pull request's /ship review read this file and the report on 2026-11
 No chart or post yet.
 
 ## Changelog
+
+### 2026-12-22: time limits scored as fails
+
+Every figure now scores an attempt that ran out of time as a fail, as the plan says, and the claim that Fable 5.2 is probably a little better than Fable 5.1 is withdrawn. Why: the shared scoring code let the tests decide those attempts.
 
 ### 2026-11-10: first version
 

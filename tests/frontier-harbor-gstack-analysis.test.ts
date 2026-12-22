@@ -205,7 +205,7 @@ describe('exclusions drop only their own side', () => {
 describe('expected MDD and mdd.json', () => {
   test('expectedMdd uses the per-task Bernoulli variance and the pooled two-harness formula', () => {
     const records = ['hermes', 'openclaw'].flatMap((h) => TASKS.flatMap((task, i) => [1, 2].map((a) => ({ ...gstackTrial('opus-' + h, 'opus', h, task, a, i < 13 ? a === 1 : i < 26) }) as TrialRecord)));
-    const m = expectedMdd(records, { tasks: 52, attempts: 3, baseline_attempts: 3, alpha: 0.05, power: 0.8, harnesses: ['hermes', 'openclaw'], lift_sd: 0 });
+    const m = expectedMdd(records, { timeout_rule: 'fail', tasks: 52, attempts: 3, baseline_attempts: 3, alpha: 0.05, power: 0.8, harnesses: ['hermes', 'openclaw'], lift_sd: 0 });
     expect(m.variances.map((v) => v.variance)).toEqual([r6(0.5 * 13 / 52), r6(0.5 * 13 / 52)]);
     const vsum = 2 * 0.125;
     const z = normalQuantile(0.975) + normalQuantile(0.8);

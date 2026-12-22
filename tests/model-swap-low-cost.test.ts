@@ -302,7 +302,7 @@ const MU_RECORDS = [
 ];
 const MU_MANIFEST: MatrixManifest = { run_id: 'mu', cells: [{ id: 'he-p', harness: 'hermes', model: 'P' }, { id: 'he-o', harness: 'hermes', model: 'O' }], trials: MU_RECORDS.map((t) => ({ id: t.trial_id, cell: t.cell, task: t.task })) };
 const MU_SPEC: MatrixSpec = {
-  run_id: 'mu', seed: 7, draws: 2000, primary_family_size: 1, cells: [{ id: 'he-p' }, { id: 'he-o' }], primary: [{ id: 'p1', a: 'he-p', b: 'he-o' }],
+  run_id: 'mu', timeout_rule: 'verifier_decides', seed: 7, draws: 2000, primary_family_size: 1, cells: [{ id: 'he-p' }, { id: 'he-o' }], primary: [{ id: 'p1', a: 'he-p', b: 'he-o' }],
   model_swap: { particle: 'P', frontier: [{ id: 'O', label: 'Opus 5.5' }], use_cases: [{ id: 'company-brain', cells: ['he-p', 'he-o'] }], min_clusters: 2 },
 };
 const MU_TASK_INFO = { u1: { key: null, leak_predicates: ['no_leak'] }, u2: { key: null, leak_predicates: ['no_leak'] } };
@@ -314,7 +314,7 @@ const HB_RECORDS = [
   ...rec('p-he', 'hermes', 't1', '11', 0.01), ...rec('p-he', 'hermes', 't2', '00', 0.01),
 ];
 const HB_SPEC: FrontierSpec = {
-  run_id: 'h', seed: 7, draws: 2000, min_paired_tasks: 2,
+  run_id: 'h', timeout_rule: 'verifier_decides', seed: 7, draws: 2000, min_paired_tasks: 2,
   models: [{ id: 'opus', label: 'Opus 5.5', home: 'o-cc' }, { id: 'particle', home: 'p-he' }],
   cells: [{ id: 'o-cc', model: 'opus', harness: 'claude-code', attempts: 2 }, { id: 'o-oc', model: 'opus', harness: 'openclaw', attempts: 2 },
     { id: 'p-oc', model: 'particle', harness: 'openclaw', attempts: 2 }, { id: 'p-he', model: 'particle', harness: 'hermes', attempts: 2 }],

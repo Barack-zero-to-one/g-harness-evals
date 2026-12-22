@@ -4,7 +4,7 @@
 //
 //   bun scripts/frontier-harbor/d1-analyze.ts --audit <audit.jsonl> --trials <trials.jsonl> --spec <d1 spec.json> [--out <dir>]
 //   bun scripts/frontier-harbor/d1-analyze.ts --interim --audit <audit.jsonl> --trials <trials.jsonl> --spec <d1 spec.json> [--out <dir>]
-//   bun scripts/frontier-harbor/d1-analyze.ts --plan-mdd --source <source trials.jsonl> --tasks <tasks.json> [--out <file>]
+//   bun scripts/frontier-harbor/d1-analyze.ts --plan-mdd --source <source trials.jsonl> --tasks <tasks.json> --timeout-rule fail|verifier_decides [--out <file>]
 //
 // Every record needs an audit line (context-audit.ts) and every audit line a record. The spec (context-audit.ts loadSpec)
 // names each cell's model family, arm and budget, the bootstrap seed and draws, and order, the preregistered order of the
@@ -75,7 +75,7 @@ import type { TrialRecord } from '../../runner/contracts.ts';
 import { clusteredPairedDelta, normalQuantile, powerNote, seededRandom, type PairedDelta, type PowerNote } from '../../runner/stats/paired.ts';
 import { pairedCostRatio, rerunFlip, type CostTask } from '../../runner/stats/frontier.ts';
 import { wilson } from '../../runner/stats/clustered-rate.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { isTimeoutRule, TIMEOUT_RULE_PROBLEM, trialValue, type TimeoutRule } from '../matrix-analysis.ts';
 import { ARMS, MAX_UNKNOWN_SHARE, SETUP_INFRA, loadSpec, type Arm, type AuditRow, type D1Spec } from './context-audit.ts';
 
 export const ANALYSIS_SCHEMA = 'd1-analysis/2';
@@ -124,7 +124,7 @@ export function scoreUnits(records: TrialRecord[], rows: AuditRow[], spec: D1Spe
     const cell = spec.cells.find((c) => c.id === t.cell);
     if (!cell || cell.arm !== a.arm || cell.budget !== a.budget || cell.model !== a.model) throw new Error('audit line ' + t.trial_id + ' does not match its cell in the spec');
     const breach = a.budget_breach === true;
-    const value = breach ? 0 : trialValue(t);
+    const value = breach ? 0 : trialValue(t, spec.timeout_rule);
     const reserved = t.usage?.usd_reserved ?? 0;
     return { trial_id: t.trial_id, cell: t.cell, model: cell.model, arm: cell.arm, budget: cell.budget, descriptive: cell.descriptive === true, task: t.task, attempt: a.attempt,
       value, usd: (t.usage?.usd ?? 0) - reserved, usd_reserved: reserved, breach, breach_unknown: a.budget_breach === 'unknown', harness_error: t.termination === 'harness_error',
@@ -399,11 +399,11 @@ export function interimLook(records: TrialRecord[], rows: AuditRow[], spec: D1Sp
 }
 
 /** The preregistered task-clustered MDD of the planned designs from a source cell's rerun flips (header). */
-export function planMdd(source: TrialRecord[], tasks: string[]) {
+export function planMdd(source: TrialRecord[], tasks: string[], timeoutRule: TimeoutRule) {
   const cells = [...new Set(source.map((t) => t.cell))];
   if (cells.length !== 1) throw new Error('the source must be one cell, not ' + cells.join(', '));
   const flips = tasks.map((task) => {
-    const vs = source.filter((t) => t.task === task).map(trialValue).filter((v): v is 0 | 1 => v !== null);
+    const vs = source.filter((t) => t.task === task).map((t) => trialValue(t, timeoutRule)).filter((v): v is 0 | 1 => v !== null);
     const f = vs.length >= 2 ? rerunFlip(vs.length, vs.reduce<number>((s, v) => s + v, 0)) : null;
     return { task, scored: vs.length, flip: f };
   });
@@ -462,9 +462,11 @@ if (import.meta.main) {
   try {
     if (argv.includes('--plan-mdd')) {
       const source = flag('--source'), tasksFile = flag('--tasks');
-      if (!source || !tasksFile) { console.error('usage: bun scripts/frontier-harbor/d1-analyze.ts --plan-mdd --source <trials.jsonl> --tasks <tasks.json> [--out <file>]'); process.exit(2); }
+      if (!source || !tasksFile) { console.error('usage: bun scripts/frontier-harbor/d1-analyze.ts --plan-mdd --source <trials.jsonl> --tasks <tasks.json> --timeout-rule fail|verifier_decides [--out <file>]'); process.exit(2); }
+      const rule = flag('--timeout-rule');
+      if (!isTimeoutRule(rule)) { console.error('d1-analyze: --' + TIMEOUT_RULE_PROBLEM.replace('timeout_rule', 'timeout-rule')); process.exit(2); }
       const tasks = Object.keys((JSON.parse(readFileSync(resolve(tasksFile), 'utf8')) as { task_selection: { tasks: Record<string, unknown> } }).task_selection.tasks);
-      const r = { ...planMdd(readLines<TrialRecord>(resolve(source)), tasks), source: { file: source, sha256: sha256(resolve(source)) }, tasks_file: { file: tasksFile, sha256: sha256(resolve(tasksFile)) } };
+      const r = { ...planMdd(readLines<TrialRecord>(resolve(source)), tasks, rule), source: { file: source, sha256: sha256(resolve(source)) }, tasks_file: { file: tasksFile, sha256: sha256(resolve(tasksFile)) } };
       const text = JSON.stringify(r, null, 2) + '\n';
       if (flag('--out')) writeFileSync(resolve(flag('--out')!), text);
       process.stdout.write(text);

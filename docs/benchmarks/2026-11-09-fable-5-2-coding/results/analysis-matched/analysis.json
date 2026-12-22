@@ -1,6 +1,7 @@
 {
   "run_id": "fable-5-2-coding-2026-11",
   "subset": null,
+  "timeout_rule": "fail",
   "options": {
     "seed": 20261109,
     "draws": 10000

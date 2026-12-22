@@ -43,7 +43,7 @@ describe('shootout.ts safety stops and pairs', () => {
 describe('shootout.ts calls', () => {
   const tasks = Array.from({ length: 16 }, (_, i) => 't' + i);
   const spec = {
-    run_id: 'run', seed: 7, draws: 2000, alpha: 0.05, margin: 0.1, min_paired_tasks: 10, safety_flag_share: 0.05, comparator: 'o',
+    run_id: 'run', timeout_rule: 'verifier_decides', seed: 7, draws: 2000, alpha: 0.05, margin: 0.1, min_paired_tasks: 10, safety_flag_share: 0.05, comparator: 'o',
     models: [{ id: 'o', label: 'O', tier: 'comparator' }, { id: 'm', label: 'M', tier: 'frontier' }],
     cells: [{ id: 'o-pi', model: 'o', harness: 'pi', set: 'tb', shard: 's1' }, { id: 'o-hermes', model: 'o', harness: 'hermes', set: 'tb', shard: 's2' }, { id: 'm-pi', model: 'm', harness: 'pi', set: 'tb', shard: 's3' }, { id: 'm-hermes', model: 'm', harness: 'hermes', set: 'tb', shard: 's4' }],
     primary: [{ id: 'tb/m', model: 'm', set: 'tb', harnesses: ['pi', 'hermes'] }], secondary: [], cross_tier: { harnesses: ['pi', 'hermes'] },

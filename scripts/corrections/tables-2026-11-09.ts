@@ -1,6 +1,7 @@
 // Collects every sensitivity row of the 2026-11-09 corrections into one JSON file, next to the published figures it
-// corrects. It reads the scratch outputs that scripts/corrections/reproduce-2026-11-09.sh writes and the committed
-// analyses under docs/benchmarks/. It is keyless and writes only --out.
+// corrects. It reads the scratch outputs that scripts/corrections/reproduce-2026-11-09.sh writes (the frontier-harness
+// analyses as they stood on 2026-11-09 included) and the other committed analyses under docs/benchmarks/. It is keyless
+// and writes only --out.
 //
 //   bun scripts/corrections/tables-2026-11-09.ts --scratch <dir> --out <file>
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -18,7 +19,6 @@ const ROOT = join(import.meta.dir, '..', '..');
 const B = join(ROOT, 'docs/benchmarks');
 const MU = '2026-11-04-matrix-mu';
 const HZ = '2026-11-06-harness-zero-h2h';
-const FR = '2026-11-07-frontier-harness';
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 
 const muRow = (analysis: string, extras: string) => {
@@ -99,8 +99,8 @@ const result = {
     time: json(join(S, 'hz-time.json')).cells,
   },
   frontier: {
-    main: { published: frontierRow(join(B, FR, 'results/analysis/analysis.json')), reserved: frontierRow(join(S, 'fr-reserved-an/analysis.json')) },
-    extension: { published: frontierRow(join(B, FR, 'results/extension/analysis/analysis.json')), reserved: frontierRow(join(S, 'frx-reserved-an/analysis.json')) },
+    main: { published: frontierRow(join(S, 'fr-printed-an/analysis.json')), reserved: frontierRow(join(S, 'fr-reserved-an/analysis.json')) },
+    extension: { published: frontierRow(join(S, 'frx-printed-an/analysis.json')), reserved: frontierRow(join(S, 'frx-reserved-an/analysis.json')) },
     reservation_charges: { main: json(join(S, 'fr-reserved/summary.json')), extension: json(join(S, 'frx-reserved/summary.json')) },
   },
 };

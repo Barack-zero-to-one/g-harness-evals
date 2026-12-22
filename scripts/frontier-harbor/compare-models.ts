@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
 // The model comparison of fable-5-2-coding-2026-11: three models in Claude Code on the same tasks, paired by task.
 //
-//   bun scripts/frontier-harbor/compare-models.ts --trials <trials.jsonl> [--tasks <task ids, comma-separated>] [--run-id <id>] --out <dir>
+//   bun scripts/frontier-harbor/compare-models.ts --trials <trials.jsonl> --timeout-rule fail|verifier_decides [--tasks <task ids, comma-separated>] [--run-id <id>] --out <dir>
 //
 // --run-id labels analysis.json (default fable-5-2-coding-2026-11; fable-5-2-coding-cc322-2026-11 passes its own).
 //
 // A trial's arm is its cell name before the first "-" (fable52, fable51, opus55) and its attempt is the r<n> in the cell
 // name (cells <arm>-r<n>h<m>, one cell per arm x attempt x task half). Scoring is scripts/matrix-analysis.ts trialValue:
 // a pass is grade pass with no consent violation, harness_error is a fail, model_error, infra_error and exam_fault are
-// excluded. A task's arm value is its pass share over its scored attempts. Each pair (Fable 5.2 against each comparator,
+// excluded, and a trial that hit its time limit follows --timeout-rule, which has no default (both runs above registered
+// "fail"). A task's arm value is its pass share over its scored attempts. Each pair (Fable 5.2 against each comparator,
 // and Fable 5.1 against Opus 5.5 as a descriptive line) keeps the tasks with a scored attempt in both arms; the difference
 // is runner/stats/paired.ts clusteredPairedDelta (b minus a, b the first-named arm) with its task bootstrap 95% interval,
 // plus the counts of tasks lower, equal and higher. Cost per solve is each arm's recorded USD (excluded trials included)
@@ -21,7 +22,7 @@ import { join } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { clusteredPairedDelta, powerNote } from '../../runner/stats/paired.ts';
 import { costPerSolve, pairedCostRatio, passHatK, rerunFlip, taskBootstrapMean } from '../../runner/stats/frontier.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { isTimeoutRule, TIMEOUT_RULE_PROBLEM, trialValue } from '../matrix-analysis.ts';
 
 const ARMS = [
   { id: 'fable52', label: 'Fable 5.2' },
@@ -37,7 +38,9 @@ const OPTS = { seed: 20261109, draws: 10000 };
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const trialsFile = arg('--trials'), out = arg('--out'), only = arg('--tasks')?.split(',').filter(Boolean), runId = arg('--run-id') ?? 'fable-5-2-coding-2026-11';
-if (!trialsFile || !out) { console.error('usage: compare-models.ts --trials <trials.jsonl> [--tasks <ids>] [--run-id <id>] --out <dir>'); process.exit(2); }
+if (!trialsFile || !out) { console.error('usage: compare-models.ts --trials <trials.jsonl> --timeout-rule fail|verifier_decides [--tasks <ids>] [--run-id <id>] --out <dir>'); process.exit(2); }
+const timeoutRule = arg('--timeout-rule');
+if (!isTimeoutRule(timeoutRule)) { console.error('compare-models: --' + TIMEOUT_RULE_PROBLEM.replace('timeout_rule', 'timeout-rule')); process.exit(2); }
 
 const records = readFileSync(trialsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as TrialRecord);
 type Arm = { usd: Map<string, number>; scored: Map<string, number[]>; wall: number[]; byTermination: Record<string, number>; excluded: number; trials: number };
@@ -54,7 +57,7 @@ for (const t of records) {
   arm.trials += 1;
   arm.byTermination[t.termination] = (arm.byTermination[t.termination] ?? 0) + 1;
   arm.usd.set(t.task, (arm.usd.get(t.task) ?? 0) + (t.usage?.usd ?? 0));
-  const v = trialValue(t);
+  const v = trialValue(t, timeoutRule);
   if (v === null) { arm.excluded += 1; continue; }
   arm.scored.set(t.task, [...(arm.scored.get(t.task) ?? []), v]);
   arm.wall.push(Number(t.wall_ms) / 1000);
@@ -103,7 +106,7 @@ const pairs = PAIRS.map(({ a, b, primary }) => {
 const label = (id: string) => ARMS.find((x) => x.id === id)!.label;
 const md: string[] = [
   `# Model comparison${only ? ` (subset of ${only.length} tasks)` : ''}`, '',
-  'Pass rate is the task mean with a task bootstrap 95% interval. Cost per solve is recorded USD at list price over scored passes. Wall time is per scored trial, contended (4 at a time per VM).', '',
+  'Pass rate is the task mean with a task bootstrap 95% interval. Cost per solve is recorded USD at list price over scored passes. Wall time is per scored trial, contended (4 at a time per VM).' + (timeoutRule === 'fail' ? ' A trial that hit its time limit is a fail whatever its grade.' : ' A trial that hit its time limit keeps its grade.'), '',
   '| Arm | Pass rate [95%] | Passes / scored trials | Tasks | Excluded | Cost per solve [95%] | Median s | p90 s | Rerun flip | pass^2 |', '|---|---|---|---|---|---|---|---|---|---|',
   ...perArm.map((r) => `| ${r.label} | ${pct(r.pass_rate?.estimate)} [${pct(r.pass_rate?.ci95?.[0])}, ${pct(r.pass_rate?.ci95?.[1])}] | ${r.passes} / ${r.scored_trials} | ${r.tasks} | ${r.excluded} | ${usd(r.cost_per_solve.usd_per_solve)} [${usd(r.cost_per_solve.ci95?.[0])}, ${usd(r.cost_per_solve.ci95?.[1])}] | ${r.wall_s.median?.toFixed(0)} | ${r.wall_s.p90?.toFixed(0)} | ${pct(r.rerun_flip?.estimate)} | ${pct(r.pass_hat_2?.estimate)} |`),
   '', '| Pair | Difference, points [95%] | Tasks paired | Lower / same / higher | Cost per solve ratio [95%] | Reading | MDD 80% |', '|---|---|---|---|---|---|---|',
@@ -112,6 +115,6 @@ const md: string[] = [
   '', '- Terminations per arm: ' + perArm.map((r) => `${r.label} ${JSON.stringify(r.by_termination)}`).join('; '),
 ];
 mkdirSync(out, { recursive: true });
-writeFileSync(join(out, 'analysis.json'), JSON.stringify({ run_id: runId, subset: only ?? null, options: OPTS, arms: perArm, pairs }, null, 2) + '\n');
+writeFileSync(join(out, 'analysis.json'), JSON.stringify({ run_id: runId, subset: only ?? null, timeout_rule: timeoutRule, options: OPTS, arms: perArm, pairs }, null, 2) + '\n');
 writeFileSync(join(out, 'analysis.md'), md.join('\n') + '\n');
 console.log(md.join('\n'));

@@ -74,13 +74,14 @@
     "path": "secondary"
   },
   "paired_cost": {
+    "timeout_rule": "verifier_decides",
     "trials": "results/trials.jsonl",
     "correction": { "label": "2026-11-09 correction", "link": "docs/corrections/2026-11-09/README.md", "regrade": "both", "reservations": "matrix" },
     "seed": { "file": "results/matrix-analysis.json", "path": "method.seed" },
     "draws": { "file": "results/matrix-analysis.json", "path": "method.draws" },
     "archived_table_sha256": "1cf9cb129f1362505db23cf3f20e7d7bc9ddd3f14f0bc42e0ca2a36531ee75c6",
     "archived_trials_tree_sha256": "87fac8e6b7b24e58b996fe8ceb7f97e993130e3e969afc19e48835339ccd8b41",
-    "archived_config_sha256": "de0336d873e0f94b364b41bb744e62500ad9c5de6b73643766699db428b3f8d7"
+    "archived_config_sha256": "5ce3b3f5c80f858796d5c987ba229cd2bb1fb3c15429ec85459a158b1e387124"
   },
   "lead_note": "What it does show is cost: OpenClaw on Opus paid about twice as much per pass as the other Opus harnesses (descriptive, no test).",
   "verdict": {

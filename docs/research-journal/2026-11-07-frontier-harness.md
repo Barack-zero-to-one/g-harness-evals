@@ -14,7 +14,7 @@ When we hold the frontier model (`claude-opus-5-5` or `gpt-6.1-sol`) and task se
 
 **Third-party coding harnesses largely matched the model vendors' own CLIs on pass rate, while costing up to 2.18x more per solve because of prompt-cache write patterns and context overhead.**
 
-- **Coding tasks ([2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md), 52 Terminal-Bench 2.1 tasks):** **5 of 6** third-party setups cleared the 15-point non-inferiority margin against the vendor's harness (Claude Code on Opus 5.5, Codex on GPT-6.1 Sol). Only OpenClaw `2026.10.6` trailed Claude Code on Opus (and that call depended on outage and refusal scoring rules). On the 51 tasks shared with Pi `1.5.0`, corrected paired cost-per-solve ratios reached **1.46x `[1.05x, 2.02x]`** for Hermes Agent on Opus and **2.18x `[1.79x, 2.68x]`** for OpenClaw on Sol.
+- **Coding tasks ([2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md), 52 Terminal-Bench 2.1 tasks):** **5 of 6** third-party setups cleared the 15-point non-inferiority margin against the vendor's harness (Claude Code on Opus 5.5, Codex on GPT-6.1 Sol). OpenClaw `2026.10.6` on Opus was inconclusive against Claude Code (-11.5 pp `[-21.2, -2.9]`, Holm `p = 0.072`; published as behind until the 2026-12-22 correction). On the 51 tasks shared with Pi `1.5.0`, corrected paired cost-per-solve ratios reached **1.42x `[1.03x, 1.98x]`** for Hermes Agent on Opus and **2.18x `[1.79x, 2.68x]`** for OpenClaw on Sol.
 - **Multi-user tasks ([2026-11-04-matrix-mu](../benchmarks/2026-11-04-matrix-mu/report.md), 560 trials, 20 tasks):** **0 of 6** primary pairs separated on pass rate (every Holm `p = 1.0`; 14 of 20 tasks scored identically across every harness). Yet OpenClaw on Opus cost roughly **2x** per solve (**$0.40 `[$0.30, $0.53]`** corrected vs **$0.18 to $0.23** for the other Opus harnesses).
 - **Where the money went ([2026-11-01-waterfall-frontier](../benchmarks/2026-11-01-waterfall-frontier/report.md), 280 trials):** Token-billing decomposition attributed roughly **81%** of OpenClaw's per-trial cost gap against Claude Code on Opus to **cache writes on repeated context** rather than larger outputs.
 
@@ -42,11 +42,11 @@ Paired experiments showed a much subtler split: on `claude-opus-5-5` and `gpt-6.
 
 - **Ceiling on v0.3 multi-user tasks:** 14 of 20 tasks in `matrix-mu` scored identically in every setup, leaving little room to separate pass rates (minimum detectable difference 7.7 to 14.2 pp).
 - **Mixed thinking settings in `matrix-mu`:** The 2026-11-09 audit disclosed that `matrix-mu` mixed three thinking configurations and included rig startup time in wall-clock duration.
-- **Pi's missing task in `frontier-harness`:** Pi made 0 requests on `pytorch-model-recovery` across all 7 runs (excluded per plan; scoring it as fails moved Pi from 81.4% to 79.8% on Opus and 80.4% to 78.8% on Sol without changing any within-15 call).
+- **Pi's missing task in `frontier-harness`:** Pi made 0 requests on `pytorch-model-recovery` across all 7 runs (excluded per plan; scoring it as fails moves Pi from 79.4% to 77.9% on Opus and 80.4% to 78.8% on Sol without changing any within-15 call).
 
 ## 7. Counterexamples & nulls
 
-- **OpenClaw on Opus lagged on coding:** Unlike the other 5 third-party pairings, OpenClaw `2026.10.6` did not clear the 15-point margin against Claude Code on Opus 5.5 (though sensitive to outage/refusal handling).
+- **OpenClaw on Opus is unsettled on coding:** Unlike the other 5 third-party pairings, OpenClaw `2026.10.6` did not clear the 15-point margin against Claude Code on Opus 5.5, and it was not shown to be behind either.
 - **Later model exception (`gpt-6.3-astra`):** One month later, [2026-12-12: GPT-6.3 Astra scoreboard](2026-12-12-gpt-6.3-astra-scoreboard.md) showed that vendor-harness pass-rate parity is *not* universal: on `gpt-6.3-astra`, silent HTTP 200 refusals and Pi timeouts opened 10.9 to 14.7 pp pass-rate gaps behind Codex.
 
 ## 8. Pinned evidence & reproduction
@@ -66,6 +66,7 @@ Paired experiments showed a much subtler split: on `claude-opus-5-5` and `gpt-6.
 
 - **Correction (2026-11-09):** [docs/corrections/2026-11-09/README.md](../corrections/2026-11-09/README.md) documented four rig/accounting defects (moving Opus counts +0 to +7 and Sol costs -10% to -23%, plus the approval-relay preamble contradiction) without changing any verdict or rank.
 - **Correction (2026-11-10):** [docs/corrections/2026-11-10/README.md](../corrections/2026-11-10/README.md) quantified the 15-second Harbor egress cut (39 Hermes Sol requests, 1.78% of spend) and Pi's 0-request task sensitivity.
+- **Correction (2026-12-22):** [docs/corrections/2026-12-22/README.md](../corrections/2026-12-22/README.md) scored five Opus trials that ran out of time as fails, as the plan says. OpenClaw on Opus moved from behind to inconclusive, and Pi on Opus no longer shares first place with Claude Code under the [rankings'](../rankings.md) pass-rate guard. The figures above are the corrected ones.
 - **Topic summary:** [findings/harness-cost/README.md](../../findings/harness-cost/README.md).
 
 ## 10. Next test

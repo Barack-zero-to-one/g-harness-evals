@@ -757,7 +757,7 @@ export function runAnalysis(args: {
     if (telemetry.safety.in_refusals_json !== refusalSet.has(record.trial_id)) {
       throw new Error(`refusals.json parity mismatch on ${record.trial_id}`);
     }
-    const val = trialValue(record);
+    const val = trialValue(record, 'verifier_decides');
     if (val === null) throw new Error(`trial ${record.trial_id} is not scored (grade=${record.grade})`);
     if (!record.usage || typeof record.usage.usd !== 'number' || !Number.isFinite(record.usage.usd) || record.usage.usd < 0) {
       throw new Error(`missing or invalid usage.usd on ${record.trial_id}`);

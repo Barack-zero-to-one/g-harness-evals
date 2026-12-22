@@ -32,7 +32,7 @@ describe('hand-computed cell and pair', () => {
     ...cell('opus-hermes', 'hermes', { t1: '11', t2: '0I', t3: '01', t4: '00' }, 2),
   ];
   const spec: FrontierSpec = {
-    run_id: RUN, seed: 7, draws: 2000, min_paired_tasks: 2, primary_pairs: { opus: 1 },
+    run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, min_paired_tasks: 2, primary_pairs: { opus: 1 },
     models: [{ id: 'opus', label: 'Opus 5.5', home: 'opus-cc' }],
     cells: [{ id: 'opus-cc', model: 'opus', harness: 'claude-code', attempts: 2 }, { id: 'opus-hermes', model: 'opus', harness: 'hermes', attempts: 2 }],
   };
@@ -142,7 +142,7 @@ describe('verdict tags', () => {
     ...cell('y-short', 'hermes', { t01: '1' }),
   ];
   const spec: FrontierSpec = {
-    run_id: RUN, seed: 7, draws: 2000, primary_pairs: { m: 3, x: 0, y: 1 },
+    run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, primary_pairs: { m: 3, x: 0, y: 1 },
     models: [{ id: 'm', label: 'Opus 5.5', home: 'm-home' }, { id: 'x', label: 'GPT-6 Astra', home: 'x-home' }, { id: 'y', label: 'Other', home: 'y-home' }],
     cells: [
       { id: 'm-home', model: 'm', harness: 'claude-code', attempts: 2 }, { id: 'm-within', model: 'm', harness: 'hermes', attempts: 2 },
@@ -198,7 +198,7 @@ describe('CLI', () => {
     const dir = mkdtempSync(join(tmpdir(), 'frontier-analyze-'));
     const records = [...cell('a-home', 'claude-code', repeat(12, '10')), ...cell('a-pi', 'pi', repeat(12, '11'))];
     writeFileSync(join(dir, 'trials.jsonl'), records.map((t) => JSON.stringify(t)).join('\n') + '\n');
-    const spec: FrontierSpec = { run_id: RUN, draws: 1000, models: [{ id: 'a', home: 'a-home' }], cells: [{ id: 'a-home', model: 'a', harness: 'claude-code', attempts: 2 }, { id: 'a-pi', model: 'a', harness: 'pi', attempts: 2 }] };
+    const spec: FrontierSpec = { run_id: RUN, timeout_rule: 'verifier_decides', draws: 1000, models: [{ id: 'a', home: 'a-home' }], cells: [{ id: 'a-home', model: 'a', harness: 'claude-code', attempts: 2 }, { id: 'a-pi', model: 'a', harness: 'pi', attempts: 2 }] };
     writeFileSync(join(dir, 'spec.json'), JSON.stringify(spec));
     const r = spawnSync(process.execPath, [join(ROOT, 'scripts/frontier-harbor/analyze.ts'), '--results', dir, '--spec', join(dir, 'spec.json')], { encoding: 'utf8', env: { PATH: '/usr/bin:/bin', HOME: tmpdir() } });
     expect(r.status).toBe(0);

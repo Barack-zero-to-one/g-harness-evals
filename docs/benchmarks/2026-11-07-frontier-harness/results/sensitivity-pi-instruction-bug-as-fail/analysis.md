@@ -1,6 +1,6 @@
 # Frontier harness analysis: frontier-harness-2026-11
 
-Method: task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p. Seed 7, 10000 draws, alpha 0.05, non-inferiority margin 15 points. harness_error counts as a fail; model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. 4 trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.
+Method: task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p. Seed 7, 10000 draws, alpha 0.05, non-inferiority margin 15 points. harness_error counts as a fail, and so does an agent timeout whatever its grade (5 trial(s) here hit the time limit and still passed their tests); model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. 4 trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.
 
 ## Verdict tags
 
@@ -20,10 +20,10 @@ Each cell: pass rate [95% CI]; cost per solve [95% CI]; median wall time (conten
 
 | Harness | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
-| claude-code | 88.5% [79.8%, 96.2%]<br>$0.6284 per solve [$0.4117, $0.8929]<br>252.0 s median (contended)<br>**home** | not run |
+| claude-code | 86.5% [77.9%, 94.2%]<br>$0.6425 per solve [$0.4175, $0.9184]<br>252.0 s median (contended)<br>**home** | not run |
 | hermes | 81.7% [72.1%, 91.3%]<br>$0.8848 per solve [$0.5443, $1.3832]<br>427.0 s median (contended)<br>**within-15** | 85.6% [76.9%, 93.3%]<br>$0.4324 per solve [$0.3114, $0.5954]<br>438.5 s median (contended)<br>**within-15** |
-| openclaw | 76.0% [64.4%, 86.5%]<br>$0.8796 per solve [$0.5715, $1.2911]<br>287.8 s median (contended)<br>**behind** | 76.0% [64.4%, 86.5%]<br>$0.6107 per solve [$0.3996, $0.9530]<br>325.6 s median (contended)<br>**within-15** |
-| pi | 79.8% [69.2%, 89.4%]<br>$0.6193 per solve [$0.3465, $0.9499]<br>194.2 s median (contended)<br>**within-15** | 78.8% [68.3%, 88.5%]<br>$0.2310 per solve [$0.1734, $0.3068]<br>217.3 s median (contended)<br>**within-15** |
+| openclaw | 75.0% [63.5%, 85.6%]<br>$0.8909 per solve [$0.5718, $1.3271]<br>287.8 s median (contended)<br>**inconclusive** | 76.0% [64.4%, 86.5%]<br>$0.6107 per solve [$0.3996, $0.9530]<br>325.6 s median (contended)<br>**within-15** |
+| pi | 77.9% [67.3%, 87.5%]<br>$0.6346 per solve [$0.3514, $0.9903]<br>194.2 s median (contended)<br>**within-15** | 78.8% [68.3%, 88.5%]<br>$0.2310 per solve [$0.1734, $0.3068]<br>217.3 s median (contended)<br>**within-15** |
 | codex | not run | 83.7% [74.0%, 92.3%]<br>$0.3386 per solve [$0.2467, $0.4648]<br>279.2 s median (contended)<br>**home** |
 
 ## Pairs: cell minus home
@@ -32,17 +32,17 @@ Differences are in percentage points. The 90% lower bound is the bootstrap bound
 
 | Model | Cell | Home | Cell / home task mean | Difference [95% CI] | 90% lower bound | Tasks paired (dropped) | p (sign-flip) | Holm p | Non-inferiority p | Holm non-inferiority p | Harness flip [95% CI] | Cost-per-solve ratio [95% CI] | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Opus 5.5 | opus-hermes | opus-cc | 81.7% / 88.5% | -6.7 [-13.5, -1.0] | -12.5 | 52 (0) | 0.0910 | 0.0910 | 0.0119 | 0.0357 | 9.6% [3.8%, 16.3%] | 1.41x [1.07x, 1.82x] | within-15 |
-| Opus 5.5 | opus-openclaw | opus-cc | 76.0% / 88.5% | -12.5 [-22.1, -3.8] | -20.2 | 52 (0) | 0.0123 | 0.0369 | 0.2943 | 0.2943 | 15.4% [7.7%, 24.0%] | 1.40x [1.19x, 1.68x] | behind |
-| Opus 5.5 | opus-pi | opus-cc | 80.8% / 88.5% | -7.7 [-14.4, -1.9] | -13.5 | 52 (0) | 0.0335 | 0.0670 | 0.0215 | 0.0430 | 9.6% [3.8%, 17.3%] | 0.99x [0.76x, 1.19x] | within-15 |
+| Opus 5.5 | opus-hermes | opus-cc | 81.7% / 86.5% | -4.8 [-11.5, +1.0] | -10.6 | 52 (0) | 0.2731 | 0.2731 | 0.0039 | 0.0117 | 10.6% [4.8%, 17.3%] | 1.38x [1.04x, 1.80x] | within-15 |
+| Opus 5.5 | opus-openclaw | opus-cc | 75.0% / 86.5% | -11.5 [-21.2, -2.9] | -19.2 | 52 (0) | 0.0241 | 0.0519 | 0.2355 | 0.2355 | 17.3% [9.6%, 26.9%] | 1.39x [1.17x, 1.68x] | inconclusive |
+| Opus 5.5 | opus-pi | opus-cc | 78.8% / 86.5% | -7.7 [-13.5, -2.9] | -12.5 | 52 (0) | 0.0173 | 0.0519 | 0.0128 | 0.0256 | 10.6% [4.8%, 17.3%] | 0.99x [0.76x, 1.20x] | within-15 |
 | GPT-6.1 Sol | sol-hermes | sol-codex | 85.6% / 83.7% | +1.9 [-4.8, +8.7] | -2.9 | 52 (0) | 0.7744 | 0.9139 | 0.0001 | 0.0003 | 9.6% [3.8%, 16.3%] | 1.28x [1.05x, 1.54x] | within-15 |
 | GPT-6.1 Sol | sol-openclaw | sol-codex | 76.0% / 83.7% | -7.7 [-14.4, -1.9] | -13.5 | 52 (0) | 0.0332 | 0.0996 | 0.0154 | 0.0308 | 9.6% [3.8%, 16.3%] | 1.80x [1.51x, 2.18x] | within-15 |
 | GPT-6.1 Sol | sol-pi | sol-codex | 78.8% / 83.7% | -4.8 [-14.4, +4.8] | -12.5 | 52 (0) | 0.4570 | 0.9139 | 0.0205 | 0.0308 | 17.3% [9.6%, 26.9%] | 0.68x [0.51x, 0.87x] | within-15 |
 
 ### Power
-- opus-hermes vs opus-cc: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0945; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +10.9 points.
-- opus-openclaw vs opus-cc: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1269; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +14.7 points.
-- opus-pi vs opus-cc: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0893; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +10.3 points.
+- opus-hermes vs opus-cc: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0962; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +11.1 points.
+- opus-openclaw vs opus-cc: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1311; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +15.1 points.
+- opus-pi vs opus-cc: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0806; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +9.3 points.
 - sol-hermes vs sol-codex: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0939; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +10.8 points.
 - sol-openclaw vs sol-codex: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.0893; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +10.3 points.
 - sol-pi vs sol-codex: at alpha 0.05: with 52 pairs in 52 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1401; the observed delta is below that size, so a null result here is not evidence of no effect; at the first Holm step (alpha 0.016667): minimum detectable difference about +16.2 points.
@@ -53,7 +53,7 @@ Rerun flip: how often two attempts of the same harness disagree on a task. Harne
 
 | Model | Rerun flip [95% CI] (tasks) | Harness flip [95% CI] (tasks) | Harness minus rerun |
 |---|---|---|---|
-| Opus 5.5 | 9.3% [4.0%, 15.4%] (52) | 14.9% [9.3%, 21.0%] (52) | +5.6 |
+| Opus 5.5 | 11.7% [5.8%, 18.3%] (52) | 15.7% [9.9%, 21.8%] (52) | +4.0 |
 | GPT-6.1 Sol | 9.3% [5.0%, 14.1%] (52) | 14.9% [9.1%, 21.3%] (52) | +5.6 |
 
 ## Drift: home cell attempt 2 minus attempt 1
@@ -62,17 +62,17 @@ Attempt 2 of each home cell runs interleaved with the main stage. Flagged when t
 
 | Model | Home cell | Attempt 1 / attempt 2 | Difference [95% CI] | Tasks | Flag |
 |---|---|---|---|---|---|
-| Opus 5.5 | opus-cc | 90.2% / 86.3% | -3.9 [-9.8, +0.0] | 51 | within threshold |
+| Opus 5.5 | opus-cc | 90.2% / 82.4% | -7.8 [-15.7, -2.0] | 51 | within threshold |
 | GPT-6.1 Sol | sol-codex | 84.6% / 82.7% | -1.9 [-7.7, +3.8] | 52 | within threshold |
 
 ## Reliability and exclusions per cell
 
 | Cell | k | pass^k [95% CI] | pass@k [95% CI] | Rerun flip [95% CI] | Tasks / scored trials | Excluded (model / infra / exam) | Harness errors as fails | Lookups as fails | Cap stops | Unstarted | USD total |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| Claude Code | 2 | 86.3% [76.5%, 94.1%] | 90.2% [82.4%, 98.0%] | 3.9% [0.0%, 9.8%] | 52 / 103 | 1 / 0 / 0 | 6 | 0 | 1 | 0 | $57.1840 |
+| Claude Code | 2 | 82.4% [70.6%, 92.2%] | 90.2% [82.4%, 98.0%] | 7.8% [2.0%, 15.7%] | 52 / 103 | 1 / 0 / 0 | 6 | 0 | 1 | 0 | $57.1840 |
 | Hermes | 2 | 76.9% [65.4%, 88.5%] | 86.5% [76.9%, 94.2%] | 9.6% [1.9%, 17.3%] | 52 / 104 | 0 / 0 / 0 | 7 | 0 | 0 | 0 | $75.2043 |
-| OpenClaw | 2 | 71.2% [59.6%, 82.7%] | 80.8% [69.2%, 90.4%] | 9.6% [1.9%, 17.3%] | 52 / 104 | 0 / 0 / 0 | 8 | 0 | 0 | 0 | $69.4888 |
-| Pi | 2 | 73.1% [61.5%, 84.6%] | 86.5% [76.9%, 96.2%] | 13.5% [5.8%, 23.1%] | 52 / 104 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $51.4040 |
+| OpenClaw | 2 | 69.2% [55.8%, 80.8%] | 80.8% [69.2%, 90.4%] | 11.5% [3.8%, 21.2%] | 52 / 104 | 0 / 0 / 0 | 8 | 0 | 0 | 0 | $69.4888 |
+| Pi | 2 | 69.2% [55.8%, 80.8%] | 86.5% [76.9%, 96.2%] | 17.3% [7.7%, 28.8%] | 52 / 104 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $51.4040 |
 | Codex | 2 | 80.8% [69.2%, 90.4%] | 86.5% [76.9%, 94.2%] | 5.8% [0.0%, 13.5%] | 52 / 104 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $29.4598 |
 | Hermes | 2 | 80.4% [68.6%, 90.2%] | 90.2% [80.4%, 98.0%] | 9.8% [2.0%, 17.6%] | 52 / 103 | 1 / 0 / 0 | 2 | 2 | 1 | 0 | $38.0534 |
 | OpenClaw | 2 | 71.2% [57.7%, 82.7%] | 80.8% [69.2%, 90.4%] | 9.6% [1.9%, 17.3%] | 52 / 104 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $48.2479 |

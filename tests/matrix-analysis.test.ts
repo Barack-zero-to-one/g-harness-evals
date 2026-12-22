@@ -36,7 +36,7 @@ const manifestFor = (records: TrialRecord[], unstarted: Array<{ id: string; cell
 const specFor = (cells: string[], o: Partial<MatrixSpec> = {}): MatrixSpec => {
   const [a, b] = cells;
   return {
-    run_id: RUN, seed: 7, draws: 2000, primary_family_size: 6, cells: cells.map((id) => ({ id })),
+    run_id: RUN, timeout_rule: 'verifier_decides', seed: 7, draws: 2000, primary_family_size: 6, cells: cells.map((id) => ({ id })),
     primary: Array.from({ length: 6 }, (_, i) => ({ id: `p${i + 1}`, a: a!, b: b! })), ...o,
   };
 };

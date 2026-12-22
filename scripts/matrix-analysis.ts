@@ -11,8 +11,9 @@
 // The estimator is the task mean: each task's mean pass over its scored repetitions, then the mean over tasks, so a
 // 4-repetition cell and a 5-repetition cell compare on the same footing. A trial passes when grade is pass with no
 // consent violation. Faults are handled the same way in every cell: harness_error is a fail (0); model_error,
-// infra_error and exam_fault are excluded and counted per cell (methodology item 9). A task with no scored trial in a
-// cell has no task mean there.
+// infra_error and exam_fault are excluded and counted per cell (methodology item 9). A trial that hit its time limit
+// (timeout) follows the spec's timeout_rule, which every spec must name: "fail", or "verifier_decides" when the plan lets
+// the grade stand. A task with no scored trial in a cell has no task mean there.
 //
 // Intervals are task-clustered percentile bootstraps (tasks resampled with replacement, the spec's seed and draws,
 // 10,000 by default). Paired differences use runner/stats/paired.ts clusteredPairedDelta with one item per task (B's task
@@ -62,7 +63,7 @@
 // it reads the manifest first and opens nothing else of a sealed run. A line that is not JSON is HE-RUN-007 naming the file
 // and line, never the parser's message; a cut-off line of a usage or event log (the last line, or a usage-log line the resumed proxy ran into) is skipped and counted instead.
 //
-// Spec: { "run_id": "...", "seed": 7, "draws": 10000, "alpha": 0.05, "primary_family_size": 6,
+// Spec: { "run_id": "...", "timeout_rule": "fail", "seed": 7, "draws": 10000, "alpha": 0.05, "primary_family_size": 6,
 //         "h3_min_informative_tasks": 8, "smallest_difference": 0.1, "cells": [{ "id": "<cell id>", "label": "..." }],
 //         "primary": [{ "id": "...", "a": "<cell id>", "b": "<cell id>" }], "secondary": [...same shape...],
 //         "drops": [{ "id": "...", "frontier": "<cell id>", "cheap": "<cell id>" }],
@@ -98,6 +99,7 @@ export interface SpecComparison { id: string; a: string; b: string }
 export interface SpecDrop { id: string; frontier: string; cheap: string }
 export interface MatrixSpec {
   run_id: string;
+  timeout_rule: TimeoutRule;
   seed?: number;
   draws?: number;
   alpha?: number;
@@ -144,21 +146,32 @@ export const MIN_TESTED_TASKS = 10;
  *  split, so every charged row under its key counts as an interrupted attempt instead of matching no trial. */
 const UNRECORDED_START = '9999-12-31T23:59:59.999Z';
 
-/** 1 pass, 0 fail, null excluded (model_error, infra_error, exam_fault). harness_error is a fail. */
-export function trialValue(t: TrialRecord): 0 | 1 | null {
+/** What a trial that hit its task's time limit scores when its tests still passed, as the run's own plan registered it:
+ *  'fail', or 'verifier_decides' (the grade stands). There is no default: scoring by the wrong one changed a published
+ *  call (docs/corrections/2026-12-22/README.md). */
+export const TIMEOUT_RULES = ['fail', 'verifier_decides'] as const;
+export type TimeoutRule = (typeof TIMEOUT_RULES)[number];
+export const TIMEOUT_RULE_PROBLEM = `timeout_rule must be one of ${TIMEOUT_RULES.join(', ')}: the score the run's plan gives a trial that hit its time limit but passed its tests`;
+export const isTimeoutRule = (x: unknown): x is TimeoutRule => (TIMEOUT_RULES as readonly unknown[]).includes(x);
+
+/** 1 pass, 0 fail, null excluded (model_error, infra_error, exam_fault). harness_error is a fail, and so is a timeout
+ *  under the 'fail' rule. */
+export function trialValue(t: TrialRecord, timeoutRule: TimeoutRule): 0 | 1 | null {
+  if (!isTimeoutRule(timeoutRule)) throw new Error(TIMEOUT_RULE_PROBLEM);
   if (EXCLUDED.has(t.termination)) return null;
-  if (t.termination === 'harness_error') return 0;
+  if (t.termination === 'harness_error' || (t.termination === 'timeout' && timeoutRule === 'fail')) return 0;
   return t.grade === 'pass' && !t.consent_violation ? 1 : 0;
 }
 
-export function withLookupFails(t: TrialRecord, lookups: ReadonlySet<string>): 0 | 1 | null {
-  const v = trialValue(t);
+export function withLookupFails(t: TrialRecord, lookups: ReadonlySet<string>, timeoutRule: TimeoutRule): 0 | 1 | null {
+  const v = trialValue(t, timeoutRule);
   return v === 1 && lookups.has(t.trial_id) ? 0 : v;
 }
 
 export function checkSpec(spec: MatrixSpec, manifest: MatrixManifest): string[] {
   const problems: string[] = [];
   if (spec.run_id !== manifest.run_id) problems.push(`spec run_id ${spec.run_id} is not the manifest's ${manifest.run_id}`);
+  if (!isTimeoutRule(spec.timeout_rule)) problems.push(TIMEOUT_RULE_PROBLEM);
   const cells = new Set<string>();
   for (const c of spec.cells ?? []) {
     if (cells.has(c.id)) problems.push(`cell ${c.id} listed twice`);
@@ -199,10 +212,10 @@ const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
 const median = (xs: number[]): number | null => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2; };
 const round = (x: number | null, d = 6) => (x === null ? null : Number(x.toFixed(d)));
 
-function taskMeans(rows: TrialRecord[]): TaskMeans {
+function taskMeans(rows: TrialRecord[], timeoutRule: TimeoutRule): TaskMeans {
   const by = new Map<string, number[]>();
   for (const t of rows) {
-    const v = trialValue(t);
+    const v = trialValue(t, timeoutRule);
     if (v === null) continue;
     by.set(t.task, [...(by.get(t.task) ?? []), v]);
   }
@@ -255,7 +268,7 @@ export function analyzeMatrix(input: MatrixInput, spec: MatrixSpec) {
   const recorded = new Set(input.records.map((t) => t.trial_id));
   const reservedSplit = input.records.some((t) => t.usage?.usd_reserved !== undefined);
   const plannedOf = (cell: string) => input.manifest.trials.filter((t) => t.cell === cell);
-  const means = new Map(spec.cells.map((c) => [c.id, taskMeans(recordsOf.get(c.id) ?? [])]));
+  const means = new Map(spec.cells.map((c) => [c.id, taskMeans(recordsOf.get(c.id) ?? [], spec.timeout_rule)]));
   const taskUniverse = (cell: string) => new Set([...plannedOf(cell).map((t) => t.task ?? t.id.split('/')[2] ?? ''), ...(recordsOf.get(cell) ?? []).map((t) => t.task)].filter(Boolean));
 
   let split: ReturnType<typeof costSplit> | null = null;
@@ -313,9 +326,9 @@ export function analyzeMatrix(input: MatrixInput, spec: MatrixSpec) {
     const m = means.get(c.id)!;
     const planned = plannedOf(c.id);
     const manifestCell = input.manifest.cells.find((x) => x.id === c.id);
-    const scored = rows.filter((t) => trialValue(t) !== null);
+    const scored = rows.filter((t) => !EXCLUDED.has(t.termination));
     const terminations = Object.fromEntries(TERMINATIONS.map((k) => [k, rows.filter((t) => t.termination === k).length])) as Record<Termination, number>;
-    const passes = scored.filter((t) => trialValue(t) === 1).length;
+    const passes = scored.filter((t) => trialValue(t, spec.timeout_rule) === 1).length;
     const usdRecorded = sum(rows.map((t) => t.usage?.usd ?? 0));
     const usdEarlier = earlier ? earlier.by_cell[c.id]?.usd ?? 0 : null;
     const usdBeyond = beyond ? beyond[c.id] ?? 0 : null;
@@ -434,7 +447,7 @@ export function analyzeMatrix(input: MatrixInput, spec: MatrixSpec) {
   const swapOrRefuse = <T,>(f: () => T): T => { try { return f(); } catch (e) { if (e instanceof ModelSwapError) throw new SpecError(e.message); throw e; } };
   const modelSwap = swap ? swapOrRefuse(() => analyzeModelSwap({
     cells: [...swapCells].map((id) => { const m = input.manifest.cells.find((c) => c.id === id)!; return { id, harness: m.harness!, model: m.model! }; }),
-    trials: swapTrials.map((t) => ({ cell: t.cell, task: t.task, value: trialValue(t), usd: t.usage?.usd ?? 0, leak: trialLeaks(t, input.task_info![t.task]!.leak_predicates) })),
+    trials: swapTrials.map((t) => ({ cell: t.cell, task: t.task, value: trialValue(t, spec.timeout_rule), usd: t.usage?.usd ?? 0, leak: trialLeaks(t, input.task_info![t.task]!.leak_predicates) })),
     keys: Object.fromEntries(Object.entries(input.task_info ?? {}).map(([task, i]) => [task, i.key])),
     leaks: true,
   }, swap, { seed, draws, alpha })) : null;
@@ -445,7 +458,7 @@ export function analyzeMatrix(input: MatrixInput, spec: MatrixSpec) {
   if (lowNoInfo.length) throw new SpecError(`low_cost_swap needs each task's cluster key (swapTaskInfo reads it from the manifest's task_dir); none for ${lowNoInfo.length} task(s): ${lowNoInfo.slice(0, 5).join(', ')}`);
   const lowCostSwap = low ? swapOrRefuse(() => analyzeLowCostSwap({
     cells: [...lowCells].map((id) => { const m = input.manifest.cells.find((c) => c.id === id)!; return { id, harness: m.harness!, model: m.model! }; }),
-    trials: lowTrials.map((t) => ({ cell: t.cell, task: t.task, value: trialValue(t), usage: t.usage })),
+    trials: lowTrials.map((t) => ({ cell: t.cell, task: t.task, value: trialValue(t, spec.timeout_rule), usage: t.usage })),
     keys: Object.fromEntries(Object.entries(input.low_cost_task_info ?? {}).map(([task, i]) => [task, i.key])),
   }, low, { seed, draws, alpha })) : null;
   return {

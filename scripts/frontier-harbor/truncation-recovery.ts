@@ -34,7 +34,7 @@ import { agentLoopRequests, readCapture } from './gstack-exposure.ts';
 import { trialDir } from './trial-dir.ts';
 import { infraClass, reachedProvider, sentPreregistered, verifierUnavailable, type FrontierTrialRecord, type HarborTrial, type InfraClass, type UsageLine } from './to-trials.ts';
 import { analyzeFrontier, type FrontierAnalysis, type FrontierInput, type FrontierSpec } from './analyze.ts';
-import { trialValue } from '../matrix-analysis.ts';
+import { EXCLUDED } from '../matrix-analysis.ts';
 
 export const TRUNCATION_RECOVERY_TAG = 'harness lowered effort after thinking-only truncation';
 /** An answer cut at the per-request output cap, as the proxy records it (stops.ts finishReason): Gemini MAX_TOKENS, Chat
@@ -258,7 +258,7 @@ export function analyzeWithTruncationRecovery(input: FrontierInput, spec: Fronti
     const a = amended.cells.find((x) => x.id === id)!, o = original.cells.find((x) => x.id === id)!;
     return {
       cell: id, recorded, effort_mismatch_original_rule: checks.length, tagged, tag_rate: recorded ? round(tagged / recorded) : null, stayed_infra: checks.length - tagged,
-      tagged_scored: recovery.records.filter((t) => t.cell === id && (t as { frontier?: { amendment_6?: unknown } }).frontier?.amendment_6 && trialValue(t) !== null).length,
+      tagged_scored: recovery.records.filter((t) => t.cell === id && (t as { frontier?: { amendment_6?: unknown } }).frontier?.amendment_6 && !EXCLUDED.has(t.termination)).length,
       amendment_6: { scored: a.trials.scored, pass_rate: a.pass_rate, verdict: a.verdict },
       original_rule: { scored: o.trials.scored, pass_rate: o.pass_rate, verdict: o.verdict },
       pairs: amended.pairs.filter((p) => p.cell === id || p.home === id).map((p) => ({ id: p.id, amendment_6: pairView(p), original_rule: pairView(original.pairs.find((q) => q.id === p.id)!) })),

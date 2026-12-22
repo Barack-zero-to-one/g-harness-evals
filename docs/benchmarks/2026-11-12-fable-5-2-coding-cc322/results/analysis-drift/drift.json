@@ -10,31 +10,31 @@
  "per_arm_change": {
   "fable52": {
    "tasks": 52,
-   "then_points": 78.8,
-   "now_points": 82.7,
-   "change_points": 3.8,
+   "then_points": 75,
+   "now_points": 76.9,
+   "change_points": 1.9,
    "ci95_points": [
-    -1,
-    10.6
+    -5.8,
+    9.6
    ]
   },
   "fable51": {
    "tasks": 51,
-   "then_points": 73.5,
-   "now_points": 76.5,
-   "change_points": 2.9,
+   "then_points": 72.5,
+   "now_points": 74.5,
+   "change_points": 2,
    "ci95_points": [
-    -2.9,
-    8.8
+    -3.9,
+    7.8
    ]
   },
   "opus55": {
    "tasks": 52,
-   "then_points": 89.4,
-   "now_points": 84.6,
-   "change_points": -4.8,
+   "then_points": 88.5,
+   "now_points": 82.7,
+   "change_points": -5.8,
    "ci95_points": [
-    -11.5,
+    -12.5,
     1
    ]
   }
@@ -42,22 +42,22 @@
  "difference_in_differences": {
   "fable52 change minus opus55 change": {
    "tasks": 52,
-   "then_points": -4.8,
-   "now_points": 3.8,
-   "change_points": 8.7,
+   "then_points": -5.8,
+   "now_points": 1.9,
+   "change_points": 7.7,
    "ci95_points": [
-    1.9,
-    16.3
+    -1.9,
+    17.3
    ]
   },
   "fable52 change minus fable51 change": {
    "tasks": 51,
-   "then_points": 2.9,
-   "now_points": 3.9,
-   "change_points": 1,
+   "then_points": 2,
+   "now_points": 2,
+   "change_points": 0,
    "ci95_points": [
-    -7.8,
-    10.8
+    -11.8,
+    11.8
    ]
   }
  }

@@ -37,7 +37,7 @@ for (const v of VARIANTS) {
   test(`${v.dir}: compare-models.ts regenerates analysis.json and analysis.md byte for byte`, () => {
     const out = join(tmp, v.dir);
     const tasks = v.tasks ? ['--tasks', readFileSync(join(RESULTS, v.dir, 'tasks.txt'), 'utf8').trim()] : [];
-    const res = spawnSync('bun', [SCRIPT, '--trials', join(RESULTS, ...v.trials), ...tasks, '--out', out], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
+    const res = spawnSync('bun', [SCRIPT, '--timeout-rule', 'fail', '--trials', join(RESULTS, ...v.trials), ...tasks, '--out', out], { encoding: 'utf8', env: { PATH: process.env.PATH ?? '', HOME: process.env.HOME ?? '' } });
     expect(res.status).toBe(0);
     for (const f of ['analysis.json', 'analysis.md']) expect(readFileSync(join(out, f), 'utf8')).toBe(readFileSync(join(RESULTS, v.dir, f), 'utf8'));
   }, 60_000);

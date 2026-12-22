@@ -86,8 +86,8 @@ for (const [key, reserved] of [['first', false], ['other', false], ['other', tru
     expect(doneSpendUsd([file], [cell.id], { files: [file], stage: 'rerun1' })).toBe(5);
     expect(() => checkShard(plan, 's', 95, undefined, undefined, spent)).not.toThrow();
     expect(() => checkShard(plan, 's', 98, undefined, undefined, spent)).toThrow(/pass at most \$95/);
-    const spec = { run_id: fixture.run_id, cells: [cell], models: [{ id: cell.model, home: cell.id }] };
-    const entry = { ...spec, report: 'report.md', paired_cost: { trials: 'trials.jsonl', analysis: { file: 'analysis.json', path: 'cells' } } } as unknown as Entry;
+    const spec = { run_id: fixture.run_id, timeout_rule: 'verifier_decides' as const, cells: [cell], models: [{ id: cell.model, home: cell.id }] };
+    const entry = { ...spec, report: 'report.md', paired_cost: { timeout_rule: 'verifier_decides', trials: 'trials.jsonl', analysis: { file: 'analysis.json', path: 'cells' } } } as unknown as Entry;
     const published = () => JSON.parse(pairedCostTable(out, entry)).cells[cell.id][trial.task].usd;
     for (const keepLog of [true, false]) {
       if (!keepLog) rmSync(log);

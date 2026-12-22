@@ -44,8 +44,8 @@
           <button type="button" class="job-tab" id="tab-daily-coding" aria-controls="panel-daily-coding" aria-expanded="true">
             <span class="job-name">Daily coding agent</span>
             <span class="job-pick">Claude Code + Claude Opus 5.5</span>
-            <span class="job-glance">88.5% pass rate at $0.63 per solved task</span>
-            <span class="job-limit">Can miss pass-rate gaps under 7.5 to 13.3 points</span>
+            <span class="job-glance">86.5% pass rate at $0.64 per solved task</span>
+            <span class="job-limit">Can miss pass-rate gaps under 6.4 to 13.3 points</span>
           </button>
           <div class="job-panel" id="panel-daily-coding" role="region" aria-labelledby="tab-daily-coding">
             <p class="panel-job">Daily coding agent: fix bugs and ship changes from the terminal</p>
@@ -58,34 +58,33 @@
             </div>
             
             <dl class="stat-row">
-              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">88.5%</dd><dd class="stat-detail">95% range 79.8% to 96.2%, 91 of 103 tries</dd></div>
-              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$0.63</dd><dd class="stat-detail">95% range $0.41 to $0.89</dd></div>
+              <div class="stat"><dt>Pass rate</dt><dd class="stat-value">86.5%</dd><dd class="stat-detail">95% range 77.9% to 94.2%, 89 of 103 tries</dd></div>
+              <div class="stat"><dt>Cost per solved task</dt><dd class="stat-value">$0.64</dd><dd class="stat-detail">95% range $0.42 to $0.92</dd></div>
               <div class="stat"><dt>Typical time per try</dt><dd class="stat-value">4.2 min</dd><dd class="stat-detail">median, 252 seconds; rough, 4 tries shared a machine</dd></div>
             </dl>
             <div class="panel-block">
               <h3>Why</h3>
-              <p>Highest pass rate of the 8 model and harness pairs in our core coding comparison, with no clear cost difference from the cheapest harness on the same model (1.03x the cost of Pi, 95% range 0.85x to 1.33x). The two models were not compared with each other here, so its 8.1-point lead over Pi + GPT-6.1 Sol is an observed difference with no head-to-head verdict. Pi + GPT-6.1 Sol costs 0.37x as much per solved task.</p>
+              <p>Highest pass rate of the 8 model and harness pairs in our core coding comparison, with no clear cost difference from the cheapest harness on the same model (1.03x the cost of Pi, 95% range 0.85x to 1.34x). The two models were not compared with each other here, so its 6.1-point lead over Pi + GPT-6.1 Sol is an observed difference with no head-to-head verdict. Pi + GPT-6.1 Sol costs 0.36x as much per solved task.</p>
             </div>
             <div class="panel-cols">
               <div class="panel-block">
                 <h3>Choose something else when</h3>
                 <ul class="alt-list">
               <li class="alt"><span class="alt-when">Cost matters most</span><a class="alt-use" href="#compare=frontier-harness-2026-11&amp;row=sol-pi" data-jump="frontier-harness-2026-11" data-row="sol-pi">Pi + GPT-6.1 Sol</a><span class="alt-num">80.4% pass rate, $0.23 per solved task in this test (85.3% and $0.21 in the 11-model test, a separate run with three tries per task)</span></li>
-              <li class="alt"><span class="alt-when">Speed matters most</span><a class="alt-use" href="#compare=frontier-harness-2026-11&amp;row=opus-pi" data-jump="frontier-harness-2026-11" data-row="opus-pi">Pi + Claude Opus 5.5</a><span class="alt-num">3.3 min per try, 81.4% pass rate, $0.62 per solved task</span></li>
+              <li class="alt"><span class="alt-when">Speed matters most</span><a class="alt-use" href="#compare=frontier-harness-2026-11&amp;row=opus-pi" data-jump="frontier-harness-2026-11" data-row="opus-pi">Pi + Claude Opus 5.5</a><span class="alt-num">3.3 min per try, 79.4% pass rate, $0.63 per solved task</span></li>
               <li class="alt"><span class="alt-when">You already use Codex</span><a class="alt-use" href="#compare=frontier-harness-2026-11&amp;row=sol-codex" data-jump="frontier-harness-2026-11" data-row="sol-codex">Codex + GPT-6.1 Sol</a><span class="alt-num">83.7% pass rate, $0.31 per solved task, 1.35x the cost of Pi on the same model</span></li>
-              <li class="alt"><span class="alt-when">Weakest here</span><a class="alt-use" href="#compare=frontier-harness-2026-11&amp;row=opus-openclaw" data-jump="frontier-harness-2026-11" data-row="opus-openclaw">OpenClaw + Claude Opus 5.5</a><span class="alt-num">76.0% pass rate, clearly lower pass rate than Claude Code. That verdict turns into too close to call if provider refusals are removed or the outage reruns are classified the other way</span></li>
                 </ul>
               </div>
               <div class="panel-block">
                 <h3>Watch out</h3>
                 <ul class="watch-list">
-                  <li>These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.</li>
+                  <li>These are public practice tasks, not a held-back test set. 22 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 6.4 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.</li>
                   <li>Cost per solved task leaves out 351 runs that hit a GitHub outage and were rerun. The report also gives the figure with all spend.</li>
                   <li>Measured in November 2026 on Claude Opus 5.5 and GPT-6.1 Sol, every harness installed as it ships, with no add-ons, at the same high reasoning effort.</li>
                 </ul>
               </div>
             </div>
-            <p class="panel-meta"><strong>Tested:</strong> November 2026, 52 public Terminal-Bench 2.1 tasks. <strong>How this pick is chosen:</strong> Among the setups on each model not clearly behind on pass rate that no other harness clearly undercuts on cost per solved task (see Methods), the one with the highest pass rate. <strong>Conflict of interest:</strong> The authors' <a href="#conflicts">disclosed ties</a> cover OpenClaw and OpenAI, named on this card.</p>
+            <p class="panel-meta"><strong>Tested:</strong> November 2026, 52 public Terminal-Bench 2.1 tasks. <strong>How this pick is chosen:</strong> Among the setups on each model not clearly behind on pass rate that no other harness clearly undercuts on cost per solved task (see Methods), the one with the highest pass rate. <strong>Conflict of interest:</strong> The authors' <a href="#conflicts">disclosed ties</a> cover OpenAI, named on this card.</p>
           </div>
         </article>
         <article class="job" data-job="lowest-cost">
@@ -460,9 +459,9 @@
         <article class="study-card" id="study-frontier-harness-2026-11">
           <p class="study-name">Coding: harnesses on a fixed model</p>
           <h3>With the model held fixed, which harness solves more for less?</h3>
-          <p class="study-answer">Lowest cost per solved task (none clearly cheaper on the same model): Claude Code and Pi on Claude Opus 5.5; Pi on GPT-6.1 Sol. OpenClaw + Claude Opus 5.5 fell clearly behind on pass rate.</p>
+          <p class="study-answer">Lowest cost per solved task (none clearly cheaper on the same model): Claude Code on Claude Opus 5.5; Pi on GPT-6.1 Sol. No harness fell clearly behind in the planned pass-rate tests. Pi + Claude Opus 5.5 costs about the same but does not share first place, because its pass rate is clearly below the leader's on the tasks both ran.</p>
           <p class="study-how">8 setups (2 models, 5 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026. Every harness ran at the same high reasoning effort.</p>
-          <p class="study-limit"><strong>Limit:</strong> These are public practice tasks, not a held-back test set. 23 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 7.5 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.</p>
+          <p class="study-limit"><strong>Limit:</strong> These are public practice tasks, not a held-back test set. 22 of the 52 tasks came out the same for every setup, so only the rest can separate them. This test could not reliably detect pass-rate gaps smaller than 6.4 to 13.3 points, depending on the pair compared. A smaller gap can be real and still be missed.</p>
           <div class="card-actions">
             <a class="btn btn-small" href="#compare=frontier-harness-2026-11&amp;row=opus-cc" data-jump="frontier-harness-2026-11" data-row="opus-cc">See the chart and table</a>
             <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-07-frontier-harness/report.md" target="_blank" rel="noopener noreferrer">Full report</a>

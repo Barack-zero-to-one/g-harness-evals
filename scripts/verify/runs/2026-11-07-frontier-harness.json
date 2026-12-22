@@ -78,6 +78,21 @@
     },
     {
       "cmd": [
+        "python3",
+        "-c",
+        "import json, os, shutil, subprocess, sys\nr = sys.argv[1] + '/results'\nd = r + '/rebuild-amendment-4-only'\nos.makedirs(d)\nshutil.copy(r + '/merged/manifest.json', d)\nrows = lambda p: [json.loads(l) for l in open(p) if l.strip()]\nswap = set(json.load(open(r + '/verifier-unavailable-a6.json'))['new_trial_ids'])\nfirst = {t['trial_id']: t for c in sorted(os.listdir(r + '/main')) for t in rows(r + '/main/' + c + '/trials.jsonl') if t['trial_id'] in swap}\nwith open(d + '/trials.jsonl', 'w') as out:\n    for t in rows(r + '/merged/trials.jsonl'):\n        out.write(json.dumps(first[t['trial_id']] if t['trial_id'] in swap else t) + '\\n')\nfor v in ('', '-kept'):\n    c = subprocess.call(['bun', '--no-env-file', 'scripts/frontier-harbor/analyze.ts', '--results', d, '--spec', sys.argv[1] + '/analysis-spec' + v + '.json', '--out', r + '/sensitivity-amendment-4-only' + v, '--lookup-fails', r + '/sensitivity-amendment-4-only/lookup-fails.json'])\n    if c: sys.exit(c)\n",
+        "{run}"
+      ],
+      "outputs": [
+        "results/sensitivity-amendment-4-only/analysis.json",
+        "results/sensitivity-amendment-4-only/analysis.md",
+        "results/sensitivity-amendment-4-only-kept/analysis.json",
+        "results/sensitivity-amendment-4-only-kept/analysis.md"
+      ],
+      "note": "The merge the amendment 4 only line reads: the final merge with the 35 trials amendment 6 reran put back as the main stage first recorded them."
+    },
+    {
+      "cmd": [
         "bun",
         "scripts/frontier-harbor/subset.ts",
         "--results",
@@ -415,10 +430,6 @@
     {
       "what": "The merged results (results/merged/trials.jsonl, manifest.json, merge.json, and the same three under results/extension/merged)",
       "reason": "scripts/frontier-harbor/merge-stages.ts needs each stage folder's manifest.json and shard.json and each rerun's verifier output, and only the stage folders' trials.jsonl files were committed, so the merges are the run's receipts here and every analysis below is rebuilt from them."
-    },
-    {
-      "what": "The amendment 4 only line (results/sensitivity-amendment-4-only and its -kept twin)",
-      "reason": "It was analysed from a second merge that kept the 35 amendment 6 trials as their recorded fails; that merge was never committed, and it can't be redone for the reason above."
     },
     {
       "what": "The outage lists (results/verifier-unavailable.json, verifier-unavailable-a6.json, verifier-unavailable-a6-rerun.json and results/extension/verifier-unavailable-a6.json)",

@@ -35,8 +35,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
-import { trialValue } from '../matrix-analysis.ts';
-import { callStats, cellStats, family, loadShootout, pairCells, type Label, type ShootoutCell, type ShootoutSpec } from './shootout.ts';
+import { trialValue, type TimeoutRule } from '../matrix-analysis.ts';
+import { callStats, cellStats, checkTimeoutRule, family, loadShootout, pairCells, SHOOTOUT_TIMEOUT_RULE, type Label, type ShootoutCell, type ShootoutSpec } from './shootout.ts';
 import type { FrontierTrialRecord } from './to-trials.ts';
 
 type Rec = FrontierTrialRecord;
@@ -48,7 +48,7 @@ export interface QmModel {
   qm_cell: string; qm_shard: string; comparators: string[]; own_harness?: string; note?: string;
 }
 export interface QmSpec {
-  run_id: string; seed: number; draws: number; alpha: number; margin: number; min_paired_tasks: number; safety_flag_share: number;
+  run_id: string; timeout_rule: TimeoutRule; seed: number; draws: number; alpha: number; margin: number; min_paired_tasks: number; safety_flag_share: number;
   qm_results: string; shootout: { results: string; spec: string };
   models: QmModel[]; left_out: Record<string, string>; within_qm_base: string;
   hand_counted_stops?: Record<string, string>;
@@ -58,11 +58,11 @@ const round = (x: number | null | undefined, d = 4) => (x === null || x === unde
 
 /** The shootout.ts spec shape these functions read: the stats settings, and no calls of its own. */
 export function statsSpec(spec: QmSpec, cells: ShootoutCell[] = []): ShootoutSpec {
-  return { run_id: spec.run_id, seed: spec.seed, draws: spec.draws, alpha: spec.alpha, margin: spec.margin, min_paired_tasks: spec.min_paired_tasks, safety_flag_share: spec.safety_flag_share, comparator: '', models: [], cells, primary: [], secondary: [], cross_tier: { harnesses: [] } };
+  return { run_id: spec.run_id, timeout_rule: spec.timeout_rule, seed: spec.seed, draws: spec.draws, alpha: spec.alpha, margin: spec.margin, min_paired_tasks: spec.min_paired_tasks, safety_flag_share: spec.safety_flag_share, comparator: '', models: [], cells, primary: [], secondary: [], cross_tier: { harnesses: [] } };
 }
 
 /** Tasks QM failed on every scored try (at least one) where at least two of the comparator cells passed at least once. */
-const scoreWith = (facts: Facts) => (r: Rec) => (facts.get(r.trial_id)?.stops.length ? 0 : trialValue(r as TrialRecord));
+const scoreWith = (facts: Facts) => (r: Rec) => (facts.get(r.trial_id)?.stops.length ? 0 : trialValue(r as TrialRecord, SHOOTOUT_TIMEOUT_RULE));
 
 /** The tasks a QM cell failed on every scored try. */
 export function failedTasks(qm: Rec[], facts: Facts): string[] {
@@ -214,6 +214,7 @@ if (import.meta.main) {
   const out = resolve(arg('--out') ?? (console.error('--out is required'), process.exit(2)));
   let loaded: ReturnType<typeof loadQm>;
   try {
+    checkTimeoutRule(spec);
     loaded = loadQm(qmDir, shootoutDir, spec, shootoutSpec, { allowMissingUsage: argv.includes('--allow-missing-usage') });
   } catch (e) {
     console.error('qm-shootout: ' + (e as Error).message);

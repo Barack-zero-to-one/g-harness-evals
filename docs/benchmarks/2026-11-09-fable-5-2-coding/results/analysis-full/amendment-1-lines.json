@@ -3,14 +3,14 @@
  "non_inferiority": [
   {
    "pair": "fable52 minus fable51",
-   "delta_points": 7.7,
-   "one_sided_95_lower_bound_points": -1.9,
+   "delta_points": 4.8,
+   "one_sided_95_lower_bound_points": -5.8,
    "within_10_points": true
   },
   {
    "pair": "fable52 minus opus55",
-   "delta_points": -10.6,
-   "one_sided_95_lower_bound_points": -17.3,
+   "delta_points": -13.5,
+   "one_sided_95_lower_bound_points": -21.2,
    "within_10_points": false
   },
   {

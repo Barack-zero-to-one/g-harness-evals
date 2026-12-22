@@ -46,6 +46,7 @@
     }
   },
   "paired_cost": {
+    "timeout_rule": "verifier_decides",
     "trials": [
       "results/shards/q2/trials.jsonl",
       "results/comparators/s06/trials.jsonl",

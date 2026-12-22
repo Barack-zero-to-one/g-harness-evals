@@ -1,6 +1,6 @@
 # Frontier harness analysis: frontier-harness-2026-11
 
-Method: task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p. Seed 7, 10000 draws, alpha 0.05, non-inferiority margin 15 points. harness_error counts as a fail; model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. 0 trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.
+Method: task mean (each task's mean pass over its scored attempts, then the mean over tasks); task-clustered percentile bootstrap intervals; pairs from runner/stats/paired.ts clusteredPairedDelta over per-task means of the attempts scored in both cells, Holm within model across primary pairs for the two-sided sign-flip p and for the one-sided non-inferiority p. Seed 7, 10000 draws, alpha 0.05, non-inferiority margin 15 points. harness_error counts as a fail, and so does an agent timeout whatever its grade (1 trial(s) here hit the time limit and still passed their tests); model_error, infra_error and exam_fault are excluded, counted per cell and dropped pairwise. 0 trial(s) confirmed as answer-key lookups count as fails. No ranks: rows and columns follow the spec.
 
 ## Verdict tags
 
@@ -21,7 +21,7 @@ Each cell: pass rate [95% CI]; cost per solve [95% CI]; median wall time (conten
 | Harness | GPT-6 Astra | Claude Fable 5.1 |
 |---|---|---|
 | codex | 85.7% [75.5%, 93.9%]<br>$1.7567 per solve [$1.1889, $2.5749]<br>278.1 s median (contended)<br>**home** | not run |
-| openclaw | 75.5% [63.3%, 87.8%]<br>$3.8393 per solve [$2.3489, $6.3056]<br>399.3 s median (contended)<br>**descriptive** | 65.3% [51.0%, 77.6%]<br>$2.3657 per solve [$1.5657, $3.5068]<br>385.8 s median (contended)<br>**descriptive** |
+| openclaw | 75.5% [63.3%, 87.8%]<br>$3.8393 per solve [$2.3489, $6.3056]<br>399.3 s median (contended)<br>**descriptive** | 63.3% [49.0%, 77.6%]<br>$2.4420 per solve [$1.5725, $3.7747]<br>385.8 s median (contended)<br>**descriptive** |
 | claude-code | not run | 71.4% [57.1%, 83.7%]<br>$2.9450 per solve [$1.6338, $4.9358]<br>426.7 s median (contended)<br>**home** |
 
 ## Pairs: cell minus home
@@ -31,11 +31,11 @@ Differences are in percentage points. The 90% lower bound is the bootstrap bound
 | Model | Cell | Home | Cell / home task mean | Difference [95% CI] | 90% lower bound | Tasks paired (dropped) | p (sign-flip) | Holm p | Non-inferiority p | Holm non-inferiority p | Harness flip [95% CI] | Cost-per-solve ratio [95% CI] | Verdict |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | GPT-6 Astra | astra-openclaw | astra-codex | 75.5% / 85.7% | -10.2 [-22.4, +2.0] | -20.4 | 49 (0) | 0.1821 | no test | 0.1925 | no test | 18.4% [8.2%, 30.6%] | 2.19x [1.64x, 2.91x] | descriptive |
-| Claude Fable 5.1 | fable-openclaw | fable-cc | 65.3% / 71.4% | -6.1 [-18.4, +6.1] | -16.3 | 49 (0) | 0.5473 | no test | 0.0809 | no test | 22.4% [12.2%, 34.7%] | 0.80x [0.51x, 1.24x] | descriptive |
+| Claude Fable 5.1 | fable-openclaw | fable-cc | 63.3% / 71.4% | -8.2 [-22.4, +6.1] | -20.4 | 49 (0) | 0.3946 | no test | 0.1469 | no test | 24.5% [12.2%, 36.7%] | 0.83x [0.52x, 1.28x] | descriptive |
 
 ### Power
 - astra-openclaw vs astra-codex: at alpha 0.05: with 49 pairs in 49 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1683; the observed delta is below that size, so a null result here is not evidence of no effect.
-- fable-openclaw vs fable-cc: at alpha 0.05: with 49 pairs in 49 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1900; the observed delta is below that size, so a null result here is not evidence of no effect.
+- fable-openclaw vs fable-cc: at alpha 0.05: with 49 pairs in 49 clusters, a two-sided 0.05 test has 80% power for an absolute change of about 0.1974; the observed delta is below that size, so a null result here is not evidence of no effect.
 
 ## Noise: rerun flip and harness flip per model
 
@@ -62,4 +62,4 @@ Attempt 2 of each home cell runs interleaved with the main stage. Flagged when t
 | Codex | 1 | 85.7% [75.5%, 93.9%] | 85.7% [75.5%, 93.9%] | n/a | 49 / 49 | 0 / 0 / 0 | 1 | 0 | 0 | 0 | $73.7817 |
 | OpenClaw | 1 | 75.5% [63.3%, 87.8%] | 75.5% [63.3%, 87.8%] | n/a | 49 / 49 | 0 / 0 / 0 | 1 | 0 | 0 | 0 | $142.0546 |
 | Claude Code | 1 | 71.4% [57.1%, 83.7%] | 71.4% [57.1%, 83.7%] | n/a | 49 / 49 | 0 / 0 / 0 | 2 | 0 | 0 | 0 | $103.0757 |
-| OpenClaw | 1 | 65.3% [51.0%, 77.6%] | 65.3% [51.0%, 77.6%] | n/a | 49 / 49 | 0 / 0 / 0 | 4 | 0 | 0 | 0 | $75.7024 |
+| OpenClaw | 1 | 63.3% [49.0%, 77.6%] | 63.3% [49.0%, 77.6%] | n/a | 49 / 49 | 0 / 0 / 0 | 4 | 0 | 0 | 0 | $75.7024 |
