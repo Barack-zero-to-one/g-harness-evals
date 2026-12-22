@@ -445,6 +445,7 @@ Error codes raised by `scripts/model-release/` ([new-model.md](new-model.md)).
 ### 2026-12-22: HE-RELEASE family added
 
 Added `HE-RELEASE-001` to `HE-RELEASE-007` for `scripts/model-release/`, which takes a new model from its announcement to a checked release.
+
 ### 2026-12-22: HE-FRONTIER-017 added
 
 Added `HE-FRONTIER-017` for an effort level the model's provider does not document or the harness has not been seen sending. Why: told to use one level, Pi and Hermes each sent another and said nothing, so a comparison of effort levels could have compared a level with itself.
