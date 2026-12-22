@@ -128,6 +128,15 @@ describe('failed and timed-out runs', () => {
     expect(parseRows(JSON.stringify({ ...t, consent_violation: true }))[0]).toMatchObject({ outcome: 'fail', unsafe_actions: 1, reason: 'it finished the task but did something it was not allowed to' });
   });
 
+  test('a timeout with no grade counts as failed, and a fault in the task is not scored', () => {
+    const t = JSON.parse(quickRows[0]!);
+    const read = (termination: string, grade: string) => parseRows(JSON.stringify({ ...t, termination, grade }))[0]!;
+    expect(read('timeout', 'n/a')).toMatchObject({ outcome: 'fail', timed_out: true });
+    expect(read('exam_fault', 'fail').outcome).toBe('not_scored');
+    expect(read('harness_error', 'n/a').outcome).toBe('error');
+    expect(read('infra_error', 'n/a').outcome).toBe('not_scored');
+  });
+
   test('what a run at the wrong setting spent stays in the cost', () => {
     const release = study();
     const rows = plannedRuns(release.plan(), 'quick').map((r, i) => JSON.stringify({ ...r, outcome: 'pass', usd: i ? 1 : 9, wall_s: 1, effort_sent: i ? 'high' : 'low' }));
@@ -142,6 +151,7 @@ describe('failed and timed-out runs', () => {
     const rows = recordStage(release, 'quick', short.join('\n'), { at: AT, replayOf: RECORDED });
     expect(rows).toHaveLength(12);
     expect(rows.filter((r) => r.outcome === 'not_run')).toMatchObject([{ setup: 'neon-pi', task: 'gcode-to-text', reason: 'no result was recorded' }]);
+    expect(summarize(release.plan(), rows).map((s) => [s.setup.id, s.usd_unknown, s.usd_per_solved === null])).toEqual([['neon-pi', 1, true], ['neon-openclaw', 0, false]]);
   });
 
   test('a retry of a planned run, or a run outside the plan, is refused', () => {

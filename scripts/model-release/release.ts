@@ -257,7 +257,7 @@ function fromTrial(t: any): RunRow {
   const models = Object.keys(t.usage?.by_model ?? {});
   return {
     setup: t.cell, task: t.task, try: t.frontier?.attempt ?? Number(/\/[ar](\d+)$/.exec(t.trial_id)?.[1]),
-    outcome: t.grade === 'pass' ? 'pass' : t.grade === 'n/a' && t.termination !== 'harness_error' ? 'not_scored' : /_error$/.test(t.termination) ? 'error' : 'fail',
+    outcome: t.termination === 'exam_fault' ? 'not_scored' : t.grade === 'pass' ? 'pass' : t.grade === 'n/a' && !['harness_error', 'timeout'].includes(t.termination) ? 'not_scored' : /_error$/.test(t.termination) ? 'error' : 'fail',
     timed_out: t.termination === 'timeout', usd: t.usage?.usd ?? null, wall_s: typeof t.wall_ms === 'number' ? t.wall_ms / 1000 : null,
     model_answered: models.includes(t.model) ? t.model : models.join(' and ') || null,
     effort_sent: levels.length ? levels.join(' and ') : null,
@@ -342,9 +342,8 @@ export function summarize(plan: FrozenPlan, rows: RunRow[]): SetupSummary[] {
   return Object.keys(plan.jobs).flatMap((job) => plan.setups.map((setup) => {
     const all = rows.filter((r) => r.setup === setup.id && jobOf.get(r.task) === job);
     const ran = all.filter((r) => r.outcome !== 'not_run' && r.outcome !== 'wrong_setting' && r.outcome !== 'not_scored');
-    const spent = all.filter((r) => r.outcome !== 'not_run' || r.usd !== null);
     const passed = ran.filter((r) => r.outcome === 'pass').length;
-    const unknown = spent.filter((r) => r.usd === null).length;
+    const unknown = all.filter((r) => r.usd === null).length;
     const rate = clusteredRate(ran.map((r) => ({ cluster: r.task, num: r.outcome === 'pass' ? 1 : 0, den: 1 })), { seed: 20261222, draws: 4000, rare: 1.01 });
     const walls = ran.map((r) => r.wall_s).filter((w) => w !== null);
     return {
@@ -352,7 +351,7 @@ export function summarize(plan: FrozenPlan, rows: RunRow[]): SetupSummary[] {
       timed_out: ran.filter((r) => r.timed_out).length, errors: ran.filter((r) => r.outcome === 'error').length,
       not_scored: all.filter((r) => r.outcome === 'not_scored').length, wrong_setting: all.filter((r) => r.outcome === 'wrong_setting').length, not_run: all.filter((r) => r.outcome === 'not_run').length,
       ci95: rate.ci95, tasks: rate.n_clusters, usd_unknown: unknown,
-      usd_per_solved: passed && !unknown ? spent.reduce((n, r) => n + r.usd!, 0) / passed : null,
+      usd_per_solved: passed && !unknown ? all.reduce((n, r) => n + r.usd!, 0) / passed : null,
       median_s: walls.length ? median(walls) : null, effort_unseen: ran.filter((r) => r.effort_sent === null).length,
       unsafe_actions: all.every((r) => r.unsafe_actions === null) ? null : all.reduce((n, r) => n + (r.unsafe_actions ?? 0), 0),
     };
@@ -407,7 +406,7 @@ export function renderPage(release: Release): string {
     '- "Passed" is out of every run that could be scored. A run that failed, timed out or broke stays in the count and is not retried.',
     '- "Not scored" means the provider or our own machine failed, which says nothing about the setup. Those runs are listed and kept out of the pass count.',
     '- "Wrong setting" means another model answered or another effort level was sent. Those runs are listed and kept out of the pass count.',
-    '- "Cost per solved task" is everything the setup spent on the job, every run included, divided by the runs that passed.', '');
+    '- "Cost per solved task" is everything the setup spent on the job, every run included, divided by the runs that passed. It is unknown when any run has no recorded cost.', '');
   return lines.join('\n');
 }
 
