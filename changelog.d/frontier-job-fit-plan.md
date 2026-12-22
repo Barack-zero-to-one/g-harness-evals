@@ -1,0 +1,5 @@
+- **Plan and tools for a small study of GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6** (`docs/benchmarks/2026-12-frontier-job-fit/`): six public tasks, 45 runs, a $40 limit and rules that say when a result supports a recommendation. No model has been run.
+- New public tasks: `tasks/multiuser/frontier-jobs-v1/` (three assistant tasks) and `tasks/repo/frontier-handoff-v1/` (one branch to finish), plus extra tests for two SWE-rebench tasks.
+- `scripts/frontier-job-fit/run.ts` runs the blocks in order under one limit and never repeats one. `blind.ts` makes the files for a reader who does not know which model did what. `results.ts` keeps only advice that holds whichever way a disputed run is decided.
+- OpenClaw adapter: optional `HE_EFFORT` and `HE_MODEL_ROWS`. Metering proxy: optional `--request-facts` adds what a request asked for (caching, parallel tool calls) and which model answered. Frontier Harbor plans: optional `limits` and `extra_checks`. Without them nothing changes.
+- Gemini CLI now runs branch tasks as shipped, and installs on SWE-rebench tasks from the nvm copy in this repository, as Codex, Pi and OpenClaw do. Before, it stopped at setup on both.

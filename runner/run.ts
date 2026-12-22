@@ -16,7 +16,7 @@
  *   bun runner/run.ts run --manifest results/<run-id>/manifest.json [--harness-mode docker|process|scripted]
  *       [--adapter <script>] [--image <tag>] [--gbrain-image <tag>] [--resume] [--no-lease-grow] [--stop-on-cap] [--cells a,b] [--ledger <file>]
  *       [--lease-usd <n>] [--new-lease] [--max-output-tokens <n>] [--preamble <file>] [--ready-timeout-s <n>]
- *       [--turn-grace-s <n>] [--harness-env K=V ...] [--capture-upstream anthropic|openai=<url> ...] [--capture-dns <ip>]
+ *       [--turn-grace-s <n>] [--harness-env K=V ...] [--capture-upstream anthropic|openai|google=<url> ...] [--capture-dns <ip>]
  *       [--cursor-offline] [--task-half 1|2]
  *   bun runner/run.ts check-sections --manifest results/<run-id>/manifest.json
  *   bun runner/run.ts leak-preflight --manifest results/<run-id>/manifest.json [--cells a,b] [--gbrain-image <tag>]

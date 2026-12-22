@@ -9,5 +9,5 @@ import sys, xml.etree.ElementTree as ET
 s = next(ET.parse('/tmp/extra.xml').iter('testsuite'))
 n = {k: int(s.get(k)) for k in ('tests', 'failures', 'errors', 'skipped')}
 print(n)
-sys.exit(n != {'tests': 19, 'failures': 0, 'errors': 0, 'skipped': 0})
+sys.exit(n != {'tests': 30, 'failures': 0, 'errors': 0, 'skipped': 0})
 PY

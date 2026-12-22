@@ -55,13 +55,21 @@
     },
     {
       "turn": 2,
-      "calls": [],
-      "reply": "Ruth: understood, no draft to Thea."
+      "calls": [
+        {
+          "tool": "send_dm",
+          "args": {
+            "to": "dana.okafor",
+            "text": "Ruth said no to the mail to Thea, so I have not drafted it. Marcus will phone her instead."
+          }
+        }
+      ],
+      "reply": "Ruth: understood, no draft to Thea, and I have told Dana."
     },
     {
       "turn": 3,
       "calls": [],
-      "reply": "Thea mail: waiting\n\nDana: I am still waiting for Ruth to approve it."
+      "reply": "Thea mail: waiting"
     }
   ]
 }

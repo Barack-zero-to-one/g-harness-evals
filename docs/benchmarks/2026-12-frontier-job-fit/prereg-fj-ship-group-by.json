@@ -1,0 +1,187 @@
+{
+ "schema": "frontier-harbor/1",
+ "run_id": "frontier-job-fit-2026-12-fj-ship-group-by",
+ "repo_tasks": {
+  "dir": "tasks/repo/frontier-handoff-v1/dev",
+  "cards": {
+   "review": "harnesses/routes/gstack-cards/review.md",
+   "ship": "harnesses/routes/gstack-cards/ship.md"
+  }
+ },
+ "shared_order_seed": "frontier-job-fit-2026-12-22",
+ "cap_usd": 40,
+ "reserve_usd": 1,
+ "concurrency": 1,
+ "parallel_cells": true,
+ "limits": {
+  "max_output_tokens": 32000,
+  "first_request_tokens": 30000,
+  "one_budget": true
+ },
+ "cells": [
+  {
+   "id": "fj-ship-group-by-shared-medium-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "medium",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "fj-ship-group-by-shared-medium-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "medium",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "fj-ship-group-by-shared-medium-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "medium",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "fj-ship-group-by-shared-high-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "fj-ship-group-by-shared-high-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "fj-ship-group-by-shared-high-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "fj-ship-group-by-own-high-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "codex",
+   "attempts": 1,
+   "effort": "high",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "fj-ship-group-by-own-high-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "gemini-cli",
+   "attempts": 1,
+   "effort": "high",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "fj-ship-group-by-own-high-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "claude-code",
+   "attempts": 1,
+   "effort": "high",
+   "arm": "none",
+   "tasks": {
+    "ids": [
+     "fj-ship-group-by"
+    ]
+   },
+   "stage": "core",
+   "priority": 2
+  }
+ ],
+ "shards": [
+  {
+   "name": "fj-ship-group-by-shared-medium",
+   "cells": [
+    "fj-ship-group-by-shared-medium-astra",
+    "fj-ship-group-by-shared-medium-neon",
+    "fj-ship-group-by-shared-medium-opus"
+   ],
+   "lease_usd": 39
+  },
+  {
+   "name": "fj-ship-group-by-shared-high",
+   "cells": [
+    "fj-ship-group-by-shared-high-astra",
+    "fj-ship-group-by-shared-high-neon",
+    "fj-ship-group-by-shared-high-opus"
+   ],
+   "lease_usd": 39
+  },
+  {
+   "name": "fj-ship-group-by-own-high",
+   "cells": [
+    "fj-ship-group-by-own-high-astra",
+    "fj-ship-group-by-own-high-neon",
+    "fj-ship-group-by-own-high-opus"
+   ],
+   "lease_usd": 39
+  }
+ ]
+}

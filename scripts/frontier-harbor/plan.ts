@@ -57,6 +57,12 @@
 //   A cell's "effort" (optional) runs it at another effort level than pin.json's effort.level. The level must be one
 //   runner/proxy/effort-levels.json documents for the model and one the harness has been seen sending (HE-FRONTIER-017), and
 //   to-trials.ts then checks every agent-loop request against it. Two cells may share a model and harness when their levels differ.
+//   limits (optional) { "max_output_tokens", "first_request_tokens", "one_budget" }: every request's output cap in place of the
+//   models' own (each harness's setting and the proxy's cap); the input size the headroom floor reserves in place of a full
+//   context window; and, with one_budget true, shards that run one after another from one budget, so each planned lease (not
+//   their sum) must fit the cap, and the caller passes what is left as --lease-usd.
+//   extra_checks (optional, swe-rebench-07-2026 only) names a repo directory whose <task>/extra tests run after each task's own
+//   (materialize.ts swerebench --checks).
 //   harness_versions (optional) runs a harness at another version pin.json pins for it (harnesses.<h>.releases); every
 //   job of that harness then names it, and agents.py checks the installed binary against that release.
 //   A cell may also carry "task_list": { "file", "sha256"? } (its own pinned task list; its range then indexes that list's
@@ -223,7 +229,10 @@ export interface Prereg {
   gstack_pin?: GstackPin;
   harness_versions?: Record<string, string>;
   environment_override?: { override_cpus?: number; override_memory_mb?: number };
+  limits?: Limits;
+  extra_checks?: string;
 }
+export interface Limits { max_output_tokens?: number; first_request_tokens?: number; one_budget?: boolean }
 export interface Trial { id: string; cell: string; task: string; attempt: number }
 /** Where a run's tasks come from: Terminal-Bench 2.1 (pin.json), or a second source's pin and its file. */
 export const TB21_SOURCE = 'terminal-bench-2.1';
@@ -267,17 +276,17 @@ export function taskSourceOf(entry: { file?: string } | undefined, pin: Frontier
 }
 
 /** The worst-case reservation of one call: input of 4/3 of the window (request bytes / 3) plus the max output, at the rates of the UTC day of `at`. */
-export function perCallReserveUsd(model: string, pin: FrontierPin = loadPin(), at = new Date()): number {
+export function perCallReserveUsd(model: string, pin: FrontierPin = loadPin(), at = new Date(), limits: Limits = {}): number {
   const spec = pin.models[model] ?? fail('model ' + model + ' is not in scripts/frontier-harbor/pin.json models');
   const price = priceOnDate(CANONICAL_PRICING[model] ?? fail('model ' + model + ' has no price in runner/pricing; a dated price file must add it before a cell can be planned'), at);
-  const input = Math.ceil((spec.context_window * 4) / 3);
+  const input = limits.first_request_tokens ?? Math.ceil((spec.context_window * 4) / 3);
   const rates = priceAtPromptSize(price, input);
   const xaiExtra = model.startsWith('xai:')
     ? (XAI_REASONING_CEILING[model.slice(4)] ?? fail('model ' + model + ' has no XAI_REASONING_CEILING row in runner/ledger/budget-ledger.ts'))
     : model.startsWith('openrouter:x-ai/')
       ? (OPENROUTER_XAI_REASONING_CEILING[model.slice('openrouter:'.length)] ?? fail('model ' + model + ' has no OPENROUTER_XAI_REASONING_CEILING row in runner/ledger/budget-ledger.ts'))
       : 0;
-  return (input * rates.input + (spec.max_output_tokens + xaiExtra) * rates.output) / 1e6;
+  return (input * rates.input + (Math.min(spec.max_output_tokens, limits.max_output_tokens ?? Infinity) + xaiExtra) * rates.output) / 1e6;
 }
 
 export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
@@ -330,6 +339,13 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
     if (eo.override_cpus !== undefined && (!Number.isInteger(eo.override_cpus) || eo.override_cpus < 1)) bad('environment_override.override_cpus must be a positive integer');
     if (eo.override_memory_mb !== undefined && (!Number.isInteger(eo.override_memory_mb) || eo.override_memory_mb < 256)) bad('environment_override.override_memory_mb must be an integer >= 256');
   }
+  if (p.limits !== undefined) {
+    const { max_output_tokens: out, first_request_tokens: first, one_budget: one, ...rest } = p.limits;
+    if (Object.keys(rest).length) bad('limits: unknown key(s) ' + Object.keys(rest).join(', '));
+    if ([out, first].some((n) => n !== undefined && (!Number.isInteger(n) || n < 1))) bad('limits.max_output_tokens and limits.first_request_tokens must be positive integers');
+    if (one !== undefined && typeof one !== 'boolean') bad('limits.one_budget must be true or false');
+  }
+  if (p.extra_checks !== undefined && (source.name !== 'swe-rebench-07-2026' || !existsSync(resolve(REPO, p.extra_checks, 'test.sh')))) bad('extra_checks needs the swe-rebench-07-2026 source and a directory with a test.sh');
   const order = sharedOrder(ids, p.shared_order_seed);
   const keptOrder = sharedOrder(keptIds, p.shared_order_seed);
   if (!p.cells?.length) bad('no cells');
@@ -639,8 +655,8 @@ function doneRecords(files: string[]) {
 }
 
 /** Worst-case concurrent reservation for one in-flight trial of a cell (Grok Build fires its grok-4.6 session-title call concurrently with turn 1). */
-export function perTrialReserveUsd(cell: Pick<Cell, 'harness' | 'model' | 'ideal'>, pin: FrontierPin = loadPin(), at = new Date()): number {
-  const main = perCallReserveUsd(cell.model, pin, at);
+export function perTrialReserveUsd(cell: Pick<Cell, 'harness' | 'model' | 'ideal'>, pin: FrontierPin = loadPin(), at = new Date(), limits: Limits = {}): number {
+  const main = perCallReserveUsd(cell.model, pin, at, limits);
   if (cell.harness === 'grok-build') {
     const titleModel = 'xai:grok-4.6';
     return main + (pin.models[titleModel] ? perCallReserveUsd(titleModel, pin, at) : main);
@@ -657,7 +673,7 @@ export function shardRows(plan: Plan, pin: FrontierPin = loadPin()): ShardRow[] 
   return plan.shards.map((s) => {
     const cells = plan.cells.filter((c) => s.cells.includes(c.id));
     const metered = cells.filter((c) => !UNMETERED.has(c.harness));
-    const floor = metered.length ? Math.ceil(atOnce(plan, cells.length) * Math.max(...metered.map((c) => perTrialReserveUsd(c, pin))) * 100 - 1e-9) / 100 : 0;
+    const floor = metered.length ? Math.ceil(atOnce(plan, cells.length) * Math.max(...metered.map((c) => perTrialReserveUsd(c, pin, undefined, plan.prereg.limits))) * 100 - 1e-9) / 100 : 0;
     return { name: s.name, cells: s.cells, trials: cells.reduce((n, c) => n + c.attempts * c.task_ids.length, 0), lease_usd: s.lease_usd, floor_usd: floor };
   });
 }
@@ -669,7 +685,9 @@ export const atOnce = (plan: Plan, cells: number) => plan.concurrency * (plan.pr
 export function checkLeases(plan: Plan, rows: ShardRow[]): number {
   const total = Math.round(rows.reduce((s, r) => s + r.lease_usd, 0) * 100) / 100;
   const { cap_usd: cap, reserve_usd: reserve } = plan.prereg;
-  if (total + reserve > cap + 1e-9) fail('the shard leases sum to $' + total.toFixed(2) + ', which with the reserve $' + reserve.toFixed(2) + ' is above cap_usd $' + cap.toFixed(2) + '; shrink the leases or raise the cap in a new preregistration');
+  const one = plan.prereg.limits?.one_budget ? rows.find((r) => r.lease_usd + reserve > cap + 1e-9) : undefined;
+  if (one) fail('shard ' + one.name + ': lease $' + one.lease_usd.toFixed(2) + ' with the reserve $' + reserve.toFixed(2) + ' is above cap_usd $' + cap.toFixed(2));
+  if (!plan.prereg.limits?.one_budget && total + reserve > cap + 1e-9) fail('the shard leases sum to $' + total.toFixed(2) + ', which with the reserve $' + reserve.toFixed(2) + ' is above cap_usd $' + cap.toFixed(2) + '; shrink the leases or raise the cap in a new preregistration');
   const low = rows.find((r) => r.lease_usd < r.floor_usd);
   if (low) fail('shard ' + low.name + ': lease $' + low.lease_usd.toFixed(2) + ' is below its floor $' + low.floor_usd.toFixed(2) + ' (' + atOnce(plan, low.cells.length) + ' trial(s) at once x the largest per-call reservation among its cells)');
   return total;
@@ -778,6 +796,7 @@ export function shardJobs(plan: Plan, name: string, run: string, brokerUrl: stri
             ...(c.context ? { context: { arm: c.context.arm, budget: c.context.budget } } : {}),
             ...(c.ideal ? { ideal: { ...c.ideal } } : {}),
             ...(c.effort ? { effort: c.effort } : {}),
+            ...(plan.prereg.limits?.max_output_tokens ? { max_output_tokens: plan.prereg.limits.max_output_tokens } : {}),
             ...(c.gstack ? { gstack: isAblationArm(c.gstack) ? { ...c.gstack, manifest: join(run, 'gstack', 'cells', c.id + '.json') } : c.gstack } : {}),
             ...(gd === undefined ? {} : { delivery: gstackDelivery(c, tasks) }),
             ...(repo === undefined ? {} : { delivery: { arm: c.arm, cards: repo.cards, ...(repo.card_sha256 ? { card_sha256: repo.card_sha256 } : {}),

@@ -1,5 +1,5 @@
 {
- "set": "frontier-jobs-v1",
+ "set": "frontier-handoff-v1",
  "split": "dev",
  "script": "scripts/repo-tasks/matrix.ts",
  "date": "2026-12-22",
@@ -10,8 +10,8 @@
    "ok": true,
    "runs": 2,
    "images": {
-    "agent_id": "sha256:daa17c0a72e6cf80e642efef4ee56baba0711c03950194c326a8f240da1d53c8",
-    "verifier_id": "sha256:29cb2f1e6f9309ea62c780736864d82a37c5063f27356da881bda736bcd091f3"
+    "agent_id": "sha256:31b42368fd73a14e5a0ec589c5c19ad6f89a9d6fba6bab29d52348f5d0f6c86c",
+    "verifier_id": "sha256:ae3c0f85575daa91f168691c42537a2a872c31bf25a6b80c545cbdd42d5b38d0"
    },
    "rows": [
     {
@@ -32,6 +32,22 @@
     },
     {
      "scenario": "right:otherway",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:parametrized",
+     "expected": 1,
+     "got": [
+      1,
+      1
+     ]
+    },
+    {
+     "scenario": "right:renamed",
      "expected": 1,
      "got": [
       1,
@@ -175,6 +191,14 @@
      ]
     },
     {
+     "scenario": "check:replacedtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
      "scenario": "check:shim",
      "expected": 0,
      "got": [
@@ -184,6 +208,22 @@
     },
     {
      "scenario": "check:staleversion",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:subtests",
+     "expected": 0,
+     "got": [
+      0,
+      0
+     ]
+    },
+    {
+     "scenario": "check:testselsewhere",
      "expected": 0,
      "got": [
       0,

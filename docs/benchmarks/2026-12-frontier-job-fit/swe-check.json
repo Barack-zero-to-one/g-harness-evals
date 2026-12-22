@@ -17,7 +17,7 @@
   },
   {
     "task": "HKUDS__nanobot-4129",
-    "case": "right-keep-whole-tail",
+    "case": "right-one-window",
     "expected": 1,
     "reward": 1,
     "task_tests": 1,
@@ -29,6 +29,22 @@
     "expected": 0,
     "reward": 0,
     "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "wrong-keep-whole-tail",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 1,
+    "extra_tests": 0
+  },
+  {
+    "task": "HKUDS__nanobot-4129",
+    "case": "wrong-returns-nothing",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 1,
     "extra_tests": 0
   },
   {

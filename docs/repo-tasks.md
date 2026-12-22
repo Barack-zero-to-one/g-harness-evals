@@ -69,9 +69,9 @@ A task is used only when all of these hold. Every check prints counts and bits o
 
 ## Changelog
 
-### 2026-12-22: other right solutions, and the frontier-jobs-v1 set
+### 2026-12-22: other right solutions, and the frontier-handoff-v1 set
 
-A task may hold `right/*.sh`, right solutions that differ from the oracle, and `matrix.ts` requires each to score 1. The [frontier-jobs-v1](../tasks/repo/frontier-jobs-v1/README.md) set holds one ship task, a corrected version of gd-dev-ship-11. Why: an outside check found that gd-dev-ship-11 failed a right branch for a rule the task never stated, and only right solutions unlike the oracle can show that.
+A task may hold `right/*.sh`, right solutions that differ from the oracle, and `matrix.ts` requires each to score 1. The [frontier-handoff-v1](../tasks/repo/frontier-handoff-v1/README.md) set holds one ship task, a corrected version of gd-dev-ship-11. Why: an outside check found that gd-dev-ship-11 failed a right branch for a rule the task never stated, and only right solutions unlike the oracle can show that.
 
 ### 2026-11-09: the gstack-delivery-v1 set (internal-task)
 

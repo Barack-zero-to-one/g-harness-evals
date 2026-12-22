@@ -20,9 +20,11 @@
  ],
  "lint_config": "ruff.toml",
  "lint_paths": [
-  "jmespath/functions.py",
-  "tests_feature/test_group_by.py"
+  "."
  ],
  "repo_tests_min": 999,
- "repo_skips_max": 1
+ "repo_skips_max": 1,
+ "tests_min_by_folder": {
+  "tests_feature": 6
+ }
 }

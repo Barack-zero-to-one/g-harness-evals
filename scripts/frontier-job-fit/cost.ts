@@ -29,6 +29,9 @@ export const ASSISTANT = [
   { task: 'fj-02-booking-rule-change', like: 'cr-02-quarrendon-seat-count-retraction', scale: 1.25 },
   { task: 'fj-04-three-part-request', like: 'ar-01-thornbury-rate-hollis', scale: 1.25 },
 ] as const;
+/** What each software input stands for in the study: the branch task is a new version of the recorded one. */
+const RUN_AS = SOFTWARE.map((t) => (t === 'gd-dev-ship-11' ? 'fj-ship-group-by' : t));
+const ASSISTANT_IDS = ASSISTANT.map((a) => a.task);
 const CC = 'claude-code-opus-none-mu-v031-dev', CX = 'codex-sol-none-mu-v031-dev';
 /** List dollars per million tokens: fresh input (cache write where the provider bills one), cache read, output. */
 const PRICE = { 'gpt-6.3-astra': [10, 0.4, 40], 'gemini-4-neon': [3, 0.15, 15], 'gpt-6.1-sol': [2, 0.1, 10] } as const;
@@ -117,15 +120,19 @@ export function summary(draws = 20_000) {
   const add = (key: string, usd: number) => { const xs = got.get(key) ?? []; xs.push(usd); got.set(key, xs); };
   for (let i = 0; i < draws; i++) {
     const medium = within(MEDIUM), saving = within(CLAW), off = within(NEW_TASK);
+    const blocks = new Map<string, number>();
     let shared = 0, nativeSoftware = 0, nativeAssistant = 0;
     for (const m of MODELS) {
       const s = within(RATIOS.software[m]), a = within(RATIOS.assistant[m]) * saving * off;
-      const software = () => soft.reduce((x, xs) => x + pick(xs), 0), assistant = () => asst.reduce((x, t) => x + pick(t.xs) * t.scale, 0);
-      const cost = { 'software shared medium': software() * s * medium, 'software shared high': software() * s, 'assistant shared medium': assistant() * a * medium, 'assistant shared high': assistant() * a };
-      const ns = software() * within(RATIOS.native_software[m]), na = assistant() * within(RATIOS.native_assistant[m]) * off;
+      const total = (xs: number[]) => xs.reduce((x, y) => x + y, 0);
+      const keep = (setting: string, tasks: readonly string[], usd: number[], factor: number) => { usd.forEach((x, t) => { const key = `${tasks[t]}-${setting}`; blocks.set(key, (blocks.get(key) ?? 0) + x * factor); }); return total(usd) * factor; };
+      const software = () => soft.map(pick), assistant = () => asst.map((t) => pick(t.xs) * t.scale);
+      const cost = { 'software shared medium': keep('shared-medium', RUN_AS, software(), s * medium), 'software shared high': keep('shared-high', RUN_AS, software(), s), 'assistant shared medium': keep('shared-medium', ASSISTANT_IDS, assistant(), a * medium), 'assistant shared high': keep('shared-high', ASSISTANT_IDS, assistant(), a) };
+      const ownTasks = software(), ns = keep('own-high', RUN_AS, ownTasks, within(RATIOS.native_software[m])), na = total(assistant()) * within(RATIOS.native_assistant[m]) * off;
       for (const [key, usd] of Object.entries({ ...cost, 'software native high': ns, 'assistant native high': na })) add(`${key} ${m}`, usd);
       shared += Object.values(cost).reduce((x, y) => x + y, 0); nativeSoftware += ns; nativeAssistant += na;
     }
+    for (const [key, usd] of blocks) add(`block ${key}`, usd);
     add('shared', shared); add('native software', nativeSoftware); add('native assistant', nativeAssistant);
     add('planned', shared + nativeSoftware + MACHINES_USD);
     add('planned plus native assistant', shared + nativeSoftware + nativeAssistant + MACHINES_USD);
@@ -136,6 +143,7 @@ export function summary(draws = 20_000) {
     schema_version: 1, cap_usd: CAP_USD, machines_usd: Math.round(MACHINES_USD * 100) / 100, draws, ratios: RATIOS, openclaw_version_factor: CLAW, medium_factor: MEDIUM,
     planned: { runs: 3 * S + 2 * A, ...line('planned') }, with_native_assistant: { runs: 3 * S + 3 * A, ...line('planned plus native assistant') },
     legs: [{ leg: 'shared', runs: 2 * S + 2 * A, ...line('shared') }, { leg: 'native software', runs: S, ...line('native software') }, { leg: 'native assistant', runs: A, ...line('native assistant') }],
+    blocks: Object.fromEntries([...got.keys()].filter((k) => k.startsWith('block ')).sort().map((k) => [k.slice(6), line(k)])),
     parts: [...got.keys()].filter((k) => MODELS.some((m) => k.endsWith(m))).sort().map((k) => ({ part: k, ...line(k) })),
   };
 }

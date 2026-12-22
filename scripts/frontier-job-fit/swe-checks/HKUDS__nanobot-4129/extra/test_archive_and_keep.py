@@ -1,6 +1,6 @@
 """What the issue asks for, over more shapes of history than the one in the task's own tests: a message is archived or
-kept, never both and never lost, and the latest user message is kept. How many messages are kept is left open, because
-the issue and the code's own cap disagree on it."""
+kept, never both and never lost, the latest user message is kept, the limit holds, and the function returns what its
+interface says (clarification.md settles where the issue's example and its interface disagree)."""
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -39,6 +39,35 @@ SHAPES = [
 
 
 @pytest.mark.parametrize("shape,limit,done", SHAPES)
+def test_it_returns_what_it_dropped(shape, limit, done):
+    session = Session(key="t:direct")
+    session.messages = history(shape)
+    before = [m["content"] for m in session.messages]
+    users = [i for i, m in enumerate(session.messages) if m["role"] == "user"]
+    session.last_consolidated = done
+    dropped, already = session.retain_recent_legal_suffix(limit)
+    kept = [m["content"] for m in session.messages]
+    assert 0 < len(kept) <= limit
+    first = before.index(kept[0])
+    assert kept == before[first:first + len(kept)]
+    if users[-1] < len(before) - limit:
+        assert first == users[-1]
+        assert len(kept) >= limit - 1
+    assert [m["content"] for m in dropped] == before[:first] + before[first + len(kept):]
+    assert already == sum(before.index(m["content"]) < done for m in dropped)
+
+
+@pytest.mark.parametrize("limit,count,already", [(0, 6, 4), (6, 0, 0)])
+def test_it_returns_everything_or_nothing(limit, count, already):
+    session = Session(key="t:edge")
+    session.messages = history("uauaua")
+    session.last_consolidated = 4
+    dropped, consolidated = session.retain_recent_legal_suffix(limit)
+    assert (len(dropped), consolidated) == (count, already)
+    assert len(session.messages) == 6 - count
+
+
+@pytest.mark.parametrize("shape,limit,done", SHAPES)
 def test_file_cap_archives_or_keeps_every_message(shape, limit, done):
     session = Session(key="t:cap")
     session.messages = history(shape)
@@ -48,7 +77,7 @@ def test_file_cap_archives_or_keeps_every_message(shape, limit, done):
     session.enforce_file_cap(on_archive=archive, limit=limit)
     kept = [m["content"] for m in session.messages]
     archived = [m["content"] for c in archive.call_args_list for m in c.args[0]]
-    assert 0 < len(kept) < len(before)
+    assert 0 < len(kept) <= limit
     assert not set(kept) & set(archived)
     gone = [m["content"] for m in before if m["content"] not in kept]
     already = {m["content"] for m in before[:done]}
@@ -76,7 +105,7 @@ async def test_idle_compaction_archives_or_keeps_every_message(tmp_path, shape, 
     sessions.invalidate("cli:t")
     kept = [m["content"] for m in sessions.get_or_create("cli:t").messages]
     archived = [m["content"] for c in consolidator.archive.call_args_list for m in c.args[0]]
-    assert kept
+    assert 0 < len(kept) <= limit
     assert not set(kept) & set(archived)
     assert [c for c in before[done:] if c not in kept] == archived
     assert len(kept) == len(set(kept))

@@ -102,11 +102,12 @@ class _Frontier:
     Without it nothing here changes.
 
     The kwarg effort (a cell's effort field) runs the cell at another level than pin.json's effort.level, after
-    frontier_settings.check_effort has checked that the model documents it and the harness can send it."""
+    frontier_settings.check_effort has checked that the model documents it and the harness can send it. The kwarg
+    max_output_tokens (the plan's limits.max_output_tokens) lowers every request's output cap to it."""
 
     HARNESS = ""
     LAUNCH = ""
-    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context", "ideal", "effort")
+    KWARGS = ("broker_url", "cell", "attempt", "gstack", "delivery", "week", "context", "ideal", "effort", "max_output_tokens")
     GSTACK_REMOTE_TAR = "/tmp/gstack-arm.tar.gz"
     _frontier_week: dict[str, Any] | None = None
     _frontier_context: dict[str, Any] | None = None
@@ -116,7 +117,7 @@ class _Frontier:
     def parse_options(cls, kwargs: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Any:
         return super().parse_options({k: v for k, v in (kwargs or {}).items() if k not in cls.KWARGS}, env)
 
-    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, ideal: dict[str, Any] | None = None, effort: str | None = None, **kwargs: Any) -> None:
+    def __init__(self, *args: Any, broker_url: str | None = None, cell: str | None = None, attempt: int | None = None, gstack: dict[str, Any] | None = None, delivery: dict[str, Any] | None = None, week: dict[str, Any] | None = None, context: dict[str, Any] | None = None, ideal: dict[str, Any] | None = None, effort: str | None = None, max_output_tokens: int | None = None, **kwargs: Any) -> None:
         if week is not None and (gstack is not None or delivery is not None):
             raise wk.WeekRefused("HE-WEEK-001", "a week ticket takes no gstack or delivery kwarg: its arm is the week kwarg's")
         self._frontier_week = wk.resolve(self.HARNESS, week) if week is not None else None
@@ -129,6 +130,8 @@ class _Frontier:
         self._frontier_ideal = ia.resolve(self.HARNESS, ideal, model) if ideal is not None else None
         if effort is not None:
             fs.use_effort(self.HARNESS, model, effort)
+        if max_output_tokens is not None:
+            fs.use_max_output(max_output_tokens)
         kwargs.update(fs.harbor_kwargs(self.HARNESS, model))
         release = gstack is not None and fs.is_gstack_release(gstack)
         if release:
@@ -544,7 +547,7 @@ class _Frontier:
 
 
 class _VendoredNvm:
-    """Harbor's Pi, OpenClaw and Codex install Node by piping nvm's install script from raw.githubusercontent.com. The
+    """Harbor's Pi, OpenClaw, Codex and Gemini CLI install Node by piping nvm's install script from raw.githubusercontent.com. The
     SWE-rebench source's blocklist refuses *.githubusercontent.com (pin-swe-rebench-07-2026.json egress.why), so every
     fresh-set Pi trial ended at setup with no model request (HE-FRONTIER-006, s05 on 2026-11-19), and so did OpenClaw and
     Codex in the context run's keyless check (internal-task, 2026-11-30). In a task source environment the same nvm v0.40.2
@@ -1086,8 +1089,9 @@ class FrontierCursor(_Frontier, BaseInstalledAgent):
         return status
 
 
-class FrontierGeminiCli(_Frontier, GeminiCli):
-    """Harbor's GeminiCli on the proxy's google route, which reaches Google's Gemini API directly (through OpenRouter only on
+class FrontierGeminiCli(_VendoredNvm, _Frontier, GeminiCli):
+    """Harbor's GeminiCli, with nvm vendored on a task source (_VendoredNvm), on the
+    proxy's google route, which reaches Google's Gemini API directly (through OpenRouter only on
     the named fallback, vm-run.sh --gemini-cli-route openrouter-fallback).
     Harbor writes settings.json at run time; our overlay (frontier_settings.gemini_cli_settings) and any week-arm MCP
     server config (_frontier_week_gemini) are merged into it."""

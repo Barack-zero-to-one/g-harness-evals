@@ -87,7 +87,7 @@ describe('frontier job fit', () => {
     }
     for (const r of rows) expect([r.task, r.case, r.reward]).toEqual([r.task, r.case, r.case === 'reference' || r.case.startsWith('right-') ? 1 : 0]);
 
-    const dev = join(root, 'tasks/repo/frontier-jobs-v1/dev'), task = join(dev, 'fj-ship-group-by');
+    const dev = join(root, 'tasks/repo/frontier-handoff-v1/dev'), task = join(dev, 'fj-ship-group-by');
     const toml = Bun.TOML.parse(readFileSync(join(task, 'task.toml'), 'utf8')) as { score: { allowed_paths: string[] } };
     expect(toml.score.allowed_paths).toEqual(JSON.parse(readFileSync(join(task, 'verifier/task.json'), 'utf8')).allowed_paths);
     const accepted = JSON.parse(readFileSync(join(dev, 'ACCEPTANCE.json'), 'utf8')).tasks['fj-ship-group-by'];

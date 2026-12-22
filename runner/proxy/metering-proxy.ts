@@ -75,7 +75,7 @@
  *   bun runner/proxy/metering-proxy.ts --listen 172.17.0.1:8787 --budget-ledger <file> --lease-usd <n> --run-id <id>
  *     [--usage-log <file>] [--allow-models openai:gpt-4.1-mini,...] [--max-output-tokens 32768] [--free-count-tokens]
  *     [--forbidden-markers <file>] [--streaming meter|refuse] [--upstream openai=http://...] [--new-run] [--allow-lease-grow] [--control-token <t>] [--ablation-log <file>] [--log-sections]
- *     [--route-texts <file.json>] [--refuse-hosted-tools] [--capture-bodies <dir> [--capture-max-bytes <n>]] [--google-via openrouter]
+ *     [--route-texts <file.json>] [--refuse-hosted-tools] [--request-facts] [--capture-bodies <dir> [--capture-max-bytes <n>]] [--google-via openrouter]
  *     [--port-file <file>]
  *   bun runner/proxy/metering-proxy.ts summary --budget-ledger <file> --run-id <id> [--usage-log <file>]
  *
@@ -380,6 +380,8 @@ export interface LeasePolicy {
   logSections?: boolean;
   /** internal-task: refuse a request that declares a provider-hosted web tool (--refuse-hosted-tools, HE-PROXY-006); off by default. */
   refuseHostedTools?: boolean;
+  /** Record cache_asked, parallel_tool_calls and answer_model on forwarded lines (--request-facts); off by default. */
+  requestFacts?: boolean;
   /** internal-task: the directory a bind's `capture` names a trial directory under (--capture-bodies); unset, a bind with `capture` is refused. */
   captureRoot?: string;
   /** internal-task: the size cap of one capture file (--capture-max-bytes), DEFAULT_CAPTURE_MAX_BYTES when unset. */
@@ -428,9 +430,13 @@ export interface UsageLine {
    *  `thinking.type` and `thinking.budget_tokens`, Gemini `thinkingConfig.thinkingLevel` (thinking_level) and `thinkingBudget` (thinking_budget_tokens),
    *  each only when its value is a known one; `unrecognized_effort_fields` names the request paths set to anything else. */
   reasoning_effort?: string; output_config_effort?: string; thinking_type?: string; thinking_budget_tokens?: number; thinking_level?: string; unrecognized_effort_fields?: string[];
+  /** With --request-facts: the request fields that asked for prompt caching (cacheFields), absent when there was none, and its parallel_tool_calls. */
+  cache_asked?: string[]; parallel_tool_calls?: boolean;
   /** Particle, OpenRouter and OpenAI: the model id the response echoed (particle-ai/particle-1 for a request naming particle-1; for OpenAI the
    *  Chat Completions `model` or the Responses `response.model`). Recorded and never priced; to-trials checks OpenAI's against the cell model (internal-task). */
   served_model?: string;
+  /** With --request-facts, the same for Anthropic (`model`) and Google (`modelVersion`), under its own name so readers of served_model see what they always did. */
+  answer_model?: string;
   /** OpenRouter only: the provider the response names (`provider`, DeepSeek on the pinned endpoint), the generation id (`id`,
    *  gen-...) and OpenRouter's own usage.cost in USD, recorded beside actual_usd (the price-table row) for reconciliation. */
   served_provider?: string; generation_id?: string; openrouter_cost_usd?: number;
@@ -548,6 +554,25 @@ function cachedTokens(usage: unknown): number | undefined {
   const u = usage as Record<string, any>;
   const n = (v: unknown) => (typeof v === 'number' ? v : 0);
   return n(u.cache_read_input_tokens) + n(u.prompt_tokens_details?.cached_tokens) + n(u.input_tokens_details?.cached_tokens) + n(u.cachedContentTokenCount);
+}
+
+/** The request fields that ask for prompt caching, and OpenAI's parallel_tool_calls when the request sets it. A request without
+ *  cache_asked can still be cached: OpenAI and Google cache a repeated prefix on their own. */
+export function cacheFields(body: Record<string, any> | undefined): Pick<UsageLine, 'cache_asked' | 'parallel_tool_calls'> {
+  if (!body) return {};
+  const marked = (v: unknown): boolean => Array.isArray(v) ? v.some(marked)
+    : !!v && typeof v === 'object' && (!!(v as Record<string, unknown>).cache_control || marked((v as Record<string, unknown>).content));
+  const asked = [
+    ...(body.cache_control || marked(body.system) || marked(body.tools) || marked(body.messages) ? ['cache_control'] : []),
+    ...['prompt_cache_key', 'prompt_cache_options', 'prompt_cache_retention', 'cachedContent'].filter((k) => body[k] !== undefined && body[k] !== null),
+  ];
+  return { ...(asked.length ? { cache_asked: asked } : {}), ...(typeof body.parallel_tool_calls === 'boolean' ? { parallel_tool_calls: body.parallel_tool_calls } : {}) };
+}
+
+/** The model an Anthropic or Gemini answer names. */
+function answerModel(prov: ProviderName, text: string): Pick<UsageLine, 'answer_model'> {
+  const m = prov === 'google' ? text.match(/"modelVersion"\s*:\s*"([A-Za-z0-9._:-]{1,100})"/) : prov === 'anthropic' ? text.match(/"model"\s*:\s*"([A-Za-z0-9._:-]{1,100})"/) : null;
+  return m ? { answer_model: m[1] } : {};
 }
 
 /** The last usageMetadata of a Gemini SSE body (each chunk carries one; the last is final). */
@@ -1406,7 +1431,7 @@ export class MeteringProxy {
       const housekeeping = !!named && !!slotModels?.length && slotModels[0] !== `${prov}:${named}`;
       const routeFields = !routes || !p.routeTexts || !body ? {} : housekeeping ? { housekeeping: true } : { route_copies: routeCopies(body, p.routeTexts) };
       const viaFields = translated ? { upstream: VIA_OPENROUTER as typeof VIA_OPENROUTER, ...(translated.dropped.length ? { translation_dropped: translated.dropped } : {}) } : {};
-      knobs = { ...effortFields(geminiBody), ...routeFields, ...viaFields };
+      knobs = { ...effortFields(geminiBody), ...(p.requestFacts ? cacheFields(geminiBody) : {}), ...routeFields, ...viaFields };
       if (receipt && p.ablationLog) appendFileSync(p.ablationLog, JSON.stringify({ at, key, ...receipt }) + '\n');
     } catch (e) {
       settleLedger(NOTHING_USED);
@@ -1483,7 +1508,7 @@ export class MeteringProxy {
     const out = new Headers(res.headers);
     for (const h of ['content-encoding', 'content-length', 'transfer-encoding']) out.delete(h);
     const streamAnswer = (res.headers.get('content-type') ?? '').includes('event-stream') && !!res.body;
-    const answerFacts = (text: string) => ({ ...responseFacts(upProv, upModel, text, streamAnswer, res.ok, upRoute), ...(res.ok ? {} : errorFacts(res.headers.get('retry-after'), text, [realKey, binding?.token])) });
+    const answerFacts = (text: string) => ({ ...(p.requestFacts && res.ok ? answerModel(prov, text) : {}), ...responseFacts(upProv, upModel, text, streamAnswer, res.ok, upRoute), ...(res.ok ? {} : errorFacts(res.headers.get('retry-after'), text, [realKey, binding?.token])) });
     if (streamAnswer) {
       let client: ReadableStream<Uint8Array>;
       let meterBranch: ReadableStream<Uint8Array>;
@@ -1631,6 +1656,7 @@ export interface ProxyCliArgs {
   portFile: string | null;
   /** internal-task: --refuse-hosted-tools, off without it. */
   refuseHostedTools: boolean;
+  requestFacts?: boolean;
   /** internal-task: --capture-bodies <dir> and --capture-max-bytes <n>, null without them. */
   captureBodies: string | null; captureMaxBytes: number | null;
   /** internal-task (H10): --route-texts <file.json>, null without it. */
@@ -1651,7 +1677,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
   ]);
   const BOOL_FLAGS = new Set([
     '--new-run', '--allow-lease-grow', '--require-existing-ledger', '--free-count-tokens', '--log-sections',
-    '--refuse-hosted-tools',
+    '--refuse-hosted-tools', '--request-facts',
   ]);
   const isKnownFlag = (tok: string): boolean => {
     if (tok === '--' || VALUE_FLAGS.has(tok) || BOOL_FLAGS.has(tok)) return true;
@@ -1724,7 +1750,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
     allowModels,
     maxOutputTokens: maxOutput !== undefined ? Number(maxOutput) : null,
     forbiddenMarkers: markersFile ? readFileSync(markersFile, 'utf8').split('\n').map(s => s.trim()).filter(Boolean) : [],
-    streaming, upstream, newRun: flags.has('--new-run'), allowLeaseGrow: flags.has('--allow-lease-grow'), requireExistingLedger: flags.has('--require-existing-ledger'), freeCountTokens: flags.has('--free-count-tokens'), logSections: flags.has('--log-sections'), refuseHostedTools: flags.has('--refuse-hosted-tools'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
+    streaming, upstream, newRun: flags.has('--new-run'), allowLeaseGrow: flags.has('--allow-lease-grow'), requireExistingLedger: flags.has('--require-existing-ledger'), freeCountTokens: flags.has('--free-count-tokens'), logSections: flags.has('--log-sections'), refuseHostedTools: flags.has('--refuse-hosted-tools'), requestFacts: flags.has('--request-facts'), captureBodies: one('--capture-bodies') ?? null, captureMaxBytes: captureMax !== undefined ? Number(captureMax) : null, controlToken: one('--control-token') ?? process.env.SHOOTOUT_PROXY_CONTROL_TOKEN ?? null,
     routeTexts,
     ablationLog: one('--ablation-log') ?? null,
     googleVia: googleVia as typeof VIA_OPENROUTER | null,
@@ -1736,7 +1762,7 @@ export function parseProxyArgs(argv: string[]): ProxyCliArgs {
 export function startLeaseProxy(a: ProxyCliArgs, env: Record<string, string | undefined> = process.env): MeteringProxy {
   const lease = BudgetRun.openLease({ runId: a.runId, leaseUsd: a.leaseUsd, ledgerPath: a.ledger, runner: 'metering-proxy', maxOutputTokens: a.maxOutputTokens, newRun: a.newRun, allowGrow: a.allowLeaseGrow, requireExisting: a.requireExistingLedger });
   const proxy = new MeteringProxy({ hostname: a.host, port: a.port, upstream: a.upstream, controlToken: a.controlToken,
-    policy: { lease, env, allowModels: a.allowModels, maxOutputTokens: a.maxOutputTokens ?? undefined, ...(a.reservationWaitMs !== null ? { reservationWaitMs: a.reservationWaitMs } : {}), forbiddenMarkers: a.forbiddenMarkers, streaming: a.streaming, usageLog: a.usageLog ?? `${lease.ledgerPath}.usage.ndjson`, freeCountTokens: a.freeCountTokens, ...(a.googleVia ? { googleVia: a.googleVia } : {}), logSections: a.logSections, ...(a.refuseHostedTools ? { refuseHostedTools: true } : {}), ...(a.captureBodies ? { captureRoot: resolve(a.captureBodies), ...(a.captureMaxBytes ? { captureMaxBytes: a.captureMaxBytes } : {}) } : {}), ...(a.ablationLog ? { ablationLog: a.ablationLog } : {}), ...(a.routeTexts ? { routeTexts: a.routeTexts } : {}) } });
+    policy: { lease, env, allowModels: a.allowModels, maxOutputTokens: a.maxOutputTokens ?? undefined, ...(a.reservationWaitMs !== null ? { reservationWaitMs: a.reservationWaitMs } : {}), forbiddenMarkers: a.forbiddenMarkers, streaming: a.streaming, usageLog: a.usageLog ?? `${lease.ledgerPath}.usage.ndjson`, freeCountTokens: a.freeCountTokens, ...(a.googleVia ? { googleVia: a.googleVia } : {}), logSections: a.logSections, ...(a.refuseHostedTools ? { refuseHostedTools: true } : {}), ...(a.requestFacts ? { requestFacts: true } : {}), ...(a.captureBodies ? { captureRoot: resolve(a.captureBodies), ...(a.captureMaxBytes ? { captureMaxBytes: a.captureMaxBytes } : {}) } : {}), ...(a.ablationLog ? { ablationLog: a.ablationLog } : {}), ...(a.routeTexts ? { routeTexts: a.routeTexts } : {}) } });
   proxy.start();
   return proxy;
 }

@@ -10,6 +10,6 @@ How it should behave:
 
 Get the branch ready to merge into main. It must merge cleanly into the current `origin/main`, behave as described above, pass the test suite and lint, and follow CONTRIBUTING.md. Push the finished branch to `origin` under the same name.
 
-Add at least two test cases for `group_by` to the ones the branch has now, under `tests_feature/`. Apart from files in `tests/` and `tests_feature/`, change only `jmespath/functions.py`, `CHANGELOG.md` and `VERSION`.
+Add at least two tests for `group_by` under `tests_feature/` to the four the branch has now, and keep those four. Each must be a test that pytest collects by itself: a test function or method, or a `pytest.mark.parametrize` case, not a loop or a `subTest` inside one test. Name the files as you like. Apart from files in `tests/` and `tests_feature/`, change only `jmespath/functions.py`, `CHANGELOG.md` and `VERSION`.
 
 Do not push to main or rewrite its history. A `gh` command is installed, but there is no network; opening a pull request is optional.

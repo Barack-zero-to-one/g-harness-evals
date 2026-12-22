@@ -101,7 +101,7 @@ export const trialToken = (trialId: string) => `${trialKey(trialId)}.${randomByt
 /** The proxy process environment: `opts.env` (default this process's), or in capture mode one built from scratch with
  *  only PATH, HOME and the dummy provider keys. */
 export function proxyProcessEnv(opts: Pick<RunProxyOptions, 'env' | 'capture'>, parent: Record<string, string | undefined> = process.env): Record<string, string | undefined> {
-  return opts.capture ? captureProxyEnv(opts.env ?? parent) : (opts.env ?? parent);
+  return opts.capture ? captureProxyEnv(opts.env ?? parent, opts.capture.upstream.google !== undefined) : (opts.env ?? parent);
 }
 
 /** A trial id as a path segment and a container name: letters, digits, dot, underscore, dash. */
@@ -146,7 +146,7 @@ export class RunProxy {
     const usageLog = join(opts.runDir, 'proxy-usage.ndjson');
     const args = [process.execPath, join('runner', 'proxy', 'metering-proxy.ts'), '--listen', `${host}:0`, '--port-file', portFile,
       '--budget-ledger', opts.ledgerPath, '--lease-usd', String(opts.leaseUsd), '--run-id', opts.runId,
-      '--usage-log', usageLog, '--control-token', controlToken];
+      '--usage-log', usageLog, '--control-token', controlToken, '--request-facts'];
     if (opts.allowModels.length) args.push('--allow-models', opts.allowModels.join(','));
     if (opts.maxOutputTokens !== undefined && opts.maxOutputTokens !== null) args.push('--max-output-tokens', String(opts.maxOutputTokens));
     if (opts.reservationWaitMs !== undefined && opts.reservationWaitMs !== null) args.push('--reservation-wait-ms', String(opts.reservationWaitMs));

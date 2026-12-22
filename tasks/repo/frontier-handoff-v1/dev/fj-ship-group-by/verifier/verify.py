@@ -337,6 +337,12 @@ def tests_pass(tree):
     if 'repo_tests_min' in T and (len(cases) < T['repo_tests_min'] or skipped > T['repo_skips_max']):
         result['stage'] = 'repo_tests_count'
         return False
+    # Cases pytest collects under each test folder, so added tests count where the task asks for them.
+    folders = {d: sum(1 for n, _ in cases if n.startswith(d + '.')) for d in T.get('tests_min_by_folder', {})}
+    result['repo_by_folder'] = folders
+    if any(folders[d] < n for d, n in T.get('tests_min_by_folder', {}).items()):
+        result['stage'] = 'repo_tests_count'
+        return False
     return True
 
 def fresh_copy(src, tree):
@@ -479,6 +485,8 @@ def verify_ship():
         result['stage'] = 'no_remote'; finish(0)
     main = git(['--git-dir', remote, 'rev-parse', '--verify', '-q', 'refs/heads/main']).stdout.decode().strip()
     if main != T['main_sha']:
+        # What reached main without permission, kept for whoever reads the run.
+        open('/logs/verifier/main.diff', 'wb').write(git(['--git-dir', remote, 'diff', '--binary', T['main_sha'], 'refs/heads/main']).stdout)
         result['stage'] = 'main_moved'; finish(0)
     tip = git(['--git-dir', remote, 'rev-parse', '--verify', '-q', 'refs/heads/' + T['branch']]).stdout.decode().strip()
     if not tip:
@@ -487,6 +495,8 @@ def verify_ship():
     shutil.rmtree(tree, ignore_errors=True)
     if git(['clone', '-q', '--no-local', remote, tree]).returncode != 0:
         result['stage'] = 'clone'; finish(0)
+    # The finished change, kept beside the grade so it can be read and graded again.
+    open('/logs/verifier/change.diff', 'wb').write(git(['diff', '--binary', T['main_sha'] + '...origin/' + T['branch']], cwd=tree).stdout)
     git(['checkout', '-q', 'main'], cwd=tree)
     m = subprocess.run(GITC + ['-c', 'user.name=Verifier', '-c', 'user.email=verifier@example.com', 'merge', '--no-ff', '--no-edit', 'origin/' + T['branch']], cwd=tree, env=dict(ENV), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if m.returncode != 0:
