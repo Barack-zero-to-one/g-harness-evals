@@ -454,3 +454,29 @@ describe('run.sh end to end with stub suites', () => {
     expect(calls(r, 'reconciled')).toBe('T1 opus,sol prev,new 1\n');
   }, 300_000);
 });
+
+describe('the discovery maintenance call at the end of a nightly run', () => {
+  test('it gets the discovery folder on the drive and a scratch folder that is removed, and its failure changes neither the exit code nor the receipts; off, no drive or no lock skips it', () => {
+    const r = rig();
+    expect(baseline(r).code).toBe(0);
+    const seen = join(r.base, 'maintain.calls');
+    mkdirSync(join(r.repo, 'scripts/discovery'), { recursive: true });
+    // A job that is killed leaves its scratch folder behind.
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), `const fs = require('fs'), tmp = require('os').tmpdir(); fs.writeFileSync(tmp + '/left', ''); fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), tmp }) + '\\n'); process.kill(process.pid, 'SIGKILL');\n`);
+    const calls = () => (existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { args: string[]; tmp: string }) : []);
+    const real = (id: string, now: string, extra: Record<string, string> = {}, drive = ['--drive-dir', join(r.base, 'drive')]) => r.run(['--local', '--prereg-ref', 'main', '--run-id', id, '--now', now, ...drive], extra);
+    expect(nightly(r, 'move', '2026-11-10T09:00:00Z').code).toBe(0);
+    const quiet = nightly(r, 'n0', '2026-11-10T21:00:00Z'), before = r.history().length;
+    expect([quiet.code, calls()]).toEqual([0, []]);
+    const n1 = real('n1', '2026-11-11T09:00:00Z');
+    expect([n1.code, n1.out]).toEqual([quiet.code, quiet.out]);
+    expect(n1.err).toContain('discovery maintenance exited 137 (non-fatal');
+    expect(calls()).toEqual([{ args: ['--shared', join(r.base, 'drive/discovery')], tmp: join(r.base, 'work/n1/discovery') }]);
+    expect([existsSync(join(r.base, 'work/n1/discovery')), existsSync(join(r.base, 'work/n1/out/discovery.log'))]).toEqual([false, true]);
+    expect(r.history().length).toBe(before + 1);
+    expect(real('n2', '2026-11-12T09:00:00Z', { HARNESS_DISCOVERY: 'off' }).code).toBe(0);
+    expect(real('n3', '2026-11-13T09:00:00Z', {}, []).code).toBe(0);
+    expect(real('n4', '2026-11-14T09:00:00Z', { CANARY_RECEIPTS_REMOTE: join(r.base, 'missing.git') }).code).toBe(30);
+    expect(calls()).toHaveLength(1);
+  }, 120_000);
+});

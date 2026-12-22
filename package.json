@@ -16,6 +16,7 @@
     "prereg:check": "bun runner/prereg/prereg.ts",
     "validate": "python3 scripts/check-links.py",
     "verify": "bun scripts/verify/verify.ts",
+    "new-model": "bun scripts/model-release/cli.ts",
     "quick-eval": "bun scripts/quick-eval/cli.ts",
     "knowing-doing": "bun runner/knowing-doing/run.ts",
     "warp-orchestration": "bun runner/orchestration/cli.ts",

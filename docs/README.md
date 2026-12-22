@@ -121,6 +121,8 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [reports-index.md](reports-index.md): every run folder, one table per grade (frontier, method, appendix), with its question, status, claim check, verdict, a link to its Next time section and what supersedes it. `scripts/scoreboard/build.ts` generates it from [scoreboard/reports.json](scoreboard/reports.json); it holds no result numbers.
 - [repo-tasks.md](repo-tasks.md): the repository task format (fix, review, qa and ship tasks graded by hidden checks on the container), its acceptance rules, the gstack-native-v1 set's public dev split and sealed held-out split, and the gstack-delivery-v1 set's public review and ship dev split.
 - [scoreboard.md](scoreboard.md): "Which harness should I use?": grouped under three use cases (codegen, personal brain, company brain), with one generated section per task set inside each, a "can't run" line for harness and model pairs that can't run, and each harness and model's pass rate, cost per solved task, cost per trial and median time per trial, the run's preregistered calls, caveats, receipts and disclosures, plus a "Same tasks, other runs" table for later runs on the same task set. `scripts/scoreboard/build.ts` writes it (and the ranking tables in [rankings.md](rankings.md), each between `<!-- ranking:... -->` markers, with a rank computed from the runs' paired cost ratios) from [scoreboard/entries/](scoreboard/entries/matrix-mu-2026-11.json); do not edit it by hand.
+- [new-model.md](new-model.md): what to do when a new model comes out: the one command that fixes the plan, runs it under an approved cap, has it checked by someone else, publishes early numbers and updates them.
+- [switching-check.md](switching-check.md): the repeatable check that gstack and gbrain still work, and still help, after a change of model or harness: which existing tools answer each question, how to report the two apart, and how a failure reaches its owner and gets retested.
 - [shared-rig.md](shared-rig.md): where the canonical copy of each shared rig part lives (stats kit, price table, metering proxy, per-trial usage, trial bundle, fan-out), for the repositories that vendor them.
 - [tasks.md](tasks.md): the multi-user task format: families, the access model, the predicate library, oracles and the mutation contract, task sets (v0.1, v0.2, the generated v0.3 and v0.4 sets, the company-v2, personal-v2, company-v2-l5 and personal-v2x sets, the QM probes) and how a cell selects one.
 - [replicate.md](replicate.md): how to check a finding from its trial bundle with `scripts/replicate.ts`: the two free checks (`--reanalyze`, `--estimate-only`), a paid rerun of one cell under a hard `--max-usd` cap, the replication band and its coverage evidence under [replicate/](replicate/band-coverage-m3-heldout-openclaw.json), verdicts, exit codes and limits.
@@ -136,6 +138,14 @@ Everything below is the full list, including one folder per run. Codes like inte
 - [verify.md](verify.md): `bun run verify`, which rebuilds every published run's analysis files from its committed receipts and fails when a published value differs: what it checks and does not check, how to read its output, the per-run recipes under `scripts/verify/runs/`, and how it keeps keys and receipts safe.
 
 ## Changelog
+
+### 2026-12-22: new-model.md added
+
+The index now lists the path a new model takes from announcement to published result.
+
+### 2026-12-22: switching-check.md added
+
+The index now lists the repeatable check for gstack and gbrain after a model or harness change, because the mission names it.
 
 ### 2026-12-22: corrections/2026-12-22 added
 

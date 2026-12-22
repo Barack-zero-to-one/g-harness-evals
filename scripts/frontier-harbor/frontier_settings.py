@@ -28,6 +28,12 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 PIN = json.loads((HERE / "pin.json").read_text())
 EFFORT = PIN["effort"]["level"]
+EFFORT_LEVELS = json.loads((REPO / "runner/proxy/effort-levels.json").read_text())["models"]
+# The harnesses a cell may run at an effort other than pin.json's, and the levels each one's own setting can carry to a
+# provider without error or change. Run against a stand-in provider on 2026-12-22, Hermes sent OpenAI xhigh when told max, Pi sent
+# Gemini high when told xhigh, and Hermes and OpenClaw did not complete a Gemini run at xhigh. Those cells are refused.
+EFFORT_HARNESSES = ("claude-code", "codex", "hermes", "openclaw", "pi", "gemini-cli", "qm")
+EFFORT_NOT_CARRIED = {("hermes", "openai"): ("max",), ("pi", "google"): ("xhigh", "max"), ("hermes", "google"): ("xhigh", "max"), ("openclaw", "google"): ("xhigh", "max")}
 HARNESSES = ("claude-code", "codex", "hermes", "openclaw", "pi", "mini-swe-agent", "dsh", "cursor", "gemini-cli", "grok-build", "muse-code", "qm")
 CLAUDE_MODEL_VARS = (
     "ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
@@ -306,6 +312,43 @@ def check_cell(harness: str, model: str) -> dict[str, Any]:
     return spec
 
 
+def check_effort(harness: str, model: str, level: str) -> str:
+    """The level when this harness can run this model at it, else HE-FRONTIER-017 naming why. Never another level."""
+    if level == PIN["effort"]["level"]:
+        return level
+    file = "runner/proxy/effort-levels.json"
+    if model not in EFFORT_LEVELS:
+        raise ValueError(f"HE-FRONTIER-017 {model} has no row in {file}, so effort {level!r} cannot be checked; add the model's documented levels with their source first")
+    if level not in EFFORT_LEVELS[model]["levels"]:
+        raise ValueError(f"HE-FRONTIER-017 {model} does not support effort {level!r}; {file} lists {', '.join(EFFORT_LEVELS[model]['levels'])}. No other level is substituted")
+    if harness not in EFFORT_HARNESSES:
+        raise ValueError(f"HE-FRONTIER-017 a {harness} cell runs only at pin.json's effort {PIN['effort']['level']}, not {level!r}")
+    if level in EFFORT_NOT_CARRIED.get((harness, model.split(":", 1)[0]), ()):
+        raise ValueError(f"HE-FRONTIER-017 {harness} has not been seen sending effort {level!r} to {model.split(':', 1)[0]}, so the cell would run at another level; use a harness that sends it")
+    return level
+
+
+def use_effort(harness: str, model: str, level: str) -> None:
+    """Runs this process's cell at another effort level than pin.json's (a cell's effort field). One Harbor job is one cell in
+    one process, so a second, different level in the same process is a wiring mistake and is refused."""
+    global EFFORT, _EFFORT_SET
+    check_effort(harness, model, level)
+    if _EFFORT_SET is not None and _EFFORT_SET != level:
+        raise RuntimeError(f"HE-FRONTIER-017 this process already runs effort {_EFFORT_SET}; one job is one cell at one effort, not also {level}")
+    EFFORT = _EFFORT_SET = level
+
+
+_EFFORT_SET: str | None = None
+
+
+def _at_effort(text: str) -> str:
+    """A settings sentence written for pin.json's level, with the level this process runs in its place."""
+    pinned = PIN["effort"]["level"]
+    if EFFORT == pinned:
+        return text
+    return re.sub(rf"\b{pinned.upper()}\b", EFFORT.upper(), re.sub(rf"\b{pinned}\b", EFFORT, text))
+
+
 def housekeeping_models(harness: str, model: str) -> list[str]:
     """provider:model ids, beyond the cell model, that a harness may call on its own (metered, never scored)."""
     if harness == "openclaw" and model.startswith("anthropic:"):
@@ -460,11 +503,15 @@ def openclaw_provider(model: str) -> str:
 def pi_models_entry(model: str) -> dict[str, Any]:
     """The fields Pi's models.json gets beside Harbor's id and reasoning flag, so Pi uses the model's real limits. On Claude,
     compat.forceAdaptiveThinking makes Pi send thinking adaptive plus output_config.effort, as its own catalog does for
-    these models; Harbor's custom provider skips the catalog, so Pi would otherwise send budget thinking (enabled)."""
+    these models; Harbor's custom provider skips the catalog, so Pi would otherwise send budget thinking (enabled).
+    On Claude and OpenAI models at xhigh or max the entry also maps those two levels to themselves: without the map Pi 1.5.0
+    sends high in their place and says nothing (tests/frontier-harbor-replay.test.ts, the cell effort sweep)."""
     spec = model_spec(model)
     entry: dict[str, Any] = {"contextWindow": spec["context_window"], "maxTokens": spec["max_output_tokens"]}
     if spec["provider"] == "anthropic":
         entry["compat"] = {"forceAdaptiveThinking": True}
+    if spec["provider"] in ("anthropic", "openai") and EFFORT in ("xhigh", "max"):
+        entry["thinkingLevelMap"] = {"xhigh": "xhigh", "max": "max"}
     return entry
 
 
@@ -965,6 +1012,10 @@ def harness_settings(harness: str, model: str, gstack: dict[str, Any] | None = N
     when none); with a gstack arm, plus what the arm installs; with a D1 context block, the arm and its limits;
     with an ideal block, the Ideal Harness v2 extension arm and its pinned files."""
     record = _harness_settings(harness, model, version, context)
+    if EFFORT != PIN["effort"]["level"]:
+        record["effort"] = {**record["effort"], "setting": _at_effort(record["effort"]["setting"])}
+        record["differences_from_pin"] = [*map(_at_effort, record["differences_from_pin"]),
+            "the cell's own effort field sets %s; pin.json effort.level is %s" % (EFFORT, PIN["effort"]["level"])]
     if context is not None:
         record["context"] = cx.record(context)
         record["differences_from_pin"] = [*record["differences_from_pin"],
@@ -1676,6 +1727,18 @@ def leaked(blob: str, canaries: list[str]) -> list[str]:
 if __name__ == "__main__":
     import sys
 
-    if len(sys.argv) not in (5, 6):
-        sys.exit("usage: frontier_settings.py <harness> <provider:model> <base url> <token> [<gstack option JSON>]  (prints render() as JSON)")
-    print(json.dumps(render(*sys.argv[1:5], json.loads(sys.argv[5]) if len(sys.argv) == 6 else None), indent=2))
+    args = sys.argv[1:]
+    effort = None
+    if "--effort" in args:
+        at = args.index("--effort")
+        if at + 1 >= len(args):
+            sys.exit("--effort needs a level")
+        effort = args[at + 1]
+        del args[at:at + 2]
+    if len(args) not in (4, 5):
+        sys.exit("usage: frontier_settings.py <harness> <provider:model> <base url> <token> [<gstack option JSON>] [--effort <level>]  (prints render() as JSON)")
+    import frontier_settings as fs
+
+    if effort is not None:
+        fs.use_effort(args[0], args[1], effort)
+    print(json.dumps(fs.render(*args[:4], json.loads(args[4]) if len(args) == 5 else None), indent=2))

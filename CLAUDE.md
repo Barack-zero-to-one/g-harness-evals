@@ -2,6 +2,11 @@
 
 This repository compares agent harnesses. A harness is everything around the model: the tools, prompts, context management, channels, memory, scheduling and permissions that turn a chat model into an agent. We hold the model fixed and vary the harness, on tasks that look like the work these harnesses are sold for.
 
+The mission has two parts, and new work should serve one of them:
+
+1. **Answer our own real decisions, and release early, reproducible guidance others can use:** which model, harness and effort level to switch to, keep or avoid for a given job, with the tradeoffs and how sure we are. A new model goes through [docs/new-model.md](docs/new-model.md).
+2. **Prevent lock-in:** keep measuring whether gstack and gbrain stay usable and beneficial when people switch models or harnesses. The repeatable check is [docs/switching-check.md](docs/switching-check.md).
+
 There is no home team. OpenClaw, Hermes Agent, QM, Claude Code and Codex get the same treatment: the same tasks, the same graders, the same report structure, and the same "what to use and what to avoid" paragraph. A result a harness's maintainers would dispute is published with the evidence that supports it and the limit that qualifies it.
 
 ## Read first
@@ -65,7 +70,7 @@ README.md is a concise researcher-first front door (~110-180 lines) written for 
 
 ## Choose models
 
-The controlled arm runs one fixed model for every harness (plan D1). The sensitivity and inner-harness cells use the newest frontier model of each family at the time of the preregistration; a newer release replaces its predecessor only through a dated amendment with its price registered. Do not run older generations beside newer ones.
+The controlled arm runs one fixed model for every harness (plan D1). The sensitivity and inner-harness cells use the newest frontier model of each family at the time of the preregistration; a newer release replaces its predecessor only through a dated amendment with its price registered. Do not run older generations beside newer ones. A new model also needs its documented effort levels in `runner/proxy/effort-levels.json`: a level the model does not have is refused (HE-FRONTIER-017), never replaced with another.
 
 ## Running and publishing work
 
