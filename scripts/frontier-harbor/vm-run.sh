@@ -299,7 +299,7 @@ fi
 lease_run="$run_id:$name${stage:+:$stage}"
 mv "$out/recovery-scope.tmp" "$out/recovery-scope.json"
 touch "$out/trials.journal.jsonl"
-pin_max_output_tokens=$(python3 -c 'import json,sys; limit=(json.load(open(sys.argv[2])).get("limits") or {}).get("max_output_tokens"); print(limit or max(m["max_output_tokens"] for m in json.load(open(sys.argv[1]))["models"].values()))' "$here/pin.json" "$prereg")
+pin_max_output_tokens=$(python3 -c 'import json,sys; limit=(json.load(open(sys.argv[1])).get("limits") or {}).get("max_output_tokens"); print(limit or max(m["max_output_tokens"] for m in json.load(open(sys.argv[2]))["models"].values()))' "$prereg" "$here/pin.json")
 if [ "$fake" -eq 0 ] && [ "$metered" -eq 1 ]; then
   (
     cd "$repo"

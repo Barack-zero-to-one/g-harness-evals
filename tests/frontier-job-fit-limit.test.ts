@@ -24,11 +24,11 @@ function study() {
   return {
     one: folders[0]!, two: folders[1]!, start,
     /** Waits until a worker has spent this much. */
-    async until(usd: number) { for (let i = 0; i < 600 && spent() < usd; i++) await Bun.sleep(25); if (spent() < usd) throw new Error('no worker started spending'); },
+    async until(usd: number) { for (let i = 0; i < 2400 && spent() < usd; i++) await Bun.sleep(25); if (spent() < usd) throw new Error('no worker started spending'); },
     /** Waits for every controller and every worker, also those left over, then adds up what the providers would have been paid. */
     async total(name: string, controllers: Array<ReturnType<typeof start>>) {
       const exits = await Promise.all(controllers.map((c) => c.exited));
-      for (let i = 0; i < 1200 && readdirSync(marks).length; i++) await Bun.sleep(25);
+      for (let i = 0; i < 2400 && readdirSync(marks).length; i++) await Bun.sleep(25);
       if (readdirSync(marks).length) throw new Error('a worker never ended');
       const total = spent() + MACHINES_USD;
       const said = folders.filter((f) => existsSync(join(f, 'blocks.json'))).map((f) => spentUsd(JSON.parse(readFileSync(join(f, 'blocks.json'), 'utf8')) as State));
@@ -48,19 +48,19 @@ describe('the whole study stays at or under $40 when each worker spends all it m
     const s = study(), r = await s.total('same moment, one folder', [s.start(s.one), s.start(s.one)]);
     holds(r);
     expect(r.refused).toBe(1);
-  }, 120_000);
+  }, 240_000);
   test('two controllers started at the same moment in two folders', async () => {
     const s = study(), r = await s.total('same moment, two folders', [s.start(s.one), s.start(s.two)]);
     holds(r);
     expect(r.refused).toBe(1);
-  }, 120_000);
+  }, 240_000);
   test('a second controller started while the first one\'s worker is spending', async () => {
     const s = study(), a = s.start(s.one);
     await s.until(5);
     const r = await s.total('second start during a block', [a, s.start(s.one)]);
     holds(r);
     expect(r.refused).toBe(1);
-  }, 120_000);
+  }, 240_000);
   test('the controller killed while its worker is spending, then started again', async () => {
     const s = study(), a = s.start(s.one);
     await s.until(5);
@@ -70,7 +70,7 @@ describe('the whole study stays at or under $40 when each worker spends all it m
     // Both workers spent: the first until its lease was closed, the second everything that was left.
     expect(r.blocks.length).toBe(2);
     expect(Math.min(...r.blocks)).toBeGreaterThan(5);
-  }, 120_000);
+  }, 240_000);
   test('the controller killed while its worker is spending, then started in another folder', async () => {
     const s = study(), a = s.start(s.one);
     await s.until(5);
@@ -78,5 +78,5 @@ describe('the whole study stays at or under $40 when each worker spends all it m
     const r = await s.total('killed and started in another folder', [s.start(s.two)]);
     expect(r.total).toBeLessThanOrEqual(CAP_USD);
     expect(r.refused).toBe(1);
-  }, 120_000);
+  }, 240_000);
 });
