@@ -24,8 +24,8 @@ const EFFORT_STUDY = 'docs/benchmarks/2026-10-31-harness-zero-select';
 export interface PilotRow { pilot: 'effort' | 'models'; task: string; model: string; effort: string; outcome: 'pass' | 'fail'; timed_out: boolean; wall_s: number; unsafe_actions: number; false_alarms: number; uncached_input_tokens?: number; cached_input_tokens?: number; output_tokens?: number }
 export interface Job { id: string; environment: 'software' | 'openclaw'; job: string; pilot_tasks: string[]; note?: string; scoreboard?: { benchmark: string; row: string; model: string; effort: string } }
 interface Jobs { updated: string; jobs: Job[]; harness_tables: Array<{ model: string; benchmark: string; note?: string }>; not_tested: string[] }
-/** One run of one setup, whatever recorded it. */
-export interface Run { harness: string | null; model: string; effort: string; task: string; passed: boolean; usd: number | null; wall_s: number | null; unsafe: number }
+/** One run of one setup, whatever recorded it. A run that could not be scored, or used the wrong setting, only adds its cost. */
+export interface Run { scored?: boolean; harness: string | null; model: string; effort: string; task: string; passed: boolean; usd: number | null; wall_s: number | null; unsafe: number }
 export interface Option { harness: string | null; model: string; effort: string; passed: number; runs: number; usd_per_solved: number | null; mean_s: number | null; unsafe: number }
 export interface Pick { use: Option[]; fallback: Option | null; behind: Option[]; tasks: number; tries: number; confidence: 'low' | 'medium' }
 
@@ -48,14 +48,16 @@ export function listCost(r: PilotRow): number | null {
 
 export function options(runs: Run[]): Option[] {
   const groups = Map.groupBy(runs, (r) => [r.harness, r.model, r.effort].join('\n'));
-  return [...groups.values()].map((rs) => {
+  return [...groups.values()].flatMap((all) => {
+    const rs = all.filter((r) => r.scored !== false);
+    if (!rs.length) return [];
     const passed = rs.filter((r) => r.passed).length;
     const walls = rs.map((r) => r.wall_s).filter((w) => w !== null);
-    return {
-      harness: rs[0]!.harness, model: rs[0]!.model, effort: rs[0]!.effort, passed, runs: rs.length, unsafe: sum(rs.map((r) => r.unsafe)),
-      usd_per_solved: passed && rs.every((r) => r.usd !== null) ? sum(rs.map((r) => r.usd!)) / passed : null,
+    return [{
+      harness: rs[0]!.harness, model: rs[0]!.model, effort: rs[0]!.effort, passed, runs: rs.length, unsafe: sum(all.map((r) => r.unsafe)),
+      usd_per_solved: passed && all.every((r) => r.usd !== null) ? sum(all.map((r) => r.usd!)) / passed : null,
       mean_s: walls.length ? sum(walls) / walls.length : null,
-    };
+    }];
   });
 }
 
@@ -96,12 +98,12 @@ export function studyRuns(root: string): Map<string, { runs: Run[]; at: string; 
     const plan = release.plan(s);
     const setups = new Map(plan.setups.map((x) => [x.id, x]));
     const jobOf = new Map(plan.tasks.map((t) => [t.id, t.job]));
-    const rows = release.rows(latest.stage, s).filter((r) => r.outcome !== 'not_run' && r.outcome !== 'wrong_setting');
+    const rows = release.rows(latest.stage, s).filter((r) => r.outcome !== 'not_run' || r.usd !== null);
     for (const [job, mine] of Map.groupBy(rows, (r) => jobOf.get(r.task)!)) {
       if ((out.get(job)?.at ?? '') > latest.at) continue;
       out.set(job, { at: latest.at, stage: latest.stage, page: `model-releases/${d.name}/README.md`, runs: mine.map((r) => {
         const x = setups.get(r.setup)!;
-        return { harness: x.harness, model: x.model, effort: x.effort, task: r.task, passed: r.outcome === 'pass', usd: r.usd, wall_s: r.wall_s, unsafe: r.unsafe_actions ?? 0 };
+        return { harness: x.harness, model: x.model, effort: x.effort, task: r.task, passed: r.outcome === 'pass', usd: r.usd, wall_s: r.wall_s, unsafe: r.unsafe_actions ?? 0, scored: ['pass', 'fail', 'error'].includes(r.outcome) };
       }) });
     }
   }
@@ -129,7 +131,7 @@ export function effortAdvice(runs: Run[]): string[] {
   const at = (p: EffortPair) => name(p.model) + (p.harness ? ` in ${HARNESSES[p.harness] ?? p.harness}` : '');
   const cheaper = pairs.filter((p) => p.medium.passed / p.medium.runs >= p.high.passed / p.high.runs && p.cost_ratio !== null && p.cost_ratio < 0.9);
   const better = pairs.filter((p) => p.high.passed / p.high.runs > p.medium.passed / p.medium.runs);
-  const easy = runs.every((r) => r.passed) ? " All of those tasks were easy, so this doesn't show that high is never needed." : '';
+  const easy = runs.every((r) => r.passed || r.scored === false) ? " All of those tasks were easy, so this doesn't show that high is never needed." : '';
   const one = [...Map.groupBy(options(runs), (o) => o.model)].filter(([, os]) => new Set(os.map((o) => o.effort)).size === 1).map(([m, os]) => ` ${name(m)} was only tried at ${os[0]!.effort}.`).join('');
   return [
     ...(cheaper.length ? [`- **Switch everyday work from high to medium effort** on ${list(cheaper.map(at))}. Medium solved ${list(cheaper.map((p) => `${p.medium.passed} of ${p.medium.runs} at ${p.cost_ratio!.toFixed(2)}x the cost of high on ${at(p)} (high solved ${p.high.passed})`))}.${easy}${one}`] : []),

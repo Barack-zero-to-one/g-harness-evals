@@ -37,6 +37,7 @@ describe('the pick', () => {
   test('counts what failed runs cost, and is nothing when no setup solved a task', () => {
     expect(pick(runs(OPUS, 5, 10, 0.1))!.use[0]!.usd_per_solved).toBeCloseTo(0.2, 10);
     expect(pick(runs(OPUS, 0, 4, 0.1))).toBeNull();
+    expect(pick([...runs(OPUS, 4, 4, 0.1), ...runs(OPUS, 0, 1, 0.4, { scored: false })])!.use[0]).toMatchObject({ passed: 4, runs: 4, usd_per_solved: 0.2 });
   });
 });
 
