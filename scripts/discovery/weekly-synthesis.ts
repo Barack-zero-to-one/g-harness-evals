@@ -6,26 +6,38 @@
 //   bun scripts/discovery/weekly-synthesis.ts [--scope org-internal] [--audience factory-evals] [--out <file>]
 //
 // Exit codes: 0; 1 when the audience is not cleared or authorization is unavailable (nothing is written); 2 on a usage error.
-import { writeFileSync } from 'node:fs';
 import { CONTRACT_VERSION, SKILL_SHA256, canonicalJson, sha256 } from '../../runner/discovery/contract.ts';
-import { SCOPE, stateDir } from '../../runner/discovery/enqueue.ts';
+import { SCOPE, stateDir, writePrivateAtomic } from '../../runner/discovery/enqueue.ts';
 import { loadPolicy, type Policy } from '../../runner/discovery/policy.ts';
 import { DiscoveryStore } from '../../runner/discovery/store.ts';
 
 const FIELDS = ['kind', 'status', 'state', 'support_count', 'suites', 'counts', 'affected_pins', 'expected', 'alternatives', 'proposed_change', 'falsifying_control', 'synthetic_disproof', 'red_green_regression', 'owner', 'next_decision', 'stable_id_components'] as const;
 
-export interface Handoff { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
+/** What the nightly job adds: when it started, the commit of main it read, the folders there it could not analyse (their names are public), and what a reader has to know. */
+export interface Source { started_at: string; main_sha: string; no_manifest: Array<{ run: string; trials: number | null }>; note: string }
+export interface Handoff extends Partial<Source> { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
 
 /** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */
 const runsOf = (f: Record<string, unknown>) => new Set((f.observed as Array<{ suite: string; run_id: string }>).map((o) => `${o.suite}|${o.run_id.split(':')[0]}`)).size;
 
-export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now()): Handoff | null {
+/** ISO-8601 week label in UTC (for example 2026-W52), the name of a week's export. */
+export function isoWeekKey(nowMs: number): string {
+  const d = new Date(nowMs);
+  const utc = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const day = utc.getUTCDay() || 7;
+  utc.setUTCDate(utc.getUTCDate() + 4 - day);
+  const yearStart = new Date(Date.UTC(utc.getUTCFullYear(), 0, 1));
+  const week = Math.ceil((((utc.getTime() - yearStart.getTime()) / 86_400_000) + 1) / 7);
+  return `${utc.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
+}
+
+export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now(), source?: Source): Handoff | null {
   if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return null;
   const findings = store.view(scope, audience, policy).filter((v) => v.kind === 'upsert' && v.payload).map((v) => ({ id: v.finding_id, version: v.version, f: JSON.parse(v.payload!) as Record<string, unknown> }))
     .filter((v) => v.f.state === 'active')
     .map((v) => ({ canonical_finding_id: v.id, version: v.version, recurring: runsOf(v.f) >= 2, ...Object.fromEntries(FIELDS.map((k) => [k, v.f[k]])) }))
     .sort((a, b) => Number(b.recurring) - Number(a.recurring) || (a.canonical_finding_id < b.canonical_finding_id ? -1 : 1));
-  const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), findings };
+  const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), ...source, findings };
   return { ...body, sha256: sha256(canonicalJson(body)) };
 }
 
@@ -37,5 +49,5 @@ if (import.meta.main) {
   store.close();
   if (!handoff) { console.error('discovery: this audience is not cleared for this scope, or authorization is unavailable; nothing was exported'); process.exit(1); }
   const out = arg('out');
-  if (out) { writeFileSync(out, JSON.stringify(handoff, null, 1) + '\n'); console.log(`${handoff.findings.length} findings, ${handoff.findings.filter((f) => f.recurring).length} recurring, sha256 ${handoff.sha256}`); } else console.log(JSON.stringify(handoff, null, 1));
+  if (out) { writePrivateAtomic(out, JSON.stringify(handoff, null, 1) + '\n'); console.log(`${handoff.findings.length} findings, ${handoff.findings.filter((f) => f.recurring).length} recurring, sha256 ${handoff.sha256}`); } else console.log(JSON.stringify(handoff, null, 1));
 }
