@@ -8,7 +8,7 @@
 > ([README overview](https://github.com/garrytan/gstack-evals#research-journal)). Cross-repo themes
 > are linked here only after public results are frozen and published.
 
-Reverse-chronological timeline across all **16 canonical dated journal notes**, all **91 benchmark folders** (`docs/benchmarks/`, matching [docs/backfill-inventory.md](../backfill-inventory.md)), and all **15 standalone findings files** (`findings/`).
+Reverse-chronological timeline across all **16 canonical dated journal notes**, all **92 benchmark folders** (`docs/benchmarks/`; [docs/backfill-inventory.md](../backfill-inventory.md) covers all but the plan of 2026-12-22), and all **15 standalone findings files** (`findings/`).
 
 ## Dated journal notes (16, newest first)
 
@@ -31,10 +31,11 @@ Reverse-chronological timeline across all **16 canonical dated journal notes**, 
 | 2026-11-06 | [Grader bugs hid a null on QM's gstack edition, while forcing skills cost 27 points and easy prompt cuts broke hard memory tasks](2026-11-06-qm-s1-edition.md) | FIX-METHOD / FIX-SKILL on QM gstack edition (corrected 2026-11-29); KEEP Claude Code memory-skills + tool-descriptions | [Errata](../benchmarks/2026-11-06-qm-s1-edition/correction/README.md) |
 | 2026-11-02 | [Loading a skill did not make Opus 5.5 follow its steps (0/46 sessions), and Opus bypassed a tool hook via Bash 40 times](2026-11-02-opus-gstack-steps-not-followed.md) | CUT-CANDIDATE for text-only skill steps; FIX-METHOD / NOT ADDED for Edit-only reproduce-first hook | [Errata](../corrections/2026-11-10/README.md) |
 
-## All 91 benchmark folders (newest first)
+## All 92 benchmark folders (newest first)
 
 | Date | Folder | Commit | Status | Journal note | Outcome / verdict |
 |---|---|---|---|---|---|
+| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | pending (#121) | prereg-only | Inventory only | Prereg only (no model has been run) |
 | 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | `0910a0b` (#84) | reported | [Note](2026-12-14-simplify-278121.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | `852a2a7` (#90) | reported | [Note](2026-12-14-opus-stop-gate-52.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | `9bf3370` (#83) | reported | [Note](2026-12-14-execution-memory.md) | FIX-METHOD |

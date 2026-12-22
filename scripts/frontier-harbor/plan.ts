@@ -57,10 +57,11 @@
 //   A cell's "effort" (optional) runs it at another effort level than pin.json's effort.level. The level must be one
 //   runner/proxy/effort-levels.json documents for the model and one the harness has been seen sending (HE-FRONTIER-017), and
 //   to-trials.ts then checks every agent-loop request against it. Two cells may share a model and harness when their levels differ.
-//   limits (optional) { "max_output_tokens", "first_request_tokens", "one_budget" }: every request's output cap in place of the
+//   limits (optional) { "max_output_tokens", "first_request_tokens", "one_budget", "charge_refusals" }: every request's output cap in place of the
 //   models' own (each harness's setting and the proxy's cap); the input size the headroom floor reserves in place of a full
 //   context window; and, with one_budget true, shards that run one after another from one budget, so each planned lease (not
-//   their sum) must fit the cap, and the caller passes what is left as --lease-usd.
+//   their sum) must fit the cap, and the caller passes what is left as --lease-usd; and, with
+//   charge_refusals true, the proxy and the key check charge a request refused without a token count its full reservation.
 //   extra_checks (optional, swe-rebench-07-2026 only) names a repo directory whose <task>/extra tests run after each task's own
 //   (materialize.ts swerebench --checks).
 //   harness_versions (optional) runs a harness at another version pin.json pins for it (harnesses.<h>.releases); every
@@ -232,7 +233,7 @@ export interface Prereg {
   limits?: Limits;
   extra_checks?: string;
 }
-export interface Limits { max_output_tokens?: number; first_request_tokens?: number; one_budget?: boolean }
+export interface Limits { max_output_tokens?: number; first_request_tokens?: number; one_budget?: boolean; charge_refusals?: boolean }
 export interface Trial { id: string; cell: string; task: string; attempt: number }
 /** Where a run's tasks come from: Terminal-Bench 2.1 (pin.json), or a second source's pin and its file. */
 export const TB21_SOURCE = 'terminal-bench-2.1';
@@ -340,10 +341,10 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
     if (eo.override_memory_mb !== undefined && (!Number.isInteger(eo.override_memory_mb) || eo.override_memory_mb < 256)) bad('environment_override.override_memory_mb must be an integer >= 256');
   }
   if (p.limits !== undefined) {
-    const { max_output_tokens: out, first_request_tokens: first, one_budget: one, ...rest } = p.limits;
+    const { max_output_tokens: out, first_request_tokens: first, one_budget: one, charge_refusals: charge, ...rest } = p.limits;
     if (Object.keys(rest).length) bad('limits: unknown key(s) ' + Object.keys(rest).join(', '));
     if ([out, first].some((n) => n !== undefined && (!Number.isInteger(n) || n < 1))) bad('limits.max_output_tokens and limits.first_request_tokens must be positive integers');
-    if (one !== undefined && typeof one !== 'boolean') bad('limits.one_budget must be true or false');
+    if ([one, charge].some((b) => b !== undefined && typeof b !== 'boolean')) bad('limits.one_budget and limits.charge_refusals must be true or false');
   }
   if (p.extra_checks !== undefined && (source.name !== 'swe-rebench-07-2026' || !existsSync(resolve(REPO, p.extra_checks, 'test.sh')))) bad('extra_checks needs the swe-rebench-07-2026 source and a directory with a test.sh');
   const order = sharedOrder(ids, p.shared_order_seed);

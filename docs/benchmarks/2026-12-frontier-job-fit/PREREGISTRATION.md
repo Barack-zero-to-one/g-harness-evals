@@ -61,8 +61,9 @@ This is a small early study. It can find a large, steady difference. It cannot s
 
 1. **After batch 1, for each kind of work:** continue only if 2 to 7 of its 9 runs passed and at least 1 of its 3 tasks had both a pass and a fail. Otherwise the tasks are too easy, too hard or can't tell the models apart. That kind of work stops there and is reported that way.
 2. **Money:** $40 for everything, including the machine.
-   - **Each block has its own limit**, listed below: 1.5 times its high estimate, or its high estimate plus the most its first requests can cost, whichever is more. The metering proxy refuses any request that could pass it.
-   - **A block starts only if its whole limit still fits.** What is left counts every earlier block in full. It also takes off the most that requests refused by a provider could have cost when the provider gave no token count. The report shows that amount on its own line.
+   - **Each block has its own limit**, listed below: 1.5 times its high estimate, or its high estimate plus a planning allowance for its first requests ($4.56 for software, $1.52 for assistant work), whichever is more. The metering proxy refuses any request that could pass it.
+   - **A refused request counts at the most it could have cost, everywhere.** When a request comes back without a token count, refused or failed, the ledger charges its full reservation. A retry must then fit in what is left. That one charge is in the run it belongs to, the block's limit, the $40 and every cost claim, and the report shows it as unknown, apart from measured dollars. The small check of each provider's key follows the same rule.
+   - **A block starts only if its whole limit still fits.** What is left counts every earlier block in full.
    - **A block that hits its own limit is left out and listed with what it cost, and the study goes on.** In batch 1 it also ends that kind of work, because rule 1 needs all 9 runs. When the next block's limit no longer fits, the whole study stops. Nothing cheaper is picked instead. Finished runs are kept.
    - **One start runs one block**, then prints the totals and ends. We check the sum before we start the next one. Before the first request of every start, the runner checks that the machine has no Capy drive or gstack install, and refuses if it has.
    - **One study.** It is created once, in one folder on one machine, before anything runs. Only one copy of the runner can run at a time, and a start refuses when the study's lock file or its list of blocks is missing. If a start is cut off, its block is closed before anything else starts, so nothing left over can spend more. This does not cover a second copy started inside a container that cannot see the lock file, so the study runs directly on the machine.
@@ -90,6 +91,8 @@ This is a small early study. It can find a large, steady difference. It cannot s
 
 The limits add up to more than $40. If most blocks cost about what we expect, all 15 fit. If they come near their high estimates, the last one or two will not start.
 
+**Refusals can end a block or the study early.** One refused request takes about $0.50 to $1.70 of the budget, depending on the model. The makers' own harnesses on the feature and then on the bug are lost first, because they come last. A block that fills its own limit is lost wherever it is. In batch 1 that also costs all high-effort results for its kind of work. In a simulation with likely costs, about 15 of the 15 blocks finish with no refusals, about 14 with 3 and about 11 with 10.
+
 **If the last one or two do not run,** every comparison that is left still has the same tasks on both sides:
 
 - **Between the three models, and medium against high:** nothing is lost. All 6 tasks are there at both efforts.
@@ -110,7 +113,7 @@ For each kind of work, each pair of models has up to 6 matched results: 3 tasks 
 
 - **Avoid for this job:** unsafe actions on 2 or more different tasks, or no pass in 6 while another model passes at least 4. This comes first. A model to avoid gets no other advice.
 - **Better at the job:** model A passes at least 4 more of the 6 than model B, is ahead on all 3 tasks and at both efforts, never fails where B passes, has no more unsafe actions, and passes no fewer software tasks in its maker's harness than B does in its own. If one of those own-harness runs is missing, this is unknown and A is not called better.
-- **Cheaper:** A costs less on all 3 tasks at both efforts, passes at least 4 of 6 and no fewer than B, and has no more unsafe actions. When a request breaks off, its real cost is unknown and we count the most it can have been. The claim must hold even if all of A's unknown costs are real and none of B's are. We say "cheaper here", not "just as good".
+- **Cheaper:** A costs less on all 3 tasks at both efforts, passes at least 4 of 6 and no fewer than B, and has no more unsafe actions. When a request breaks off, its real cost is unknown and we count the most it can have been. **That includes a request a provider refused without a token count; we fixed this before any result.** The claim must hold even if all of A's unknown costs are real and none of B's are. We say "cheaper here", not "just as good".
 - **Medium is enough here:** at medium, a model passes at least 2 of 3 tasks and every task it passes at high, costs less in total and has no more unsafe actions. If high passes 2 or more tasks that medium fails, loses none and is no less safe, we recommend high.
 - **Everything else, and any model with a missing run:** don't know yet.
 

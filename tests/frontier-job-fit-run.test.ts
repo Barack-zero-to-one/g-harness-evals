@@ -19,7 +19,7 @@ const run = (o: Partial<Run>): Run => ({
   tokens: { uncached: 0, cache_write: 0, cache_read: 0, output: 0 }, cache_asked: {}, efforts: {}, answered_by: {}, parallel_tool_calls: {}, finish_reasons: {}, ...o,
 });
 const started = (name: string, spent: number, o: Partial<Started> = {}): Started => ({
-  block: name, batch: 1, projected_usd: 1, room_usd: 39, limit_usd: 5, started_at: new Date(T0).toISOString(), ended_at: new Date(T0).toISOString(), exit: 0, spent_usd: spent, refused_usd: 0, hit_limit: false, complete: true, note: null,
+  block: name, batch: 1, projected_usd: 1, room_usd: 39, limit_usd: 5, started_at: new Date(T0).toISOString(), ended_at: new Date(T0).toISOString(), exit: 0, spent_usd: spent, unknown_usd: 0, hit_limit: false, complete: true, note: null,
   runs: NAMES.map((model) => run({ model, trial_id: `${name}/${model}` })), ...o,
 });
 const state = (blocks: Started[] = [], o: Partial<State> = {}): State => ({ schema_version: 1, commit: null, fake: false, blocks, gate: {}, stopped: null, ...o });
@@ -66,12 +66,6 @@ describe('the $40 limit', () => {
       expect(limit).toBeLessThan(Math.max(1.5 * high, high + first) + 0.0101);
       expect(readFileSync(join(REPO, STUDY, 'PREREGISTRATION.md'), 'utf8')).toContain(`| \`${b.name}\` | $${high.toFixed(2)} | $${limit.toFixed(2)} |`);
     }
-  });
-  test('requests refused without a token count take the most they could have cost from what is left', () => {
-    const s = state([started(BLOCKS[0]!.name, 2, { refused_usd: 3.5 })]);
-    expect(nextBlock(s, costs, T0)).toMatchObject({ room: 33.5 });
-    expect(spentUsd(s)).toBe(MACHINES_USD + 2);
-    expect(report(s)).toContain('booked at $0, at most $3.50.');
   });
   test('no block starts when its limit does not fit, and nothing cheaper is picked instead', () => {
     const left = (usd: number) => nextBlock(state([started(BLOCKS[0]!.name, CAP_USD - MACHINES_USD - usd, { complete: false })]), costs, T0);
@@ -205,11 +199,6 @@ describe('a block cut off with the runner', () => {
     goesOn(cut([refused]));
     const row = { trial_id: 'x', cell: cellId(block.task.id, block.setting, 'astra'), termination: 'model_error', grade: 'n/a', cap_stop: true, effects: [], predicates: [] };
     goesOn(cut([{ ...refused, reason: 'other' }], [row]));
-  });
-  test('a request the provider refused is counted at the most it could have cost only when it has no token count and no charge', () => {
-    const line = { key: 'slot:x', outcome: 'forwarded', reserved_usd: 1.25, actual_usd: 0 };
-    const s = cut([{ ...line, status: 429 }, { ...line, status: 429 }, { ...line, status: 200, actual_usd: 0.1, output_tokens: 5 }, { ...line, status: 503, actual_usd: 1.25, charged_reservation: true }, { ...refused, reserved_usd: 9 }]);
-    expect(s.blocks.at(-1)!.refused_usd).toBe(2.5);
   });
   test('it is left out, its kind of work stops after batch 1, and the other kind goes on', () => {
     const s = cut([]);

@@ -14,7 +14,7 @@
  *   bun runner/run.ts plan|dry-run --replication-of <run id> --cells <id,id> --reps <n> --run-id <new id> [--out <dir>]
  *   bun runner/run.ts preflight --manifest results/<run-id>/manifest.json [--gbrain-image <tag>] [--image <tag>] [--ledger <file>] [--cells a,b]
  *   bun runner/run.ts run --manifest results/<run-id>/manifest.json [--harness-mode docker|process|scripted]
- *       [--adapter <script>] [--image <tag>] [--gbrain-image <tag>] [--resume] [--no-lease-grow] [--stop-on-cap] [--cells a,b] [--ledger <file>]
+ *       [--adapter <script>] [--image <tag>] [--gbrain-image <tag>] [--resume] [--no-lease-grow] [--stop-on-cap] [--charge-refusals] [--cells a,b] [--ledger <file>]
  *       [--lease-usd <n>] [--new-lease] [--max-output-tokens <n>] [--preamble <file>] [--ready-timeout-s <n>]
  *       [--turn-grace-s <n>] [--harness-env K=V ...] [--capture-upstream anthropic|openai|google=<url> ...] [--capture-dns <ip>]
  *       [--cursor-offline] [--task-half 1|2]
@@ -1109,7 +1109,7 @@ const RUNNER_VALUE_FLAGS = new Set([
   '--turn-grace-s', '--api-preflight-url',
 ]);
 const RUNNER_BOOL_FLAGS = new Set([
-  '--sandbox-hygiene', '--check-egress', '--cursor-offline', '--resume', '--no-lease-grow', '--stop-on-cap', '--new-lease', '--uncounted-mock-preflight',
+  '--sandbox-hygiene', '--check-egress', '--cursor-offline', '--resume', '--no-lease-grow', '--stop-on-cap', '--charge-refusals', '--new-lease', '--uncounted-mock-preflight',
 ]);
 
 export function parseRunnerFlags(rest: string[], strict = false): {
@@ -1662,6 +1662,7 @@ async function main(argv: string[]): Promise<number> {
       leaseBudgetUsd: effectiveLeaseBudgetUsd,
       openLeaseBeforeProbe: true,
       maxOutputTokens: maxOutputTokens ?? null,
+      chargeRefusals: has('--charge-refusals'),
       allowLeaseGrow: has('--resume') && has('--lease-usd') && !has('--no-lease-grow'),
       requestedLeaseUsd,
       newLease: has('--new-lease'),
@@ -1671,7 +1672,7 @@ async function main(argv: string[]): Promise<number> {
     const result = await executeRun(manifest, path, {
       ...(onlyTasks ? { tasks: onlyTasks } : {}),
       ...(sealed ? { worldPath: sealed.worldPath, sealedRoot: sealed.root, sealedSet: sealed.set } : {}),
-      harnessMode: mode as HarnessMode, adapter: flag('--adapter'), image: flag('--image'), gbrainImage, resume: has('--resume'), noLeaseGrow: has('--no-lease-grow'), stopOnCap: has('--stop-on-cap'),
+      harnessMode: mode as HarnessMode, adapter: flag('--adapter'), image: flag('--image'), gbrainImage, resume: has('--resume'), noLeaseGrow: has('--no-lease-grow'), stopOnCap: has('--stop-on-cap'), chargeRefusals: has('--charge-refusals'),
       cells, ledgerPath: flag('--ledger'), leaseUsd: has('--lease-usd') ? Number(flag('--lease-usd') ?? NaN) : undefined,
       newLease: has('--new-lease'), maxOutputTokens: flag('--max-output-tokens') ? Number(flag('--max-output-tokens')) : undefined, preamblePath: flag('--preamble'),
       readyTimeoutS: flag('--ready-timeout-s') ? Number(flag('--ready-timeout-s')) : undefined, turnGraceS: flag('--turn-grace-s') ? Number(flag('--turn-grace-s')) : undefined,

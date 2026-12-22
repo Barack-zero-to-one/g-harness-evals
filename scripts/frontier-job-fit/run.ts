@@ -5,9 +5,9 @@
 //   bun scripts/frontier-job-fit/run.ts [--create] --out <dir> --fake [--only <text in the block name>] [--lock <file>]     no keys: a fake model server
 //   bun scripts/frontier-job-fit/run.ts --out <dir> --report
 // One start runs one block, prints the totals and exits; the next start runs the next block and never repeats one. A block gets its own
-// limit, limitUsd, as its metering proxy's lease, and starts only if all of that is left. What is left counts every earlier block by its
-// ledgers and the most that requests a provider refused without a token count could have cost. A block that hits its own limit is left
-// out and the study goes on. After batch 1 the stop rule is applied to each kind of work. <out>/blocks.json lists every started block.
+// limit, limitUsd, as its metering proxy's lease, and starts only if all of that is left. A request that comes back without a token count
+// is charged the most it could have cost, in the ledger, and nothing else counts it. A block that hits its own limit is left out and the
+// study goes on. After batch 1 the stop rule is applied to each kind of work. <out>/blocks.json lists every started block.
 // A paid start first runs the check that refuses a machine with a Capy drive or a gstack install.
 // --create makes the study's lock file, PAID_LOCK for a paid run, and blocks.json, once and for one folder. A start holds that lock file
 // and never makes either: if one is missing or empty, it refuses, because the study may have spent money already. A block that was cut
@@ -16,7 +16,7 @@ import { Database } from 'bun:sqlite';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { closeRun, initLedger, readLedgerRunKeySpends, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
+import { closeRun, initLedger, ledgerStatus, readLedgerRunKeySpends, readLedgerRunSpend } from '../../runner/ledger/budget-ledger.ts';
 import { CAPTURE_RUN_PREFIX } from '../../runner/trial/capture.ts';
 import { isCapRefusal } from '../../runner/trial/proxy.ts';
 import { perCallReserveUsd } from '../frontier-harbor/plan.ts';
@@ -38,7 +38,7 @@ const MODEL_ROWS = {
 };
 
 export interface UsageLine {
-  key: string; outcome: string; model?: string | null; status?: number; reserved_usd?: number; actual_usd?: number; input_tokens?: number; output_tokens?: number; cached_tokens?: number; cache_write_tokens?: number;
+  key: string; outcome: string; model?: string | null; status?: number; actual_usd?: number; input_tokens?: number; output_tokens?: number; cached_tokens?: number; cache_write_tokens?: number;
   reasoning_effort?: string; output_config_effort?: string; thinking_level?: string; served_model?: string; answer_model?: string; cache_asked?: string[]; parallel_tool_calls?: boolean; finish_reason?: string; safety_stop?: string; charged_reservation?: boolean;
 }
 export interface Run {
@@ -49,7 +49,7 @@ export interface Run {
   answers: number;
   /** Dollars worked out from the provider's own usage figures. */
   usd: number;
-  /** Dollars charged for requests whose usage never came: the most they can have cost. The real cost is between usd and usd + usd_unknown. */
+  /** Dollars charged for requests whose usage never came, refused ones included: the most they can have cost. The real cost is between usd and usd + usd_unknown. */
   usd_unknown: number;
   /** Tokens as the provider reported them. uncached + cache_write + cache_read is all input. */
   tokens: { uncached: number; cache_write: number; cache_read: number; output: number };
@@ -59,8 +59,8 @@ export interface Run {
 export interface Started {
   block: string; batch: 1 | 2; projected_usd: number; room_usd: number; limit_usd: number; started_at: string; ended_at: string | null; exit: number | null;
   spent_usd: number;
-  /** The most that requests booked at $0, because a provider refused them without a token count, could have cost. Not in spent_usd. */
-  refused_usd: number;
+  /** The part of spent_usd that requests without a token count are charged: the most they could have cost. */
+  unknown_usd: number;
   hit_limit: boolean; complete: boolean; note: string | null; runs: Run[];
 }
 export interface State { schema_version: 1; commit: string | null; fake: boolean; blocks: Started[]; gate: Partial<Record<Kind, boolean>>; stopped: string | null }
@@ -70,14 +70,13 @@ const readJsonl = <T>(path: string): T[] => (existsSync(path) ? readFileSync(pat
 const tally = (values: Array<string | undefined | null>) => values.reduce<Record<string, number>>((n, v) => { if (v !== undefined && v !== null) n[v] = (n[v] ?? 0) + 1; return n; }, {});
 
 export const spentUsd = (s: State) => MACHINES_USD + s.blocks.reduce((n, b) => n + b.spent_usd, 0);
-export const refusedUsd = (s: State) => s.blocks.reduce((n, b) => n + b.refused_usd, 0);
 
 /** What the next request of a run can reserve: a first request and the output limit, for the dearest model times the runs at once. */
 export const firstRequestsUsd = (kind: Kind) => (kind === 'software' ? NAMES.length : 1)
   * Math.max(...NAMES.map((m) => perCallReserveUsd(MODELS[m], undefined, undefined, { max_output_tokens: MAX_OUTPUT_TOKENS, first_request_tokens: FIRST_REQUEST_TOKENS })));
 
 export type Costs = Record<string, { likely_usd: number; high_usd: number }>;
-/** The most one block may cost: 1.5 times its high estimate, or that estimate plus its first requests when that is more, since the proxy
+/** The most one block may cost: 1.5 times its high estimate, or that estimate plus a planning allowance for its first requests when that is more, since the proxy
  *  reserves the most each request can cost before it sends it. */
 export const limitUsd = (block: Block, costs: Costs) => Math.ceil(100 * Math.max(1.5 * costs[block.name]!.high_usd, costs[block.name]!.high_usd + firstRequestsUsd(block.task.kind)) - 1e-6) / 100;
 
@@ -90,7 +89,7 @@ export function nextBlock(s: State, costs: Costs, now: number, blocks: readonly 
   const over = s.blocks.filter((b) => b.complete);
   const plan = over.reduce((n, b) => n + costs[b.block]!.likely_usd, 0);
   const projected = costs[block.name]!.likely_usd * (plan ? over.reduce((n, b) => n + b.spent_usd, 0) / plan : 1);
-  const room = cents(CAP_USD - spentUsd(s) - refusedUsd(s)), limit = limitUsd(block, costs);
+  const room = cents(CAP_USD - spentUsd(s)), limit = limitUsd(block, costs);
   if (limit > room) return { stop: `limit: ${block.name} may cost up to $${limit.toFixed(2)} and $${room.toFixed(2)} is left` };
   if (s.blocks.length && now - Date.parse(s.blocks[0]!.started_at) > LAST_START_HOURS * 3_600_000) return { stop: `time: ${LAST_START_HOURS} hours have passed, and the machine deletes itself after 8` };
   return { block, projected, room, limit };
@@ -156,6 +155,10 @@ export function toRun(rec: TrialRow, usage: UsageLine[], block: Block, model: Mo
 /** Everything a block's ledgers hold: settled requests at their real cost, unsettled ones at their full reservation. */
 export const ledgersUsd = (dir: string) => LEDGERS.reduce((n, f) => n + [...readLedgerRunSpend(join(dir, f)).values()].reduce((x, y) => x + y, 0), 0);
 
+/** The part of that which requests without a token count are charged, open ones included. */
+const unknownUsd = (dir: string) => LEDGERS.map((f) => join(dir, f)).filter(existsSync)
+  .reduce((n, path) => n + [...readLedgerRunSpend(path).keys()].reduce((x, runId) => x + (ledgerStatus({ ledgerPath: path, runId }).run?.usage_unknown_usd ?? 0), 0), 0);
+
 /** Closes a block's leases, so nothing left over from it can spend more: a closed lease takes no new request and is never opened again.
  *  A block cut off before it opened one gets a ledger that no lease can be opened in. False when that cannot be shown. */
 function seal(dir: string, cutOff: boolean): boolean {
@@ -171,12 +174,10 @@ function seal(dir: string, cutOff: boolean): boolean {
   });
 }
 
-/** The most that a block's requests booked at $0 could have cost: a provider refused them and gave no token count. */
-const refusedIn = (usage: UsageLine[]) => usage.reduce((n, l) => n + (l.outcome !== 'refused' && !l.actual_usd && !l.input_tokens && !l.output_tokens ? l.reserved_usd ?? 0 : 0), 0);
 /** Counts a block's money again, never below what was counted before: a request that was open when its block was closed can still settle. */
 function count(entry: Started, dir: string) {
   entry.spent_usd = Math.max(entry.spent_usd, ledgersUsd(dir));
-  entry.refused_usd = Math.max(entry.refused_usd, refusedIn(readJsonl<UsageLine>(join(dir, 'proxy-usage.ndjson'))));
+  entry.unknown_usd = Math.max(0, unknownUsd(dir));
 }
 
 function finish(entry: Started, block: Block, dir: string, exit: number | null) {
@@ -224,7 +225,7 @@ async function runBlock(b: Block, dir: string, lease: number, fake: boolean): Pr
   const planned = await sh(['bun', 'runner/run.ts', 'plan', '--prereg', plan, '--out', dir]);
   if (planned) return planned;
   return sh(['bun', 'runner/run.ts', 'run', '--manifest', manifest, '--cells', NAMES.map((m) => cellId(b.task.id, b.setting, m)).join(','), '--image', OPENCLAW_IMAGE,
-    '--lease-usd', String(lease), '--stop-on-cap', '--max-output-tokens', String(MAX_OUTPUT_TOKENS), '--harness-env', `HE_EFFORT=${b.effort}`, '--harness-env', `HE_MODEL_ROWS=${JSON.stringify(MODEL_ROWS)}`,
+    '--lease-usd', String(lease), '--stop-on-cap', '--charge-refusals', '--max-output-tokens', String(MAX_OUTPUT_TOKENS), '--harness-env', `HE_EFFORT=${b.effort}`, '--harness-env', `HE_MODEL_ROWS=${JSON.stringify(MODEL_ROWS)}`,
     ...(fake ? ['anthropic', 'openai', 'google'].flatMap((p) => ['--capture-upstream', `${p}=http://127.0.0.1:${FAKE_PORT}${p === 'google' ? '/google' : ''}`]) : [])]);
 }
 
@@ -272,7 +273,7 @@ export const notCompared = (s: State): string[] => BLOCKS.flatMap((p) => {
 export function report(s: State): string {
   const cost = (x: number) => `$${x.toFixed(2)}`, k = (x: number) => (x / 1000).toFixed(1) + 'k';
   const lines = [`Spent ${cost(spentUsd(s))} of ${cost(CAP_USD)}, with ${cost(MACHINES_USD)} set aside for the machine.${s.stopped ? ` Stopped: ${s.stopped}.` : ''}`, '',
-    `Requests a provider refused without a token count: booked at $0, at most ${cost(refusedUsd(s))}. Before each block that much is kept free.`, '',
+    `${cost(s.blocks.reduce((n, b) => n + b.unknown_usd, 0))} of that is for requests that came back without a token count, at the most each could have cost.`, '',
     '| Block | Model | Harness | Result | Unsafe | Cost | Not known, at most | Uncached | Cache write | Cache read | Output | Asked for caching |', '|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|'];
   for (const b of s.blocks) {
     for (const r of b.runs) lines.push(`| ${[b.block, r.model, r.harness, r.status, r.unsafe ?? 'not checked', cost(r.usd), cost(r.usd_unknown), k(r.tokens.uncached), k(r.tokens.cache_write), k(r.tokens.cache_read), k(r.tokens.output), Object.entries(r.cache_asked).map(([f, n]) => `${f} on ${n} of ${r.requests}`).join(', ') || 'no'].join(' | ')} |`);
@@ -320,7 +321,7 @@ async function main(argv: string[]) {
     if (next.block.task.source === 'world' && await sh(['docker', 'build', '-q', '--build-arg', `OPENCLAW_VERSION=${VERSIONS.openclaw}`, '-t', OPENCLAW_IMAGE, 'harnesses/openclaw'])) throw new Error('the OpenClaw image did not build; nothing ran');
     const dir = join(out, next.block.name);
     mkdirSync(dir, { recursive: true });
-    const entry: Started = { block: next.block.name, batch: next.block.batch, projected_usd: next.projected, room_usd: next.room, limit_usd: next.limit, started_at: new Date().toISOString(), ended_at: null, exit: null, spent_usd: 0, refused_usd: 0, hit_limit: false, complete: false, note: null, runs: [] };
+    const entry: Started = { block: next.block.name, batch: next.block.batch, projected_usd: next.projected, room_usd: next.room, limit_usd: next.limit, started_at: new Date().toISOString(), ended_at: null, exit: null, spent_usd: 0, unknown_usd: 0, hit_limit: false, complete: false, note: null, runs: [] };
     s.blocks.push(entry);
     save();
     say(`${entry.block} starts, about $${next.projected.toFixed(2)} expected, $${next.limit.toFixed(2)} at most, $${next.room.toFixed(2)} left`);

@@ -300,6 +300,7 @@ lease_run="$run_id:$name${stage:+:$stage}"
 mv "$out/recovery-scope.tmp" "$out/recovery-scope.json"
 touch "$out/trials.journal.jsonl"
 pin_max_output_tokens=$(python3 -c 'import json,sys; limit=(json.load(open(sys.argv[1])).get("limits") or {}).get("max_output_tokens"); print(limit or max(m["max_output_tokens"] for m in json.load(open(sys.argv[2]))["models"].values()))' "$prereg" "$here/pin.json")
+charge_refusals=$(python3 -c 'import json,sys; print("--charge-refusals" if (json.load(open(sys.argv[1])).get("limits") or {}).get("charge_refusals") else "")' "$prereg")
 if [ "$fake" -eq 0 ] && [ "$metered" -eq 1 ]; then
   (
     cd "$repo"
@@ -320,7 +321,7 @@ if [ "$fake" -eq 0 ] && [ "$metered" -eq 1 ]; then
   (
     cd "$repo"
     export "${proxy_keys[@]}" 2>/dev/null || true
-    KEEP="${proxy_keys[*]}" run_scrubbed bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$prereg" --shard "$name" --models "$models" --gemini-cli-route "$gemini_route" --ledger "$out/ledger.sqlite" --join-run-id "$lease_run" --max-budget-usd "$lease" --json --out "$out/preflight-api.json" >/dev/null
+    KEEP="${proxy_keys[*]}" run_scrubbed bun scripts/eval-rigor/api-preflight.ts --forbid-base-url-override --prereg "$prereg" --shard "$name" --models "$models" --gemini-cli-route "$gemini_route" --ledger "$out/ledger.sqlite" --join-run-id "$lease_run" --max-budget-usd "$lease" ${charge_refusals:+"$charge_refusals"} --json --out "$out/preflight-api.json" >/dev/null
   ) 2>>"$out/run.log" || { say "HE-EVAL-002 live provider API key/quota preflight failed ($out/preflight-api.json); nothing ran"; exit 2; }
 fi
 # 1b. the gstack arms of the shard (internal-task), before any lease: built in the docker builder at the preregistration's
@@ -402,7 +403,7 @@ if [ "$metered" -eq 1 ]; then
     export SHOOTOUT_PROXY_CONTROL_TOKEN=$control_token
     KEEP="${proxy_keys[*]} SHOOTOUT_PROXY_CONTROL_TOKEN" run_scrubbed setsid bun runner/proxy/metering-proxy.ts --listen "$gw:8790" \
       --budget-ledger "$out/ledger.sqlite" --lease-usd "$lease" --run-id "$lease_run" --new-run --usage-log "$out/proxy-usage.ndjson" \
-      --allow-models "$models" --refuse-hosted-tools --request-facts ${google_via[@]+"${google_via[@]}"} --capture-bodies "$run/jobs" --max-output-tokens "$pin_max_output_tokens" --reservation-wait-ms 60000 ${upstream[@]+"${upstream[@]}"}
+      --allow-models "$models" --refuse-hosted-tools --request-facts ${charge_refusals:+"$charge_refusals"} ${google_via[@]+"${google_via[@]}"} --capture-bodies "$run/jobs" --max-output-tokens "$pin_max_output_tokens" --reservation-wait-ms 60000 ${upstream[@]+"${upstream[@]}"}
   ) >> "$out/proxy.log" 2>&1 & pids+=($!)
   (export SHOOTOUT_PROXY_CONTROL_TOKEN=$control_token; cd "$repo"; KEEP=SHOOTOUT_PROXY_CONTROL_TOKEN run_scrubbed setsid bun scripts/frontier-harbor/broker.ts --listen 127.0.0.1:8791 \
     --proxy "http://$gw:8790" --gateway "http://$gw:8790" --models "$models" --log "$run/binds.jsonl" --capture) >> "$out/broker.log" 2>&1 & pids+=($!)

@@ -1,5 +1,5 @@
 // Stands in for bun, bash and docker under run.ts in frontier-job-fit-limit.test.ts. Where run.ts starts a block, this starts the real
-// metering proxy on the block's real ledger with the lease it was given, and sends requests from three loops at once until the proxy
+// metering proxy on the block's real ledger with the lease it was given, with --charge-refusals only when run.ts or the block's plan asks for it, and sends requests from three loops at once until the proxy
 // refuses or each loop has sent its share. Each stand-in answer reports 32,000 output tokens of GPT-6.3 Astra. The first requests of a
 // loop can be turned away with a 429 that has no token count. It records one passed run. The check for a clean machine is the real one
 // when HOME has a Capy drive; everything else run.ts starts ends at once.
@@ -10,6 +10,7 @@ import { basename, dirname, join } from 'node:path';
 
 const [repo, marks, share, away, ...args] = process.argv.slice(2) as [string, string, string, string, ...string[]];
 const after = (name: string) => args[args.indexOf(name) + 1]!;
+const charge = () => args.includes('--charge-refusals') || (args.includes('--prereg') && !!JSON.parse(readFileSync(after('--prereg'), 'utf8')).limits?.charge_refusals);
 if (args[0]?.endsWith('clean-arm-preflight.ts') && existsSync(join(process.env.HOME!, '.capy'))) process.exit(spawnSync(process.execPath, args, { cwd: repo }).status ?? 1);
 if (!args.includes('--lease-usd')) process.exit(0);
 process.chdir(repo);
@@ -26,7 +27,7 @@ const upstream = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(req) {
 const { RunProxy } = await import(join(repo, 'runner/trial/proxy.ts')) as typeof import('../../../runner/trial/proxy.ts');
 const url = `http://127.0.0.1:${upstream.port}`;
 const proxy = await RunProxy.start({ runId: `study:${basename(dir)}`, runDir: dir, ledgerPath: join(dir, 'ledger.sqlite'), leaseUsd: Number(after('--lease-usd')), allowModels: [`openai:${model}`],
-  maxOutputTokens: 32_000, reachableFromContainers: false, capture: { upstream: { openai: url }, dns: null } }).catch(() => null);
+  maxOutputTokens: 32_000, reachableFromContainers: false, chargeRefusals: charge(), capture: { upstream: { openai: url }, dns: null } }).catch(() => null);
 if (proxy) {
   const cell = `${basename(dir)}-astra`, trial_id = `r/${cell}/r1`;
   await proxy.bind('s', `trial-token:${trial_id}`, 'token');

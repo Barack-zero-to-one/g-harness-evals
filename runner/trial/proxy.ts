@@ -82,6 +82,8 @@ export interface RunProxyOptions {
   routeTexts?: RouteTexts;
   /** internal-task: the proxy's --log-sections, from the cells' log_sections; start() refuses a proxy whose status disagrees. */
   logSections?: boolean;
+  /** The proxy's --charge-refusals. */
+  chargeRefusals?: boolean;
   startTimeoutMs?: number;
   /** Start the proxy with --ablation-log <runDir>/ablation.ndjson so trial slots can be bound with a layer map. */
   ablationLog?: boolean;
@@ -156,6 +158,7 @@ export class RunProxy {
     const ablationLog = opts.ablationLog ? join(opts.runDir, 'ablation.ndjson') : null;
     if (ablationLog) args.push('--ablation-log', ablationLog);
     if (opts.logSections) args.push('--log-sections');
+    if (opts.chargeRefusals) args.push('--charge-refusals');
     for (const [provider, url] of Object.entries({ ...opts.upstream, ...opts.capture?.upstream })) args.push('--upstream', `${provider}=${url}`);
     if (opts.routeTexts) {
       const file = join(opts.runDir, 'route-texts.json');

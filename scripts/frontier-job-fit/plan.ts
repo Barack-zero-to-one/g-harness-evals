@@ -67,7 +67,7 @@ function harborPlan({ id, source }: Task) {
       ? { task_list: { file: 'scripts/frontier-harbor/pin-swe-rebench-07-2026.json' }, extra_checks: 'scripts/frontier-job-fit/swe-checks' }
       : { repo_tasks: { dir: 'tasks/repo/frontier-handoff-v1/dev', cards: { review: 'harnesses/routes/gstack-cards/review.md', ship: 'harnesses/routes/gstack-cards/ship.md' } } }),
     shared_order_seed: SEED, cap_usd: CAP_USD, reserve_usd: Math.round((CAP_USD - LEASE_USD) * 100) / 100, concurrency: 1, parallel_cells: true,
-    limits: { max_output_tokens: MAX_OUTPUT_TOKENS, first_request_tokens: FIRST_REQUEST_TOKENS, one_budget: true },
+    limits: { max_output_tokens: MAX_OUTPUT_TOKENS, first_request_tokens: FIRST_REQUEST_TOKENS, one_budget: true, charge_refusals: true },
     cells: blocks.flatMap((b) => NAMES.map((m) => ({
       id: cellId(b.task.id, b.setting, m), model: MODELS[m], harness: harnessOf('software', b.setting, m), attempts: 1, effort: requireEffort(MODELS[m], b.effort),
       ...(source === 'swe' ? { tasks: { subset: `${STUDY}/swe-tasks.json`, key: b.task.id } } : { arm: 'none', tasks: { ids: [b.task.id] } }),
