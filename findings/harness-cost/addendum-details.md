@@ -4,7 +4,7 @@ Addendum to [With the model fixed, harnesses differ on cost more than on pass ra
 
 ## The matrix run
 
-- **The biggest pass-rate gaps are on Sol:** OpenClaw +3.9 points over Codex [+0.0, +11.8], and Hermes +3.8 over Codex [+0.0, +10.0]. Holm p = 1 for every primary comparison.
+- **The biggest pass-rate gap is OpenClaw over Claude Code on Opus:** +6.3 points [+1.3, +12.5] since the [2026-11-09 correction](../../docs/corrections/2026-11-09/README.md). On Sol, OpenClaw is +3.9 points over Codex [+0.0, +11.8] and Hermes +3.8 over Codex [+0.0, +10.0]. Every primary comparison stays "can't tell apart" after the Holm adjustment.
 - **11 tasks passed on every rep in every cell, and 3 tasks never passed in any cell.** Each primary pair differed on 1 to 4 tasks.
 - **Two cells are incomplete, both OpenClaw, both on the last task.** On Opus, two reps of that task ended in a cap stop; on Sol, all 4 reps did, so that task drops from three comparisons. A cap stop ends a cell as incomplete and is never retried.
 - **Claude Code and Codex are never compared with each other.** They can't run the same model.

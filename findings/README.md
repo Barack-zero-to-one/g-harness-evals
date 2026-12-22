@@ -36,6 +36,10 @@ The grade says how much weight a claim carries: dev means tasks we could see whi
 
 ## Changelog
 
+### 2026-12-22: harness-cost figures after the 2026-11-09 correction
+
+[harness-cost](harness-cost/README.md) and its addendum still gave the Opus pass rates and costs from before the 2026-11-09 correction (OpenClaw $0.44, a 71.3% to 78.8% pass band, the biggest gap on Sol). They now give the corrected figures: OpenClaw $0.40 [$0.30, $0.53], Claude Code $0.21, Hermes $0.23, QM $0.18, a 71.3% to 86.3% band, and OpenClaw +6.3 points over Claude Code on Opus as the biggest gap. The headline, about twice the cost, and the null verdict stand.
+
 ### 2026-12-16: Research Journal hub linked
 
 Added a pointer to [docs/research-journal/README.md](../docs/research-journal/README.md) under Start here so readers can move between individual finding pages and the chronological Research Journal syntheses. Why: the public Research Journal is new on this branch.

@@ -1,0 +1,3 @@
+### Fixed
+
+- Hand-written pages that still stated figures or conclusions a published correction had withdrawn now give the corrected ones: the Claude Code profile in `docs/rankings.md` (rank 1 alone on the two-try coding run, not shared with Pi), the Pi summary in `docs/harness-anatomy/pi.md`, the frontier-harness and cc322 rows of `docs/backfill-inventory.md` (FIX-METHOD, OpenClaw on Opus inconclusive; Fable 5.2 no longer shown within 10 points), and `findings/harness-cost` with its addendum (the Opus figures after the 2026-11-09 correction). `tests/withdrawn-claims.test.ts` fails when one of those withdrawn sentences comes back in a tracked Markdown page outside the corrections and release notes. Contributed by @Barack-zero-to-one.
