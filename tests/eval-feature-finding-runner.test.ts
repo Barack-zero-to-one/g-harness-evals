@@ -18,6 +18,7 @@ import { SKILL_BYTES, SKILL_SHA256, SUITE, claimKeyOf, compareGenerations, contr
 import { PRODUCERS, SCOPE, assertPrivateTarget, consumerEnabled, enqueueRun, isEphemeralPath, notifyTerminal, setConsumer, stateDir, writePrivateAtomic } from '../runner/discovery/enqueue.ts';
 import { blindRun, readManifest, runKeyOf } from '../runner/discovery/evidence.ts';
 import { UNAVAILABLE, loadPolicy, parsePolicy, type Policy } from '../runner/discovery/policy.ts';
+import { machineSnapshot, openSnapshot, publishSnapshot } from '../runner/discovery/snapshot.ts';
 import { DiscoveryStore, MAX_ATTEMPTS, type NewContribution } from '../runner/discovery/store.ts';
 import { drain, type DrainOptions } from '../runner/discovery/worker.ts';
 import { runMaintenance } from '../scripts/discovery/maintain.ts';
@@ -760,27 +761,21 @@ describe.skipIf(!canonical)('the canonical contract', () => {
 });
 
 describe('lasting private storage, scheduler maintenance and machine replacement', () => {
-  test('stateDir prefers a mounted project drive, falls back to XDG/local state, and refuses checkout, symlinks and ephemeral defaults', () => {
+  test('stateDir keeps the live database on local disk and refuses a synced drive, the checkout, symlinks and ephemeral defaults', () => {
     const fakeHome = fresh('fake-home');
     mkdirSync(join(fakeHome, '.capy', 'drive', 'org-example'), { recursive: true });
     mkdirSync(join(fakeHome, '.capy', 'drive', 'project-user-example'), { recursive: true });
     mkdirSync(join(fakeHome, '.capy', 'drive', 'project-evals'), { recursive: true });
-    // Mounted project-* (not project-user-*) drive wins when HARNESS_DISCOVERY_DIR is unset.
     expect(() => stateDir({}, fakeHome, ROOT)).toThrow('ephemeral scratch');
     // Use a non-ephemeral fake home (outside tmpdir) by testing with a real non-tmp path check via explicit XDG/env:
     expect(isEphemeralPath(join(tmpdir(), 'anything'))).toBe(true);
     expect(isEphemeralPath(join(homedir(), '.capy', 'work', 'scratch'), homedir())).toBe(true);
     expect(isEphemeralPath(join(homedir(), '.local', 'state', 'harness-evals', 'discovery'), homedir())).toBe(false);
 
-    // On a host with a mounted project-* drive, unset HARNESS_DISCOVERY_DIR resolves into it automatically.
-    const realDrives = join(homedir(), '.capy', 'drive');
-    const hasProjectDrive = existsSync(realDrives) && readdirSync(realDrives).some((d) => /^project-(?!user-)/.test(d));
-    if (hasProjectDrive) {
-      const resolved = stateDir({}, homedir(), ROOT);
-      expect(resolved.startsWith(join(realDrives, 'project-'))).toBe(true);
-      expect(resolved.endsWith(join('', 'discovery'))).toBe(true);
-      expect(isEphemeralPath(resolved, homedir())).toBe(false);
-    }
+    expect(stateDir({}, homedir(), ROOT)).toBe(join(homedir(), '.local', 'state', 'harness-evals', 'discovery'));
+    const drive = join(fakeHome, '.capy', 'drive', 'project-evals'), driveLink = fresh('drive-link');
+    symlinkSync(drive, driveLink);
+    for (const dir of [join(drive, 'discovery'), join(driveLink, 'discovery')]) expect(() => stateDir({ HARNESS_DISCOVERY_DIR: dir }, fakeHome, ROOT)).toThrow('synced drive');
 
     // Symlink pointing into the checkout is refused even when given via HARNESS_DISCOVERY_DIR.
     const linkIntoRepo = fresh('link-into-repo');
@@ -882,8 +877,9 @@ describe('lasting private storage, scheduler maintenance and machine replacement
 
   test('machine-replacement recovery proof: persisted records survive full ephemeral wipe, nightly recovery drains unrecovered runs, weekly export is valid, and grades stay byte-identical', async () => {
     const { executeRun } = await import('../runner/trial/run.ts');
-    // Persistent storage & shared results live outside both VMs' ephemeral disks.
-    const lastingStore = fresh('lasting-private-store');
+    // The snapshot and the results outlive both machines; each live database does not.
+    const drive = fresh('drive'), snapshot = join(drive, 'discovery', 'nightly.sqlite');
+    const vm1State = fresh('vm1-state');
     const sharedResults = fresh('shared-results');
     const run1Dir = wasteful('vm1-finished', { dir: join(sharedResults, 'results', 'vm1-finished') });
     const run2Dir = wasteful('vm1-unrecovered', { dir: join(sharedResults, 'results', 'vm1-unrecovered') });
@@ -900,11 +896,11 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     mkdirSync(vm1Home, { recursive: true });
     mkdirSync(vm1Work, { recursive: true });
 
-    // Run 1 finishes via the real runner hook (executeRun -> notifyTerminal) into lastingStore.
+    // Run 1 finishes via the real runner hook (executeRun -> notifyTerminal).
     const m1 = JSON.parse(readFileSync(join(run1Dir, 'manifest.json'), 'utf8')) as Manifest;
     const prevEnv = { mode: process.env.HARNESS_DISCOVERY, dir: process.env.HARNESS_DISCOVERY_DIR };
     process.env.HARNESS_DISCOVERY = 'enqueue-only';
-    process.env.HARNESS_DISCOVERY_DIR = lastingStore;
+    process.env.HARNESS_DISCOVERY_DIR = vm1State;
     try {
       const exec = await executeRun(m1, join(run1Dir, 'manifest.json'), { harnessMode: 'scripted', resume: true, repoRoot: ROOT, onTerminal: notifyTerminal });
       expect(exec.exit).toBe(0);
@@ -914,34 +910,36 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     }
 
     // Drain Run 1 on Machine 1; simulate Run 3 being leased when Machine 1 dies mid-flight; Run 2 was never queued before crash.
-    const s1 = new DiscoveryStore(lastingStore, () => Date.parse('2026-12-21T01:00:00Z'));
+    const s1 = new DiscoveryStore(vm1State, () => Date.parse('2026-12-21T01:00:00Z'));
     try {
       expect(drain({ store: s1, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true, now: () => Date.parse('2026-12-21T01:00:00Z'), code: 'vm1000000001', autonomous: true }).jobs).toEqual(['committed']);
       put(s1, run3Dir, { now: Date.parse('2026-12-21T01:00:00Z'), code: 'vm1000000001' });
       s1.accept(s1.pendingEvents()[0]!, policy(), generationOf());
       const leased = s1.lease(60_000);
       expect(leased?.state).toBe('leased');
+      publishSnapshot(s1, snapshot);
     } finally {
       s1.close();
     }
-    expect(existsSync(join(lastingStore, 'discovery.sqlite-wal'))).toBe(false);
-    expect(existsSync(join(lastingStore, 'discovery.sqlite-shm'))).toBe(false);
+    expect(existsSync(join(vm1State, 'discovery.sqlite-wal'))).toBe(false);
+    expect(existsSync(join(vm1State, 'discovery.sqlite-shm'))).toBe(false);
 
     // --- Complete Machine 1 wipe / replacement ---
     rmSync(vm1, { recursive: true, force: true });
+    rmSync(vm1State, { recursive: true, force: true });
     expect(existsSync(vm1)).toBe(false);
 
-    // --- Machine 2 boots fresh with clean ephemeral dirs, mounting the same lastingStore ---
+    // --- Machine 2 boots fresh: all it has from Machine 1 is the snapshot on the drive ---
     const vm2 = fresh('vm2-ephemeral');
     const vm2Home = join(vm2, 'home');
     mkdirSync(vm2Home, { recursive: true });
 
     // Persisted Run 1 record survived intact before Machine 2 even runs maintenance.
-    const s2Check = new DiscoveryStore(lastingStore);
+    const s2Check = openSnapshot(snapshot);
     try {
-      const surviving = s2Check.records().map((r) => (JSON.parse(r.body) as RunDiscoveryRecord).run_id);
+      const surviving = s2Check.store.records().map((r) => (JSON.parse(r.body) as RunDiscoveryRecord).run_id);
       expect(surviving).toEqual(['vm1-finished']);
-      expect(s2Check.receipts()).toHaveLength(2); // Run 1 finished + Run 3 leased
+      expect(s2Check.store.receipts()).toHaveLength(2); // Run 1 finished + Run 3 leased
     } finally {
       s2Check.close();
     }
@@ -951,12 +949,13 @@ describe('lasting private storage, scheduler maintenance and machine replacement
       PATH: process.env.PATH ?? '',
       HOME: vm2Home,
       HARNESS_DISCOVERY: 'on',
-      HARNESS_DISCOVERY_DIR: lastingStore,
       ...(canonical ? { HARNESS_DISCOVERY_SKILL: join(canonical, 'SKILL.md') } : {}),
     };
     if (canonical) {
-      const res = spawnSync(process.execPath, ['--no-install', join(ROOT, 'scripts', 'discovery', 'maintain.ts'), '--root', sharedResults, '--now', '2026-12-21T09:30:00Z'], { cwd: ROOT, encoding: 'utf8', env: cliEnv });
+      const res = spawnSync(process.execPath, ['--no-install', join(ROOT, 'scripts', 'discovery', 'maintain.ts'), '--snapshot', snapshot, '--root', sharedResults, '--now', '2026-12-21T09:30:00Z'], { cwd: ROOT, encoding: 'utf8', env: cliEnv });
       expect(res.status).toBe(0);
+      const saved = openSnapshot(snapshot);
+      try { expect(saved.store.records()).toHaveLength(3); } finally { saved.close(); }
       const out = JSON.parse(res.stdout) as { reconciled: { analysed: number; queued: string[] }; drained: { jobs: string[] }; weekly: { ran: boolean; week: string; path: string; sha256: string; findings: number; recurring: number } };
       expect(out.reconciled.analysed).toBe(1); // vm1-finished already done
       expect(out.reconciled.queued).toEqual(['vm1-expired-lease', 'vm1-unrecovered']); // expired-lease + unrecovered both seen; duplicate job prevented by accept()
@@ -968,9 +967,9 @@ describe('lasting private storage, scheduler maintenance and machine replacement
       expect(exported.findings[0]!.recurring).toBe(true);
       expect(statSync(out.weekly.path).mode & 0o777).toBe(0o600);
     } else {
-      const s2 = new DiscoveryStore(lastingStore, () => Date.parse('2026-12-21T09:30:00Z'));
+      const s2 = openSnapshot(snapshot);
       try {
-        const out = runMaintenance({ store: s2, roots: [sharedResults], now: Date.parse('2026-12-21T09:30:00Z'), policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+        const out = runMaintenance({ store: s2.store, exportDir: join(drive, 'exports'), roots: [sharedResults], now: Date.parse('2026-12-21T09:30:00Z'), policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
         expect(out.reconciled.analysed).toBe(1);
         expect(out.reconciled.queued).toEqual(['vm1-expired-lease', 'vm1-unrecovered']);
         expect(out.drained?.jobs).toEqual(['committed', 'committed']);
@@ -1019,5 +1018,50 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect(fromA.drained?.jobs).toEqual(['committed']);
     expect(s.finding(EFFORT)?.state).toBe('active');
     expect(fromA.weekly).toMatchObject({ ran: true, findings: 1 });
+  });
+
+  test('two machines saving at once keep both states, one file each', () => {
+    const home = fresh('two-home'), states = [fresh('vm-a'), fresh('vm-b')];
+    mkdirSync(join(home, '.capy', 'drive', 'project-evals'), { recursive: true });
+    expect(machineSnapshot(fresh('no-drive'), fresh('empty-home'))).toBeNull();
+    const [a, b] = states.map((dir) => store(dir)) as [DiscoveryStore, DiscoveryStore];
+    put(a, wasteful('only-on-a')); put(b, wasteful('only-on-b'));
+    work(a); work(b);
+    const files = states.map((dir) => machineSnapshot(dir, home)!) as [string, string];
+    expect(new Set(files).size).toBe(2);
+    expect(machineSnapshot(states[0]!, home)).toBe(files[0]);
+    publishSnapshot(a, files[0]); publishSnapshot(b, files[1]);
+    const runs = files.map((f) => { const c = openSnapshot(f); try { return c.store.records().map((r) => (JSON.parse(r.body) as RunDiscoveryRecord).run_id); } finally { c.close(); } });
+    expect(runs).toEqual([['only-on-a'], ['only-on-b']]);
+    for (const f of files) expect(statSync(f).mode & 0o777).toBe(0o600);
+  });
+
+  test('a snapshot another writer replaced, or a damaged one, is never overwritten', () => {
+    const file = join(fresh('snap'), 'nightly.sqlite'), first = openSnapshot(file);
+    put(first.store, wasteful('snap-1')); first.publish(); first.close();
+    const slow = openSnapshot(file), fast = openSnapshot(file);
+    try {
+      put(fast.store, wasteful('snap-fast')); fast.publish();
+      const newer = sha256(readFileSync(file));
+      put(slow.store, wasteful('snap-slow'));
+      expect(() => slow.publish()).toThrow('changed while this job ran');
+      expect(sha256(readFileSync(file))).toBe(newer);
+    } finally { slow.close(); fast.close(); }
+    writeFileSync(file, 'not a database, but long enough to be read as one'.repeat(40));
+    const damaged = sha256(readFileSync(file));
+    expect(() => openSnapshot(file)).toThrow();
+    expect(sha256(readFileSync(file))).toBe(damaged);
+  });
+
+  test('a run that was read and measured nothing stays unknown and is not analysed again every night', () => {
+    const root = fresh('honest-unknown'), s = store();
+    makeRun({ runId: 'no-usage', dir: join(root, 'no-usage'), arms: { alpha: tasks(3, { requests: 3, usage: null }) } });
+    const night = (now: number) => runMaintenance({ store: s, roots: [root], now, policy: () => policy(), skill: () => ({ sha256: SKILL_SHA256 }), enabled: () => true });
+    const mon = Date.parse('2026-12-21T09:30:00Z');
+    expect(night(mon).drained?.jobs).toEqual(['unknown']);
+    const before = s.records();
+    const again = night(mon + 86_400_000);
+    expect(again.reconciled).toMatchObject({ queued: [], pending: [], analysed: 1 });
+    expect(s.records()).toEqual(before);
   });
 });

@@ -158,8 +158,7 @@ finish() {
   fi
   if [ "$worst" != OK ]; then printf 'CANARY_ALERT_BEGIN\n'; cat "$out/alert.md"; printf 'CANARY_ALERT_END\n'; else cat "$out/alert.md"; fi
   if [ "$mode" = nightly ] && [ "$fake" -eq 0 ] && [ "$locked" -eq 1 ] && [ "${HARNESS_DISCOVERY:-on}" != off ] && [ -n "$drive" ] && [ -f "$root/scripts/discovery/maintain.ts" ]; then
-    HARNESS_DISCOVERY_DIR="${HARNESS_DISCOVERY_DIR:-$drive/discovery}" \
-      timeout 120 bun "$root/scripts/discovery/maintain.ts" --now "$now" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
+    timeout 120 bun "$root/scripts/discovery/maintain.ts" --snapshot "$drive/discovery/nightly.sqlite" --now "$now" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
   fi
   case $worst in BROKEN) exit 10 ;; INCOMPLETE) exit 30 ;; *) exit 0 ;; esac
 }

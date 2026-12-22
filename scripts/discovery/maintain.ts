@@ -1,18 +1,21 @@
 #!/usr/bin/env bun
 // Nightly recovery and weekly private export on an existing scheduler (no new daemon, no recursive dispatch, no public filing).
 // Runs reconciliation across results roots, drains pending work synchronously in this process so a short-lived scheduled machine
-// never kills a background worker mid-commit, and writes one atomic private weekly digest per ISO week into the lasting state directory.
+// never kills a background worker mid-commit, and writes one atomic private weekly digest per ISO week.
 //
-//   bun scripts/discovery/maintain.ts [--root <dir> ...] [--limit <n>] [--backfill] [--dry-run]
+//   bun scripts/discovery/maintain.ts [--snapshot <file>] [--root <dir> ...] [--limit <n>] [--backfill] [--dry-run]
 //       [--export-dir <dir>] [--scope <scope>] [--audience <audience>] [--weekly-day <1..7>] [--force-weekly] [--now <iso>]
 //
+// --snapshot: the lasting copy of the nightly state. The job works on a local copy of it, saves it back in one rename and puts exports beside
+// it, so any machine can take over. Without it the job uses this machine's own state directory.
 // --weekly-day: ISO weekday in UTC (1 = Monday .. 7 = Sunday, default 1). On any tick on or after that weekday in the current ISO week,
 // if <export-dir>/<YYYY-Www>.json does not yet exist, it is written atomically alongside latest.json; later ticks in the same week skip it.
 // Exit codes: 0; 1 when a run was unreadable, a job failed for good, or a due weekly export had no cleared policy; 2 on a usage error.
 import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { assertPrivateTarget, consumerEnabled, isEphemeralPath, SCOPE, stateDir, writePrivateAtomic } from '../../runner/discovery/enqueue.ts';
 import { loadPolicy, type Policy } from '../../runner/discovery/policy.ts';
+import { openSnapshot } from '../../runner/discovery/snapshot.ts';
 import { DiscoveryStore } from '../../runner/discovery/store.ts';
 import { drain, type DrainOptions, type DrainResult } from '../../runner/discovery/worker.ts';
 import { reconcile, type Reconciled } from './reconcile-nightly.ts';
@@ -116,16 +119,17 @@ export function runMaintenance(o: MaintenanceOptions): MaintenanceResult {
 
 if (import.meta.main) {
   const roots: string[] = [];
-  let limit: number | undefined, exportDir: string | undefined, scope: string | undefined, audience: string | undefined, weeklyDay = 1;
+  let snapshot: string | undefined, limit: number | undefined, exportDir: string | undefined, scope: string | undefined, audience: string | undefined, weeklyDay = 1;
   let dryRun = false, backfill = false, forceWeekly = false, now = Date.now();
   const args = process.argv.slice(2);
   const usage = () => {
-    console.error('usage: bun scripts/discovery/maintain.ts [--root <dir> ...] [--limit <n>] [--backfill] [--dry-run] [--export-dir <dir>] [--scope <scope>] [--audience <audience>] [--weekly-day <1..7>] [--force-weekly] [--now <iso>]');
+    console.error('usage: bun scripts/discovery/maintain.ts [--snapshot <file>] [--root <dir> ...] [--limit <n>] [--backfill] [--dry-run] [--export-dir <dir>] [--scope <scope>] [--audience <audience>] [--weekly-day <1..7>] [--force-weekly] [--now <iso>]');
     process.exit(2);
   };
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--root' && args[i + 1]) roots.push(args[++i]!);
+    else if (a === '--snapshot' && args[i + 1]) snapshot = resolve(args[++i]!);
     else if (a === '--limit' && /^\d+$/.test(args[i + 1] ?? '')) limit = Number(args[++i]);
     else if (a === '--export-dir' && args[i + 1]) exportDir = args[++i]!;
     else if (a === '--scope' && args[i + 1]) scope = args[++i]!;
@@ -138,14 +142,14 @@ if (import.meta.main) {
     else usage();
   }
   const repo = resolve(import.meta.dir, '..', '..');
-  const dir = stateDir();
   // Use wall clock for lease fencing so a past --now (e.g. canary start time) never mints already-expired leases.
-  const store = new DiscoveryStore(dir);
+  const copy = snapshot ? openSnapshot(snapshot) : null, store = copy?.store ?? new DiscoveryStore(stateDir());
   try {
     const out = runMaintenance({
       store,
       roots: roots.length ? roots : [join(repo, 'docs', 'benchmarks'), join(repo, 'results')],
-      exportDir,
+      exportDir: exportDir ?? (snapshot ? join(dirname(snapshot), 'exports', 'weekly') : undefined),
+      ...(snapshot ? { enabled: () => consumerEnabled(dirname(snapshot!)) } : {}),
       scope,
       audience,
       weeklyDay,
@@ -155,11 +159,12 @@ if (import.meta.main) {
       backfill,
       now,
     });
-    console.log(JSON.stringify(out, null, 1));
+    if (!dryRun) copy?.publish();
+    console.log(JSON.stringify({ ...out, ...(snapshot ? { state_dir: dirname(snapshot), ephemeral_state_dir: isEphemeralPath(snapshot) } : {}) }, null, 1));
     const failed = (out.status.failed as unknown[]).length > 0;
     const weeklyBlocked = out.weekly.skipped_reason === 'audience_or_policy_unavailable';
-    process.exit(out.reconciled.unreadable.length || failed || weeklyBlocked ? 1 : 0);
+    process.exitCode = out.reconciled.unreadable.length || failed || weeklyBlocked ? 1 : 0;
   } finally {
-    store.close();
+    if (copy) copy.close(); else store.close();
   }
 }

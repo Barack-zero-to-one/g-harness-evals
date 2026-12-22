@@ -27,14 +27,23 @@ Two setups on one model where one needs at least twice the model requests on mos
 | `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. `consumer on` resumes. |
 | `bun scripts/discovery/reconcile-nightly.ts [--drain]` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. `--drain` finishes the queue in-process before exiting. |
 | `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Atomically export the findings the common audience may read, for the weekly comparison across suites (refuses symlinks and paths inside the checkout). |
-| `bun scripts/discovery/maintain.ts` | Nightly recovery (`reconcile` + synchronous `drain`) and once-per-ISO-week private export into `<state>/exports/weekly/`, invoked non-fatally at the end of nightly `scripts/canary/run.sh` when a lasting drive directory is given. |
+| `bun scripts/discovery/maintain.ts [--snapshot <file>]` | Nightly recovery (`reconcile` and a synchronous `drain`) and one private export per ISO week. With `--snapshot` it works on a local copy of that file, saves it back and puts exports beside it. |
 | `bun scripts/corrections/notify-discovery.ts --results <dir> --kind correction` | Report a correction; `invalidation` (with `--reason`) withdraws a run; `retrospective` reads a past one. |
+
+## Where the state lasts
+
+SQLite's lock holds between processes on one machine. A synced drive settles two machines' writes to one file by keeping one of them, so the live database never sits on a drive. Whole-file snapshots do:
+
+- An ordinary run saves `<project drive>/discovery/machines/<id>.sqlite`, one file per machine, when it ends and again when its analysis finishes. With no project drive mounted, the state stays on that machine only.
+- The nightly job keeps `<drive dir>/discovery/nightly.sqlite` and refuses to replace a copy that changed while it ran. A `consumer-disabled` file beside it switches the nightly job off.
+
+The nightly job reads results directories, not the per-machine snapshots, so a run whose results it cannot reach is missing from the weekly export. `scripts/canary/run.sh` calls it at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
 
 ## Settings
 
 | Variable | Meaning |
 |---|---|
 | `HARNESS_DISCOVERY` | `on` (the default), `enqueue-only` or `off`. The test suite sets `off`. |
-| `HARNESS_DISCOVERY_DIR` | The lasting private state directory. When unset, defaults to a mounted persistent project drive's `discovery/` folder when present, else `$XDG_STATE_HOME` or `~/.local/state/harness-evals/discovery`. Always refuses paths inside the checkout (including through symlinks) and symlinks as the target; default resolution also refuses ephemeral scratch (`/tmp`, `~/.capy/work`). |
+| `HARNESS_DISCOVERY_DIR` | The live private state directory, on local disk; default `$XDG_STATE_HOME` or `~/.local/state/harness-evals/discovery`. Paths inside the checkout, on a synced drive (`~/.capy/drive`) or through a symlink are refused, and the default is refused in ephemeral scratch. Setting it turns off the automatic snapshot. |
 | `HARNESS_DISCOVERY_SKILL` | Path of the canonical `SKILL.md`; default the copy on a mounted drive. Without the pinned bytes a job waits, listed under gaps. |
 | `HARNESS_DISCOVERY_POLICY` | Producers and audiences per scope; default `policy.json` here. An unreadable policy stops every claim, commit, delivery and read. |

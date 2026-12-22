@@ -63,6 +63,7 @@ export function reconcile(store: DiscoveryStore, roots: string[], o: { limit?: n
         if (!room()) { r.pending.push(id); continue; }
         if (o.dryRun) { r.queued.push(id); continue; }
         if (store.requeueUnknown(rev, generation, dir, new Date(now + 14 * 86_400_000).toISOString())) { r.queued.push(id); continue; }
+        if (!o.backfill) { r.analysed += 1; continue; }
       }
       if (!room()) { r.pending.push(id); continue; }
       if (o.dryRun) { r.queued.push(id); continue; }

@@ -16,7 +16,8 @@ import { analyze, type AnalystOutput } from './analyst.ts';
 import { blindRun, isWithheld, readManifest, runDigests, safeToken, type BlindRun, type RunManifest } from './evidence.ts';
 import { codeSha, consumerEnabled, setConsumer, stateDir } from './enqueue.ts';
 import { loadPolicy, type Policy } from './policy.ts';
-import { DiscoveryStore, type Claim, type Job, type NewContribution } from './store.ts';
+import { publishSnapshot } from './snapshot.ts';
+import { DiscoveryStore, RESULTS_ELSEWHERE, type Claim, type Job, type NewContribution } from './store.ts';
 
 /** The canonical skill's bytes, checked against the pin: HARNESS_DISCOVERY_SKILL, or the copy a mounted drive holds. Never a copy
  *  from this repository, which has none. */
@@ -70,8 +71,8 @@ export function drain(o: DrainOptions): DrainResult {
     try {
       const claim = store.claim(job.claim_key)!, dir = store.resultsDirOf(claim);
       const manifest = readManifest(dir), before = runDigests(dir);
-      const gap = Date.parse(job.retention_expires_at) <= now() ? 'the retention window ended before the analysis'
-        : !manifest || !before ? 'the results are no longer on this machine'
+      const gap = !manifest || !before ? RESULTS_ELSEWHERE
+        : Date.parse(job.retention_expires_at) <= now() ? 'the retention window ended before the analysis'
         : before.evidence !== claim.evidence_digest ? 'the results changed after they were claimed, with no correction event'
         : isWithheld(manifest) ? 'sealed or private results stay with their custodian and were not opened'
         : null;
@@ -126,6 +127,7 @@ if (import.meta.main) {
   if (cmd === 'show' && !loadPolicy().available) { console.error('discovery: no readable policy, so no record is shown; fix: HARNESS_DISCOVERY_POLICY'); process.exit(1); }
   const store = new DiscoveryStore(stateDir());
   if (cmd === 'drain') console.log(JSON.stringify(drain({ store, autonomous: process.argv.includes('--autonomous') })));
+  if (cmd === 'drain' && process.env.HARNESS_DISCOVERY_SNAPSHOT) publishSnapshot(store, process.env.HARNESS_DISCOVERY_SNAPSHOT);
   if (cmd === 'show') for (const r of store.records()) { const body = JSON.parse(r.body) as RunDiscoveryRecord; if (!arg || body.run_id === arg) console.log(JSON.stringify(body, null, 2)); }
   const status = store.status();
   if (cmd !== 'show') console.log(JSON.stringify(status, null, 1));

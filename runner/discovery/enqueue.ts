@@ -3,7 +3,8 @@
 // and notifyTerminal never throws: a discovery fault costs the run one log line, and the nightly reconciliation finds the run again.
 //
 // HARNESS_DISCOVERY: "on" (the default), "enqueue-only" (events are kept, no worker starts; the rollback switch) or "off".
-// HARNESS_DISCOVERY_DIR: the lasting private state directory (default a mounted project drive's discovery/ folder, else $XDG_STATE_HOME or ~/.local/state/harness-evals/discovery; never inside the checkout or ephemeral scratch).
+// HARNESS_DISCOVERY_DIR: the live private state directory on local disk (default $XDG_STATE_HOME or ~/.local/state/harness-evals/discovery; never inside the checkout or on a synced drive).
+// With the default directory and a mounted project drive, each run also saves a lasting snapshot there (snapshot.ts).
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
@@ -11,6 +12,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
 import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
+import { machineSnapshot, publishSnapshot } from './snapshot.ts';
 import { DiscoveryStore } from './store.ts';
 
 export const SCOPE = 'org-internal';
@@ -59,7 +61,7 @@ export function assertPrivateTarget(target: string, kind: 'directory' | 'file', 
 }
 
 /** Write a private file atomically (0700 on newly created parent, 0600 file, fsync + rename), refusing symlinks and paths inside the checkout. */
-export function writePrivateAtomic(filePath: string, content: string, repo = REPO): string {
+export function writePrivateAtomic(filePath: string, content: string | Uint8Array, repo = REPO): string {
   const abs = assertPrivateTarget(filePath, 'file', repo);
   const parent = assertPrivateTarget(dirname(abs), 'directory', repo);
   const parentExisted = existsSync(parent);
@@ -71,7 +73,7 @@ export function writePrivateAtomic(filePath: string, content: string, repo = REP
   const fd = openSync(tmp, 'wx', 0o600);
   let closed = false;
   try {
-    const buf = Buffer.from(content, 'utf8');
+    const buf = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
     for (let off = 0; off < buf.length;) {
       const n = writeSync(fd, buf, off, buf.length - off);
       if (n <= 0) throw new Error('short write while saving private discovery file');
@@ -91,7 +93,7 @@ export function writePrivateAtomic(filePath: string, content: string, repo = REP
   return abs;
 }
 
-function mountedProjectDrive(home: string): string | null {
+export function mountedProjectDrive(home: string): string | null {
   const drives = join(home, '.capy', 'drive');
   if (!existsSync(drives) || lstatSync(drives).isSymbolicLink()) return null;
   for (const name of readdirSync(drives).sort()) {
@@ -109,11 +111,11 @@ export const discoveryMode = (): 'on' | 'enqueue-only' | 'off' => { const m = pr
 
 export function stateDir(env: NodeJS.ProcessEnv = process.env, home = homedir(), repo = REPO): string {
   const explicit = env.HARNESS_DISCOVERY_DIR?.trim();
-  if (explicit) return assertPrivateTarget(explicit, 'directory', repo);
-  const drive = mountedProjectDrive(home);
-  const candidate = drive ? join(drive, 'discovery') : join(env.XDG_STATE_HOME || join(home, '.local', 'state'), 'harness-evals', 'discovery');
-  const abs = assertPrivateTarget(candidate, 'directory', repo);
-  if (isEphemeralPath(abs, home)) {
+  const abs = assertPrivateTarget(explicit || join(env.XDG_STATE_HOME || join(home, '.local', 'state'), 'harness-evals', 'discovery'), 'directory', repo);
+  if (isInside(realOrResolved(abs), realOrResolved(join(home, '.capy', 'drive')))) {
+    throw new Error('the live discovery database cannot sit on a synced drive, where two machines can overwrite each other; fix: point HARNESS_DISCOVERY_DIR at local disk');
+  }
+  if (!explicit && isEphemeralPath(abs, home)) {
     throw new Error('the default discovery state directory is in ephemeral scratch; fix: set HARNESS_DISCOVERY_DIR to a lasting private directory outside the checkout and scratch');
   }
   return abs;
@@ -165,10 +167,10 @@ export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
 }
 
 /** Start the worker and leave it. It gets the paths it needs and no provider key. */
-export function startWorker(dir: string): void {
+export function startWorker(dir: string, snapshot: string | null = null): void {
   const env: Record<string, string> = {};
   for (const k of ['PATH', 'HOME', 'XDG_STATE_HOME', 'HARNESS_DISCOVERY', 'HARNESS_DISCOVERY_POLICY', 'HARNESS_DISCOVERY_SKILL']) if (process.env[k]) env[k] = process.env[k]!;
-  const child = spawn(process.execPath, ['--no-install', join(import.meta.dir, 'worker.ts'), 'drain', '--autonomous'], { cwd: REPO, env: { ...env, HARNESS_DISCOVERY_DIR: dir }, detached: true, stdio: 'ignore' });
+  const child = spawn(process.execPath, ['--no-install', join(import.meta.dir, 'worker.ts'), 'drain', '--autonomous'], { cwd: REPO, env: { ...env, HARNESS_DISCOVERY_DIR: dir, ...(snapshot ? { HARNESS_DISCOVERY_SNAPSHOT: snapshot } : {}) }, detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
 }
@@ -179,10 +181,16 @@ export function notifyDiscovery(resultsDir: string, o: Omit<EnqueueOptions, 'sto
   try {
     const dir = stateDir();
     const store = new DiscoveryStore(dir);
-    let e: Enqueued;
-    try { e = enqueueRun(resultsDir, { ...o, store }); } finally { store.close(); }
+    let e: Enqueued, snapshot: string | null = null;
+    try {
+      e = enqueueRun(resultsDir, { ...o, store });
+      if (!process.env.HARNESS_DISCOVERY_DIR?.trim()) try {
+        snapshot = machineSnapshot(dir);
+        if (snapshot) publishSnapshot(store, snapshot);
+      } catch (err) { log(`discovery: the lasting snapshot was not saved (${err instanceof Error ? err.message : String(err)}); the event is kept on this machine`); }
+    } finally { store.close(); }
     const consumer = consumerEnabled(dir);
-    if (consumer) startWorker(dir);
+    if (consumer) startWorker(dir, snapshot);
     log(`discovery: ${o.kind} of ${e.run_id} ${e.duplicate ? 'already queued' : 'queued'} as ${e.revision}${consumer ? '' : ' (consumer off; the event is kept)'}`);
     return e;
   } catch (err) {

@@ -14,6 +14,8 @@ import type { Policy } from './policy.ts';
 
 export const MAX_ATTEMPTS = 3;
 export const LEASE_MS = 10 * 60_000;
+/** The gap of a run whose results were not where the registry said: the one unknown that finding them again settles. */
+export const RESULTS_ELSEWHERE = 'the results are no longer on this machine';
 
 export interface Revision { scope: string; suite: SuiteId; run_id: string; seq: number; revision: string; manifest_digest: string; evidence_digest: string; verdict_digest: string; results_dir: string; created_at: string; base: string; trials: string; traces: string }
 export interface Claim { claim_key: string; scope: string; suite: SuiteId; run_id: string; revision: string; seq: number; evidence_digest: string; verdict_digest: string; active_job: number | null; invalidated: string | null }
@@ -65,12 +67,14 @@ export class DiscoveryStore {
       if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
     }
     this.db = new Database(file, { create: true });
-    // Single-file rollback journal with FULL sync: every commit lands in discovery.sqlite with no -wal/-shm sidecars that can desync across mounts or machine replacement.
+    // Single-file rollback journal with FULL sync: every commit lands in discovery.sqlite with no -wal/-shm sidecars.
     this.db.exec('PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL;');
     this.db.exec(SCHEMA);
     chmodSync(file, 0o600);
   }
   close() { this.db.close(); }
+  /** Run fn while no other process on this machine can write. */
+  exclusive<T>(fn: () => T): T { return this.tx(fn); }
 
   private tx<T>(fn: () => T): T { return this.db.transaction(fn).immediate(); }
   private all<T>(sql: string, ...args: Array<string | number | null>): T[] { return this.db.query(sql).all(...args) as T[]; }
@@ -352,12 +356,14 @@ export class DiscoveryStore {
   analysed(r: Revision, generation: string): boolean {
     return this.hasCompleted(r, generation) || !!this.one("SELECT 1 FROM jobs WHERE claim_key=? AND generation=? AND state='unknown'", claimKeyOf(r.scope, r.suite, r.run_id, r.revision), generation);
   }
-  /** Requeue an unknown job when matching non-withheld results are found on disk (e.g. another machine drained a shared store while results were local to the producer). */
+  /** Requeue a job that ended unknown only because its results were not on the machine that read it. Any other unknown stands. */
   requeueUnknown(r: Revision, generation: string, resultsDir: string, retentionExpiresAt: string): boolean {
     const key = claimKeyOf(r.scope, r.suite, r.run_id, r.revision);
     return this.tx(() => {
       const c = this.claim(key);
       if (!c || c.invalidated) return false;
+      const held = this.one<{ body: string }>("SELECT r.body FROM records r JOIN jobs j ON j.job_id=r.job_id WHERE j.claim_key=? AND j.generation=? AND j.state='unknown'", key, generation);
+      if (!held || !(JSON.parse(held.body) as RunDiscoveryRecord).evidence_gaps.includes(RESULTS_ELSEWHERE)) return false;
       const changed = this.run("UPDATE jobs SET state='queued', attempts=0, last_error=NULL, lease_until=NULL, retention_expires_at=? WHERE claim_key=? AND generation=? AND state='unknown'", retentionExpiresAt, key, generation);
       if (changed > 0 && r.results_dir !== resultsDir) {
         this.run('UPDATE revisions SET results_dir=? WHERE scope=? AND suite=? AND run_id=? AND seq=?', resultsDir, r.scope, r.suite, r.run_id, r.seq);
