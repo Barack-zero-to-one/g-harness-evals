@@ -114,9 +114,9 @@ describe('failed and timed-out runs', () => {
   test('a run the provider or our machine broke is listed as not scored, and what it spent still counts', () => {
     const release = study({ stages: { quick: { tasks: TASKS, tries: 2 }, full: { tasks: TASKS, tries: 2 } } });
     const rows = recordStage(release, 'quick', recorded.join('\n'), { at: AT, replayOf: RECORDED });
-    const lost = recorded.map((l) => JSON.parse(l)).filter((t) => t.grade === 'n/a' && t.termination !== 'harness_error');
+    const lost = recorded.map((l) => JSON.parse(l)).filter((t) => t.cell === 'neon-openclaw' && t.grade !== 'pass' && ['model_error', 'infra_error'].includes(t.termination));
     expect(lost.length).toBeGreaterThan(0);
-    expect(rows.filter((r) => r.outcome === 'not_scored')).toHaveLength(lost.length);
+    expect(rows.filter((r) => r.setup === 'neon-openclaw' && r.outcome === 'not_scored')).toHaveLength(lost.length);
     const s = summarize(release.plan(), rows)[1]!;
     const mine = recorded.map((l) => JSON.parse(l)).filter((t) => t.cell === 'neon-openclaw');
     expect([s.planned, s.ran, s.not_scored]).toEqual([12, 12 - lost.length, lost.length]);
