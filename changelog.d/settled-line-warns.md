@@ -1,1 +1,0 @@
-- A report with no `Settled` line shows a warning in CI instead of failing it, because the line can be added after the merge. Every other plan and report problem still fails. `SETTLED_BLOCKS` in `runner/prereg/practices.ts` makes it fail again.
