@@ -214,6 +214,7 @@ describe('one record per run', () => {
     expect(runKeyOf('/x/docs/benchmarks/a/results/merged', 'run')).toBe('run');
     expect(runKeyOf('/x/results/run', 'run')).toBe('run');
     expect(runKeyOf('/x/docs/benchmarks/a/results/shards/s01', 'run')).toBe('run:shards:s01');
+    expect(runKeyOf('/x/docs/benchmarks/a/pilot/pilot-told', 'run')).toBe('run:pilot-told');
     expect(runKeyOf('/x/docs/benchmarks/a/results-acl', 'run')).toBe('run:results-acl');
   });
 });
@@ -467,6 +468,23 @@ describe('the switch, the nightly check and the corrections command', () => {
     writeFileSync(join(missed, 'trials.jsonl'), readFileSync(join(missed, 'trials.jsonl'), 'utf8').replace('"pass"', '"fail"'));
     expect(reconcile(s, [root], { now }).changed).toEqual(['missed']);
     expect(work(s).events).toEqual(['conflicting_evidence_digest']);
+  });
+  test('nightly: a shard beside its merged run is not counted again, and two shards alone are one run in the weekly handoff', () => {
+    const root = fresh('root'), s = store();
+    const merged = wasteful('sharded', { dir: join(root, 'a', 'results', 'merged') });
+    wasteful('sharded', { dir: join(root, 'a', 'results', 'shards', 's01') });
+    for (const shard of ['s01', 's02']) {
+      const dir = wasteful('split', { dir: join(root, 'b', 'results', 'shards', shard) });
+      for (const f of ['manifest.json', 'trials.jsonl']) writeFileSync(join(dir, f), readFileSync(join(dir, f), 'utf8').replaceAll('/r1"', `/${shard}"`));
+    }
+    expect(reconcile(s, [root])).toMatchObject({ scanned: 4, covered: ['sharded:shards:s01'], queued: ['sharded', 'split:shards:s01', 'split:shards:s02'] });
+    work(s);
+    expect(s.finding(EFFORT)!.support_count).toBe(3);
+    const weekly = () => weeklyHandoff(s, policy(), SCOPE, 'factory-evals', 0)!.findings.map((f) => f.recurring);
+    expect(weekly()).toEqual([true]);
+    put(s, merged, { kind: 'invalidation', producer: PRODUCERS.corrections, reason: 'withdrawn' });
+    work(s);
+    expect([s.finding(EFFORT)!.support_count, weekly()]).toEqual([2, [false]]);
   });
   test('the corrections command queues a correction and a withdrawal, and refuses a withdrawal with no reason', () => {
     const state = fresh('state'), dir = wasteful('by-command');

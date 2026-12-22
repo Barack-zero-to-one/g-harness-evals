@@ -44,11 +44,11 @@ export const readTrials = (resultsDir: string): TrialRecord[] => {
 };
 
 /** The id discovery keeps a results directory under: the manifest's run id, plus the part of the path below results/ that
- *  tells a shard or a second reading from the run itself (shards of one run share its manifest). */
+ *  tells a shard or a second reading from the run itself (shards of one run share its manifest); outside results/, plus its folder. */
 export function runKeyOf(resultsDir: string, runId: string): string {
   const parts = resolve(resultsDir).split(sep);
   const at = parts.findLastIndex((p) => p === 'results' || p.startsWith('results-'));
-  const below = at < 0 ? [] : parts.slice(at).filter((p) => p !== 'results' && p !== 'merged' && p !== runId);
+  const below = parts.slice(at < 0 ? -1 : at).filter((p) => p !== 'results' && p !== 'merged' && p !== runId);
   return [runId, ...below].join(':').replace(/[^A-Za-z0-9._:-]+/g, '-').slice(0, 128);
 }
 

@@ -1,0 +1,41 @@
+# Discovery: what a finished run shows about the product
+
+A run answers its research question in `trials.jsonl`. This adapter reads the same results once more, after the run has ended, and writes a second, private record: work the agent did that a better product would remove. It follows the shared `eval-feature-finding` skill. The skill's text and the event and record contract live with the skill, outside this repository; `contract.ts` pins the skill's size and sha256 and repeats the contract's field names and key formats.
+
+It never changes a grade. The runner calls it after its last write, a fault in it costs the run one log line, and the worker checks the digest of the grade files before every commit.
+
+## What happens
+
+1. `runner/run.ts run` ends, or stops early. `notifyTerminal` (`enqueue.ts`) registers the results' revision and digests and stores one pending event. A corrected run does the same through `scripts/regrade.ts` or `scripts/corrections/notify-discovery.ts`.
+2. A worker process starts by itself, with no provider key (`worker.ts`). It checks the event against the policy and the registry, claims (scope, suite, run, revision) and takes a job under a fenced lease.
+3. The analyst (`analyst.ts`) gets the trials without grades, task names, replies or error text, and proposes findings. It calls no model.
+4. One transaction (`store.ts`) replaces this run's earlier support, rebuilds the findings it touched and queues a message for each audience that may read them.
+
+A finding stays while any run supports it and is withdrawn when none does. Missing or expired evidence is recorded as unknown and withdraws nothing. Results that changed with no correction event are quarantined.
+
+## What it looks for
+
+Two setups on one model where one needs at least twice the model requests on most shared tasks; attempts at one task that differ twofold in length; completed trials that lost a model call, a turn or a planned turn; context sent again outside the provider cache; and one read repeated with no write in between. The last needs the world's event log beside the results. The thresholds are in `analyst.ts`, fixed before the first historical run was read. Every finding is a hypothesis with a check that could disprove it, never a confirmed defect.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `bun runner/discovery/worker.ts status` | Counts by state, failed jobs, quarantine. |
+| `bun runner/discovery/worker.ts show [<run id>]` | The discovery records. |
+| `bun runner/discovery/worker.ts drain` | Work through pending events now. |
+| `bun runner/discovery/worker.ts consumer off` | The rollback switch: events are still kept, nothing is analysed. `consumer on` resumes. |
+| `bun scripts/discovery/reconcile-nightly.ts` | Queue every finished run that has no analysis; list incomplete, changed and unreadable ones. |
+| `bun scripts/discovery/weekly-synthesis.ts --out <file>` | Export the findings the common audience may read, for the weekly comparison across suites. |
+| `bun scripts/corrections/notify-discovery.ts --results <dir> --kind correction` | Report a correction; `invalidation` (with `--reason`) withdraws a run; `retrospective` reads a past one. |
+
+Nothing in this repository schedules the nightly and weekly commands.
+
+## Settings
+
+| Variable | Meaning |
+|---|---|
+| `HARNESS_DISCOVERY` | `on` (the default), `enqueue-only` or `off`. The test suite sets `off`. |
+| `HARNESS_DISCOVERY_DIR` | The private state directory; default `~/.local/state/harness-evals/discovery`. It must be outside the checkout. |
+| `HARNESS_DISCOVERY_SKILL` | Path of the canonical `SKILL.md`; default the copy on a mounted drive. Without the pinned bytes a job waits, listed under gaps. |
+| `HARNESS_DISCOVERY_POLICY` | Producers and audiences per scope; default `policy.json` here. An unreadable policy stops every claim, commit, delivery and read. |

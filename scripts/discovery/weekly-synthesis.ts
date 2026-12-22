@@ -16,11 +16,14 @@ const FIELDS = ['kind', 'status', 'state', 'support_count', 'suites', 'counts', 
 
 export interface Handoff { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
 
+/** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */
+const runsOf = (f: Record<string, unknown>) => new Set((f.observed as Array<{ suite: string; run_id: string }>).map((o) => `${o.suite}|${o.run_id.split(':')[0]}`)).size;
+
 export function weeklyHandoff(store: DiscoveryStore, policy: Policy, scope: string, audience: string, now = Date.now()): Handoff | null {
   if (!policy.available || !policy.scopes.get(scope)?.audiences.has(audience)) return null;
   const findings = store.view(scope, audience, policy).filter((v) => v.kind === 'upsert' && v.payload).map((v) => ({ id: v.finding_id, version: v.version, f: JSON.parse(v.payload!) as Record<string, unknown> }))
     .filter((v) => v.f.state === 'active')
-    .map((v) => ({ canonical_finding_id: v.id, version: v.version, recurring: Number(v.f.support_count) >= 2, ...Object.fromEntries(FIELDS.map((k) => [k, v.f[k]])) }))
+    .map((v) => ({ canonical_finding_id: v.id, version: v.version, recurring: runsOf(v.f) >= 2, ...Object.fromEntries(FIELDS.map((k) => [k, v.f[k]])) }))
     .sort((a, b) => Number(b.recurring) - Number(a.recurring) || (a.canonical_finding_id < b.canonical_finding_id ? -1 : 1));
   const body = { contract_version: CONTRACT_VERSION, skill_sha256: SKILL_SHA256, scope, audience, generated_at_utc: new Date(now).toISOString(), findings };
   return { ...body, sha256: sha256(canonicalJson(body)) };
