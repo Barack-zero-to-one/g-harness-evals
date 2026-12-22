@@ -13,7 +13,7 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { Manifest } from '../runner/run.ts';
 import { analyze } from '../runner/discovery/analyst.ts';
-import { SKILL_BYTES, SKILL_SHA256, SUITE, claimKeyOf, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
+import { SKILL_BYTES, SKILL_SHA256, SUITE, claimKeyOf, compareGenerations, contributionProblem, envelopeProblem, findingIdOf, generationOf, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from '../runner/discovery/contract.ts';
 import { PRODUCERS, SCOPE, enqueueRun, notifyTerminal, setConsumer, consumerEnabled } from '../runner/discovery/enqueue.ts';
 import { blindRun, readManifest, runKeyOf } from '../runner/discovery/evidence.ts';
 import { UNAVAILABLE, loadPolicy, parsePolicy, type Policy } from '../runner/discovery/policy.ts';
@@ -280,6 +280,30 @@ describe('leases, generations and support', () => {
     expect(work(s).jobs).toEqual(['committed']);
     expect(s.commit(old, { outcome: 'completed', verdict_after: null, contributions: [], channels: { record: { measured: 99, complete: true }, trace: { measured: 99, complete: true } }, record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: 'x', adapter_version: 'x', autonomous: false } })).toBe('superseded_generation');
     expect(s.finding(EFFORT)!.support_count).toBe(1);
+  });
+  test('an older generation queued again after a newer one changes nothing, and a newer one still lands after an older one finished', () => {
+    const s = store(), dir = wasteful(), { run_id } = put(s, dir), later = new Date(clock.t + 86_400_000).toISOString();
+    work(s, { adapterVersion: 'harness-adapter-1.0.10' });
+    const rev = s.latestRevision(SCOPE, SUITE, run_id)!, before = JSON.stringify([s.findings(), s.outbox(), s.records()]);
+    s.backfill(rev, generationOf('harness-adapter-1.0.9'), later);
+    expect(work(s, { adapterVersion: 'harness-adapter-1.0.9', analyst: (run) => ({ ...analyze(run), proposals: [] }) }).jobs).toEqual(['superseded_generation']);
+    expect(JSON.stringify([s.findings(), s.outbox(), s.records()])).toBe(before);
+
+    // The newer job was queued first, and its worker is still reading when the older one commits.
+    s.backfill(rev, generationOf('harness-adapter-1.2.0'), later);
+    const newer = s.lease()!;
+    s.backfill(rev, generationOf('harness-adapter-1.1.0'), later);
+    expect(work(s, { adapterVersion: 'harness-adapter-1.1.0' }).jobs).toEqual(['committed']);
+    const c = record(s).findings[0]!, channels = { record: { measured: 12, complete: true }, trace: { measured: 0, complete: false } };
+    expect(s.commit(newer, { outcome: 'completed', verdict_after: null, contributions: [{ channel: 'record', measured: 12, body: { ...c, analysis_generation: newer.generation } }], channels, record: record(s), policy: policy(), receipt: { code_sha: 'x', skill_sha256: SKILL_SHA256, adapter_version: 'x', autonomous: false } })).toBe('committed');
+    expect(s.finding(EFFORT)!.supporting_keys).toEqual([expect.stringContaining('harness-adapter-1.2.0')]);
+  });
+  test('generations compare as numbers, by skill and then adapter, and not at all without one', () => {
+    const g = (skill: string, adapter: string) => `${skill}+23f4e1c51e07+${adapter}`, sign = (a: string, b: string) => Math.sign(compareGenerations(a, b));
+    expect(sign(g('1.0.0', 'x-1.0.10'), g('1.0.0', 'x-1.0.9'))).toBe(1);
+    expect(sign(g('1.0.0', 'x-2.0.0'), g('1.1.0', 'x-1.0.0'))).toBe(-1);
+    expect(sign(g('1.0.0', 'x-1.1'), g('1.0.0', 'x-1.1.0'))).toBe(0);
+    expect(sign(g('1.0.0', 'old'), g('1.0.0', 'x-1.0.0'))).toBe(0);
   });
   test('lost tool-call logs do not withdraw a finding that came from them', () => {
     const s = store(), dir = quiet(undefined, { calls: ['a', 'a', 'a'] }), { run_id } = put(s, dir);

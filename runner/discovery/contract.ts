@@ -100,6 +100,19 @@ export function canonicalJson(value: unknown): string {
 }
 
 export const generationOf = (adapterVersion = ADAPTER_VERSION, skillSha = SKILL_SHA256): string => `${SKILL_VERSION}+${skillSha.slice(0, 12)}+${adapterVersion}`;
+
+/** Which of two generations is newer: above 0 when a is, by the skill's version and then by the number the adapter's version ends in.
+ *  0 when neither says (the same versions, or an adapter version with no number); the caller then goes by the order of the jobs. */
+export function compareGenerations(a: string, b: string): number {
+  const numbers = (g: string) => { const [skill, , ...adapter] = g.split('+'); return [skill ?? '', adapter.join('+')].map((v) => /(\d+(?:\.\d+)*)$/.exec(v)?.[1]?.split('.').map(Number) ?? null); };
+  const x = numbers(a), y = numbers(b);
+  for (let i = 0; i < x.length; i++) {
+    const p = x[i], q = y[i];
+    if (!p || !q) return 0;
+    for (let k = 0; k < Math.max(p.length, q.length); k++) if ((p[k] ?? 0) !== (q[k] ?? 0)) return (p[k] ?? 0) - (q[k] ?? 0);
+  }
+  return 0;
+}
 export const claimKeyOf = (scope: string, suite: SuiteId, runId: string, revision: string): string => `${scope}::claim::${suite}::${runId}::${revision}`;
 export const contributionKeyOf = (claimKey: string, generation: string, findingId: string): string => `${claimKey}::gen=${generation}::finding=${findingId}`;
 

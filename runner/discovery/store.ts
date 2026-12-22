@@ -8,7 +8,7 @@
 import { Database } from 'bun:sqlite';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { canonicalJson, claimKeyOf, contributionKeyOf, contributionProblem, envelopeProblem, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from './contract.ts';
+import { canonicalJson, claimKeyOf, compareGenerations, contributionKeyOf, contributionProblem, envelopeProblem, sha256, type FindingContribution, type RunDiscoveryRecord, type SuiteId, type TriggerEnvelope } from './contract.ts';
 import type { RunDigests } from './evidence.ts';
 import type { Policy } from './policy.ts';
 
@@ -184,7 +184,8 @@ export class DiscoveryStore {
       if (!a.policy.available || !scope) { this.run("UPDATE jobs SET state='queued', attempts=attempts-1, last_error='authorization_unavailable', lease_until=NULL WHERE job_id=?", j.job_id); return 'authorization_unavailable'; }
       if (c.invalidated) return end('cancelled', 'source_explicitly_invalidated');
       if (this.latestRevision(c.scope, c.suite, c.run_id)!.seq > c.seq) return end('superseded', 'superseded_revision');
-      if (c.active_job !== null && c.active_job > j.job_id) return end('superseded', 'superseded_generation');
+      // The newer generation stands, whichever was queued or finished last; job order decides only between equals.
+      if (c.active_job !== null && (compareGenerations(this.job(c.active_job)!.generation, j.generation) || c.active_job - j.job_id) > 0) return end('superseded', 'superseded_generation');
       if (a.verdict_after !== null && a.verdict_after !== c.verdict_digest) return end('refused', 'verdict_changed_since_claim');
       for (const n of a.contributions) {
         const p = contributionProblem(n.body, c, scope.audiences, a.policy.deny);
