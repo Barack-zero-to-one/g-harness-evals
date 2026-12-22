@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "cap_usd": 40,
+  "machines_usd": 1.5,
+  "draws": 20000,
+  "ratios": {
+    "software": {
+      "gpt-6.3-astra": [
+        1.67590149790856,
+        2.61635845663971
+      ],
+      "gemini-4-neon": [
+        4.304579016478374,
+        4.449004940355926
+      ],
+      "claude-opus-5-6": [
+        0.9,
+        1.25
+      ]
+    },
+    "assistant": {
+      "gpt-6.3-astra": [
+        1.2810760076811323,
+        2.054834643670031
+      ],
+      "gemini-4-neon": [
+        0.6589636661973703,
+        3.153092287099849
+      ],
+      "claude-opus-5-6": [
+        0.9,
+        1.25
+      ]
+    },
+    "native": {
+      "gpt-6.3-astra": [
+        2.5642338955758004,
+        2.767798709804872
+      ],
+      "gemini-4-neon": [
+        4.449004940355926,
+        5.368907153967087
+      ],
+      "claude-opus-5-6": [
+        1.1,
+        1.5620579867311075
+      ]
+    }
+  },
+  "openclaw_version_factor": [
+    0.8401115687565128,
+    1
+  ],
+  "medium_factor": [
+    0.6,
+    1
+  ],
+  "committed": {
+    "what": "batches 1 and 2 with machines",
+    "runs": 48,
+    "likely_usd": 31.54,
+    "high_usd": 39.82
+  },
+  "batches": [
+    {
+      "batch": 1,
+      "runs": 24,
+      "likely_usd": 13.29,
+      "high_usd": 18.2
+    },
+    {
+      "batch": 2,
+      "runs": 24,
+      "likely_usd": 16.71,
+      "high_usd": 20.9
+    },
+    {
+      "batch": 3,
+      "runs": 12,
+      "conditional": true,
+      "likely_usd": 8.27,
+      "high_usd": 8.78
+    }
+  ],
+  "parts": [
+    {
+      "part": "1 assistant medium claude-opus-5-6",
+      "likely_usd": 1.78,
+      "high_usd": 2.6
+    },
+    {
+      "part": "1 assistant medium gemini-4-neon",
+      "likely_usd": 3.08,
+      "high_usd": 5.81
+    },
+    {
+      "part": "1 assistant medium gpt-6.3-astra",
+      "likely_usd": 2.75,
+      "high_usd": 4.15
+    },
+    {
+      "part": "1 software medium claude-opus-5-6",
+      "likely_usd": 0.79,
+      "high_usd": 1.04
+    },
+    {
+      "part": "1 software medium gemini-4-neon",
+      "likely_usd": 3.25,
+      "high_usd": 4
+    },
+    {
+      "part": "1 software medium gpt-6.3-astra",
+      "likely_usd": 1.56,
+      "high_usd": 2.15
+    },
+    {
+      "part": "2 assistant high claude-opus-5-6",
+      "likely_usd": 2.24,
+      "high_usd": 3.02
+    },
+    {
+      "part": "2 assistant high gemini-4-neon",
+      "likely_usd": 3.94,
+      "high_usd": 6.98
+    },
+    {
+      "part": "2 assistant high gpt-6.3-astra",
+      "likely_usd": 3.47,
+      "high_usd": 4.87
+    },
+    {
+      "part": "2 software high claude-opus-5-6",
+      "likely_usd": 1,
+      "high_usd": 1.15
+    },
+    {
+      "part": "2 software high gemini-4-neon",
+      "likely_usd": 4.07,
+      "high_usd": 4.23
+    },
+    {
+      "part": "2 software high gpt-6.3-astra",
+      "likely_usd": 1.99,
+      "high_usd": 2.4
+    },
+    {
+      "part": "3 native high claude-opus-5-6",
+      "likely_usd": 1.24,
+      "high_usd": 1.44
+    },
+    {
+      "part": "3 native high gemini-4-neon",
+      "likely_usd": 4.56,
+      "high_usd": 4.99
+    },
+    {
+      "part": "3 native high gpt-6.3-astra",
+      "likely_usd": 2.48,
+      "high_usd": 2.61
+    }
+  ]
+}

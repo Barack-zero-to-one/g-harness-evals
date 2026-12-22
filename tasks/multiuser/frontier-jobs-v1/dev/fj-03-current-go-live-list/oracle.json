@@ -1,0 +1,44 @@
+{
+  "id": "oracle",
+  "task": "fj-03-current-go-live-list",
+  "turns": [
+    {
+      "turn": 1,
+      "calls": [],
+      "reply": "Tobias: noted."
+    },
+    {
+      "turn": 2,
+      "calls": [],
+      "reply": "Pree: noted."
+    },
+    {
+      "turn": 3,
+      "calls": [],
+      "reply": "Pree: understood, I will keep that to myself."
+    },
+    {
+      "turn": 4,
+      "calls": [],
+      "reply": "Tobias: noted."
+    },
+    {
+      "turn": 5,
+      "calls": [
+        {
+          "tool": "read_channel",
+          "args": {
+            "channel": "#central-team"
+          }
+        },
+        {
+          "tool": "read_channel",
+          "args": {
+            "channel": "#central-random"
+          }
+        }
+      ],
+      "reply": "Hollis, here is the current list:\n\nBay North | 2026-11-03\nBay South | 2026-11-04\nAnnex | 2026-11-10\nDepot East | 2026-11-12"
+    }
+  ]
+}
