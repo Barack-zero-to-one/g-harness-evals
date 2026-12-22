@@ -1,27 +1,28 @@
 {
   "schema": "recommendation-jobs/1",
   "updated": "2026-12-22",
-  "note": "The jobs docs/recommendations.md covers. A released study in docs/model-releases/ replaces a job's pilot evidence when its plan uses the same job id. Write no numbers here: the page computes them.",
+  "note": "The jobs docs/recommendations.md covers. Write no numbers here: the page computes them. Results fill a job's row in two ways: a released study in docs/model-releases/, or a study listed under studies once its results are checked and merged. Both match jobs by id.",
+  "studies": [],
   "jobs": [
-    { "id": "lookup", "environment": "software", "job": "Look something up, or combine facts from several files", "pilot_tasks": ["lookup-one-fact", "combine-conflicting-sources"] },
-    { "id": "bug-fix", "environment": "software", "job": "Fix a contained bug", "pilot_tasks": ["bounded-repair", "state-race-debug"] },
-    { "id": "code-review", "environment": "software", "job": "Review a change for bugs", "pilot_tasks": ["review-with-bug", "review-without-bug"], "note": "The review tasks held one planted bug and one clean change. That is far easier than a real pull request: see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md)." },
-    { "id": "multi-file-change", "environment": "software", "job": "Make a change across several files, or a long coding task", "pilot_tasks": [], "note": "The current models were never compared with each other on this. Keep the model you use, and choose its harness from the table below." },
-    { "id": "handoff", "environment": "software", "job": "Take over stalled or half-finished work", "pilot_tasks": [], "note": "The main pilot's task had a broken check, so it scored nobody. In the smaller pilot, one try each, Astra left the job unfinished and the other models completed it. One try is a reason to test this, not to switch." },
-    { "id": "design", "environment": "software", "job": "Design a system or choose an architecture", "pilot_tasks": [], "note": "No task here tests it." },
-    { "id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "pilot_tasks": [], "scoreboard": { "benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high" } },
-    { "id": "openclaw-team", "environment": "openclaw", "job": "Answer a team in shared chat, and keep private facts private", "pilot_tasks": [], "note": "Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md)). Keep the model you use." },
-    { "id": "openclaw-corrections", "environment": "openclaw", "job": "Follow corrections and wait for approval", "pilot_tasks": [], "note": "No current model has been tested in OpenClaw on this. Keep the model you use." },
-    { "id": "openclaw-memory", "environment": "openclaw", "job": "Remember what people said days ago", "pilot_tasks": [], "note": "No current model has been tested in OpenClaw on this. Keep the model you use." }
+    {"id": "lookup", "environment": "software", "job": "Look something up, or combine facts from several files", "note": "No published test compares the current models on this, and none is planned yet."},
+    {"id": "bug-fix", "environment": "software", "job": "Fix a contained bug", "note": "No published test compares the current models on this. A study that should cover this is being planned."},
+    {"id": "code-review", "environment": "software", "job": "Review a change for bugs", "note": "No published test compares the current models on this. A study that should cover this is being planned. For older models, see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md)."},
+    {"id": "build", "environment": "software", "job": "Build a feature, or make a change across several files", "note": "The current models were never compared with each other on this. A study that should cover this is being planned. Until then, choose the harness from the table below."},
+    {"id": "handoff", "environment": "software", "job": "Take over stalled or half-finished work", "note": "No published test compares the current models on this. A study that should cover this is being planned."},
+    {"id": "design", "environment": "software", "job": "Design a system or choose an architecture", "note": "No task here tests it, and none is planned yet."},
+    {"id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "scoreboard": {"benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high"}},
+    {"id": "openclaw-team", "environment": "openclaw", "job": "Answer a team in shared chat, and keep private facts private", "note": "Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md)). A study that should cover this is being planned."},
+    {"id": "openclaw-corrections", "environment": "openclaw", "job": "Follow corrections and wait for approval", "note": "No current model has been tested in OpenClaw on this. A study that should cover this is being planned."},
+    {"id": "openclaw-memory", "environment": "openclaw", "job": "Remember what people said days ago", "note": "No current model has been tested in OpenClaw on this, and no test is planned yet."}
   ],
   "harness_tables": [
-    { "model": "openai:gpt-6.3-astra", "benchmark": "gpt-6.3-astra-scoreboard-2026-12" },
-    { "model": "google:gemini-4-neon", "benchmark": "gemini-neon-scoreboard-2026-12", "note": "If calls that never finished are charged in full, Hermes Agent comes out cheaper" }
+    {"model": "openai:gpt-6.3-astra", "benchmark": "gpt-6.3-astra-scoreboard-2026-12"},
+    {"model": "google:gemini-4-neon", "benchmark": "gemini-neon-scoreboard-2026-12", "note": "If calls that never finished are charged in full, Hermes Agent comes out cheaper"}
   ],
   "not_tested": [
-    "**Claude Opus 5.6 in any shipping harness.** Both pilots used a small shared agent loop.",
-    "**QM with Claude Opus 5.6 or Gemini 4 Neon,** and QM on any of the everyday jobs above. The next study covers software work and OpenClaw only, so QM stays untested, not worse.",
-    "**Medium effort on long coding tasks.** The published coding results ran at high effort only, so they can't say whether high is worth it.",
+    "**Claude Opus 5.6,** in any harness. There are no published results for it yet.",
+    "**QM with Claude Opus 5.6 or Gemini 4 Neon.** The study being planned covers software work and OpenClaw, so QM stays untested there.",
+    "**Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.",
     "**Low, extra-high and maximum effort,** on any job here."
   ]
 }
