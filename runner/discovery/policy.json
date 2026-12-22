@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "scopes": {
+    "org-internal": {
+      "producers": [
+        "g-harness-evals-runner",
+        "g-harness-evals-corrections",
+        "g-harness-evals-reconcile"
+      ],
+      "audiences": [
+        "factory-evals",
+        "harness-evals"
+      ]
+    }
+  },
+  "deny_patterns": []
+}
