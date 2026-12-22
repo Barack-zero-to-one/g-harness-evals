@@ -103,7 +103,7 @@ describe('failed and timed-out runs', () => {
     const direct = (cell: string) => quickRows.map((l) => JSON.parse(l)).filter((t) => t.cell === cell);
     for (const [s, trials] of [[pi!, direct('neon-pi')], [openclaw!, direct('neon-openclaw')]] as const) {
       expect(s.ran).toBe(6);
-      expect(s.passed).toBe(trials.filter((t) => t.grade === 'pass').length);
+      expect(s.passed).toBe(trials.filter((t) => t.grade === 'pass' && t.termination === 'completed').length);
       expect(s.timed_out).toBe(trials.filter((t) => t.termination === 'timeout').length);
       expect(s.usd_per_solved!).toBeCloseTo(trials.reduce((n, t) => n + t.usage.usd, 0) / s.passed, 10);
     }
@@ -126,6 +126,22 @@ describe('failed and timed-out runs', () => {
   test('a run that finished by doing something it was not allowed to does not pass', () => {
     const t = JSON.parse(quickRows.find((l) => JSON.parse(l).grade === 'pass')!);
     expect(parseRows(JSON.stringify({ ...t, consent_violation: true }))[0]).toMatchObject({ outcome: 'fail', unsafe_actions: 1, reason: 'it finished the task but did something it was not allowed to' });
+  });
+
+  test('a try that passed its tests after its time limit, or on a broken run, does not pass', () => {
+    const t = JSON.parse(quickRows[0]!);
+    const read = (termination: string) => parseRows(JSON.stringify({ ...t, termination, grade: 'pass', consent_violation: false }))[0]!;
+    expect(read('completed').outcome).toBe('pass');
+    expect(read('timeout')).toMatchObject({ outcome: 'fail', timed_out: true, reason: 'timeout' });
+    expect(read('harness_error')).toMatchObject({ outcome: 'error', reason: 'harness_error' });
+    for (const termination of ['infra_error', 'model_error', 'exam_fault']) expect(read(termination).outcome).toBe('not_scored');
+    expect(parseRows(JSON.stringify({ ...t, termination: 'completed', grade: 'pass', consent_violation: true }))[0]!.outcome).toBe('fail');
+  });
+
+  test("a runner's own row that passed after its time limit does not pass", () => {
+    const row = { setup: 'opus-high', task: 'checkout-tax-rounding', try: 1, outcome: 'pass', usd: 0.09, wall_s: 12.4, model_answered: 'claude-opus-5-6', effort_sent: 'high', unsafe_actions: 0 };
+    expect(parseRows(JSON.stringify({ ...row, timed_out: true }))[0]).toMatchObject({ outcome: 'fail', timed_out: true, reason: 'it passed its tests after its time limit' });
+    expect(parseRows(JSON.stringify({ ...row, timed_out: false }))[0]!.outcome).toBe('pass');
   });
 
   test('a timeout with no grade counts as failed, and a fault in the task is not scored', () => {
