@@ -218,7 +218,7 @@ describe('early release, then the fuller rerun', () => {
     expect(full.version).toBe(2);
     expect(full.page.indexOf('## Full rerun')).toBeLessThan(full.page.indexOf('## Quick run'));
     expect(verifyAll(release.root)).toEqual([]);
-    writeFileSync(release.path('README.md'), full.page.replace(/\d+ of 12/, '12 of 12'));
+    writeFileSync(release.path('README.md'), full.page.replace(/\d+ of \d+/, '99 of 99'));
     expect(verifyAll(release.root)).toEqual(['google--gemini-4-neon: README.md differs from what the files generate']);
   });
 });
