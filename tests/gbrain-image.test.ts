@@ -72,6 +72,7 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
     writeFileSync(join(home, 'hook.sh'), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
     expect(run('~/hook.sh')).toEqual({ rule: `${LEAD}.` });
     expect(run(`/bin/echo '{"context":"check the brain first, in the requester\\u0027s scope"}'`)).toEqual({ rule: "check the brain first, in the requester's scope" });
+    for (const rule of ['Before answering, check GBrain\nfirst.', 'Before answering, check\n  the brain first.']) expect(run(`/bin/sh -c 'printf "%s" "$1"' gbrain-turn-rule '${JSON.stringify({ context: rule })}'`)).toEqual({ rule });
   });
 
   test('a hook that delivers nothing, something else, or that Hermes would skip is a problem', () => {

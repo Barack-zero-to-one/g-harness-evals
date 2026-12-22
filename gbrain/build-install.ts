@@ -291,7 +291,7 @@ function runHermesHook(command: string, hermesHome: string, home: string, o: { p
   let context: unknown;
   try { context = (JSON.parse(r.stdout.trim()) as { context?: unknown } | null)?.context; } catch { return { problem: `the hook ran ${where} but printed no JSON` }; }
   if (typeof context !== 'string' || !context.trim()) return { problem: `the hook ran ${where} but its output holds no context` };
-  if (!/\b(?:check|search|ask|query|use) (?:the |your )?g?brain first\b/i.test(context)) return { problem: `the hook ran ${where} but its output does not hold the brain-first rule: ${JSON.stringify(context.slice(0, 80))}` };
+  if (!/\b(?:check|search|ask|query|use)\s+(?:(?:the|your)\s+)?g?brain\s+first\b/i.test(context)) return { problem: `the hook ran ${where} but its output does not hold the brain-first rule: ${JSON.stringify(context.slice(0, 80))}` };
   return { rule: context };
 }
 
