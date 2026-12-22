@@ -182,6 +182,14 @@ export function ledgerPaths(path: string): LedgerPaths {
 const whoami = () => { try { return `${userInfo().username}@${hostname()}`; } catch { return `unknown@${hostname()}`; } };
 
 function fsyncPath(path: string): void {
+  // Windows refuses fsync on a read-only handle and on a directory (EPERM): a file is opened read-write there, and a
+  // directory is skipped, since Windows has no directory fsync to give. Other systems keep the read-only open.
+  if (process.platform === 'win32') {
+    if (statSync(path).isDirectory()) return;
+    const fd = openSync(path, 'r+');
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    return;
+  }
   const fd = openSync(path, 'r');
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
