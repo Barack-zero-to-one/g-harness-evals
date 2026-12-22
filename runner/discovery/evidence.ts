@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import type { TrialRecord } from '../contracts.ts';
+import { INSTALL_SLICE } from '../trial/install-cell.ts';
 import { canonicalJson, sha256 } from './contract.ts';
 
 /** The files that hold a run's measurements. A regraded reading is part of them, so a correction has its own digest. */
@@ -85,6 +86,8 @@ const trialDir = (resultsDir: string, id: string) => join(resultsDir, 'trials', 
 
 export function blindRun(resultsDir: string, manifest: RunManifest, traces: boolean): BlindRun {
   const records = readTrials(resultsDir);
+  // An install trial's planned turns are the most it may take (runner/trial/install.ts), so ending below them is no lost turn.
+  const upTo = new Set(manifest.cells.filter((c) => c.slice === INSTALL_SLICE).map((c) => c.id));
   const trials = records.map((r): BlindTrial => {
     const u = r.usage as (TrialRecord['usage'] & { upstream?: { statuses?: Record<string, number> } }) | null | undefined;
     const bad = u ? Object.entries(u.upstream?.statuses ?? {}).reduce((n, [s, c]) => n + (/^2/.test(s) ? 0 : c), 0) : 0;
@@ -93,7 +96,7 @@ export function blindRun(resultsDir: string, manifest: RunManifest, traces: bool
       arm: r.cell,
       task: sha256(String(r.task)).slice(0, 16),
       completed: r.termination === 'completed',
-      turns: r.turns ? { planned: r.turns.planned, run: r.turns.run, failed: exits.filter((x) => x !== 0).length } : null,
+      turns: r.turns ? { planned: upTo.has(r.cell) ? r.turns.run : r.turns.planned, run: r.turns.run, failed: exits.filter((x) => x !== 0).length } : null,
       usage: u && Number.isFinite(u.requests) ? { requests: u.requests, failures: Math.max(u.failed ?? 0, bad), input_tokens: u.input_tokens ?? 0, cached_tokens: typeof u.cached_tokens === 'number' ? u.cached_tokens : null } : null,
       calls: traces ? readCalls(trialDir(resultsDir, String(r.trial_id))) : null,
       runner_code: typeof r.error === 'string' ? /^HE-[A-Z0-9]+-\d{3}/.exec(r.error)?.[0] ?? null : null,

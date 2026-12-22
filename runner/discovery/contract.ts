@@ -8,7 +8,7 @@ export const CONTRACT_VERSION = '1.0.0';
 export const SKILL_VERSION = '1.0.0';
 export const SKILL_BYTES = 7920;
 export const SKILL_SHA256 = '23f4e1c51e078be8b76d191aeaad0394647f218e4080086e956b2e4a6a53c097';
-export const ADAPTER_VERSION = 'harness-adapter-1.0.0';
+export const ADAPTER_VERSION = 'harness-adapter-1.0.1';
 export const SUITE: SuiteId = 'g-harness-evals';
 
 export type SuiteId = 'g-harness-evals' | 'gbrain-evals' | 'gstack-evals';

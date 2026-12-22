@@ -419,6 +419,11 @@ describe('what counts as evidence', () => {
     expect(read(planted())).toEqual([mechanism]);
     expect(read(control())).toEqual([]);
   });
+  test('an install trial that ended below its maximum number of turns lost none', () => {
+    const cells = [{ id: 'alpha-cell', harness: 'alpha', model: 'anthropic:model-a', slice: 'gbrain-install', split: 'dev' }];
+    const dir = makeRun({ arms: { alpha: tasks(6, { requests: 6, planned: 7 }) }, manifest: { cells } });
+    expect(analyze(blindRun(dir, readManifest(dir)!, true)).proposals).toEqual([]);
+  });
   test('against triage from the report alone: it misses waste behind a perfect score and raises a false alarm on an honest loss', () => {
     // Report-only triage sees what a results table shows: each arm's pass rate. It opens the arms that lost something.
     const reportOnly = (dir: string) => { const rs = readFileSync(join(dir, 'trials.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { cell: string; grade: string }); return new Set(rs.filter((r) => r.grade !== 'pass').map((r) => r.cell)).size; };

@@ -136,7 +136,7 @@ export function analyze(run: BlindRun): AnalystOutput {
       job: 'answer-every-message-the-user-sent', mechanism: 'completed-with-planned-turns-never-run', boundary: `${arm.model}|${arm.harness}`,
       channel: 'record', eligible: ts.length, measured: ts.filter((t) => t.turns).length,
       expected: 'A completed trial ran every planned turn.',
-      observed: `${hit.length} of ${ts.length} completed trials of ${arm.harness} on ${arm.model} ran fewer turns than planned.`,
+      observed: `${hit.length} of ${ts.length} trials of ${arm.harness} on ${arm.model} ended as completed with fewer turns run than planned.`,
       alternatives: ['The runner may have ended the trial on purpose.'],
       proposed_change: 'Give a trial with a turn never run its own termination, and tell the user which message went unanswered.',
       falsifying_control: 'Look up the runner rule that ends such a trial: if one exists, this is by design.',
