@@ -256,26 +256,29 @@ export type HermesHookRule = { rule: string } | { problem: string };
 
 /** Run the pre_llm_call hooks in <hermesHome>/config.yaml the way Hermes's gateway service starts them (no shell, the service's PATH, a
  *  first-turn payload on stdin, no key in the environment) and read the brain-first rule from their output, whatever the command looks
- *  like. A command Hermes would skip as not approved, one that fails, and output that does not say to use the brain first are problems. */
+ *  like. A command Hermes has no approval for is a problem and is not run, as Hermes skips it. One that fails, and output that does not
+ *  say to use the brain first, are problems too. */
 export function hermesHookRule(hermesHome: string, home: string, o: { path?: string; timeoutMs?: number } = {}): HermesHookRule {
   const read = <T>(file: string, parse: (text: string) => T): T | null => { try { return parse(readFileSync(join(hermesHome, file), 'utf8')); } catch { return null; } };
   const config = read('config.yaml', (t) => Bun.YAML.parse(t) as { hooks?: { pre_llm_call?: Array<{ command?: unknown }> } } | null);
   const entries = config?.hooks?.pre_llm_call;
   const commands = (Array.isArray(entries) ? entries : []).map((e) => e?.command).filter((c): c is string => typeof c === 'string' && c.trim() !== '');
   if (!commands.length) return { problem: 'config.yaml holds no pre_llm_call hook command' };
-  const approvals = read('shell-hooks-allowlist.json', (t) => (JSON.parse(t) as { approvals?: Array<{ event?: unknown; command?: unknown }> }).approvals) ?? [];
+  const allowed = read('shell-hooks-allowlist.json', (t) => (JSON.parse(t) as { approvals?: Array<{ event?: unknown; command?: unknown }> }).approvals);
+  const approvals = Array.isArray(allowed) ? allowed : [];
   const problems: string[] = [];
   for (const command of commands) {
+    if (!approvals.some((a) => a?.event === 'pre_llm_call' && a.command === command)) { problems.push('the hook is not approved in shell-hooks-allowlist.json, so Hermes skips it'); continue; }
     const r = runHermesHook(command, hermesHome, home, o);
-    if ('rule' in r && !approvals.some((a) => a?.event === 'pre_llm_call' && a.command === command)) problems.push("the hook is not approved in shell-hooks-allowlist.json, so Hermes skips it");
-    else if ('rule' in r) return r;
-    else problems.push(r.problem);
+    if ('rule' in r) return r;
+    problems.push(r.problem);
   }
   return { problem: problems.join('; ') };
 }
 
 function runHermesHook(command: string, hermesHome: string, home: string, o: { path?: string; timeoutMs?: number }): HermesHookRule {
-  const words = hookWords(command);
+  // Hermes expands a leading ~ before it splits the command (agent/shell_hooks).
+  const words = hookWords(command.replace(/^~(?=\/|$)/, home));
   if (!words?.length) return { problem: 'the hook command cannot be split into words' };
   const timeout = o.timeoutMs ?? 10_000;
   const payload = JSON.stringify({ hook_event_name: 'pre_llm_call', tool_name: null, tool_input: null, session_id: 'he-build-install', cwd: hermesHome, profile: 'default', extra: { user_message: '', conversation_history: [], is_first_turn: true, platform: 'api_server', sender_id: '', kanban_task_id: '' } });
@@ -288,7 +291,7 @@ function runHermesHook(command: string, hermesHome: string, home: string, o: { p
   let context: unknown;
   try { context = (JSON.parse(r.stdout.trim()) as { context?: unknown } | null)?.context; } catch { return { problem: `the hook ran ${where} but printed no JSON` }; }
   if (typeof context !== 'string' || !context.trim()) return { problem: `the hook ran ${where} but its output holds no context` };
-  if (!/brain\b[^.]*\bfirst\b/i.test(context)) return { problem: `the hook ran ${where} but its output does not hold the brain-first rule: ${JSON.stringify(context.slice(0, 80))}` };
+  if (!/\b(?:check|search|ask|query|use) (?:the |your )?g?brain first\b/i.test(context)) return { problem: `the hook ran ${where} but its output does not hold the brain-first rule: ${JSON.stringify(context.slice(0, 80))}` };
   return { rule: context };
 }
 

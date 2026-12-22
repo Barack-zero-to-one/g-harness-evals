@@ -69,6 +69,8 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
     const json = JSON.stringify({ context: `${LEAD}.` });
     expect(run(`/bin/sh -c 'cat >/dev/null; printf "%s\\n" "$1"' gbrain-turn-rule '${json}'`)).toEqual({ rule: `${LEAD}.` });
     expect(run(`echo '${json}'`)).toEqual({ rule: `${LEAD}.` });
+    writeFileSync(join(home, 'hook.sh'), `#!/bin/sh\ncat >/dev/null\necho '${json}'\n`, { mode: 0o755 });
+    expect(run('~/hook.sh')).toEqual({ rule: `${LEAD}.` });
     expect(run(`/bin/echo '{"context":"check the brain first, in the requester\\u0027s scope"}'`)).toEqual({ rule: "check the brain first, in the requester's scope" });
   });
 
@@ -80,6 +82,7 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
     expect(problem(run(`/bin/echo '${json}' | cat`))).toContain('printed no JSON');
     for (const out of ['{}', 'null', '{"context":""}', '{"context":"  "}', '{"context":42}', '{"rule":"check GBrain first"}']) expect(problem(run(`/bin/echo '${out}'`))).toContain('holds no context');
     expect(problem(run('/bin/echo \'{"context":"Task: Example summary"}\''))).toContain('does not hold the brain-first rule: "Task: Example summary"');
+    expect(problem(run('/bin/echo \'{"context":"GBrain: unavailable for the first turn."}\''))).toContain('does not hold the brain-first rule');
     // The rule in the command's own text is not delivery.
     expect(problem(run(`/bin/sh -c 'exit 3' '${json}'`))).toContain('could not run with the PATH Hermes\'s gateway service has: exit 3');
     expect(problem(run(`/no/such/hook '${json}'`))).toContain('could not run');
@@ -87,6 +90,9 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
     expect(problem(run("/bin/sh -c 'exec sleep 30'", { timeoutMs: 200 }))).toContain('stopped after 200 ms');
     expect(problem(run("/bin/echo 'open"))).toContain('cannot be split');
     expect(problem(hermesHookRule(hermesHome(`/bin/echo '${json}'`, []), home))).toContain('not approved in shell-hooks-allowlist.json');
+    const unapproved = hermesHome("/bin/sh -c 'touch ran'", []);
+    expect(problem(hermesHookRule(unapproved, home))).toContain('not approved in shell-hooks-allowlist.json');
+    expect(existsSync(join(unapproved, 'ran'))).toBe(false);
     expect(problem(run(''))).toContain('holds no pre_llm_call hook command');
     expect(problem(hermesHookRule(join(tmp, 'no-such-home'), home))).toContain('holds no pre_llm_call hook command');
   });
@@ -94,8 +100,8 @@ describe('hermesHookRule runs the installed hook and reads the rule from its out
   test('the hook gets HOME, HERMES_HOME and the PATH, and nothing else from this process', () => {
     process.env.HE_TEST_PLACEHOLDER_KEY = 'placeholder';
     try {
-      const r = run(`/bin/sh -c 'printf "{\\"context\\":\\"brain first: %s %s %s\\"}" "\${HE_TEST_PLACEHOLDER_KEY-unset}" "$HOME" "$PATH"'`);
-      expect(r).toEqual({ rule: `brain first: unset ${home} ${hermesServicePath(home)}` });
+      const r = run(`/bin/sh -c 'printf "{\\"context\\":\\"check the brain first: %s %s %s\\"}" "\${HE_TEST_PLACEHOLDER_KEY-unset}" "$HOME" "$PATH"'`);
+      expect(r).toEqual({ rule: `check the brain first: unset ${home} ${hermesServicePath(home)}` });
     } finally { delete process.env.HE_TEST_PLACEHOLDER_KEY; }
   });
 
