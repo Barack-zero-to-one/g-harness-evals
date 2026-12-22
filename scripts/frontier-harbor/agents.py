@@ -490,8 +490,8 @@ class _Frontier:
                     line = (arch.stdout or "").strip()
                     if line:
                         self._frontier_week_record["gbrain_archive"] = line
-                        code = line.removeprefix("archive_exit=")
-                        if code.isdigit():
+                        key, _, code = line.partition("=")
+                        if key == "archive_exit" and code.isdigit():
                             self._frontier_week_record["gbrain_archive_exit"] = int(code)
             except Exception as e:
                 self._frontier_week_record["collect_error"] = f"{type(e).__name__}: {str(e)[-300:]}"

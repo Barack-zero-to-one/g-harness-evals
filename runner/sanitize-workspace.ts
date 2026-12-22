@@ -96,6 +96,8 @@ export interface WorkspaceScanReport {
   scanned_files: number;
   skipped_base_blobs: number;
   unreadable_files: number;
+  /** The gzip files among unreadable_files, and why each could not be read in full. */
+  gzip_problems: Array<{ relPath: string; gzipProblem: GzipProblem }>;
   matches: WorkspaceScanMatch[];
 }
 
@@ -309,7 +311,7 @@ function scanAndRedactText(
 }
 
 interface FileInspection extends TextScan {
-  /** The match cannot be redacted in place (binary or non-UTF-8 bytes, or a gzip header). */
+  /** The contents are binary or not valid UTF-8, so a match cannot be redacted in place. */
   binary: boolean;
   /** How many gzip layers wrap redactedText. */
   gzipLayers: number;
@@ -320,6 +322,19 @@ function isGzip(buf: Buffer): boolean {
   return buf.length >= 3 && buf[0] === 0x1f && buf[1] === 0x8b && buf[2] === 0x08;
 }
 
+/** Decompress one gzip layer, every member of it. zlib stops without an error at a NUL byte after a member, so anything but NUL padding left unread counts as corrupt. */
+function gunzipWhole(buf: Buffer, maxBytes: number): Buffer | GzipProblem {
+  try {
+    const { buffer, engine } = gunzipSync(buf, { maxOutputLength: maxBytes, info: true }) as unknown as {
+      buffer: Buffer;
+      engine: { bytesWritten: number };
+    };
+    return buf.subarray(engine.bytesWritten).every((byte) => byte === 0) ? buffer : 'corrupt';
+  } catch (err) {
+    return (err as NodeJS.ErrnoException)?.code === 'ERR_BUFFER_TOO_LARGE' ? 'oversized' : 'corrupt';
+  }
+}
+
 /** Scan a file's bytes, looking inside gzip data (recognised by its magic bytes, whatever the file is called). */
 function inspectFile(
   relPath: string,
@@ -328,27 +343,30 @@ function inspectFile(
   secretValues: Record<string, string>,
   maxGzipBytes: number,
 ): FileInspection {
+  const layers: TextScan[] = [];
   let content = buf;
-  let gzipLayers = 0;
-  let wrapperMatch: TextScan | undefined;
-  while (isGzip(content)) {
-    // A gzip header can carry a file name or comment in the clear, so the compressed bytes are scanned too.
-    const wrapper = scanAndRedactText(content.toString('latin1'), patterns, secretValues);
-    if (wrapper.matched) wrapperMatch ??= wrapper;
-    if (gzipLayers === MAX_GZIP_LAYERS) return { ...wrapper, binary: true, gzipLayers, gzipProblem: 'nested_too_deep' };
-    try {
-      content = gunzipSync(content, { maxOutputLength: maxGzipBytes });
-    } catch (err) {
-      const oversized = (err as NodeJS.ErrnoException)?.code === 'ERR_BUFFER_TOO_LARGE';
-      return { ...wrapper, binary: true, gzipLayers, gzipProblem: oversized ? 'oversized' : 'corrupt' };
-    }
-    gzipLayers += 1;
+  let gzipProblem: GzipProblem | undefined;
+  while (isGzip(content) && !gzipProblem) {
+    // A gzip header can carry a file name or comment in the clear. Recompressing drops it.
+    layers.push(scanAndRedactText(content.toString('latin1'), patterns, secretValues));
+    const inner = layers.length > MAX_GZIP_LAYERS ? 'nested_too_deep' : gunzipWhole(content, maxGzipBytes);
+    if (typeof inner === 'string') gzipProblem = inner;
+    else content = inner;
   }
-  const binary = isBinaryOrNonUtf8(content);
-  const res = scanAndRedactText(content.toString(binary ? 'latin1' : 'utf8'), patterns, secretValues);
-  if (binary && gzipLayers === 0 && /\.t?gz$/i.test(relPath)) return { ...res, binary, gzipLayers, gzipProblem: 'not_gzip' };
-  if (!res.matched && wrapperMatch) return { ...wrapperMatch, binary: true, gzipLayers };
-  return { ...res, binary, gzipLayers };
+  const gzipLayers = layers.length;
+  const binary = gzipProblem !== undefined || isBinaryOrNonUtf8(content);
+  if (!gzipProblem) layers.push(scanAndRedactText(content.toString(binary ? 'latin1' : 'utf8'), patterns, secretValues));
+  if (binary && gzipLayers === 0 && /\.t?gz$/i.test(relPath)) gzipProblem = 'not_gzip';
+  return {
+    matched: layers.some((l) => l.matched),
+    patterns: [...new Set(layers.flatMap((l) => l.patterns))].sort(),
+    valueNames: [...new Set(layers.flatMap((l) => l.valueNames))].sort(),
+    spanCount: layers.reduce((n, l) => n + l.spanCount, 0),
+    redactedText: layers[layers.length - 1]!.redactedText,
+    binary,
+    gzipLayers,
+    gzipProblem,
+  };
 }
 
 function walkWorkspaceFiles(
@@ -463,6 +481,7 @@ export function scanWorkspaceForSecrets(
     scanned_files: 0,
     skipped_base_blobs: 0,
     unreadable_files: 0,
+    gzip_problems: [],
     matches: [],
   };
 
@@ -484,7 +503,10 @@ export function scanWorkspaceForSecrets(
         return;
       }
       const res = inspectFile(rel, buf, patterns, secretValues, maxGzipBytes);
-      if (res.gzipProblem) report.unreadable_files += 1;
+      if (res.gzipProblem) {
+        report.unreadable_files += 1;
+        report.gzip_problems.push({ relPath: rel, gzipProblem: res.gzipProblem });
+      }
       if (res.matched) {
         report.matches.push({
           relPath: rel,
@@ -634,7 +656,7 @@ if (import.meta.main) {
     if (dryRun) {
       const scan = scanWorkspaceForSecrets({ rootDir, baseRepoDir, baseRef });
       if (asJson) console.log(JSON.stringify(scan, null, 2));
-      else console.log(`sanitize-workspace: scanned ${scan.scanned_files} file(s), skipped ${scan.skipped_base_blobs} base blob(s), ${scan.matches.length} match(es)`);
+      else console.log(`sanitize-workspace: scanned ${scan.scanned_files} file(s), skipped ${scan.skipped_base_blobs} base blob(s), ${scan.matches.length} match(es), unreadable ${scan.unreadable_files}`);
       process.exit(scan.matches.length > 0 || scan.unreadable_files > 0 ? 1 : 0);
     }
     const report = sanitizeWorkspace({ rootDir, mode, quarantineDir, baseRepoDir, baseRef });

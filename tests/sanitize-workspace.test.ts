@@ -320,6 +320,8 @@ describe('runner/sanitize-workspace.ts gzip files', () => {
     writeFileSync(join(dir, 'clean.gz'), clean);
     writeFileSync(join(dir, 'vendored.gz'), vendored);
     writeFileSync(join(dir, 'empty.gz'), '');
+    writeFileSync(join(dir, 'clean.tar.gz'), gzipSync(Buffer.from([0, 1, 2, 0x61])));
+    writeFileSync(join(dir, 'nul-padded.gz'), Buffer.concat([clean, Buffer.alloc(512)]));
     const report = sanitizeWorkspace({
       rootDir: dir,
       baseBlobHashes: new Set([new Bun.CryptoHasher('sha256').update(vendored).digest('hex')]),
@@ -339,19 +341,26 @@ describe('runner/sanitize-workspace.ts gzip files', () => {
     const bodies: Record<string, Buffer> = {
       'truncated.gz': whole.subarray(0, whole.length - 9),
       'trailing.gz': Buffer.concat([whole, Buffer.from('not gzip')]),
+      'nul-then-member.gz': Buffer.concat([gzipSync('clean\n'), Buffer.from([0]), whole]),
       'random.gz': Buffer.from([0x00, 0xff, 0x13, 0x37, 0x00]),
       'deep.gz': deep,
     };
     for (const [name, body] of Object.entries(bodies)) writeFileSync(join(dir, name), body);
     writeFileSync(join(dir, 'keep.txt'), 'clean\n');
 
-    expect(scanWorkspaceForSecrets({ rootDir: dir }).unreadable_files).toBe(4);
+    const scan = scanWorkspaceForSecrets({ rootDir: dir });
+    expect(scan.unreadable_files).toBe(5);
+    expect(scan.gzip_problems.map((g) => g.relPath).sort()).toEqual(Object.keys(bodies).sort());
+    const dry = spawnSync('bun', [join(ROOT, 'runner', 'sanitize-workspace.ts'), '--root', dir, '--dry-run'], { encoding: 'utf8' });
+    expect(dry.status).toBe(1);
+    expect(dry.stdout).toContain('unreadable 5');
     const report = sanitizeWorkspace({ rootDir: dir, quarantineDir });
-    expect(report.quarantined_files).toBe(4);
+    expect(report.quarantined_files).toBe(5);
     expect(report.redacted_files).toBe(0);
     expect(Object.fromEntries(report.findings.map((f) => [f.relPath, f.gzipProblem]))).toEqual({
       'truncated.gz': 'corrupt',
       'trailing.gz': 'corrupt',
+      'nul-then-member.gz': 'corrupt',
       'random.gz': 'not_gzip',
       'deep.gz': 'nested_too_deep',
     });
@@ -362,20 +371,35 @@ describe('runner/sanitize-workspace.ts gzip files', () => {
     expect(readFileSync(join(dir, 'keep.txt'), 'utf8')).toBe('clean\n');
   });
 
-  test('plain text misnamed .gz is redacted as text; binary contents or a gzip header holding a secret quarantine the file whole', () => {
+  test('plain text misnamed .gz is redacted as text, and a .gz of binary data with a secret is quarantined whole', () => {
     const dir = session('gz-misnamed');
     const quarantineDir = join(tmp, 'gz-misnamed-q');
     writeFileSync(join(dir, 'plain.gz'), `leak=${FAKE_ANTHROPIC}\n`);
     writeFileSync(join(dir, 'core.gz'), gzipSync(Buffer.concat([Buffer.from([0, 1, 2]), Buffer.from(FAKE_ANTHROPIC)])));
-    const named = gzipSync('clean contents\n');
-    named[3] = 0x08; // FNAME: a NUL-terminated original file name follows the 10-byte header
-    writeFileSync(join(dir, 'named.gz'), Buffer.concat([named.subarray(0, 10), Buffer.from(`${FAKE_ANTHROPIC}\0`), named.subarray(10)]));
     const report = sanitizeWorkspace({ rootDir: dir, quarantineDir });
     expect(readFileSync(join(dir, 'plain.gz'), 'utf8')).toBe('leak=[REDACTED:anthropic]\n');
     expect(existsSync(join(dir, 'core.gz'))).toBe(false);
     expect(existsSync(join(quarantineDir, 'core.gz'))).toBe(true);
-    expect(existsSync(join(quarantineDir, 'named.gz'))).toBe(true);
-    expect(report).toMatchObject({ redacted_files: 1, quarantined_files: 2 });
+    expect(report).toMatchObject({ redacted_files: 1, quarantined_files: 1 });
+  });
+
+  test('a secret in a gzip header is dropped by recompressing, and reported beside one in the contents', () => {
+    const dir = session('gz-header');
+    const named = (text: string) => {
+      const gz = gzipSync(text);
+      gz[3] = 0x08; // FNAME: a NUL-terminated original file name follows the 10-byte header
+      return Buffer.concat([gz.subarray(0, 10), Buffer.from(`${FAKE_ANTHROPIC}\0`), gz.subarray(10)]);
+    };
+    writeFileSync(join(dir, 'header.gz'), named('clean contents\n'));
+    writeFileSync(join(dir, 'both.gz'), named(`body=${FAKE_OPENAI}\n`));
+    const report = sanitizeWorkspace({ rootDir: dir });
+    expect(Object.fromEntries(report.findings.map((f) => [f.relPath, [f.action, f.patterns, f.spanCount]]))).toEqual({
+      'header.gz': ['redacted', ['anthropic'], 1],
+      'both.gz': ['redacted', ['anthropic', 'openai_or_generic_sk'], 2],
+    });
+    expect(gunzipSync(readFileSync(join(dir, 'header.gz'))).toString()).toBe('clean contents\n');
+    expect(gunzipSync(readFileSync(join(dir, 'both.gz'))).toString()).toBe('body=[REDACTED:openai_or_generic_sk]\n');
+    expect(scanWorkspaceForSecrets({ rootDir: dir }).matches).toHaveLength(0);
   });
 
   test('a gzip bomb stops at the default size cap without being inflated in memory, and maxGzipBytes is exact', () => {

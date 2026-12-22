@@ -796,14 +796,14 @@ def collect_script(harness: str, r: dict[str, Any], marker: str, require_pgid: b
         lines.append(
             'a=0; if [ "$TD_RC" = 0 ]; then '
             'ARCHIVE_HELP=$("$HOME/.local/bin/gbrain" transcripts archive --help 2>/dev/null); h=$?; '
-            'if [ "$h" -ge 126 ]; then a=$h; echo "archive_exit=$a" > $L/gbrain-archive-after.log; else '
+            'if [ "$h" != 0 ] && { [ "$h" -ge 126 ] || ! "$HOME/.local/bin/gbrain" --version >/dev/null 2>&1; }; then a=$h; echo "archive_exit=$a" > $L/gbrain-archive-after.log; else '
             'case "$ARCHIVE_HELP" in *--embed*--quiet-minutes*|*--quiet-minutes*--embed*) '
             'for attempt in 1 2 3; do '
             '"$HOME/.local/bin/gbrain" transcripts archive run --embed --quiet-minutes 0 > $L/gbrain-archive-after.log 2>&1; a=$?; '
             '[ "$a" = 0 ] && break; '
             'grep -qiE "pglite_busy|lock|busy" $L/gbrain-archive-after.log || break; '
             'sleep 2; done; '
-            'echo "archive_exit=$a" >> $L/gbrain-archive-after.log ;; '
+            'printf "\\narchive_exit=%s\\n" "$a" >> $L/gbrain-archive-after.log ;; '
             '*) echo "archive_skipped=unsupported_flags" > $L/gbrain-archive-after.log ;; esac; fi; '
             'else echo "archive_exit=skipped_teardown_failed" > $L/gbrain-archive-after.log; fi'
         )
