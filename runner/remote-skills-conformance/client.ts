@@ -8,7 +8,11 @@ import { credentialFor, revisionDigest, sha256Hex, TASK_ID } from './mock-server
 import type { ClientFault, DependencyRef, ErrorSource, JsonObject, Role, SkillSummary, WireCode, WireReply } from './types.ts';
 import { SUMMARY_KEYS, WIRE_ERROR_SOURCE } from './types.ts';
 
-export class TransportFailure extends Error {}
+export class TransportFailure extends Error {
+  constructor(message: string, readonly status: number | null = null) {
+    super(message);
+  }
+}
 
 export interface TransportHooks {
   beforeCall?: (tool: string) => void;
@@ -19,6 +23,7 @@ export class HttpTransport {
   attempts = 0;
   replies = 0;
   lastReplied = false;
+  lastStatus: number | null = null;
 
   constructor(
     private readonly url: string,
@@ -31,6 +36,7 @@ export class HttpTransport {
     this.hooks.beforeCall?.(tool);
     this.attempts += 1;
     this.lastReplied = false;
+    this.lastStatus = null;
     let text: string;
     try {
       const res = await fetch(this.url, {
@@ -38,7 +44,8 @@ export class HttpTransport {
         headers: { authorization: `Bearer ${credentialFor(this.role)}`, 'x-task-id': this.task, 'content-type': 'application/json' },
         body: JSON.stringify({ jsonrpc: '2.0', id: this.attempts, method: 'tools/call', params: { name: tool, arguments: args } }),
       });
-      if (!res.ok) throw new TransportFailure(`HTTP ${res.status}`);
+      this.lastStatus = res.status;
+      if (!res.ok) throw new TransportFailure(`HTTP ${res.status}`, res.status);
       text = await res.text();
     } catch (e) {
       throw e instanceof TransportFailure ? e : new TransportFailure('connection failed');
@@ -75,6 +82,7 @@ export const removeWorker = (w: Worker): void => rmSync(w.root, { recursive: tru
 export type ClientCode =
   | 'remote_unreachable'
   | 'remote_revoked'
+  | 'remote_auth_denied'
   | 'remote_policy_changed'
   | 'remote_dependency_denied'
   | 'remote_not_found'
@@ -240,6 +248,8 @@ export class RemoteSkillsClient {
     } catch (e) {
       if (!(e instanceof TransportFailure)) throw e;
       this.snapshot = null;
+      if (e.status === 401) throw new RemoteSkillError('remote_revoked', 'server_auth');
+      if (e.status === 403) throw new RemoteSkillError('remote_auth_denied', 'server_auth');
       throw new RemoteSkillError('remote_unreachable', 'transport');
     }
     if (hasHotMemory(reply.meta)) this.reject('disallowed_memory_field_leak', 'contract');

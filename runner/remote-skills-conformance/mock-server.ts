@@ -53,7 +53,8 @@ export const TASK_ID = 'synthetic-task-1';
 
 export class MockSkillsServer {
   readonly log: ServerCall[] = [];
-  blockNetwork = false;
+  /** When set, every request gets this HTTP status and never reaches the catalog. */
+  httpStatus: number | null = null;
   private readonly principals = new Map<string, Principal>();
   private readonly sources: FixtureSource[];
   private skills: FixtureSkill[];
@@ -86,7 +87,7 @@ export class MockSkillsServer {
       hostname: '127.0.0.1',
       port: 0,
       fetch: async (req) => {
-        if (this.blockNetwork) return new Response('forbidden', { status: 403 });
+        if (this.httpStatus !== null) return new Response('synthetic refusal', { status: this.httpStatus });
         const credential = (req.headers.get('authorization') ?? '').replace(/^Bearer /, '');
         const body = this.handle(credential, req.headers.get('x-task-id') ?? '', await req.text());
         return new Response(body, { headers: { 'content-type': 'application/json' } });

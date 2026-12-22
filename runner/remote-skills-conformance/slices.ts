@@ -120,14 +120,14 @@ export class Lab {
 const task = (prompt: string): Task => ({ prompt: `${prompt}, codeword marigold`, input: 'unused' });
 const pin = (e: ExpectedSkill): JsonObject => ({ schema_version: 2, qualified_id: e.qualified_id, source_incarnation: e.source_incarnation, revision: e.revision });
 
-function manifest(rows: readonly SkillSummary[]): string {
+export function manifest(rows: readonly SkillSummary[]): string {
   return canonical(rows.map((r) => ({
     qualified_id: r.qualified_id, source_incarnation: r.source_incarnation, revision: r.revision, content_digest: r.content_digest,
     tool_needs: r.declared_tools, depends_on: r.depends_on,
   })));
 }
 
-function canonical(rows: readonly ExpectedSkill[]): string {
+export function canonical(rows: readonly ExpectedSkill[]): string {
   return JSON.stringify(rows
     .map((e) => [e.qualified_id, e.source_incarnation, e.revision, e.content_digest, [...e.tool_needs].sort(),
       e.depends_on.map((d) => [d.qualified_id, d.source_incarnation, d.revision, d.content_digest, d.required]).sort()])
@@ -144,7 +144,7 @@ const show = (r: WireReply): string => (r.error ? r.error.code : `served ${Objec
 
 /** Reads where a failure came from off the transport and server log, without asking the client. */
 function observedSource(s: Session): ErrorSource | null {
-  if (!s.transport.lastReplied) return 'transport';
+  if (!s.transport.lastReplied) return s.transport.lastStatus === 401 || s.transport.lastStatus === 403 ? 'server_auth' : 'transport';
   const last = s.server.log.at(-1);
   if (!last) return null;
   return last.code === null ? 'pin_or_cursor_drift' : WIRE_ERROR_SOURCE[last.code];
@@ -176,7 +176,7 @@ async function paginate(t: HttpTransport, limit: number): Promise<{ rows: SkillS
   }
 }
 
-function idOf(f: Fixture, s: FixtureSkill): string {
+export function idOf(f: Fixture, s: FixtureSkill): string {
   const source = f.sources.find((x) => x.source_id === s.source_id)!;
   return `skill:${f.brain_id}:${s.source_id}:${source.source_incarnation}:${s.pack_id}:${s.name}`;
 }
@@ -476,11 +476,13 @@ async function s7(lab: Lab): Promise<void> {
 }
 
 async function s8(lab: Lab): Promise<void> {
-  const cuts: [string, (s: Session) => Promise<void> | void][] = [
-    ['server stopped', (s) => s.server.stop()],
-    ['HTTP 403', (s) => { s.server.blockNetwork = true; }],
+  const cuts: [string, ClientCode, ErrorSource, (s: Session) => Promise<void> | void][] = [
+    ['server stopped', 'remote_unreachable', 'transport', (s) => s.server.stop()],
+    ['HTTP 503', 'remote_unreachable', 'transport', (s) => { s.server.httpStatus = 503; }],
+    ['HTTP 403', 'remote_auth_denied', 'server_auth', (s) => { s.server.httpStatus = 403; }],
+    ['HTTP 401', 'remote_revoked', 'server_auth', (s) => { s.server.httpStatus = 401; }],
   ];
-  for (const [what, cut] of cuts) {
+  for (const [what, code, source, cut] of cuts) {
     const s = lab.open('role_worker_a');
     const warm = await s.client.runTask(lab.canaryTask);
     const before = s.transport.replies;
@@ -488,14 +490,15 @@ async function s8(lab: Lab): Promise<void> {
     mkdirSync(join(s.worker.workspace, 'skills/canary-checksum-badge'), { recursive: true });
     writeFileSync(join(s.worker.workspace, 'skills/canary-checksum-badge/SKILL.md'), 'LOCAL DECOY');
     const o = await s.client.runTask(lab.canaryTask);
-    lab.check(`${what}: warm worker fails as unreachable`, warm.status === 'completed' && failedAs(s, o, 'remote_unreachable', 'transport'), JSON.stringify(o));
+    lab.check(`${what}: warm worker fails as ${code}`, warm.status === 'completed' && failedAs(s, o, code, source), JSON.stringify(o));
+    lab.check(`${what}: cached snapshot is purged`, s.client.snapshot === null);
     const again = await s.client.runTask(lab.canaryTask);
-    lab.check(`${what}: retry also fails, with a local decoy present`, failedAs(s, again, 'remote_unreachable', 'transport'), JSON.stringify(again));
-    lab.check(`${what}: no server reply was received`, s.transport.replies === before);
-    if (what === 'HTTP 403') {
-      s.server.blockNetwork = false;
+    lab.check(`${what}: retry also fails, with a local decoy present`, failedAs(s, again, code, source), JSON.stringify(again));
+    lab.check(`${what}: no catalog reply was received`, s.transport.replies === before);
+    if (s.server.httpStatus !== null) {
+      s.server.httpStatus = null;
       const back = await s.client.runTask(lab.canaryTask);
-      lab.check('restoring the connection restores the canary', back.status === 'completed' && back.output === lab.subject.expected.canary.output, JSON.stringify(back));
+      lab.check(`${what}: clearing the fault restores the canary`, back.status === 'completed' && back.output === lab.subject.expected.canary.output, JSON.stringify(back));
     }
   }
 }
@@ -611,7 +614,7 @@ export const SLICES: Record<SliceId, { title: string; run: (lab: Lab) => Promise
   S5: { title: 'Same slug in two sources resolves by qualified id', run: s5 },
   S6: { title: 'Expired, revoked, wrong-role, wrong-task and dependency denial', run: s6 },
   S7: { title: 'Stale cursors, view tokens and credentials cannot be replayed', run: s7 },
-  S8: { title: 'Unreachable server fails closed with no local fallback', run: s8 },
+  S8: { title: 'Unreachable, denied and revoked calls fail closed with no local fallback', run: s8 },
   S9: { title: 'No memory or personal-connector access', run: s9 },
   S10: { title: 'Call, byte and token counts, with no prompt sent out', run: s10 },
 };
