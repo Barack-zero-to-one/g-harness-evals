@@ -70,7 +70,7 @@ export class DiscoveryStore {
   /** The authoritative revision for a run's results. The same evidence and tool-call logs keep their revision. New ones get the next only when
    *  the caller says they supersede (new trials, a correction); otherwise the current revision comes back and the changed digest is
    *  quarantined when the event is read. */
-  registerRevision(r: { scope: string; suite: SuiteId; run_id: string; results_dir: string; digests: RunDigests; contents: RunContents; supersedes: boolean; code: string }): Revision {
+  registerRevision(r: { scope: string; suite: SuiteId; run_id: string; results_dir: string; digests: RunDigests; contents: Omit<RunContents, 'logged'>; supersedes: boolean; code: string }): Revision {
     return this.tx(() => {
       const last = this.latestRevision(r.scope, r.suite, r.run_id);
       if (last && ((last.evidence_digest === r.digests.evidence && last.traces === r.contents.traces) || !r.supersedes)) {

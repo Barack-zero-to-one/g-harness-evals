@@ -15,8 +15,9 @@ import type { Policy } from './policy.ts';
 export interface Change { schema_version: 1; at_utc: string; kind: 'withdrawn' | 'current'; scope: string; suite: SuiteId; run_id: string; base: string; trials: string[]; evidence_digest: string; traces: string; producer_id: string; reason: string | null }
 /** What one results folder holds: its run key, the manifest's run id, its trials and the digests of its records and tool-call logs. */
 export interface Results { run_id: string; base: string; trials: string[]; evidence_digest: string; traces: string }
-/** ignored: records whose producer the policy does not name. of: the records of one manifest run id, newest first. */
-export interface Changes { read: number; unreadable: string[]; ignored: string[]; of: ReadonlyMap<string, readonly Change[]> }
+/** unreadable: also the ones that are gone. names: every record that should be here. ignored: records whose producer the policy does not name. of: the records of one
+ *  manifest run id, newest first. */
+export interface Changes { read: number; names: string[]; unreadable: string[]; ignored: string[]; of: ReadonlyMap<string, readonly Change[]> }
 
 export const NO_LOGS = sha256(canonicalJson([]));
 
@@ -36,10 +37,12 @@ function parseChange(text: string): Change {
   return c;
 }
 
-/** Read every record. One that cannot be read is named, never skipped quietly: it may be a withdrawal. */
-export function readChanges(dir: string, policy: Policy): Changes {
+/** Read every record. One that cannot be read is named, never skipped quietly: it may be a withdrawal. So is one of the expected names that is gone,
+ *  unless someone moved it to undone/. */
+export function readChanges(dir: string, policy: Policy, expected: readonly string[] = []): Changes {
+  const here = existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')) : [], names = [...new Set([...here, ...expected.filter((f) => !existsSync(join(dir, 'undone', f)))])].sort();
   const unreadable: string[] = [], ignored: string[] = [], of = new Map<string, Change[]>(), found: Array<{ name: string; c: Change }> = [];
-  for (const name of existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith('.json')).sort() : []) {
+  for (const name of names) {
     try { found.push({ name, c: parseChange(readFileSync(assertPrivateTarget(join(dir, name), 'file'), 'utf8')) }); } catch { unreadable.push(name); }
   }
   found.sort((a, b) => Date.parse(b.c.at_utc) - Date.parse(a.c.at_utc) || (a.name < b.name ? 1 : -1));
@@ -47,7 +50,7 @@ export function readChanges(dir: string, policy: Policy): Changes {
     if (!policy.scopes.get(c.scope)?.producers.has(c.producer_id)) ignored.push(name);
     else if (c.scope === SCOPE && c.suite === SUITE) of.set(c.base, [...(of.get(c.base) ?? []), c]);
   }
-  return { read: found.length, unreadable, ignored, of };
+  return { read: found.length, names, unreadable, ignored, of };
 }
 
 type Bytes = Pick<Results, 'evidence_digest' | 'traces'>;

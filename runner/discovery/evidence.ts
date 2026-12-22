@@ -25,8 +25,8 @@ export interface RunManifest {
 export interface RunDigests { manifest: string; evidence: string; verdict: string }
 
 /** What one revision was read from, beyond its digests: the manifest's run id, the recorded trials, and the tool-call logs' content (a
- *  log that was only compressed keeps its digest). A sealed or private run's trials and logs are not opened for it. */
-export interface RunContents { base: string; trials: string[]; traces: string }
+ *  log that was only compressed keeps its digest). logged: the trials that have one. A sealed or private run's trials and logs are not opened for it. */
+export interface RunContents { base: string; trials: string[]; traces: string; logged: string[] }
 
 export const isWithheld = (m: RunManifest): boolean => !!m.sealed || m.cells.some((c) => c.private === true);
 export const trialKey = (id: unknown): string => sha256(String(id)).slice(0, 16);
@@ -97,10 +97,10 @@ function readCalls(dir: string): BlindTrial['calls'] {
 const trialDir = (resultsDir: string, id: string) => join(resultsDir, 'trials', ...id.split('/').slice(1).map((p) => p.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^\.+$/, '-')));
 
 export function runContents(resultsDir: string, manifest: RunManifest): RunContents {
-  if (isWithheld(manifest)) return { base: manifest.run_id, trials: [], traces: 'withheld' };
+  if (isWithheld(manifest)) return { base: manifest.run_id, trials: [], traces: 'withheld', logged: [] };
   const ids = [...new Set(readTrials(resultsDir).map((r) => String(r.trial_id)))].sort();
   const logs = ids.flatMap((id) => { const log = readLog(trialDir(resultsDir, id)); return log === null ? [] : [[id, sha256(log)]]; });
-  return { base: manifest.run_id, trials: ids.map(trialKey), traces: sha256(canonicalJson(logs)) };
+  return { base: manifest.run_id, trials: ids.map(trialKey), traces: sha256(canonicalJson(logs)), logged: logs.map(([id]) => trialKey(id)) };
 }
 
 export function blindRun(resultsDir: string, manifest: RunManifest, traces: boolean): BlindRun {

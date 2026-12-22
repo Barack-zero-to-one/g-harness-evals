@@ -1030,19 +1030,126 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     }
   });
 
-  test('a run resumed after its correction counts with its new trials; one resumed after a withdrawal, or where nobody knew of the correction, waits for a person', () => {
-    for (const [after, knew] of [[correction, true], [withdrawal, true], [correction, false]] as const) {
+  test('a run resumed after its correction or withdrawal waits for a person, also when an old copy of it is resumed on the machine that corrected it', () => {
+    for (const [after, resumed] of [[correction, 'corrected'], [correction, 'old copy'], [withdrawal, 'corrected']] as const) {
       const [drive, root] = drives(), dir = wasteful('resumed', { dir: join(root, 'results') }), state = fresh('m-state');
       const full = readFileSync(join(dir, 'trials.jsonl'), 'utf8');
       keepTasks(dir, /\/t[0-4]\//);
-      const s = new DiscoveryStore(state); put(s, dir); s.close();
-      if (knew) { edit(dir); tell(drive, dir, after, state); } else { const other = copyOf(dir); edit(other); tell(drive, other, after); }
-      writeFileSync(join(dir, 'trials.jsonl'), readFileSync(join(dir, 'trials.jsonl'), 'utf8') + full.split('\n').filter((l) => l.includes('/t5/')).join('\n') + '\n');
-      onMachine(drive, state, () => notifyTerminal(dir, { stopped: false, new_trials: true }, () => {}));
+      const old = copyOf(dir, join(root, 'old', 'results')), s = new DiscoveryStore(state); put(s, dir); s.close();
+      edit(dir); tell(drive, dir, after, state);
+      const on = resumed === 'corrected' ? dir : old;
+      writeFileSync(join(on, 'trials.jsonl'), readFileSync(join(on, 'trials.jsonl'), 'utf8') + full.split('\n').filter((l) => l.includes('/t5/')).join('\n') + '\n');
+      onMachine(drive, state, () => notifyTerminal(on, { stopped: false, new_trials: true }, () => {}));
       const n = night(drive, root, MON);
-      expect(ran(n)).toEqual(after === correction && knew ? ['resumed'] : []);
-      expect(n.problems.some((p) => p.includes('2 trials in') && p.includes('count nowhere'))).toBe(!n.counted.length);
+      expect([n.changes.read, n.counted.map((r) => r.dir), n.problems.some((p) => p.includes(`2 trials in ${on} count nowhere`))]).toEqual([1, resumed === 'old copy' ? [dir] : [], true]);
+      tell(drive, on, correction, state);
+      expect(night(drive, root, MON + DAY).counted.map((r) => r.dir)).toEqual([on]);
     }
+  });
+
+  test('a change record that is gone stops the export every night until it is back or taken back, and brings nothing back', () => {
+    for (const lose of ['the record', 'every record', 'the folder']) {
+      const [drive, root] = drives(), dir = wasteful('pulled', { dir: join(root, 'results') }), changes = join(drive, 'changes');
+      wasteful('other', { dir: join(root, 'other', 'results'), model: 'anthropic:model-b' });
+      night(drive, root, MON);
+      tell(drive, dir, withdrawal);
+      const [name] = readdirSync(changes), kept = readFileSync(join(changes, name!));
+      expect(ran(night(drive, root, MON + DAY))).toEqual(['other']);
+      const good = exported(drive);
+      if (lose === 'the folder') rmSync(changes, { recursive: true }); else rmSync(join(changes, name!));
+      if (lose === 'the record') tell(drive, join(root, 'other', 'results'), correction);
+      for (const d of [2, 3, 9]) {
+        const n = night(drive, root, MON + d * DAY);
+        expect([n.ok, n.no_export, n.changes.unreadable, exported(drive), n.problems.join().includes(name!)]).toEqual([false, 'change_record_unreadable', [name!], good, true]);
+      }
+      mkdirSync(changes, { recursive: true });
+      writeFileSync(join(changes, name!), kept, { mode: 0o600 });
+      expect([ran(night(drive, root, MON + 10 * DAY)), exported(drive)]).toEqual([['other'], good]);
+      mkdirSync(join(changes, 'undone'));
+      renameSync(join(changes, name!), join(changes, 'undone', name!));
+      for (const d of [11, 12]) expect(night(drive, root, MON + d * DAY)).toMatchObject({ ok: true, no_export: null, counted: [{ run_id: 'other' }, { run_id: 'pulled' }] });
+      expect(exported(drive).length).toBe(2);
+    }
+  });
+
+  test('tool-call logs that are gone are named every night until they are back, or a correction or withdrawal explains them', () => {
+    const start = () => { const [drive, root] = drives(), dir = copyOf(quiet('vanishing', { calls: ['a', 'a', 'a'] }), join(root, 'results')); expect(night(drive, root, MON)).toMatchObject({ ok: true, counted: [{ logs: 12 }] }); expect(exported(drive).length).toBeGreaterThan(0); return { drive, root, dir, logs: join(dir, 'trials'), away: fresh('logs-away') }; };
+    const a = start();
+    renameSync(a.logs, a.away);
+    for (const d of [1, 2, 3]) {
+      const n = night(a.drive, a.root, MON + d * DAY);
+      expect([n.ok, n.missing.map((m) => [m.run_id, m.since, m.gone, m.logs_gone, m.logs]), n.problems.join().includes('12 of its 12 tool-call logs are not on disk')]).toEqual([false, [['vanishing', '2026-12-22T09:30:00.000Z', 0, 12, 12]], true]);
+    }
+    renameSync(a.away, a.logs);
+    expect(night(a.drive, a.root, MON + 4 * DAY)).toMatchObject({ ok: true, missing: [] });
+    // One log of twelve, and a log that was only compressed.
+    const [one, two] = (readdirSync(a.logs, { recursive: true }) as string[]).filter((f) => f.endsWith('events.jsonl')).map((f) => join(a.logs, f));
+    rmSync(one!);
+    writeFileSync(`${two}.gz`, gzipSync(readFileSync(two!))); rmSync(two!);
+    expect(night(a.drive, a.root, MON + 5 * DAY).missing.map((m) => m.logs_gone)).toEqual([1]);
+    // A correction from before the loss does not explain it, and one made since does.
+    const now = readFolders([a.root]).folders[0]!, correct = (at: number) => recordChange(join(a.drive, 'changes'), now, { kind: 'current', producer: PRODUCERS.corrections }, at);
+    correct(MON + 4 * DAY);
+    expect(night(a.drive, a.root, MON + 6 * DAY)).toMatchObject({ ok: false, missing: [{ logs_gone: 1 }] });
+    correct(MON + 6 * DAY + 1);
+    for (const d of [7, 8]) expect(night(a.drive, a.root, MON + d * DAY)).toMatchObject({ ok: true, missing: [] });
+    const b = start();
+    renameSync(b.logs, b.away);
+    expect(night(b.drive, b.root, MON + DAY).ok).toBe(false);
+    tell(b.drive, b.dir, withdrawal);
+    expect(night(b.drive, b.root, MON + 2 * DAY)).toMatchObject({ ok: true, missing: [], counted: [] });
+  });
+
+  test('a withdrawal takes its finding out for good, also when its record breaks before a new export is written', () => {
+    const [drive, root] = drives(), dir = wasteful('broken', { dir: join(root, 'results') });
+    wasteful('other', { dir: join(root, 'other', 'results'), model: 'anthropic:model-b' });
+    night(drive, root, MON);
+    expect(exported(drive).length).toBe(2);
+    tell(drive, dir, withdrawal);
+    expect(night(drive, root, MON + DAY, { skill: () => null }).no_export).toBe('runs_waiting');
+    const cut = exported(drive);
+    expect([cut.length, cut.includes(EFFORT)]).toEqual([1, false]);
+    for (const f of readdirSync(join(drive, 'changes'))) writeFileSync(join(drive, 'changes', f), '{');
+    expect([night(drive, root, MON + 2 * DAY).no_export, exported(drive), exported(drive, '2026-W52')]).toEqual(['change_record_unreadable', cut, cut]);
+  });
+
+  test('switching analysis off while the job runs leaves the last export as it is, and never an empty one', () => {
+    const [drive, root] = drives();
+    wasteful('switched', { dir: join(root, 'results') });
+    night(drive, root, MON);
+    const before = readFileSync(join(drive, 'exports', 'weekly', 'latest.json'), 'utf8');
+    for (let on = 0; on < 6; on++) {
+      let asked = 0;
+      const n = night(drive, root, MON + (on + 1) * DAY, { enabled: () => asked++ < on });
+      expect([asked <= 2, n.no_export, n.export === null, n.ok, exported(drive)]).toEqual([true, on < 2 ? 'consumer_disabled' : null, on < 2, true, [EFFORT]]);
+      if (on < 2) expect(readFileSync(join(drive, 'exports', 'weekly', 'latest.json'), 'utf8')).toBe(before);
+    }
+  });
+
+  test('tool-call logs or a sealed mark that arrive while the job runs stop its export', () => {
+    for (const what of ['logs', 'sealed']) {
+      const [drive, root] = drives(), here = copyOf(quiet('arrives'), join(root, 'results')), old = quiet('arrives', { calls: ['a', 'a', 'a'] });
+      let done = false;
+      const n = night(drive, root, MON, { skill: () => {
+        if (!done && what === 'logs') cpSync(join(old, 'trials'), join(here, 'trials'), { recursive: true });
+        if (!done && what === 'sealed') writeFileSync(join(here, 'manifest.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(here, 'manifest.json'), 'utf8')), sealed: true }));
+        done = true;
+        return { sha256: SKILL_SHA256 };
+      } });
+      expect([n.ok, n.no_export, existsSync(join(drive, 'exports'))]).toEqual([false, 'results_changed_meanwhile', false]);
+    }
+  });
+
+  test('an audience the policy no longer names gets nothing written, and a results folder that is not there stops the job after withdrawals are followed', () => {
+    const [drive, root] = drives(), dir = wasteful('named', { dir: join(root, 'results') }), latest = join(drive, 'exports', 'weekly', 'latest.json');
+    night(drive, root, MON);
+    writeFileSync(latest, 'untouched');
+    expect(night(drive, root, MON + DAY, { policy: () => policy(['harness-evals']) }).no_export).toBe('audience_or_policy_unavailable');
+    expect(readFileSync(latest, 'utf8')).toBe('untouched');
+    night(drive, root, MON + 2 * DAY);
+    tell(drive, dir, withdrawal);
+    const n = night(drive, join(root, 'typo'), MON + 3 * DAY);
+    expect([n.ok, n.finished, n.problems, n.dropped, exported(drive)]).toEqual([false, false, [`the job stopped: the results folder ${join(root, 'typo')} does not exist`], [EFFORT], []]);
   });
 
   test('a run that counted last night and is on disk nowhere tonight is named every night until it is back or withdrawn', () => {
@@ -1158,7 +1265,7 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     expect([handoffIn(d3).findings[0]!.recurring, handoffIn(d3, '2026-W52').findings[0]!.recurring]).toEqual([true, true]);
   });
 
-  test('an analysis that breaks, a torn night file and old nights: each is said, and the lists that are needed stay', () => {
+  test('an analysis that breaks and a torn night file: each is said, and no night file is ever deleted', () => {
     const [drive, root] = drives(), dir = wasteful('kept', { dir: join(root, 'results') });
     const first = night(drive, root, MON);
     const broken = night(drive, root, MON + DAY, { skill: () => { throw new Error('no disk'); } });
@@ -1170,7 +1277,7 @@ describe('lasting private storage, scheduler maintenance and machine replacement
     const n = night(drive, root, MON + 3 * DAY, { enabled: () => false });
     expect(n.missing.map((m) => m.run_id)).toEqual(['kept']);
     const names = readdirSync(join(drive, 'nights'));
-    expect([names.length, names.includes(first.file!.split('/').at(-1)!)]).toEqual([15, true]);
+    expect([names.length, names.includes(first.file!.split('/').at(-1)!)]).toEqual([19, true]);
     writeFileSync(n.file!, '{"schema_version":1,');
     expect(night(drive, root, MON + 4 * DAY).problems.join()).toContain('the last night files could not be read');
     expect(night(drive, root, MON + 5 * DAY).problems.join()).not.toContain('night files');
@@ -1183,7 +1290,8 @@ describe('lasting private storage, scheduler maintenance and machine replacement
 
   test('a dry run writes nothing, and sealed results are not opened', () => {
     const [drive, root] = drives(), dir = wasteful('sealed-1', { dir: join(root, 'results'), manifest: { sealed: true } });
-    writeFileSync(join(dir, 'trials.jsonl'), 'not to be parsed');
+    // Opening either of these fails, for any user.
+    rmSync(join(dir, 'trials.jsonl')); mkdirSync(join(dir, 'trials.jsonl'));
     wasteful('open-1', { dir: join(root, 'open', 'results') });
     const n = night(drive, root, MON, { dryRun: true });
     expect([ran(n), n.left_out.map((l) => [l.run_id, l.why.split(' ')[0]]), n.unreadable, n.file, existsSync(drive)]).toEqual([['open-1'], [['sealed-1', 'sealed']], [], null, false]);

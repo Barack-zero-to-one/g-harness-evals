@@ -10,10 +10,9 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { counts, readChanges, recordChange, rulingOn, type Results } from './changes.ts';
+import { recordChange, type Results } from './changes.ts';
 import { CONTRACT_VERSION, SUITE, type TriggerEnvelope, type TriggerKind } from './contract.ts';
 import { readManifest, readTrials, runContents, runDigests, runKeyOf } from './evidence.ts';
-import { loadPolicy } from './policy.ts';
 import { DiscoveryStore, type Revision } from './store.ts';
 
 export const SCOPE = 'org-internal';
@@ -171,10 +170,9 @@ export function enqueueRun(resultsDir: string, o: EnqueueOptions): Enqueued {
   return { ...o.store.enqueue(envelope), run_id, revision: rev.revision, evidence_digest: envelope.evidence_digest };
 }
 
-const resultsOf = (r: Revision): Results => ({ run_id: r.run_id, base: r.base, trials: JSON.parse(r.trials) as string[], evidence_digest: r.evidence_digest, traces: r.traces });
 /** What a change record says of a run: the results on disk now, or the registry's when they are gone, with every trial the run ever held here. */
 function changedResults(dir: string, rev: Revision, store: DiscoveryStore): Results {
-  let r = resultsOf(rev);
+  let r: Results = { run_id: rev.run_id, base: rev.base, trials: JSON.parse(rev.trials) as string[], evidence_digest: rev.evidence_digest, traces: rev.traces };
   try { const m = readManifest(dir), d = runDigests(dir); if (m && d) r = { ...r, ...runContents(dir, m), evidence_digest: d.evidence }; } catch { /* a torn file: the registry's reading stands */ }
   return { ...r, trials: [...r.trials, ...store.trialsEver(rev.scope, rev.suite, rev.run_id)] };
 }
@@ -197,14 +195,11 @@ export function notifyDiscovery(resultsDir: string, o: Omit<EnqueueOptions, 'sto
     const shared = sharedDir(), told = o.kind === 'invalidation' || o.kind === 'correction';
     let e: Enqueued, saved: boolean | null = null;
     try {
-      const m = readManifest(resolve(resultsDir)), before = m && store.latestRevision(SCOPE, SUITE, runKeyOf(resultsDir, m.run_id));
       e = enqueueRun(resultsDir, { ...o, store });
       const rev = store.latestRevision(SCOPE, SUITE, e.run_id)!;
-      if (shared) try {
-        const changes = join(shared, 'changes'), known = told ? null : readChanges(changes, loadPolicy());
-        // A run resumed after its correction holds new results. The record that named the old ones moves on to them, and nothing else does.
-        const extended = known && before && before.seq < rev.seq && rulingOn(known, resultsOf(before)) && counts(known, resultsOf(before));
-        if (told || extended) { log(`discovery: recorded for the nightly job in ${recordChange(changes, changedResults(resolve(resultsDir), rev, store), { kind: o.kind === 'invalidation' ? 'withdrawn' : 'current', producer: o.producer, reason: o.reason })}`); saved = true; }
+      if (shared && told) try {
+        log(`discovery: recorded for the nightly job in ${recordChange(join(shared, 'changes'), changedResults(resolve(resultsDir), rev, store), { kind: o.kind === 'invalidation' ? 'withdrawn' : 'current', producer: o.producer, reason: o.reason })}`);
+        saved = true;
       } catch (err) { saved = false; log(`discovery: the change record was not saved (${err instanceof Error ? err.message : String(err)})`); }
     } finally { store.close(); }
     const consumer = consumerEnabled(dir);

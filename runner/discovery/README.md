@@ -36,11 +36,20 @@ Each machine keeps its own database on local disk, for `status`, `show` and the 
 
 | Path | What it holds |
 |---|---|
-| `changes/` | One small record per withdrawal or correction, under a name of its own, never rewritten. |
-| `nights/` | One file per nightly job, which no other job writes. It lists every run that counted with its outcome and whether its grade files stayed the same, what was left out and why, what is missing, and the export. The newest 14 stay, and always the last finished one and the last with an export. |
+| `changes/` | One small record per withdrawal or correction, under a name of its own, never rewritten. `changes/undone/` holds the ones a person took back. |
+| `nights/` | One file per nightly job, which no other job writes. It lists every run that counted with its outcome and whether its grade files stayed the same, what was left out and why, what is missing, and the export. A file is about 1 MB. None is ever deleted. |
 | `exports/weekly/` | `latest.json` and one file per ISO week, copied from the newest night that has an export. The current week's file follows each night; earlier weeks are never written again. |
 
 ## The nightly job
+
+In ordinary use it keeps four promises:
+
+- A withdrawn or outdated result is in no export from the first night after its record.
+- A valid result that is lost is reported.
+- Nothing private leaves the discovery folder.
+- No result, record or night file is lost through the job.
+
+When two jobs overlap, or a file changes at an unlucky moment, one night's export may be late or incomplete. That is accepted when the job reports it or the next night corrects it.
 
 It starts from nothing each night. The results folders and the change records alone decide what counts:
 
@@ -49,20 +58,22 @@ It starts from nothing each night. The results folders and the change records al
 3. A correction that names the same results as the withdrawal before it changed nothing, so the withdrawal stands.
 4. Of the folders left, one whose trials are all in another is a copy or a shard and is not counted twice.
 
-A copy without its tool-call logs is taken for the same results. If trials in a folder that was left out count nowhere else and no record names them, the job says so: correct or withdraw that folder too. A run resumed after its correction leaves a new record by itself when it is resumed on the machine that has the corrected results. After a withdrawal it does not, and neither does a rerun under the same run id: report a correction when the new results should count. To take back a withdrawal made by mistake, delete its record.
+A copy without its tool-call logs is taken for the same results. If trials in a folder that was left out count nowhere else and no record names them, the job says so: correct or withdraw that folder too. Only the corrections commands write records. A run that is resumed or run again after its correction or withdrawal leaves none, so it does not count until you report a correction for its new results.
+
+Each night file lists the records it saw. One that is gone the next night is treated like one that cannot be read, also when the whole folder is gone: it may be a withdrawal. To take back a withdrawal made by mistake, move its record to `changes/undone/`. To go on without a record that is lost for good, put any file with its name there.
 
 The night file also lists:
 
 - **awaiting:** corrections whose results are in no folder the job reads. After 7 days that is a problem. Missing tool-call logs alone are listed and are no problem.
-- **missing:** runs that counted last night and have trials on disk nowhere tonight, with the reason if it is known. A missing run is in no new export. It is named every night until its results are back or it is withdrawn. Last night's list is used for nothing else.
+- **missing:** runs that counted last night and have trials or tool-call logs on disk nowhere tonight, with the reason if it is known. What is missing supports nothing in a new export. It is named every night until it is back, the run is withdrawn, or a new correction names what is there now. Last night's list is used for nothing else.
 
-No new export is written while a change record cannot be read, a run waits for analysis or results changed under the job. The last export stays, without any finding that rests on a run a record has since withdrawn or replaced. While analysis is off, no export is touched.
+No new export is written while a change record is unreadable or gone, a run waits for analysis, or results or tool-call logs changed under the job. The last export stays, without any finding that rests on a run a record has since withdrawn or replaced. While a record is unreadable or gone, findings only leave it. The switch is read when the job starts and right before it exports; while analysis is off, no export is touched.
 
 Two jobs may overlap. The one that started later decides, whichever ends last. On a synced drive a job may not see the other's file yet; the next night puts that right.
 
-Limits. A correction that removed trials covers an old copy of them only if the machine that made it had seen them. A `version` in an export counts within one night only. Two machines that write records about one run in the same millisecond are ordered by file name. A withdrawal or correction made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so.
+Limits. If the whole discovery folder is lost, no night file is left to say which records there were. A correction that removed trials covers an old copy of them only if the machine that made it had seen them. A `version` in an export counts within one night only. Two machines that write records about one run in the same millisecond are ordered by file name. A withdrawal or correction made with no project drive mounted, or with `HARNESS_DISCOVERY_DIR` set, stays on that machine, and the command says so.
 
-The job exits 1 and lists `problems` when it needs a person. A file that still says "the job started and has not finished" is a job that was cut short. `scripts/canary/run.sh` calls it at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it.
+The job exits 1 and lists `problems` when it needs a person. A file that still says "the job started and has not finished" is a job that was cut short. `scripts/canary/run.sh` calls it at the end of a nightly run that held the lock and was given a drive directory. Counted nightly runs use a pinned checkout, so the call starts only when that pin moves to a commit that has it. The results it reads are those on `main` at that moment, unpacked beside the run's work folder and removed afterwards. If they cannot be fetched, the night file says so and no export is written.
 
 ## Settings
 

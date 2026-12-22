@@ -158,7 +158,12 @@ finish() {
   fi
   if [ "$worst" != OK ]; then printf 'CANARY_ALERT_BEGIN\n'; cat "$out/alert.md"; printf 'CANARY_ALERT_END\n'; else cat "$out/alert.md"; fi
   if [ "$mode" = nightly ] && [ "$fake" -eq 0 ] && [ "$locked" -eq 1 ] && [ "${HARNESS_DISCOVERY:-on}" != off ] && [ -n "$drive" ] && [ -f "$root/scripts/discovery/maintain.ts" ]; then
-    timeout 120 bun "$root/scripts/discovery/maintain.ts" --shared "$drive/discovery" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
+    # This checkout is pinned, so the results come from main as it is now, without moving any ref here. Without them the job says so in its own file.
+    local results="${work%/*}/discovery-results"
+    rm -rf "$results"
+    { timeout 60 git -C "$root" fetch -q --refmap= origin main && mkdir -p "$results" && git -C "$root" archive FETCH_HEAD docs/benchmarks | tar -x -C "$results"; } >> "$out/discovery.log" 2>&1 || rm -rf "$results"
+    timeout 120 bun "$root/scripts/discovery/maintain.ts" --shared "$drive/discovery" --root "$results/docs/benchmarks" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
+    rm -rf "$results"
   fi
   case $worst in BROKEN) exit 10 ;; INCOMPLETE) exit 30 ;; *) exit 0 ;; esac
 }
