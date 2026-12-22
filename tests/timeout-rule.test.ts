@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TrialRecord } from '../runner/contracts.ts';
-import { analyzeFrontier, checkGstackSpec, type FrontierSpec, type GstackSpec } from '../scripts/frontier-harbor/analyze.ts';
+import { analyzeFrontier, checkGstackSpec, renderMarkdown, type FrontierSpec, type GstackSpec } from '../scripts/frontier-harbor/analyze.ts';
 import { analyzeQm, type QmSpec } from '../scripts/frontier-harbor/qm-shootout.ts';
 import { analyzeShootout, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
 import { headroomGated } from '../scripts/headroom.ts';
@@ -90,8 +90,9 @@ test('a late pass that was also an answer-key lookup is counted once, as a looku
   const real = jsonl('2026-11-07-frontier-harness', 'results', 'merged', 'trials.jsonl').find((t) => t.termination === 'timeout' && t.grade === 'pass')!;
   const [late, other] = [1, 2].map((n) => ({ ...real, trial_id: `run/c/t/a${n}`, cell: 'c', task: 't' })) as [TrialRecord, TrialRecord];
   const spec = { run_id: 'run', timeout_rule: 'fail', draws: 1000, models: [{ id: 'm', home: 'c' }], cells: [{ id: 'c', model: 'm', harness: 'pi', attempts: 2 }] } as FrontierSpec;
-  const { trials } = analyzeFrontier({ records: [late, other], manifest: null, lookup_fails: [late.trial_id] }, spec).cells[0]!;
-  expect([trials.lookup_fails, trials.timeout_passes_as_fail]).toEqual([1, 1]);
+  const a = analyzeFrontier({ records: [late, other], manifest: null, lookup_fails: [late.trial_id] }, spec);
+  expect([a.cells[0]!.trials.lookup_fails, a.cells[0]!.trials.timeout_passes_as_fail]).toEqual([1, 1]);
+  expect(renderMarkdown(a)).toContain('(1 trial(s) here passed their tests and count as fails only because they hit the time limit)');
 });
 
 describe("each study's spec declares the rule its plan registered", () => {
