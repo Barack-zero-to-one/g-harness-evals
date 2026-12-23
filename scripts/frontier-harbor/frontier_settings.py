@@ -418,7 +418,8 @@ def codex_config(model: str, url: str, context: dict[str, Any] | None = None) ->
     return cfg
 
 
-CODEX_UNKNOWN_MODEL = "Model metadata for .* not found"
+# Codex's own error item, from the start of the line, so a reply or command output that quotes the warning doesn't match.
+CODEX_UNKNOWN_MODEL = '^{"type":"item.completed","item":{"id":"[^"]*","type":"error","message":"Model metadata for .* not found'
 
 # Codex's own rule for finding a model's settings: the longest built-in name the model's name starts with
 # (codex-rs/models-manager/src/manager.rs find_model_by_longest_prefix).

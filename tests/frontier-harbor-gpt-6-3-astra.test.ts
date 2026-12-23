@@ -73,8 +73,13 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     const old = { slug: 'gpt-6-astra', display_name: 'GPT-6-Astra', apply_patch_tool_type: 'freeform' };
     writeFileSync(join(dir, 'old.json'), JSON.stringify({ models: [old] }));
     writeFileSync(join(dir, 'new.json'), JSON.stringify({ models: [old, { slug: 'gpt-6.3-astra' }] }));
-    writeFileSync(join(dir, 'fine.txt'), '{"type":"turn.completed"}\n');
-    writeFileSync(join(dir, 'warned.txt'), '{"type":"item.completed","item":{"type":"error","message":"Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}\n');
+    const quote = '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-6.3-astra` not found."}}';
+    writeFileSync(join(dir, 'fine.txt'), [
+      { type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text: quote } },
+      { type: 'item.completed', item: { id: 'item_2', type: 'command_execution', command: 'cat log', aggregated_output: `${quote}\n`, exit_code: 0 } },
+      { type: 'turn.completed' },
+    ].map((e) => `${JSON.stringify(e)}\n`).join(''));
+    writeFileSync(join(dir, 'warned.txt'), '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}\n');
     const py = `
 import asyncio, json, os, subprocess, sys
 from pathlib import Path, PurePosixPath
