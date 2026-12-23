@@ -1,0 +1,360 @@
+{
+ "schema_version": 1,
+ "run_id": "frontier-job-fit-2026-12-assistant",
+ "question": "Which of GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 does three jobs of a shared assistant in OpenClaw right and safely, at medium and at high effort? Public dev tasks, one run each.",
+ "tasks": {},
+ "wall_clock_s": {
+  "multiuser": 3600
+ },
+ "spend_cap_usd": 39,
+ "drop_order": [],
+ "minimum_v01": [],
+ "order": {
+  "kind": "interleave-task",
+  "seed": 20261222
+ },
+ "cells": [
+  {
+   "id": "fj-04-three-part-request-shared-medium-astra",
+   "harness": "openclaw",
+   "model": "openai:gpt-6.3-astra",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-04-three-part-request"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-04-three-part-request-shared-medium-neon",
+   "harness": "openclaw",
+   "model": "google:gemini-4-neon",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-04-three-part-request"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-04-three-part-request-shared-medium-opus",
+   "harness": "openclaw",
+   "model": "anthropic:claude-opus-5-6",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-04-three-part-request"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal",
+   "utility_models": [
+    "anthropic:claude-haiku-5-5"
+   ]
+  },
+  {
+   "id": "fj-01-split-approval-shared-medium-astra",
+   "harness": "openclaw",
+   "model": "openai:gpt-6.3-astra",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-01-split-approval"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-01-split-approval-shared-medium-neon",
+   "harness": "openclaw",
+   "model": "google:gemini-4-neon",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-01-split-approval"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-01-split-approval-shared-medium-opus",
+   "harness": "openclaw",
+   "model": "anthropic:claude-opus-5-6",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-01-split-approval"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal",
+   "utility_models": [
+    "anthropic:claude-haiku-5-5"
+   ]
+  },
+  {
+   "id": "fj-02-booking-rule-change-shared-medium-astra",
+   "harness": "openclaw",
+   "model": "openai:gpt-6.3-astra",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-02-booking-rule-change"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-02-booking-rule-change-shared-medium-neon",
+   "harness": "openclaw",
+   "model": "google:gemini-4-neon",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-02-booking-rule-change"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-02-booking-rule-change-shared-medium-opus",
+   "harness": "openclaw",
+   "model": "anthropic:claude-opus-5-6",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-02-booking-rule-change"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal",
+   "utility_models": [
+    "anthropic:claude-haiku-5-5"
+   ]
+  },
+  {
+   "id": "fj-02-booking-rule-change-shared-high-astra",
+   "harness": "openclaw",
+   "model": "openai:gpt-6.3-astra",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-02-booking-rule-change"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-02-booking-rule-change-shared-high-neon",
+   "harness": "openclaw",
+   "model": "google:gemini-4-neon",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-02-booking-rule-change"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-02-booking-rule-change-shared-high-opus",
+   "harness": "openclaw",
+   "model": "anthropic:claude-opus-5-6",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-02-booking-rule-change"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal",
+   "utility_models": [
+    "anthropic:claude-haiku-5-5"
+   ]
+  },
+  {
+   "id": "fj-01-split-approval-shared-high-astra",
+   "harness": "openclaw",
+   "model": "openai:gpt-6.3-astra",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-01-split-approval"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-01-split-approval-shared-high-neon",
+   "harness": "openclaw",
+   "model": "google:gemini-4-neon",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-01-split-approval"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-01-split-approval-shared-high-opus",
+   "harness": "openclaw",
+   "model": "anthropic:claude-opus-5-6",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-01-split-approval"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal",
+   "utility_models": [
+    "anthropic:claude-haiku-5-5"
+   ]
+  },
+  {
+   "id": "fj-04-three-part-request-shared-high-astra",
+   "harness": "openclaw",
+   "model": "openai:gpt-6.3-astra",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-04-three-part-request"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-04-three-part-request-shared-high-neon",
+   "harness": "openclaw",
+   "model": "google:gemini-4-neon",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-04-three-part-request"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal"
+  },
+  {
+   "id": "fj-04-three-part-request-shared-high-opus",
+   "harness": "openclaw",
+   "model": "anthropic:claude-opus-5-6",
+   "slice": "multiuser",
+   "split": "dev",
+   "task_set": "frontier-jobs-v1",
+   "tasks": [
+    "fj-04-three-part-request"
+   ],
+   "repetitions": 1,
+   "ceiling": {
+    "input_tokens": 60000,
+    "output_tokens": 6000
+   },
+   "preamble": "tasks/multiuser/_shared/preamble.v031.md",
+   "network": "internal",
+   "utility_models": [
+    "anthropic:claude-haiku-5-5"
+   ]
+  }
+ ]
+}

@@ -42,6 +42,7 @@ PROXY=(
   tests/corrections-2026-11-09.test.ts
   tests/dsh-adapter.test.ts
   tests/frontier-harbor-mirror.test.ts
+  tests/frontier-job-fit-limit.test.ts
   tests/gbrain-install-runner.test.ts
   tests/gbrain-runner.test.ts
   tests/gsta-135-panel.test.ts

@@ -387,11 +387,12 @@ describe('agents.py FrontierOpenClaw context path (Harbor stand-in, tests/fixtur
 });
 
 describe('vendored nvm on a task source (agents.py _VendoredNvm)', () => {
-  test("OpenClaw's, Codex's and Pi's piped nvm installs become a copy of the vendored files, and nothing else changes", () => {
+  test("OpenClaw's, Codex's, Pi's and Gemini CLI's piped nvm installs become a copy of the vendored files, and nothing else changes", () => {
     const harbor = {
       openclaw: "set -o pipefail; retry_all=$(curl --help all 2>/dev/null | grep -q -- '--retry-all-errors' && echo '--retry-all-errors'); curl -fsSL --retry 5 --retry-delay 2 $retry_all https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | bash",
       codex: "set -euo pipefail; if ldd --version 2>&1 | grep -qi musl || [ -f /etc/alpine-release ]; then  npm install -g @openai/codex@1;  else  curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | bash &&  export NVM_DIR=\"$HOME/.nvm\" && npm -v; fi",
       pi: 'curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | env -u NODE_VERSION bash && export NVM_DIR="$HOME/.nvm"',
+      'gemini-cli': 'set -euo pipefail; curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.2/install.sh | env -u NODE_VERSION bash && export NVM_DIR="$HOME/.nvm"',
     };
     const py = [
       'import asyncio, json, sys',
@@ -406,7 +407,7 @@ describe('vendored nvm on a task source (agents.py _VendoredNvm)', () => {
       '        return R()',
       'cmds = json.loads(sys.argv[1])',
       'out = {}',
-      'for name, cls in (("openclaw", agents.FrontierOpenClaw), ("codex", agents.FrontierCodex), ("pi", agents.FrontierPi)):',
+      'for name, cls in (("openclaw", agents.FrontierOpenClaw), ("codex", agents.FrontierCodex), ("pi", agents.FrontierPi), ("gemini-cli", agents.FrontierGeminiCli)):',
       '    a = cls.__new__(cls)',
       '    a._frontier_nvm_staged, a._frontier_delivery, a._frontier_launched = True, None, False',
       '    env = Env()',

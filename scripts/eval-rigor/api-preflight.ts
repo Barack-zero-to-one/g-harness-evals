@@ -186,6 +186,8 @@ export interface RunApiPreflightOptions {
   initialHeadroomUsd?: number;
   now?: Date;
   timeoutMs?: number;
+  /** Charge a probe the provider refused without a token count its reservation instead of $0. */
+  chargeRefusals?: boolean;
 }
 
 const PROBE_PROMPT = 'Reply with OK.';
@@ -1134,7 +1136,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
             measured_usd: before.measured_usd,
             usage_unknown_usd: before.usage_unknown_usd,
           };
-          guard = installPaidRequestGuard(budgetRun, options.fetchImpl ? { fetchImpl: options.fetchImpl } : {});
+          guard = installPaidRequestGuard(budgetRun, { chargeRefusals: options.chargeRefusals, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
         }
       }
     } else if (!budgetBlockedReason) {
@@ -1172,7 +1174,7 @@ export async function runApiPreflight(options: RunApiPreflightOptions): Promise<
           budgetUsd: effectiveLease,
           ledgerPath: chosenLedgerPath,
         });
-        guard = installPaidRequestGuard(budgetRun, options.fetchImpl ? { fetchImpl: options.fetchImpl } : {});
+        guard = installPaidRequestGuard(budgetRun, { chargeRefusals: options.chargeRefusals, ...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}) });
       }
     }
   }
@@ -1374,7 +1376,7 @@ function usage(): string {
     '  bun scripts/eval-rigor/api-preflight.ts [--models provider:model,...] [--providers google,anthropic,openai]',
     '      [--manifest <manifest.json>] [--prereg <prereg.json>] [--cells a,b] [--shard <name>]',
     '      [--gemini-cli-route native|openrouter-fallback] [--base-url provider=http://127.0.0.1:<port>]',
-    '      [--ledger <preflight-api-ledger.sqlite>] [--join-run-id <runId>] [--max-budget-usd <usd>] [--timeout-ms 30000] [--json] [--out <path>]',
+    '      [--ledger <preflight-api-ledger.sqlite>] [--join-run-id <runId>] [--max-budget-usd <usd>] [--timeout-ms 30000] [--charge-refusals] [--json] [--out <path>]',
   ].join('\n');
 }
 
@@ -1399,7 +1401,7 @@ function parseCliArgs(argv: string[]) {
     '--timeout-ms',
     '--out',
   ]);
-  const boolFlags = new Set(['--json', '--forbid-base-url-override', '--help', '-h']);
+  const boolFlags = new Set(['--json', '--forbid-base-url-override', '--charge-refusals', '--help', '-h']);
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
@@ -1522,6 +1524,7 @@ if (import.meta.main) {
       joinRunId,
       maxBudgetUsd,
       timeoutMs,
+      chargeRefusals: flags.has('--charge-refusals'),
     });
     if (outPath) {
       const absOut = resolve(outPath);

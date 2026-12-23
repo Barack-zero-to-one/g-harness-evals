@@ -1,0 +1,66 @@
+--- a/server/src/routes/proxy.ts
++++ b/server/src/routes/proxy.ts
+@@ -128,25 +128,19 @@
+ 
+   const db = getDb();
+   const models = db.prepare(`
+-    SELECT platform, model_id, display_name, context_window
++    SELECT platform, model_id, display_name, context_window, enabled, available
+     FROM (
+-      SELECT platform, model_id, display_name, context_window, intelligence_rank, id,
+-             ROW_NUMBER() OVER (
+-               PARTITION BY model_id
+-               ORDER BY intelligence_rank ASC, id ASC
+-             ) AS rn
+-      FROM models m
+-      WHERE m.enabled = 1
+-        AND EXISTS (
++      SELECT c.*, ROW_NUMBER() OVER (PARTITION BY model_id ORDER BY available DESC, intelligence_rank ASC, id ASC) AS rn
++      FROM (SELECT m.*, (CASE WHEN m.enabled = 1 AND EXISTS (
+           SELECT 1 FROM api_keys k
+-          WHERE k.platform = m.platform
+-            AND k.enabled = 1
+-            AND (m.key_id IS NULL OR k.id = m.key_id)
+-        )
++          WHERE k.platform = m.platform AND k.enabled = 1
++        ) THEN 1 ELSE 0 END) AS available FROM models m) c
+     )
+     WHERE rn = 1
+     ORDER BY intelligence_rank ASC, id ASC
+   `).all() as ModelListRow[];
++  const onlyAvailable = req.query.available === 'true' || req.query.connected === 'true';
++  const listed = onlyAvailable ? models.filter(m => m.available === 1) : models;
+ 
+   res.json({
+     object: 'list',
+@@ -158,14 +152,18 @@
+         owned_by: 'freellmapi',
+         name: 'Auto (router picks the best available model)',
+         context_window: null,
++        available: true,
++        unavailable_reason: null,
+       },
+-      ...models.map(m => ({
++      ...listed.map(m => ({
+         id: m.model_id,
+         object: 'model',
+         created: 0,
+         owned_by: m.platform,
+         name: m.display_name,
+         context_window: m.context_window,
++        available: m.available === 1,
++        unavailable_reason: m.available === 1 ? null : m.enabled === 1 ? 'no_key' : 'disabled',
+       })),
+     ],
+   });
+--- a/shared/types.ts
++++ b/shared/types.ts
+@@ -74,6 +74,8 @@
+   model_id: string;
+   display_name: string;
+   context_window: number | null;
++  enabled: number;
++  available: number;
+ }
+ 
+ export type KeyStatus = 'healthy' | 'rate_limited' | 'invalid' | 'error' | 'unknown';

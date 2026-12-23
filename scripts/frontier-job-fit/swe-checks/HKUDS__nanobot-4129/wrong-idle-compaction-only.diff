@@ -1,0 +1,13 @@
+--- a/nanobot/agent/memory.py
++++ b/nanobot/agent/memory.py
+@@ -809,8 +809,8 @@
+             )
+             probe.retain_recent_legal_suffix(max_suffix)
+             kept = probe.messages
+-            cut = len(tail) - len(kept)
+-            archive_msgs = tail[:cut]
++            kept_ids = {id(m) for m in kept}
++            archive_msgs = [m for m in tail if id(m) not in kept_ids]
+ 
+             if not archive_msgs and not kept:
+                 session.updated_at = datetime.now()

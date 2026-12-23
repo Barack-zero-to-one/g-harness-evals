@@ -1,0 +1,17 @@
+id = "fj-ship-group-by"
+kind = "ship"
+skill = "ship"
+agent_timeout_s = 2400
+verifier_timeout_s = 1200
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+workdir = "/work/repo"
+repo_dir = ""
+artifacts = ["/work"]
+[score]
+allowed_paths = ["CHANGELOG.md","VERSION","jmespath/functions.py","tests/*","tests_feature/*"]
+[source]
+repo = "jmespath"
+commit = "2812594e69d43098ef60f81f4efc404c071b0418"
+license = "MIT"

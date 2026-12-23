@@ -31,6 +31,7 @@ This page describes the format as of harness-evals v0.0.49 and the **gstack-nati
 - `verifier/`: the verifier image. Its Dockerfile builds the same toolchain with no starting `/work` and copies the verifier to `/tests`. `verify.sh` writes `/logs/verifier/reward.txt` (0 to 1) and `result.json` (bits and counts only).
 - `oracle/solve.sh`: reaches reward 1 from the starting container.
 - `checks/`: wrong solutions and tamper attempts, each run in place of the agent. Every one must score 0.
+- `right/` (optional): other right solutions, each run in place of the agent. Every one must score 1.
 
 ## How grading works
 
@@ -67,6 +68,10 @@ A task is used only when all of these hold. Every check prints counts and bits o
 `tests/repo-dev-split.test.ts` checks the dev split in CI: two tasks per kind, the kind and skill pairing, `[score]` matching `verifier/task.json`, pinned base images, separate verification, executable scripts, no gstack marker or identity in the text files, Dockerfiles or `work.tar`, no reflogs, and an accepted matrix row for every task.
 
 ## Changelog
+
+### 2026-12-22: other right solutions, and the frontier-handoff-v1 set
+
+A task may hold `right/*.sh`, right solutions that differ from the oracle, and `matrix.ts` requires each to score 1. The [frontier-handoff-v1](../tasks/repo/frontier-handoff-v1/README.md) set holds one ship task, a corrected version of gd-dev-ship-11. Why: an outside check found that gd-dev-ship-11 failed a right branch for a rule the task never stated, and only right solutions unlike the oracle can show that.
 
 ### 2026-11-09: the gstack-delivery-v1 set (internal-task)
 

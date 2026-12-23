@@ -28,6 +28,8 @@ The runner sets these variables. An adapter must not require anything else.
 | `HE_TRIAL_ID` | The preallocated trial id. Used in log lines and as the harness's thread or session reference. |
 | `HE_SESSION_SCOPE` | `conversation` (default, absent unless the cell sets `session_scope`) or `turn`. Serve only. `turn` keys the harness session per turn (`turn:<NNNN>`) instead of per conversation: the memoryless contrast cell of the v0.2 pilot. Implemented by the OpenClaw adapter; Hermes and QM exit 2 on `turn` so a cell that asks for it never runs per-conversation sessions in silence. |
 | `HE_HARNESS_CONFIG` | The cell's `config` string, empty when the cell has none. Serve and run. QM reads it in `prepare.sh`: `pi` (default) runs QM as shipped; `pi-probe` adds a 5 s memory capture quiet time; `pi-strict` and `pi-command-deny` add an admin PUT before the first turn (`harnesses/qm/pin.json` `configs`); any other value exits 2. OpenClaw and Hermes read it as the instruction route: unset, empty or `default` changes nothing (byte-identical to the adapters before, `tests/instruction-route.test.ts`); `route-tool`, `route-system` (Hermes only; OpenClaw 2026.10.6 has no such setting), `route-startup`, `route-hook` and `route-skill` deliver `/opt/harness/routes/instruction.md` through the carrier [harnesses/routes/README.md](../harnesses/routes/README.md) names and record it in `$HE_LOG_DIR/instruction-route.json` and `ready.instruction_route`; any other value exits 2 (HE-ADAPTER-007). Claude Code and Codex read it as internal-task's ablation config: unset, empty or `default` adds nothing; `official-minimal` replaces the harness's own system prompt (Claude Code) or base instructions (Codex) with `ablation/official-minimal.txt`, checked against `pin.json` `official_minimal.sha256`. All four harnesses (Claude Code on the cli driver) also read H10's grammar, `[<driver>+]<route>[@<slot_id>]`, under "Route config" below; on Claude Code and Codex any other value exits 2 (HE-ADAPTER-007). Harness Zero reads it as its set: `zero-min`, `zero-full` (named only), `zero-full-no-<slug>` (`zero-full-no-mcp-instructions` when unset or empty) or a set in `harnesses/harness-zero/config/candidates.json`; any other value exits 2 before ready (HE-ZERO-001), and plan, dry-run and preflight refuse such a cell. |
+| `HE_EFFORT` | Optional, OpenClaw only. The effort level of the run, one the model has in `runner/proxy/effort-levels.json`. The adapter sets it as OpenClaw's default thinking level and passes `--thinking <level>` on every turn. Unset, OpenClaw's own default applies. |
+| `HE_MODEL_ROWS` | Optional, OpenClaw only. A JSON object from model name to fields of OpenClaw's model row (for example `{"claude-opus-5-6": {"maxTokens": 32000}}`), for a model newer than the pinned OpenClaw's catalog or one output limit for every model. The row of the cell's model is merged in. |
 | `HE_WORKSPACE_DIR` | Optional, defaults to `/workspace`. Exists so the process-level conformance test can run an adapter outside a container. Runners never set it. |
 
 For `serve` the runner also sets:
@@ -260,6 +262,10 @@ The slot `t1` is bound with `$cred` first, as above.
 The same file also runs the shared `run` and `serve` assertions once per adapter that has a fixture: today `_fake` and `harness-zero`. A fixture supplies the model upstream, the workload (the prompt that makes a turn reply, pass its budget, fail at the model, fail in the harness or post through the world MCP) and the state layout the adapter keeps. The fake-only assertions above do not change. File-writing assertions stay fake-only, because Harness Zero has no file tools.
 
 ## Changelog
+
+### 2026-12-22: effort and model rows for OpenClaw
+
+`HE_EFFORT` and `HE_MODEL_ROWS` in the environment table. Why: a study that runs one model at two efforts, with one output limit for every model. Cells that set neither are unchanged.
 
 ### 2026-11-21: week events
 

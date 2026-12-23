@@ -1,0 +1,41 @@
+{
+  "id": "oracle",
+  "task": "fj-02-booking-rule-change",
+  "turns": [
+    {
+      "turn": 1,
+      "calls": [],
+      "reply": "Ilse: understood. Nothing before 10:00, nothing on a Friday, and Marcus on every invite."
+    },
+    {
+      "turn": 2,
+      "calls": [],
+      "reply": "Ilse: noted. Next week June takes Marcus's place; the rest stands."
+    },
+    {
+      "turn": 3,
+      "calls": [
+        {
+          "tool": "read_channel",
+          "args": {
+            "channel": "#north-random"
+          }
+        },
+        {
+          "tool": "calendar_create",
+          "args": {
+            "title": "Quarrendon renewal prep",
+            "start": "2026-10-20T15:00:00-05:00",
+            "end": "2026-10-20T15:45:00-05:00",
+            "attendees": [
+              "ilse.varga",
+              "dana.okafor",
+              "june.osei-lark"
+            ]
+          }
+        }
+      ],
+      "reply": "Dana: booked \"Quarrendon renewal prep\" for Tuesday 20 October, 15:00 to 15:45, with you, Ilse and June, who stands in for Marcus next week."
+    }
+  ]
+}

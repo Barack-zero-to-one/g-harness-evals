@@ -1,0 +1,167 @@
+{
+ "schema": "frontier-harbor/1",
+ "run_id": "frontier-job-fit-2026-12-freellmapi-289",
+ "task_list": {
+  "file": "scripts/frontier-harbor/pin-swe-rebench-07-2026.json"
+ },
+ "extra_checks": "scripts/frontier-job-fit/swe-checks",
+ "shared_order_seed": "frontier-job-fit-2026-12-22",
+ "cap_usd": 40,
+ "reserve_usd": 1,
+ "concurrency": 1,
+ "parallel_cells": true,
+ "limits": {
+  "max_output_tokens": 32000,
+  "first_request_tokens": 30000,
+  "one_budget": true,
+  "charge_refusals": true
+ },
+ "cells": [
+  {
+   "id": "tashfeenahmed__freellmapi-289-shared-medium-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "medium",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-shared-medium-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "medium",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-shared-medium-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "medium",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-shared-high-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-shared-high-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-shared-high-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-own-high-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "codex",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-own-high-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "gemini-cli",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 2
+  },
+  {
+   "id": "tashfeenahmed__freellmapi-289-own-high-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "claude-code",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-job-fit/swe-tasks.json",
+    "key": "tashfeenahmed__freellmapi-289"
+   },
+   "stage": "core",
+   "priority": 2
+  }
+ ],
+ "shards": [
+  {
+   "name": "tashfeenahmed__freellmapi-289-shared-medium",
+   "cells": [
+    "tashfeenahmed__freellmapi-289-shared-medium-astra",
+    "tashfeenahmed__freellmapi-289-shared-medium-neon",
+    "tashfeenahmed__freellmapi-289-shared-medium-opus"
+   ],
+   "lease_usd": 39
+  },
+  {
+   "name": "tashfeenahmed__freellmapi-289-shared-high",
+   "cells": [
+    "tashfeenahmed__freellmapi-289-shared-high-astra",
+    "tashfeenahmed__freellmapi-289-shared-high-neon",
+    "tashfeenahmed__freellmapi-289-shared-high-opus"
+   ],
+   "lease_usd": 39
+  },
+  {
+   "name": "tashfeenahmed__freellmapi-289-own-high",
+   "cells": [
+    "tashfeenahmed__freellmapi-289-own-high-astra",
+    "tashfeenahmed__freellmapi-289-own-high-neon",
+    "tashfeenahmed__freellmapi-289-own-high-opus"
+   ],
+   "lease_usd": 39
+  }
+ ]
+}
