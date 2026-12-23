@@ -1,0 +1,2 @@
+- `scripts/simplify-278121/runner.ts --stage0` uses the Docker sandbox by default, and accepts `--sandbox local` only when no provider key is set. Its snippet runner no longer loads `.env` files.
+- `scripts/review-proven-bugs/rig/pilot.ts` deletes a finished session's workspaces without writing a `.git-status.txt` note beside them.

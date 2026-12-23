@@ -1,5 +1,7 @@
 # Regression canary baseline: can a cheap check catch a worse gstack or gbrain release?
 
+**Both canaries are ready to run (KEEP): neither raised a false alarm once its old and new arms ran side by side.** Corrected 2026-12-23: Opus 5.5 passed one or two fewer gstack tries per arm than first published, and no verdict changed.
+
 > **Correction, 2026-12-23: Opus passed fewer gstack tries than first published. Every verdict stays the same.** Our scoring counted tries that ran out of time, or ended in a harness error, as passes when their tests passed anyway. The canary's rule counts both as fails.
 >
 > | Opus 5.5, gstack 1.97.0.0 to 1.98.0.0 (of 90) | | Passes | Tasks worse / better | p | Plain arm passes |

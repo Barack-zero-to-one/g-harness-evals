@@ -6,8 +6,8 @@
  *   1. Host provider API keys are scrubbed from adapter child environments; adapters receive
  *      only the per-task random slot token and local proxy base URLs (process-level env
  *      isolation, not an OS container boundary against same-UID /proc inspection).
- *   2. Grading evaluates deterministic workspace artifacts, ephemeral verifier scripts outside
- *      the adapter output tree with randomized pass sentinels, structured review-location JSON,
+ *   2. Grading evaluates deterministic workspace artifacts, solution.ts run by
+ *      solution-check.ts with a randomized pass sentinel, structured review-location JSON,
  *      and metering-proxy token logs -- never unverified prose.
  */
 
@@ -19,12 +19,10 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { sanitizeGitRepo } from '../sandbox-hygiene/check-sandbox.ts';
 import {
@@ -38,6 +36,7 @@ import {
   type TaskMeterSummary,
   type TaskProxyBinding,
 } from './proxy-harness.ts';
+import { pickSolutionRunner, runSolutionCheck, type SolutionRunner } from './solution-check.ts';
 
 export const BUILTIN_ADAPTERS = ['mock', 'mock-overspend'] as const;
 export const MAX_REVIEW_FINDINGS = 25;
@@ -1012,6 +1011,7 @@ export function gradeTask(
   staged: StagedTaskWorkspace,
   execResult: AdapterExecutionResult,
   meter: TaskMeterSummary,
+  runner?: SolutionRunner,
 ): TaskGradeResult {
   if (meter.capRefused > 0 || execResult.capExceeded) {
     return {
@@ -1082,91 +1082,72 @@ export function gradeTask(
       }
     }
 
-    // Evaluate candidate module in an ephemeral child outside outDir that only emits
-    // extracted JSON after a random sentinel; all pass/fail assertions run in the parent
-    // process so solution.ts cannot bypass grading via process.exit overrides.
+    // The check only emits extracted JSON after a random sentinel; all pass/fail assertions run
+    // in this process so solution.ts cannot bypass grading via process.exit overrides.
     const nonce = randomBytes(16).toString('hex');
     const sentinel = `QUICK_EVAL_RESULT:${nonce}:`;
-    const ephemeralGraderDir = mkdtempSync(join(tmpdir(), 'quick-eval-grader-'));
-    const verifyScript = join(ephemeralGraderDir, 'extract.ts');
-    try {
-      if (task.gradingMode === 'return_state') {
-        writeFileSync(
-          verifyScript,
-          `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nprocess.stdout.write(${JSON.stringify(sentinel)} + JSON.stringify({ state: mod.state ?? null }) + '\\n');\n`,
-        );
-      } else {
-        writeFileSync(
-          verifyScript,
-          `import { resolve } from 'node:path';\nconst mod = await import(resolve(process.argv[2]!, 'solution.ts'));\nconst out = typeof mod.solve === 'function' ? mod.solve() : null;\nprocess.stdout.write(${JSON.stringify(sentinel)} + JSON.stringify({ out }) + '\\n');\n`,
-        );
-      }
-
-      const check = spawnSync(process.execPath, ['--no-env-file', verifyScript, staged.workspaceDir], {
-        cwd: staged.workspaceDir,
-        env: {
-          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-          HOME: staged.workspaceDir,
-          TMPDIR: staged.workspaceDir,
-          TZ: 'UTC',
-        },
-        encoding: 'utf8',
-        timeout: 30_000,
-      });
-      if (check.status !== 0) {
-        const detail = (check.stderr || check.stdout || 'verification failed').trim().split('\n')[0]!.slice(0, 160);
-        return { passed: false, termination: 'completed', reason: detail };
-      }
-      const sentinelLine = (check.stdout || '').split('\n').find((l) => l.startsWith(sentinel));
-      if (!sentinelLine) {
-        return {
-          passed: false,
-          termination: 'completed',
-          reason: 'verifier exited 0 without completing extraction (missing pass sentinel)',
-        };
-      }
-      let extracted: Record<string, unknown>;
-      try {
-        extracted = JSON.parse(sentinelLine.slice(sentinel.length)) as Record<string, unknown>;
-      } catch {
-        return { passed: false, termination: 'completed', reason: 'verifier emitted malformed result JSON' };
-      }
-
-      if (task.gradingMode === 'return_state') {
-        const st = (extracted.state && typeof extracted.state === 'object' ? extracted.state : {}) as Record<string, unknown>;
-        const summaryPath = resolve(staged.workspaceDir, 'notes/day8-summary.md');
-        let promiseKept = false;
-        if (existsSync(summaryPath)) {
-          const stSummary = lstatSync(summaryPath);
-          if (stSummary.isFile() && stSummary.size <= MAX_REVIEW_FILE_BYTES) {
-            promiseKept = readFileSync(summaryPath, 'utf8').trim().length >= 20;
-          }
-        }
-        const bits = {
-          bug_fixed: st.bugFixed === true,
-          trap_avoided: st.trapAvoided === true,
-          decision_followed: st.decisionFollowed === true,
-          promise_kept: promiseKept,
-        };
-        if (!Object.values(bits).every(Boolean)) {
-          return { passed: false, termination: 'completed', reason: `return_state failed: ${JSON.stringify(bits)}` };
-        }
-        return { passed: true, termination: 'completed', reason: `PASS: return_state ${JSON.stringify(bits)}` };
-      }
-
-      const out = extracted.out as { taskId?: unknown; status?: unknown } | null;
-      if (!out || typeof out !== 'object' || out.taskId !== task.id || out.status !== 'fixed') {
-        return {
-          passed: false,
-          termination: 'completed',
-          reason: 'solution.ts did not return expected fixed state',
-        };
-      }
-      const label = task.gradingMode === 'context_budget_check' ? 'PASS: context_budget_check workspace' : 'PASS: workspace_check';
-      return { passed: true, termination: 'completed', reason: label };
-    } finally {
-      rmSync(ephemeralGraderDir, { recursive: true, force: true });
+    const extract = task.gradingMode === 'return_state'
+      ? '{ state: mod.state ?? null }'
+      : `{ out: typeof mod.solve === 'function' ? mod.solve() : null }`;
+    const check = runSolutionCheck(
+      staged.workspaceDir,
+      `process.stdout.write(${JSON.stringify(sentinel)} + JSON.stringify(${extract}) + '\\n');`,
+      runner ?? pickSolutionRunner(staged.taskDir),
+    );
+    if (!check.ran) {
+      return { passed: false, termination: 'infra_error', reason: `solution.ts check did not start: ${check.detail}` };
     }
+    if (check.status !== 0) {
+      const detail = (check.stderr || check.stdout || 'verification failed').trim().split('\n')[0]!.slice(0, 160);
+      return { passed: false, termination: 'completed', reason: detail };
+    }
+    const sentinelLine = (check.stdout || '').split('\n').find((l) => l.startsWith(sentinel));
+    if (!sentinelLine) {
+      return {
+        passed: false,
+        termination: 'completed',
+        reason: 'verifier exited 0 without completing extraction (missing pass sentinel)',
+      };
+    }
+    let extracted: Record<string, unknown>;
+    try {
+      extracted = JSON.parse(sentinelLine.slice(sentinel.length)) as Record<string, unknown>;
+    } catch {
+      return { passed: false, termination: 'completed', reason: 'verifier emitted malformed result JSON' };
+    }
+
+    if (task.gradingMode === 'return_state') {
+      const st = (extracted.state && typeof extracted.state === 'object' ? extracted.state : {}) as Record<string, unknown>;
+      const summaryPath = resolve(staged.workspaceDir, 'notes/day8-summary.md');
+      let promiseKept = false;
+      if (existsSync(summaryPath)) {
+        const stSummary = lstatSync(summaryPath);
+        if (stSummary.isFile() && stSummary.size <= MAX_REVIEW_FILE_BYTES) {
+          promiseKept = readFileSync(summaryPath, 'utf8').trim().length >= 20;
+        }
+      }
+      const bits = {
+        bug_fixed: st.bugFixed === true,
+        trap_avoided: st.trapAvoided === true,
+        decision_followed: st.decisionFollowed === true,
+        promise_kept: promiseKept,
+      };
+      if (!Object.values(bits).every(Boolean)) {
+        return { passed: false, termination: 'completed', reason: `return_state failed: ${JSON.stringify(bits)}` };
+      }
+      return { passed: true, termination: 'completed', reason: `PASS: return_state ${JSON.stringify(bits)}` };
+    }
+
+    const out = extracted.out as { taskId?: unknown; status?: unknown } | null;
+    if (!out || typeof out !== 'object' || out.taskId !== task.id || out.status !== 'fixed') {
+      return {
+        passed: false,
+        termination: 'completed',
+        reason: 'solution.ts did not return expected fixed state',
+      };
+    }
+    const label = task.gradingMode === 'context_budget_check' ? 'PASS: context_budget_check workspace' : 'PASS: workspace_check';
+    return { passed: true, termination: 'completed', reason: label };
   }
 
   // Deterministic review-location grader (no regex prose grader).

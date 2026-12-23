@@ -926,12 +926,7 @@ async function runShard(plan: Plan, shard: number, unitsDir: string, results: st
                 }
               }
               first = false;
-              for (const ws of [join(out, 'task', 'workspace'), join(out, 'trial', 'workspace')]) {
-                if (!existsSync(ws)) continue;
-                const st = spawnSync('git', ['-C', ws, 'status', '--porcelain'], { encoding: 'utf8' });
-                writeFileSync(ws + '.git-status.txt', (st.stdout ?? '') + (st.status ? 'git status exit ' + st.status + '\n' : ''));
-                rmSync(ws, { recursive: true, force: true });
-              }
+              removeWorkspaces(out);
               let rigFailure: RigFailureState | null = null;
               const killReason = watcherKilled.get(trialId) ?? null;
               if (killReason) {
@@ -995,6 +990,11 @@ async function runShard(plan: Plan, shard: number, unitsDir: string, results: st
       log('arm ' + armId + ' end: ' + JSON.stringify(s));
     }
   } finally { fakeProc?.kill(); }
+}
+
+/** Deletes a finished session's workspaces and leaves the rest of its folder. */
+export function removeWorkspaces(out: string): void {
+  for (const dir of ['task', 'trial']) rmSync(join(out, dir, 'workspace'), { recursive: true, force: true });
 }
 
 /** A request body's output-limit fields, for the probe: the value, and whether it is the probe cap the proxy injects. */
