@@ -12,7 +12,7 @@
 > | GLM (Novita fp8 host) in Pi | 1 | 54.5% [44.2%, 64.7%] | 53.8% [42.9%, 64.1%] | $0.83 [$0.54, $1.24] | $0.84 [$0.54, $1.27] |
 >
 > - **No label and no recommendation changes.** Against Opus 5.5, Grok, DeepSeek and GLM keep the labels they had, with wider gaps. In our [rankings](../../rankings.md), Grok in OpenClaw moves from rank 3 to rank 4.
-> - **Costs are at list price.** Novita's own bill for GLM was lower, and is under Costs below. GLM's own endpoint wasn't used, and an fp8 host may understate it.
+> - **Costs are at list price.** The bill OpenRouter reported for GLM was lower, and is under Costs below. GLM's own endpoint wasn't used, and an fp8 host may understate it.
 > - Every figure below is corrected, and the trial records are unchanged. The tries, how we checked them and what the check can't see: [corrections/2026-12-23-answer-keys](../../corrections/2026-12-23-answer-keys/README.md).
 
 **We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own.** No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in Hermes, OpenClaw and Pi unless cost decides it.
@@ -33,7 +33,7 @@ The plan is in [PREREGISTRATION.md](PREREGISTRATION.md), and all 27 dated change
 | Muse Wonder, Terminal-Bench | within 10 points, -0.6 [-8.3, +7.3] | can't tell, -1.3 [-9.0, +6.6] |
 | Gemini 4 Carbon, fresh set | within 10 points, +1.4 [-5.6, +8.4] | can't tell, -8.4 [-16.4, -0.5] |
 
-Under either rule, no model beats Opus 5.5, and the cheaper choices we recommend are the same. Added 2026-12-23. The labels that change one harness at a time are in the [correction](../../corrections/2026-12-23-answer-keys/README.md).
+Under either rule, no model beats Opus 5.5, and the cheaper choices we recommend are the same. OpenClaw on Grok 4.7 would be rank 3 in our rankings, not rank 4. Added 2026-12-23: the right-hand column isn't in the analysis file. We recomputed it from the same records, with late passes set to fail. The labels that change one harness at a time are in the [correction](../../corrections/2026-12-23-answer-keys/README.md).
 
 ## What we ran
 

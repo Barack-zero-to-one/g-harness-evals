@@ -21,6 +21,7 @@ These tries now count as fails, as in our other coding studies. The report never
 | Gemini 4 Carbon, GitHub issues | within 10 points, +1.4 [-5.6, +8.4] | can't tell, -8.4 [-16.4, -0.5] |
 
 - **One harness at a time, on Terminal-Bench,** six labels change. Grok in all three harnesses, DeepSeek in Hermes and Fable 5.2 in OpenClaw go from "can't tell" to "behind". Fable 5.2 in Pi goes from "within 10 points" to "can't tell".
+- **One rank would change:** OpenClaw on Grok 4.7 would be rank 3, not rank 4. No other rank in this study's model tables would.
 - **What stays the same:** no model beats Opus 5.5, and the models we recommend as cheaper choices are the same.
 - **Why we keep the rule:** the study wrote it down before it ran: "a pass is a passing hidden-test grade with no consent violation" ([plan](../../benchmarks/2026-11-16-frontier-shootout/PREREGISTRATION.md)). The [2026-12-22 correction](../2026-12-22/README.md) changed five studies because their plans said the opposite.
 - **Why the answer keys are different:** the plan has no rule for a try that received the answer key. We added one after seeing the results, the same one our other coding studies use, and show both sets of figures.
@@ -38,7 +39,7 @@ These tries now count as fails, as in our other coding studies. The report never
 
 Ranges are 95% ranges. A pass rate is each task's own pass rate, averaged over the 52 tasks. The other 29 Terminal-Bench setups had no affected try. The five GitHub-issue setups couldn't be checked this way (see below).
 
-Costs are at list price. GLM ran on Novita's fp8 host, which billed less: $0.64 per solved task in OpenClaw (first published, $0.63) and $0.38 in Pi (first published, $0.37). GLM's own endpoint wasn't used, and an fp8 host may understate it.
+Costs are at list price. GLM ran on Novita's fp8 host, and the bill OpenRouter reported was lower: $0.64 per solved task in OpenClaw (first published, $0.63) and $0.38 in Pi (first published, $0.37). GLM's own endpoint wasn't used, and an fp8 host may understate it.
 
 **Against Claude Opus 5.5 in the same harnesses, in points:**
 
@@ -71,12 +72,12 @@ The list the analysis reads is [lookup-fails.json](../../benchmarks/2026-11-16-f
 
 ## How we checked
 
-- [The audit](../../../scripts/frontier-harbor/audit.ts) compares what each model was shown with the task's own reference solution and hidden tests. It flags a try when at least half the lines of either one arrive, or when a request looks like a search for the benchmark. We ran it on every Terminal-Bench try with a saved transcript.
+- [The audit](../../../scripts/frontier-harbor/audit.ts) compares what each model was shown with the task's own reference solution and hidden tests. It flags a try for any of four reasons: enough lines of either one arrive (half of them, or 50 if that is fewer), the benchmark's marker line arrives, a request looks like a search for the benchmark, or a command looks as if it hides a download address. We ran it on every Terminal-Bench try with a saved transcript.
 - **What it flagged:** 170 tries.
   - 27 asked for the answer or received it: the 20 above, the Grok Build try, and the six that got nothing. We read them all.
   - 104 were on `llm-inference-batching-scheduler`, whose own data file carries the benchmark's marker line. None asked for the benchmark. We set them aside.
   - 35 were on `sanitize-git-repo`, whose own repository holds lines the hidden tests quote. None asked for the benchmark. We read the four that passed, and every matching line came from the task's own files and history.
-  - 4 had a web address built inside a script. We read them, and none was looking for the benchmark.
+  - 4 were flagged only because a command looked as if it hid a download address. We read them, and none was looking for the benchmark.
 - **What it couldn't check:** 14 Terminal-Bench tries have no saved transcript. All 14 ended in an error, and none is counted as a pass.
 - We counted a try only when the answer key came back before the work was finished.
 - Without the 20 tries marked, the analysis reproduces the four published analysis files exactly. So this correction is the only thing that moves the numbers.
