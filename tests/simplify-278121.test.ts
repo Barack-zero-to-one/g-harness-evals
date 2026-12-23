@@ -14,6 +14,7 @@ import {
   evaluateCountedInterimGate,
   isLeaseTrulyExhausted,
   reconcilePriorReceipts,
+  resolveSandboxMode,
   runStage0,
   sanitizeJsonlForResume,
   validateJudgeCalibrationReceipt,
@@ -28,6 +29,7 @@ import {
   summarizeArm,
 } from '../scripts/simplify-278121/scorer.ts';
 import { runSimplifySelftest } from '../scripts/simplify-278121/selftest.ts';
+import { runBunSnippet } from '../scripts/simplify-278121/strata/common.ts';
 import { ALL_TASKS, getTaskById } from '../scripts/simplify-278121/tasks.ts';
 import { isDockerStartInfraError, TrialWorld } from '../scripts/simplify-278121/world.ts';
 
@@ -1439,6 +1441,38 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
       ).toBe(true);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('sandbox defaults', () => {
+  test('both modes default to docker, and stage0 takes local only when no provider key is set', async () => {
+    expect(resolveSandboxMode('stage0', undefined, {})).toBe('docker');
+    expect(resolveSandboxMode('counted', undefined, {})).toBe('docker');
+    expect(resolveSandboxMode('stage0', 'local', {})).toBe('local');
+
+    const outDir = mkdtempSync(join(tmpdir(), 'simplify-sandbox-'));
+    writeFileSync(join(outDir, 'trials.jsonl'), '');
+    const before = process.env.ANTHROPIC_API_KEY;
+    process.env.ANTHROPIC_API_KEY = 'made-up-value';
+    try {
+      await expect(runStage0({ outDir, runId: 'sandbox', sandboxMode: 'local' })).rejects.toThrow('use --sandbox docker');
+    } finally {
+      if (before === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = before;
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  test('the snippet runner does not load a workspace .env file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'simplify-snippet-'));
+    try {
+      writeFileSync(join(dir, '.env'), 'MADE_UP_SETTING=on\n');
+      const res = runBunSnippet(dir, `console.log('setting=' + process.env.MADE_UP_SETTING);`);
+      expect(res.ok).toBe(true);
+      expect(res.stdout).toContain('setting=undefined');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });
