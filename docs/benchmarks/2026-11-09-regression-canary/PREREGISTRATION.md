@@ -263,6 +263,8 @@ It sets the first screened release and reports, per suite and model:
 - **1.113.3.0 does not count as passed.** The next night compares gstack with 1.113.1.0 again. Run on 1.113.3.0, the new T0 fails.
 - **What this does to the baseline.** gstack's Opus 5.6 baseline ran without Bun. Commands ran anyway, because the guard in both of its releases lets a command through when it can't start. From here on, gstack's guard and helper programs work where they didn't before.
 
+**Amendment 21, 2026-12-23: a crashed or timed-out try counts as a fail.** The rule always said so, but `passed()` in `scripts/canary/decide.ts` did not check how a try ended. gbrain on Opus 5.6 goes from 28 to 27 of 30 on the previous release and from 30 to 28 on the new one. gbrain on GPT-6.3 Astra does not change, and gstack's new baseline is scored only with the fixed count. An outside contributor found it (#120). The November baselines keep their own task lists, in `results/tasks-2026-11/`, so amendment 19's shorter lists don't change how they rebuild.
+
 ## Disclosures
 
 gstack is Garry Tan's own project.

@@ -150,6 +150,6 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 
 "The alert" now says that `run.sh` prints a second alert when the discovery job after a nightly run fails, also on an OK night. Why: the job's problems were only in its night file and a local log, so nobody was told. Tested in `tests/canary-core-run.test.ts`.
 
-### 2026-12-23: Opus 5.6 as a new series, and GPT-6.3 Astra in Codex (amendments 15 to 20)
+### 2026-12-23: Opus 5.6 as a new series, and GPT-6.3 Astra in Codex (amendments 15 to 21)
 
 "Series" is new: it names the two sets of models and says their numbers are never compared. "What it checks" names Opus 5.6 and says which tests run on GPT-6.3 Astra. The lists are shorter: biology and cryptanalysis tasks are out, and so are two gbrain tasks Opus 5.6 never passes. "Cost" no longer gives a monthly estimate, because the old one was too low. T0 now runs a harmless shell command in every gstack arm, with Bun and without it. Why: gstack 1.113.3.0 blocks every command in a headless Claude Code session on a machine without Bun, and the night of 2026-12-23 passed it. Tested in `tests/canary-core.test.ts` and `tests/canary-core-run.test.ts`; running T0 on that release now fails, as it should.
