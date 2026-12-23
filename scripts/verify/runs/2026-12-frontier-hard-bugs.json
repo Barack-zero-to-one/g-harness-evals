@@ -1,0 +1,20 @@
+{
+  "run": "2026-12-frontier-hard-bugs",
+  "about": "Every result table and the plan's second-round verdict (no), rebuilt from the committed records.",
+  "steps": [
+    {
+      "cmd": ["bun", "scripts/frontier-hard-bugs/tables.ts", "--out", "{run}/results"],
+      "stdout": { "file": "results/tables.md" }
+    },
+    {
+      "cmd": ["bun", "scripts/frontier-hard-bugs/rule.ts", "--out", "{run}/results"],
+      "stdout": { "file": "results/second-round.txt" }
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "results/results.json, results/trials.jsonl, results/usage.jsonl and results/log-audit.json",
+      "reason": "They are the records of 12 paid runs. The transcripts, spending records and finished changes behind them are in the private archive named in reproduce.md."
+    }
+  ]
+}

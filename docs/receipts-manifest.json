@@ -12901,6 +12901,63 @@
       "heldout": null
     },
     {
+      "directory": "docs/benchmarks/2026-12-frontier-hard-bugs",
+      "run_id": "frontier-hard-bugs-2026-12-fallow-821",
+      "report": "docs/benchmarks/2026-12-frontier-hard-bugs/report.md",
+      "uncounted": null,
+      "preregistration": {
+        "path": "docs/benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md",
+        "first_commit": "e00f35635f9bafc9f2087fab6b2ae5dd40d35305",
+        "amendments": [
+          {
+            "commit": "33e6070ddaaddda31dcd98f320ccd3599a159698",
+            "date": "2026-12-23",
+            "subject": "Hard-bugs plan: gleam runs last, and a practice run can use a smaller limit"
+          },
+          {
+            "commit": "c62fe3723b90e4054b1091198a0cb3cb8a2735fe",
+            "date": "2026-12-23",
+            "subject": "A local install never proves a download, and the practice run must be from this machine"
+          },
+          {
+            "commit": "198c988556375da8aaf8ca5bf72ac88dc72ae8c0",
+            "date": "2026-12-23",
+            "subject": "Close the open findings: only a 200 from the proxy counts, edits of the grader are found, disputes cover one test class"
+          },
+          {
+            "commit": "fd2b7b83e520917c2f37d8a9a5639e83cb96e43c",
+            "date": "2026-12-23",
+            "subject": "Hard-bugs plan: two bugs changed, the network proven before anything is paid, unclear runs disputed"
+          }
+        ]
+      },
+      "trials": 12,
+      "cells": {
+        "fallow-rs__fallow-821-shared-high-astra": 1,
+        "fallow-rs__fallow-821-shared-high-neon": 1,
+        "fallow-rs__fallow-821-shared-high-opus": 1,
+        "gleam-lang__gleam-5798-shared-high-astra": 1,
+        "gleam-lang__gleam-5798-shared-high-neon": 1,
+        "gleam-lang__gleam-5798-shared-high-opus": 1,
+        "marimo-team__marimo-9754-shared-high-astra": 1,
+        "marimo-team__marimo-9754-shared-high-neon": 1,
+        "marimo-team__marimo-9754-shared-high-opus": 1,
+        "microsoft__apm-1553-shared-high-astra": 1,
+        "microsoft__apm-1553-shared-high-neon": 1,
+        "microsoft__apm-1553-shared-high-opus": 1
+      },
+      "trials_jsonl_sha256": "d34969ddee13256a45f0c0490a830760dbb37556ee67c459ae8f9c3033436ce0",
+      "ledgers": [],
+      "proxy_usage_logs": [],
+      "summary_json": false,
+      "taxonomy": false,
+      "trials_window": {
+        "first_started_at": "2026-12-23T04:06:29.531666Z",
+        "last_ended_at": "2026-12-23T05:20:52.161624Z"
+      },
+      "heldout": null
+    },
+    {
       "directory": "docs/benchmarks/2026-12-frontier-job-fit",
       "run_id": "frontier-job-fit-2026-12-assistant",
       "report": "docs/benchmarks/2026-12-frontier-job-fit/report.md",

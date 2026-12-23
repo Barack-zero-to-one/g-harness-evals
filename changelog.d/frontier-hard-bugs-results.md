@@ -1,0 +1,3 @@
+- **Results of the first look at hard bugs with GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6** ([report](../docs/benchmarks/2026-12-frontier-hard-bugs/report.md)): each fixed all four bugs, one run each at high effort in Pi, so the bugs can't tell them apart on correctness and there is no second round. The report shows cost and time for every run, and says how to find bugs the newest models do fail.
+- The closed network of `agent_network: "proxy-only"` plans now drops ping too. Before, only TCP and UDP were closed. Public mode still lets ping through.
+- `scripts/frontier-hard-bugs/audit.ts` lists what each run did besides its fix, and `tables.ts` builds the result tables from the committed records.

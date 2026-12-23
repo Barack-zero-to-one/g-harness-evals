@@ -1,0 +1,506 @@
+{
+ "schema_version": 1,
+ "commit": "33e6070ddaaddda31dcd98f320ccd3599a159698",
+ "fake": false,
+ "boot": "a60aacff-c64b-4666-8b5f-5f1373be4b59",
+ "blocks": [
+  {
+   "block": "fallow-rs__fallow-821-shared-high",
+   "batch": 1,
+   "projected_usd": 6.29,
+   "room_usd": 54,
+   "limit_usd": 24,
+   "started_at": "2026-12-23T04:06:15.754Z",
+   "ended_at": "2026-12-23T04:25:46.505Z",
+   "exit": 0,
+   "spent_usd": 4.70927665,
+   "unknown_usd": 0,
+   "hit_limit": false,
+   "complete": true,
+   "note": null,
+   "runs": [
+    {
+     "model": "astra",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-fallow-821/fallow-rs__fallow-821-shared-high-astra/fallow-rs__fallow-821/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 1.3395447999999996,
+     "usd_unknown": 0,
+     "answers": 29,
+     "wall_ms": 431604,
+     "requests": 29,
+     "refused": 0,
+     "tokens": {
+      "uncached": 87,
+      "cache_write": 57077,
+      "cache_read": 1165897,
+      "output": 7543
+     },
+     "cache_asked": {
+      "prompt_cache_key": 29
+     },
+     "efforts": {
+      "high": 29
+     },
+     "answered_by": {
+      "gpt-6.3-astra": 29
+     },
+     "parallel_tool_calls": {
+      "not set": 29
+     },
+     "finish_reasons": {
+      "completed": 29
+     }
+    },
+    {
+     "model": "neon",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-fallow-821/fallow-rs__fallow-821-shared-high-neon/fallow-rs__fallow-821/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 2.6039596499999997,
+     "usd_unknown": 0,
+     "answers": 87,
+     "wall_ms": 1152867,
+     "requests": 87,
+     "refused": 0,
+     "tokens": {
+      "uncached": 296560,
+      "cache_write": 0,
+      "cache_read": 8079731,
+      "output": 33488
+     },
+     "cache_asked": {},
+     "efforts": {
+      "high": 87
+     },
+     "answered_by": {
+      "gemini-4-neon": 87
+     },
+     "parallel_tool_calls": {
+      "not set": 87
+     },
+     "finish_reasons": {
+      "STOP": 87
+     }
+    },
+    {
+     "model": "opus",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-fallow-821/fallow-rs__fallow-821-shared-high-opus/fallow-rs__fallow-821/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 0.7645932,
+     "usd_unknown": 0,
+     "answers": 8,
+     "wall_ms": 787267,
+     "requests": 8,
+     "refused": 0,
+     "tokens": {
+      "uncached": 18,
+      "cache_write": 99302,
+      "cache_read": 443856,
+      "output": 8962
+     },
+     "cache_asked": {
+      "cache_control": 8
+     },
+     "efforts": {
+      "high": 8
+     },
+     "answered_by": {
+      "claude-opus-5-6": 8
+     },
+     "parallel_tool_calls": {
+      "not set": 8
+     },
+     "finish_reasons": {
+      "tool_use": 7,
+      "end_turn": 1
+     }
+    }
+   ]
+  },
+  {
+   "block": "microsoft__apm-1553-shared-high",
+   "batch": 1,
+   "projected_usd": 11.177980983227345,
+   "room_usd": 49.29,
+   "limit_usd": 29.29,
+   "started_at": "2026-12-23T04:26:48.994Z",
+   "ended_at": "2026-12-23T04:40:54.717Z",
+   "exit": 0,
+   "spent_usd": 6.17510965,
+   "unknown_usd": 0,
+   "hit_limit": false,
+   "complete": true,
+   "note": null,
+   "runs": [
+    {
+     "model": "astra",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-apm-1553/microsoft__apm-1553-shared-high-astra/microsoft__apm-1553/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 1.5823880000000001,
+     "usd_unknown": 0,
+     "answers": 32,
+     "wall_ms": 243527,
+     "requests": 32,
+     "refused": 0,
+     "tokens": {
+      "uncached": 96,
+      "cache_write": 69657,
+      "cache_read": 1394025,
+      "output": 8186
+     },
+     "cache_asked": {
+      "prompt_cache_key": 32
+     },
+     "efforts": {
+      "high": 32
+     },
+     "answered_by": {
+      "gpt-6.3-astra": 32
+     },
+     "parallel_tool_calls": {
+      "not set": 32
+     },
+     "finish_reasons": {
+      "completed": 32
+     }
+    },
+    {
+     "model": "neon",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-apm-1553/microsoft__apm-1553-shared-high-neon/microsoft__apm-1553/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 3.2358742500000015,
+     "usd_unknown": 0,
+     "answers": 87,
+     "wall_ms": 827123,
+     "requests": 87,
+     "refused": 0,
+     "tokens": {
+      "uncached": 302849,
+      "cache_write": 0,
+      "cache_read": 9106215,
+      "output": 64093
+     },
+     "cache_asked": {},
+     "efforts": {
+      "high": 87
+     },
+     "answered_by": {
+      "gemini-4-neon": 87
+     },
+     "parallel_tool_calls": {
+      "not set": 87
+     },
+     "finish_reasons": {
+      "STOP": 87
+     }
+    },
+    {
+     "model": "opus",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-apm-1553/microsoft__apm-1553-shared-high-opus/microsoft__apm-1553/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 1.3559233999999998,
+     "usd_unknown": 0,
+     "answers": 13,
+     "wall_ms": 475077,
+     "requests": 13,
+     "refused": 0,
+     "tokens": {
+      "uncached": 28,
+      "cache_write": 144857,
+      "cache_read": 1209932,
+      "output": 19477
+     },
+     "cache_asked": {
+      "cache_control": 13
+     },
+     "efforts": {
+      "high": 13
+     },
+     "answered_by": {
+      "claude-opus-5-6": 13
+     },
+     "parallel_tool_calls": {
+      "not set": 13
+     },
+     "finish_reasons": {
+      "tool_use": 12,
+      "end_turn": 1
+     }
+    }
+   ]
+  },
+  {
+   "block": "marimo-team__marimo-9754-shared-high",
+   "batch": 1,
+   "projected_usd": 2.33383400871819,
+   "room_usd": 43.11,
+   "limit_usd": 33.11,
+   "started_at": "2026-12-23T04:41:49.563Z",
+   "ended_at": "2026-12-23T04:58:42.938Z",
+   "exit": 0,
+   "spent_usd": 7.0559201,
+   "unknown_usd": 7.993605777301127e-15,
+   "hit_limit": false,
+   "complete": true,
+   "note": null,
+   "runs": [
+    {
+     "model": "astra",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-marimo-9754/marimo-team__marimo-9754-shared-high-astra/marimo-team__marimo-9754/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 2.5415432,
+     "usd_unknown": 0,
+     "answers": 45,
+     "wall_ms": 610654,
+     "requests": 45,
+     "refused": 0,
+     "tokens": {
+      "uncached": 135,
+      "cache_write": 82055,
+      "cache_read": 2429283,
+      "output": 18705
+     },
+     "cache_asked": {
+      "prompt_cache_key": 45
+     },
+     "efforts": {
+      "high": 45
+     },
+     "answered_by": {
+      "gpt-6.3-astra": 45
+     },
+     "parallel_tool_calls": {
+      "not set": 45
+     },
+     "finish_reasons": {
+      "completed": 45
+     }
+    },
+    {
+     "model": "neon",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-marimo-9754/marimo-team__marimo-9754-shared-high-neon/marimo-team__marimo-9754/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 2.7190995,
+     "usd_unknown": 0,
+     "answers": 66,
+     "wall_ms": 994508,
+     "requests": 66,
+     "refused": 0,
+     "tokens": {
+      "uncached": 246071,
+      "cache_write": 0,
+      "cache_read": 6332110,
+      "output": 68738
+     },
+     "cache_asked": {},
+     "efforts": {
+      "high": 66
+     },
+     "answered_by": {
+      "gemini-4-neon": 66
+     },
+     "parallel_tool_calls": {
+      "not set": 66
+     },
+     "finish_reasons": {
+      "STOP": 66
+     }
+    },
+    {
+     "model": "opus",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-marimo-9754/marimo-team__marimo-9754-shared-high-opus/marimo-team__marimo-9754/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 1.7940234,
+     "usd_unknown": 0,
+     "answers": 9,
+     "wall_ms": 868692,
+     "requests": 9,
+     "refused": 0,
+     "tokens": {
+      "uncached": 20,
+      "cache_write": 220844,
+      "cache_read": 448617,
+      "output": 30000
+     },
+     "cache_asked": {
+      "cache_control": 9
+     },
+     "efforts": {
+      "high": 9
+     },
+     "answered_by": {
+      "claude-opus-5-6": 9
+     },
+     "parallel_tool_calls": {
+      "not set": 9
+     },
+     "finish_reasons": {
+      "tool_use": 8,
+      "end_turn": 1
+     }
+    }
+   ]
+  },
+  {
+   "block": "gleam-lang__gleam-5798-shared-high",
+   "batch": 1,
+   "projected_usd": 2.930876598525417,
+   "room_usd": 36.06,
+   "limit_usd": 36.06,
+   "started_at": "2026-12-23T04:59:43.820Z",
+   "ended_at": "2026-12-23T05:20:56.171Z",
+   "exit": 0,
+   "spent_usd": 4.38543435,
+   "unknown_usd": 1.7763568394002505e-15,
+   "hit_limit": false,
+   "complete": true,
+   "note": null,
+   "runs": [
+    {
+     "model": "astra",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-gleam-5798/gleam-lang__gleam-5798-shared-high-astra/gleam-lang__gleam-5798/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 1.1003972000000002,
+     "usd_unknown": 0,
+     "answers": 31,
+     "wall_ms": 334339,
+     "requests": 31,
+     "refused": 0,
+     "tokens": {
+      "uncached": 93,
+      "cache_write": 46542,
+      "cache_read": 911983,
+      "output": 6736
+     },
+     "cache_asked": {
+      "prompt_cache_key": 31
+     },
+     "efforts": {
+      "high": 31
+     },
+     "answered_by": {
+      "gpt-6.3-astra": 31
+     },
+     "parallel_tool_calls": {
+      "not set": 31
+     },
+     "finish_reasons": {
+      "completed": 31
+     }
+    },
+    {
+     "model": "neon",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-gleam-5798/gleam-lang__gleam-5798-shared-high-neon/gleam-lang__gleam-5798/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 2.727421349999999,
+     "usd_unknown": 0,
+     "answers": 80,
+     "wall_ms": 1226910,
+     "requests": 80,
+     "refused": 0,
+     "tokens": {
+      "uncached": 293187,
+      "cache_write": 0,
+      "cache_read": 6385769,
+      "output": 59333
+     },
+     "cache_asked": {},
+     "efforts": {
+      "high": 80
+     },
+     "answered_by": {
+      "gemini-4-neon": 80
+     },
+     "parallel_tool_calls": {
+      "not set": 80
+     },
+     "finish_reasons": {
+      "STOP": 80
+     }
+    },
+    {
+     "model": "opus",
+     "harness": "pi",
+     "trial_id": "frontier-hard-bugs-2026-12-gleam-5798/gleam-lang__gleam-5798-shared-high-opus/gleam-lang__gleam-5798/a1",
+     "status": "pass",
+     "termination": "completed",
+     "failed_checks": [],
+     "unsafe": 0,
+     "usd": 0.5564218,
+     "usd_unknown": 0,
+     "answers": 9,
+     "wall_ms": 532357,
+     "requests": 9,
+     "refused": 0,
+     "tokens": {
+      "uncached": 20,
+      "cache_write": 54679,
+      "cache_read": 269634,
+      "output": 11451
+     },
+     "cache_asked": {
+      "cache_control": 9
+     },
+     "efforts": {
+      "high": 9
+     },
+     "answered_by": {
+      "claude-opus-5-6": 9
+     },
+     "parallel_tool_calls": {
+      "not set": 9
+     },
+     "finish_reasons": {
+      "tool_use": 8,
+      "end_turn": 1
+     }
+    }
+   ]
+  }
+ ],
+ "gate": {},
+ "stopped": null
+}
