@@ -1,5 +1,5 @@
 /**
- * The eval-loop practices every new preregistration states, and the two lines a new run's results carry.
+ * The eval-loop practices every new preregistration states, and the spend lines a new run's results carry.
  *
  * The org's eval-loop practices page lists twelve habits; CI enforces the plan gates in `runner/prereg/practices.ts`
  * and the results lines once `report.md` exists. A preregistration registered in `docs/benchmarks/preregistrations.json`
@@ -35,10 +35,9 @@
  * A Markdown field reads `- Name: value` or `- **Name:** value`. An empty value, or one that still holds a template
  * placeholder such as `<n>`, counts as missing. HTML comments and fenced code blocks are ignored.
  *
- * Results, for a run folder whose every registered experiment is new: report.md, once it exists, carries
- * `- **Settled:** <the ship-or-kill call this result settled, or none>`, and the private repository's
+ * Results, for a run folder whose every registered experiment is new: once report.md exists, the private repository's
  * spend-internal.md beside it carries `- **Paid spend:** $<n>` and `- **Meter spend:** $<n>`. The public export drops
- * spend-internal.md, so the public check (`spend: false`) reads only report.md.
+ * spend-internal.md, so the public check (`spend: false`) doesn't read it.
  *
  * A registered experiment whose preregistration is not Markdown (a shard's prereg-harbor JSON) is covered by the
  * Markdown preregistration registered from the same folder, and fails when there is none.
@@ -2782,23 +2781,13 @@ export function judgeReceiptProblems(text: string, folder: string, cwd: string, 
   return problems;
 }
 
-/** The one problem that only warns: the line records a decision and can be added after the merge. Every other one fails. */
-export const NO_SETTLED = 'no "- **Settled:**" line naming the ship-or-kill call this result settled, or "none"';
-/** Set to true to make a missing Settled line fail the check again. */
-export const SETTLED_BLOCKS = false;
-
-/** Problems with a new run's results: the Settled line in report.md and, with spend, the cost lines in spend-internal.md. */
+/** Problems with a new run's results: the cost lines in spend-internal.md, in the private repository only. */
 export function resultsProblems(folder: string, cwd: string, spend: boolean): PracticeProblem[] {
-  const report = join(folder, 'report.md');
-  if (!existsSync(join(cwd, report))) return [];
+  if (!spend || !existsSync(join(cwd, folder, 'report.md'))) return [];
   const out: PracticeProblem[] = [];
   const id = folder;
-  if (!present(fields(clean(readFileSync(join(cwd, report), 'utf8')).split('\n')).get('settled'))) {
-    out.push({ id, file: report, problem: NO_SETTLED });
-  }
-  if (!spend) return out;
   const file = join(folder, 'spend-internal.md');
-  if (!existsSync(join(cwd, file))) return [...out, { id, file, problem: 'missing: a run with a report keeps its paid and meter spend here' }];
+  if (!existsSync(join(cwd, file))) return [{ id, file, problem: 'missing: a run with a report keeps its paid and meter spend here' }];
   const f = fields(clean(readFileSync(join(cwd, file), 'utf8')).split('\n'));
   for (const name of ['Paid spend', 'Meter spend']) if (dollars(f.get(name.toLowerCase())) === null) out.push({ id, file, problem: `no "- **${name}:** $<n>" line` });
   return out;
