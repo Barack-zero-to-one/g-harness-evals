@@ -2017,6 +2017,16 @@
           "parts": 1,
           "why_private": "raw transcripts carry the harness vendors' own system prompts, task text and simulated-world credentials, which are not ours to publish",
           "covers": "SQLite write-ahead logs left out of 2026-11-09-regression-canary--canary-t1"
+        },
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-2026-11-09-regression-canary--baseline-2026-12-23/2026-11-09-regression-canary--baseline-2026-12-23.manifest.json",
+          "manifest_sha256": "487a4f001f71410e5c22077e9ec8ccc24b102d9660dfa92e637053c54f1caf4f",
+          "bytes": 432401712,
+          "files": 84773,
+          "parts": 1,
+          "why_private": "raw transcripts carry the harness vendors' own system prompts, task text and simulated-world credentials, which are not ours to publish",
+          "covers": "the December 2026 baselines on Claude Opus 5.6 and GPT-6.3 Astra: gstack and gbrain shards for the previous, new and plain arms with per-trial state, and the reruns of trials a spending limit stopped"
         }
       ]
     },
