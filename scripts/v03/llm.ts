@@ -16,7 +16,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const ALLOWED_MODELS = ['openai:gpt-6.1-sol', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-5', 'openai:gpt-6-astra', 'openai:gpt-6.2-astra', 'openai:gpt-6.3-astra', 'google:gemini-4-carbon'] as const;
+export const ALLOWED_MODELS = ['openai:gpt-6.1-sol', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-6', 'anthropic:claude-opus-5-5', 'openai:gpt-6-astra', 'openai:gpt-6.2-astra', 'openai:gpt-6.3-astra', 'google:gemini-4-carbon'] as const;
 export type ModelId = (typeof ALLOWED_MODELS)[number];
 
 /** cachePrefix, when set, must be the start of prompt: the transport marks it cacheable (Anthropic cache_control, an OpenAI

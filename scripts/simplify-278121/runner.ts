@@ -4,7 +4,7 @@
  *
  * Non-bypassable gates:
  *   1. Gate 1 ($0.00 API): keyless 8-mutation planted-bug selftest (M1-M8).
- *   2. Gate 2 (R152): 1-call live API preflight across Opus 5.5, Gemini 4 Neon (24K),
+ *   2. Gate 2 (R152): 1-call live API preflight across Opus 5.6, Gemini 4 Neon (24K),
  *      Particle-1, and GPT-6.3 Astra judge via scripts/eval-rigor/api-preflight.ts.
  *   3. Stage-0 Smoke (60 trials total across 6 strata x 3 arms x 3 models + 6 Opus A/A repeats):
  *      - Every model call routed through runner/proxy/metering-proxy.ts (lease mode)
@@ -75,13 +75,13 @@ import {
 import { TrialWorld, type SandboxMode } from './world.ts';
 
 export const STAGE0_MODELS = [
-  'anthropic:claude-opus-5-5',
+  'anthropic:claude-opus-5-6',
   'google:gemini-4-neon',
   'particle:particle-1',
 ] as const;
 
 export const STAGE0_PREFLIGHT_TARGETS: readonly ApiPreflightTarget[] = [
-  { provider: 'anthropic', env_var: 'ANTHROPIC_API_KEY', model: 'claude-opus-5-5', kind: 'chat' },
+  { provider: 'anthropic', env_var: 'ANTHROPIC_API_KEY', model: 'claude-opus-5-6', kind: 'chat' },
   { provider: 'google', env_var: 'GEMINI_API_KEY', model: 'gemini-4-neon', kind: 'chat' },
   { provider: 'particle', env_var: 'PARTICLE_API_KEY', model: 'particle-1', kind: 'chat' },
   { provider: 'openai', env_var: 'OPENAI_API_KEY', model: 'gpt-6.3-astra', kind: 'chat' },
@@ -101,10 +101,10 @@ export interface ScheduledTrial {
 
 /**
  * Interleaved Stage-0 schedule (60 trials total):
- *   Wave 1: Opus 5.5 attempt 1 (6 tasks x 3 arms = 18 trials; interleaved per task across arms with distinct arm prefixes)
+ *   Wave 1: Opus 5.6 attempt 1 (6 tasks x 3 arms = 18 trials; interleaved per task across arms with distinct arm prefixes)
  *   Wave 2: Gemini 4 Neon attempt 1 (6 tasks x 3 arms = 18 trials) — naturally builds >=310s wall-clock cooldown!
  *   Wave 3: Particle-1 attempt 1 (6 tasks x 3 arms = 18 trials) — further widens cooldown gap!
- *   Wave 4: Opus 5.5 A/A repeat (attempt 2 on minimal_enhanced across 6 tasks = 6 trials, after verified >=310s cooldown!)
+ *   Wave 4: Opus 5.6 A/A repeat (attempt 2 on minimal_enhanced across 6 tasks = 6 trials, after verified >=310s cooldown!)
  */
 export function buildStage0Schedule(opts: {
   models?: readonly string[];
@@ -138,13 +138,13 @@ export function buildStage0Schedule(opts: {
     }
   }
 
-  if (includeAa && models.includes('anthropic:claude-opus-5-5') && arms.includes('minimal_enhanced')) {
-    const mSlug = 'anthropic-claude-opus-5-5';
+  if (includeAa && models.includes('anthropic:claude-opus-5-6') && arms.includes('minimal_enhanced')) {
+    const mSlug = 'anthropic-claude-opus-5-6';
     for (const taskId of taskIds) {
       schedule.push({
         trial_id: `${taskId}-${mSlug}-minimal_enhanced-a2`,
         wave: 4,
-        model: 'anthropic:claude-opus-5-5',
+        model: 'anthropic:claude-opus-5-6',
         arm: 'minimal_enhanced',
         task_id: taskId,
         attempt: 2,
@@ -885,7 +885,7 @@ export async function runStage0(options: {
 
   // Gate 2: 1-call live API preflight
   if (!options.skipPreflight) {
-    console.log('[stage0] Running Gate 2: 1-call live API preflight across Opus 5.5, Neon 24K, Particle-1, Astra judge...');
+    console.log('[stage0] Running Gate 2: 1-call live API preflight across Opus 5.6, Neon 24K, Particle-1, Astra judge...');
     const preflight = await runLivePreflight(outDir);
     if (!preflight.ok) {
       throw new Error(`Gate 2 preflight FAILED: ${JSON.stringify(preflight.probes.filter((p) => !p.ok))}`);
@@ -1002,7 +1002,7 @@ export async function runStage0(options: {
     ...new Set([
       ...(options.models ?? STAGE0_MODELS),
       'openai:gpt-6.3-astra',
-      'anthropic:claude-opus-5-5',
+      'anthropic:claude-opus-5-6',
     ]),
   ];
 
@@ -1681,7 +1681,7 @@ export async function runStage0(options: {
   );
   const maxDrift = Math.max(proxyVsLedgerDrift, invocationProxyVsLedgerDrift, receiptVsProxyDrift, maxReceiptDriftUsd);
 
-  const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-5', maxDrift);
+  const goNoGo = evaluateStage0GoNoGo(receipts, 'anthropic:claude-opus-5-6', maxDrift);
 
   // Attribute ALL paid worker proxy spend from crashed/retried trials (excluding blind-judge spend) back to their (model, arm) across the full union of schedules
   const supersededInfraUsdBySetup = options.resume

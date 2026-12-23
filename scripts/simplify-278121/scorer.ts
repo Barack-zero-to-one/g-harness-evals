@@ -707,7 +707,7 @@ export interface Stage0GoNoGoReport {
 
 export function evaluateStage0GoNoGo(
   allReceipts: readonly SimplifyTrialReceipt[],
-  primaryModel = 'anthropic:claude-opus-5-5',
+  primaryModel = 'anthropic:claude-opus-5-6',
   maxBillingDriftUsd = 0,
 ): Stage0GoNoGoReport {
   const primaryAttempt1 = allReceipts.filter((r) => r.model === primaryModel && r.attempt === 1);

@@ -64,7 +64,7 @@ wrap_budget_left
 : "${HE_WORKSPACE_DIR:=/workspace}"
 : "${HE_MODEL_BASE_URL:?HE_MODEL_BASE_URL must be set}"
 : "${HE_MODEL_API_KEY:?HE_MODEL_API_KEY must be set}"
-: "${HE_MODEL_NAME:=claude-sonnet-5-5}"
+: "${HE_MODEL_NAME:=claude-sonnet-5-6}"
 exec > >(tee -a "$HE_LOG_DIR/stdout.log") 2> >(tee -a "$HE_LOG_DIR/stderr.log" >&2)
 log() { printf '%s hermes[%s] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$HE_TRIAL_ID" "$*" | tee -a "$HE_LOG_DIR/adapter.log" >&2; }
 [ -e "$HERMES_HOME/config.yaml" ] || cp /opt/harness/config/config.yaml "$HERMES_HOME/config.yaml"

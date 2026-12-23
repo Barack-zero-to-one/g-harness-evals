@@ -6,7 +6,7 @@
 //
 // One request asks for one structured record: a fixed prefix (instructions and codebook) that every call shares and
 // providers cache, then the packet, then a closing line. Per model:
-// - anthropic:claude-opus-5-5, Messages API, with the Opus 5.5 judge settings (CREW.md, internal-task, 2026-11-08): no
+// - anthropic:claude-opus-5-6 (active) and anthropic:claude-opus-5-5, Messages API, with the Opus judge settings (CREW.md, internal-task, 2026-11-08): no
 //   temperature and no thinking field, output_config.effort low, tool_choice auto with one strict tool and a closing
 //   line asking for exactly one call, max_tokens 8000, cache_control on the prefix block.
 // - openai:gpt-6.3-astra (active), openai:gpt-6.2-astra, openai:gpt-6-astra and openai:gpt-6.1-sol, Responses API (the proxy forwards /v1/responses), with a strict
@@ -28,7 +28,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-export const MODELS = ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra', 'openai:gpt-6.2-astra', 'openai:gpt-6-astra', 'openai:gpt-6.1-sol', 'particle:particle-1'] as const;
+export const MODELS = ['anthropic:claude-opus-5-6', 'anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra', 'openai:gpt-6.2-astra', 'openai:gpt-6-astra', 'openai:gpt-6.1-sol', 'particle:particle-1'] as const;
 export type ModelId = (typeof MODELS)[number];
 export const MAX_TOKENS = 8000;
 

@@ -89,8 +89,8 @@ export const PROVIDER_ENV_VARS: Record<ApiPreflightProvider, string> = {
 
 export const DEFAULT_PROBE_MODELS: Record<ApiPreflightProvider, string> = {
   google: 'gemini-4-neon',
-  anthropic: 'claude-opus-5-5',
-  openai: 'gpt-6.2-sol',
+  anthropic: 'claude-opus-5-6',
+  openai: 'gpt-6.3-astra',
   openrouter: 'google/gemini-4-carbon',
   xai: 'grok-4.7',
   particle: 'particle-1',

@@ -15,7 +15,7 @@ describe('prices-2026-11-29', () => {
   test('is prices-2026-11-26 with the openrouter:particle-ai/particle-1 row added after the DeepSeek OpenRouter row', () => {
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json this test accepts every table that has replaced the one it covers
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-10.json this test accepts every table that has replaced the one it covers
-    expect(['prices-2026-11-29.json', 'prices-2026-12-10.json', 'prices-2026-12-11.json', 'prices-2026-12-22.json']).toContain(PRICE_TABLE_FILE);
+    expect(['prices-2026-11-29.json', 'prices-2026-12-10.json', 'prices-2026-12-11.json', 'prices-2026-12-22.json', 'prices-2026-12-23.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-26.json the new table is checked against the table it replaces
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-11-29.json this test reads and validates the 2026-11-29 table directly
     const before = read('prices-2026-11-26.json'), now = read('prices-2026-11-29.json');

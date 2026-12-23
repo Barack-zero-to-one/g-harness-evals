@@ -72,11 +72,12 @@ import {
   type IdealHarnessFlags,
   type StopGateEffort,
 } from './types.ts';
+import { piAnthropicModel } from './pi-models.ts';
 
 export const REPO_ROOT = resolve(import.meta.dir, '../..');
 export const DEFAULT_PI_IMAGE = 'harness-eval/pi:dev';
 export const DEFAULT_STAGE0_CAP_USD = 25.0;
-export const DEFAULT_STAGE0_MODELS = ['anthropic:claude-opus-5-5', 'google:gemini-4-neon'] as const;
+export const DEFAULT_STAGE0_MODELS = ['anthropic:claude-opus-5-6', 'google:gemini-4-neon'] as const;
 export const DEFAULT_STAGE0_ARMS: readonly ArmPresetName[] = ['plain', 'folding', 'memory-review', 'full-stack'];
 export const DEFAULT_FOLDING_BUDGET_TOKENS = 120_000;
 export const DEFAULT_STAGE0_MAX_OUTPUT_TOKENS = GEMINI_4_RECOMMENDED_MAX_OUTPUT_TOKENS;
@@ -485,12 +486,7 @@ export function buildPiModelsJson(
           anthropic: {
             baseUrl: `${proxyBaseUrl}/anthropic`,
             apiKey: '$HE_MODEL_API_KEY',
-            modelOverrides: {
-              [modelName]: {
-                maxTokens,
-                compat: { supportsMidConvoEffort: false },
-              },
-            },
+            ...piAnthropicModel(modelName, maxTokens),
           },
         },
       },

@@ -11,7 +11,7 @@
   },
   "install": "npm install -g --prefix /opt/harness --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2.1.312 on node:24-bookworm-slim. The base image ships npm 11.19.1, which runs the postinstall anyway and accepts the flag; npm 12 skips the postinstall without it and would leave the placeholder stub as claude",
   "entry": "/opt/harness/adapter.sh run | serve",
-  "turn_command": "claude -p --output-format stream-json --verbose --model claude-sonnet-5-5 --permission-mode bypassPermissions --disallowedTools WebSearch,WebFetch --mcp-config /harness-state/mcp.json --strict-mcp-config --session-id <UUIDv5(run:<trial>)> < /workspace/instruction.md",
+  "turn_command": "claude -p --output-format stream-json --verbose --model claude-sonnet-5-6 --permission-mode bypassPermissions --disallowedTools WebSearch,WebFetch --mcp-config /harness-state/mcp.json --strict-mcp-config --session-id <UUIDv5(run:<trial>)> < /workspace/instruction.md",
   "sdk_driver": {
     "drivers": "sdk-preset and sdk-default (HE_HARNESS_CONFIG <driver>+<route>, H10 PR 4); cli, the default, is claude -p above",
     "package": "@anthropic-ai/claude-agent-sdk",
@@ -35,10 +35,10 @@
     "exit": "0 when the stream ended without an error; 1 when the SDK threw (the CLI exited non-zero), after every yielded record was printed; 2 on bad arguments; 143 after SIGTERM or SIGINT, which abort the query so the SDK stops the CLI child. The adapter maps these like a claude exit code",
     "route_system": "refused on both SDK drivers (HE-ADAPTER-007): H10 runs no SDK system cell"
   },
-  "serve_turn_command": "claude -p --output-format stream-json --verbose --model claude-sonnet-5-5 --permission-mode bypassPermissions --disallowedTools WebSearch,WebFetch --mcp-config /harness-state/mcp.json --strict-mcp-config --session-id|--resume <UUIDv5(key)> < <log>/turns/turn-NNNN.prompt.md, under setsid with the adapter's own wall clock (budget, then SIGTERM to the session and SIGKILL 5 s later)",
+  "serve_turn_command": "claude -p --output-format stream-json --verbose --model claude-sonnet-5-6 --permission-mode bypassPermissions --disallowedTools WebSearch,WebFetch --mcp-config /harness-state/mcp.json --strict-mcp-config --session-id|--resume <UUIDv5(key)> < <log>/turns/turn-NNNN.prompt.md, under setsid with the adapter's own wall clock (budget, then SIGTERM to the session and SIGKILL 5 s later)",
   "model": {
     "provider": "anthropic",
-    "model": "claude-sonnet-5-5 (the adapter's default; every cell sets HE_MODEL_NAME and --model follows it)",
+    "model": "claude-sonnet-5-6 (the adapter's default; every cell sets HE_MODEL_NAME and --model follows it)",
     "api": "anthropic-messages: POST <base>/v1/messages?beta=true, streamed (stream: true); no other route was seen with the settings below",
     "base_url_env": "ANTHROPIC_BASE_URL (set from HE_MODEL_BASE_URL)",
     "api_key_env": "ANTHROPIC_API_KEY (set from HE_MODEL_API_KEY); the CLI sends it as x-api-key and the init record says apiKeySource ANTHROPIC_API_KEY",

@@ -18,7 +18,7 @@
 #                         harness also loads harnesses/NAME/compose.<provider>.yaml when it exists, as the runner
 #                         does: QM's compose.openai.yaml for an openai cell)
 #   --api-key TOKEN       HE_MODEL_API_KEY (the per-trial dummy token, never a real key)
-#   --model NAME          HE_MODEL_NAME (default claude-sonnet-5-5)
+#   --model NAME          HE_MODEL_NAME (default claude-sonnet-5-6)
 #   --time-budget S       HE_TIME_BUDGET_S (default: task.toml time_budget_s, else 300)
 #   --network MODE        docker network (default bridge, with host.docker.internal mapped)
 #   --out DIR             output root (default results/smoke/<trial-id>)
@@ -32,7 +32,7 @@
 # Writes <out>/workspace, <out>/state, <out>/logs and <out>/result.json.
 set -euo pipefail
 
-harness="" image="" task="" trial="" base_url="" api_key="" model="claude-sonnet-5-5" budget="" network="bridge" out=""
+harness="" image="" task="" trial="" base_url="" api_key="" model="claude-sonnet-5-6" budget="" network="bridge" out=""
 extra_env=() host_gateway="host-gateway" security_opts=()
 while [ $# -gt 0 ]; do
   case "$1" in

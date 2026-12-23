@@ -83,7 +83,7 @@ suffix=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
 cred="trial-token:<trial>.$suffix"
 bun runner/proxy/metering-proxy.ts --listen 172.17.0.1:8787 --control-token "$control" \
   --budget-ledger .budget/ledger.sqlite --lease-usd 2 --run-id <run> --new-run \
-  --allow-models anthropic:claude-sonnet-5-5 --usage-log .budget/<run>-usage.ndjson
+  --allow-models anthropic:claude-sonnet-5-6 --usage-log .budget/<run>-usage.ndjson
 curl -sf -X POST http://172.17.0.1:8787/__proxy/bind -H 'content-type: application/json' -H "x-proxy-control: $control" \
   -d "{\"slot\":\"<trial>\",\"key\":\"trial-token:<trial>\",\"token\":\"$cred\"}"
 harnesses/run-trial.sh --harness hermes --task tasks/hello --trial-id <trial> \

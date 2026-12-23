@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Llm, StructuredRequest } from '../../scripts/failure-mining/llm.ts';
 import type { Candidate } from '../../scripts/review-bugs/mine.ts';
-import { fullRepos, keptUnits, packet, screenBug, screenOrder, sharedRuns, validScreen, type ScreenLine, type ScreenRecord } from '../../scripts/review-bugs/screen.ts';
+import { fullRepos, keptUnits, otherJudges, packet, screenBug, screenOrder, sharedRuns, validScreen, type ScreenLine, type ScreenRecord } from '../../scripts/review-bugs/screen.ts';
 import { makeRepo } from './fixture.ts';
 
 const tmp = mkdtempSync(join(tmpdir(), 'rb-screen-'));
@@ -57,17 +57,17 @@ describe('screenBug', () => {
   test('keeps a bug both judges call blocking and picks a description in its own words', async () => {
     const { llm, reqs } = fakeLlm((req) => {
       if (req.tool.name === 'record_second_read') return { fix_addresses_it: true, accurate: true, corrected_description: null, note: '' };
-      return req.model === 'anthropic:claude-opus-5-5' ? rec({ description: sourceText }) : rec();
+      return req.model === 'anthropic:claude-opus-5-6' ? rec({ description: sourceText }) : rec();
     });
     const line = await screenBug(llm, cand, 0, fx.dir, true, () => {});
     expect(line.kept).toBe(true);
     expect(line.final!.description).toBe(rec().description);
-    expect(reqs.map((r) => r.model).sort()).toEqual(['anthropic:claude-opus-5-5', 'openai:gpt-6-astra', 'openai:gpt-6-astra']);
+    expect(reqs.map((r) => r.model).sort()).toEqual(['anthropic:claude-opus-5-6', 'openai:gpt-6.3-astra', 'openai:gpt-6.3-astra']);
     expect(JSON.parse(reqs.find((r) => r.tool.name === 'record_second_read')!.packet).fix_diff).toContain('xs.slice(0, xs.length);');
   });
 
   test('drops a bug one judge does not call blocking, or the second read says the fix misses', async () => {
-    const one = fakeLlm((req) => (req.model === 'openai:gpt-6-astra' ? rec({ blocking: false }) : rec()));
+    const one = fakeLlm((req) => (req.model === 'openai:gpt-6.3-astra' ? rec({ blocking: false }) : rec()));
     expect((await screenBug(one.llm, cand, 0, fx.dir, true, () => {})).dropped).toBe('not blocking for both judges');
     expect(one.reqs.length).toBe(2);
     const miss = fakeLlm((req) => (req.tool.name === 'record_second_read' ? { fix_addresses_it: false, accurate: true, corrected_description: null, note: '' } : rec()));
@@ -76,12 +76,20 @@ describe('screenBug', () => {
     expect((await screenBug(copied.llm, cand, 0, fx.dir, true, () => {})).dropped).toBe('no description free of the source text');
   });
 
+  test('names the second read, and refuses to add to a pool screened by other judges', async () => {
+    const { llm } = fakeLlm((req) => (req.tool.name === 'record_second_read' ? { fix_addresses_it: true, accurate: true, corrected_description: null, note: '' } : rec()));
+    const line = await screenBug(llm, cand, 0, fx.dir, true, () => {});
+    expect(line.second_read_model).toBe('openai:gpt-6.3-astra');
+    expect(otherJudges([line])).toEqual([]);
+    expect(otherJudges([line, { ...line, verdicts: { 'openai:gpt-6-astra': null, 'anthropic:claude-opus-5-5': null } }])).toEqual(['anthropic:claude-opus-5-5', 'openai:gpt-6-astra']);
+  });
+
   test('retries once with feedback when a reply carries no valid record', async () => {
     let bad = 1;
-    const { llm, reqs } = fakeLlm((req) => (req.model === 'openai:gpt-6-astra' && bad-- > 0 ? { real_defect: true } : rec()));
+    const { llm, reqs } = fakeLlm((req) => (req.model === 'openai:gpt-6.3-astra' && bad-- > 0 ? { real_defect: true } : rec()));
     const line = await screenBug(llm, cand, 0, fx.dir, false, () => {});
     expect(line.kept).toBe(true);
-    expect(reqs.filter((r) => r.model === 'openai:gpt-6-astra').length).toBe(2);
+    expect(reqs.filter((r) => r.model === 'openai:gpt-6.3-astra').length).toBe(2);
     expect(reqs.some((r) => r.feedback?.startsWith('Your previous reply did not carry one valid record'))).toBe(true);
   });
 });

@@ -112,7 +112,7 @@
 // --gstack-bundle and --gstack-bundle-check. A shard with an install arm needs both flags; a shard of none cells only is
 // refused them, so a no-gstack shard never holds the bundle. workspace_git passes the environment kwarg workspace_git to
 // egress.py (HE-FRONTIER-016) on every cell, so every arm starts in the same git checkout.
-// Cursor cells (harness cursor) run on the models pin.json harnesses.cursor.models names (Opus 5.5 only; any other is
+// Cursor cells (harness cursor) run on the models pin.json harnesses.cursor.models names (Opus 5.6 only; any other is
 // HE-CURSOR-001). They call Cursor's servers, not the metering proxy, so they add nothing to a shard's floor (a shard of
 // Cursor cells only has floor 0); their jobs get the Cursor egress environment (egress:CursorBlocklistDockerEnvironment)
 // and, instead of broker_url, the cursor_key_file that vm-run.sh passes as --cursor-key-file (none in a keyless run).

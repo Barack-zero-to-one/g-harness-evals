@@ -13,7 +13,7 @@ import { canonicalLookup, priceOnDate, priceTableIdentity } from '../pricing/mod
 
 export type ModelId =
   | 'openai:gpt-6.3-astra'
-  | 'anthropic:claude-opus-5-5'
+  | 'anthropic:claude-opus-5-6'
   | 'anthropic:claude-fable-5-2'
   | 'google:gemini-4-neon'
   | 'google:gemini-4-carbon'
@@ -95,7 +95,7 @@ export const XAI_REASONING_CEILING_TOKENS = 500_000;
 
 export const PINNED_MODELS: readonly PinnedModelSpec[] = [
   { id: 'openai:gpt-6.3-astra', provider: 'openai', model: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
-  { id: 'anthropic:claude-opus-5-5', provider: 'anthropic', model: 'claude-opus-5-5', label: 'Opus 5.5' },
+  { id: 'anthropic:claude-opus-5-6', provider: 'anthropic', model: 'claude-opus-5-6', label: 'Opus 5.6' },
   { id: 'anthropic:claude-fable-5-2', provider: 'anthropic', model: 'claude-fable-5-2', label: 'Fable 5.2' },
   { id: 'google:gemini-4-neon', provider: 'google', model: 'gemini-4-neon', label: 'Gemini 4 Neon' },
   { id: 'google:gemini-4-carbon', provider: 'google', model: 'gemini-4-carbon', label: 'Gemini 4 Carbon' },

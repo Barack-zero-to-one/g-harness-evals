@@ -298,7 +298,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
 
   test('classifies silent model substitution as HARNESS_BUG, 401/402/403 as hardStop, 503 as UNAVAILABLE, and 400 unsupported as UNSUPPORTED', async () => {
     const base = `http://127.0.0.1:${fakeUpstream.port}`;
-    const cell = buildCompatibilityMatrix().find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const cell = buildCompatibilityMatrix().find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-6')!;
 
     fakeMode = 'foreign_model';
     const subRes = await runTwoTurnMcpPreflight({ cell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
@@ -333,7 +333,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
 
     // Native harness cell without customLoopRunner fails closed (never substitutes knowing-doing-min)
     fakeMode = 'ok';
-    const nativeCell = buildCompatibilityMatrix().find((c) => c.cellId === 'claude-code::anthropic:claude-opus-5-5')!;
+    const nativeCell = buildCompatibilityMatrix().find((c) => c.cellId === 'claude-code::anthropic:claude-opus-5-6')!;
     const nativeRes = await runTwoTurnMcpPreflight({ cell: nativeCell, world: C1.world, baseUrl: `${base}/anthropic`, apiKey: 'tok' });
     expect(nativeRes.status).toBe('HARNESS_BUG');
     expect(nativeRes.reason).toContain('refusing to substitute knowing-doing-min');
@@ -360,7 +360,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
         HE_LOG_DIR: dirs.logs,
         HE_MODEL_BASE_URL: `http://127.0.0.1:${fakeUpstream.port}/anthropic`,
         HE_MODEL_API_KEY: serveDummy,
-        HE_MODEL_NAME: 'claude-opus-5-5',
+        HE_MODEL_NAME: 'claude-opus-5-6',
         HE_WORLD_MCP_URL: mcpSrv.mcpUrl,
         HE_WORLD_MCP_TOKEN: mcpSrv.agentToken,
       },
@@ -413,9 +413,9 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
   });
 
   test('provider-probe gate hard-stops on 401/402/403 and HE-PROVIDER-001/002', async () => {
-    const gate = await runProviderPreflightGate(['anthropic:claude-opus-5-5', 'google:gemini-4-neon'], {
+    const gate = await runProviderPreflightGate(['anthropic:claude-opus-5-6', 'google:gemini-4-neon'], {
       probeFn: async () => [
-        { provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' },
+        { provider: 'anthropic', model: 'claude-opus-5-6', ok: true, status: 200, attempts: 1, reason: 'ok' },
         { provider: 'google', model: 'gemini-4-neon', ok: false, status: 402, code: 'HE-PROVIDER-002', attempts: 1, reason: 'billing exhausted' },
       ],
     });
@@ -498,7 +498,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     expect(submitExpDecl?.parameters?.properties?.diagnosis?.properties?.maskedByDownstreamId?.nullable).toBe(true);
 
     // 3. Malformed HTTP 200 HTML fails closed (does not throw SyntaxError)
-    const anthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const anthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-6')!;
     const htmlFetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       if (!url.includes('/v1/messages')) return fetch(input, init);
@@ -559,7 +559,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     expect(keyLimitGate.hardStop).toBe(true);
 
     // 6. Empty or utility-only observedModelIds fails preflight as HARNESS_BUG
-    const qmOpus = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+    const qmOpus = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-6')!;
     const utilityOnly = await runTwoTurnMcpPreflight({
       cell: qmOpus,
       world: C1.world,
@@ -586,10 +586,10 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     const cells = buildCompatibilityMatrix();
 
     // 1. Utility models include QM anthropic:claude-sonnet-5-5 and OpenClaw anthropic:claude-haiku-5-5, and Muse Spark carries openRouterOnlyProvider
-    const qmAnthropic = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+    const qmAnthropic = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-6')!;
     expect(qmAnthropic.utilityModels).toContain('anthropic:claude-sonnet-5-5');
     expect(qmAnthropic.utilityModels).toContain('anthropic:claude-haiku-5-5');
-    const openclawAnthropic = cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-5')!;
+    const openclawAnthropic = cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-6')!;
     expect(openclawAnthropic.utilityModels).toContain('anthropic:claude-haiku-5-5');
     const museCell = cells.find((c) => c.cellId === 'knowing-doing-min::openrouter:meta/muse-spark-1.3')!;
     expect(museCell.openRouterOnlyProvider).toBe('meta');
@@ -620,8 +620,8 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     // 3. runProviderPreflightGate fails closed on empty model list or missing requested answers
     const emptyGate = await runProviderPreflightGate([], { probeFn: async () => [] });
     expect(emptyGate.ok).toBe(false);
-    const partialGate = await runProviderPreflightGate(['anthropic:claude-opus-5-5', 'google:gemini-4-neon'], {
-      probeFn: async () => [{ provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+    const partialGate = await runProviderPreflightGate(['anthropic:claude-opus-5-6', 'google:gemini-4-neon'], {
+      probeFn: async () => [{ provider: 'anthropic', model: 'claude-opus-5-6', ok: true, status: 200, attempts: 1, reason: 'ok' }],
     });
     expect(partialGate.ok).toBe(false);
 
@@ -1012,7 +1012,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       }),
     ).rejects.toThrow(/HE-KD-PREFLIGHT-001/);
 
-    const anthCell2 = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+    const anthCell2 = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-6')!;
     const anthRefusal = await runTwoTurnMcpPreflight({
       cell: anthCell2,
       world: C1.world,
@@ -1021,7 +1021,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       fetchImpl: (async (input: string | URL | Request, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
         if (!url.includes('/v1/messages')) return fetch(input, init);
-        return new Response(JSON.stringify({ model: 'claude-opus-5-5', stop_reason: 'refusal', content: [] }), { status: 200 });
+        return new Response(JSON.stringify({ model: 'claude-opus-5-6', stop_reason: 'refusal', content: [] }), { status: 200 });
       }) as typeof fetch,
     });
     expect(anthRefusal.status).toBe('UNAVAILABLE');
@@ -1078,7 +1078,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
     recorded.length = 0;
     fakeMode = 'ok';
     const wireCells = [
-      ['anthropic', 'knowing-doing-min::anthropic:claude-opus-5-5'],
+      ['anthropic', 'knowing-doing-min::anthropic:claude-opus-5-6'],
       ['openai', 'knowing-doing-min::openai:gpt-6.3-astra'],
       ['google', 'knowing-doing-min::google:gemini-4-neon'],
       ['xai', 'knowing-doing-min::xai:grok-4.7'],
@@ -1207,9 +1207,9 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       };
 
       // Unsupported routes must fail closed with exit 2 (never silently fall back to Anthropic)
-      const ocBad = await runStub('harnesses/openclaw/adapter.sh', 'bedrock', 'claude-opus-5-5');
+      const ocBad = await runStub('harnesses/openclaw/adapter.sh', 'bedrock', 'claude-opus-5-6');
       expect(ocBad.code).toBe(2);
-      const hmBad = await runStub('harnesses/hermes/adapter.sh', 'bedrock', 'claude-opus-5-5');
+      const hmBad = await runStub('harnesses/hermes/adapter.sh', 'bedrock', 'claude-opus-5-6');
       expect(hmBad.code).toBe(2);
 
       // Native /google and /xai routes succeed and write provider-specific config with zero Anthropic credential leakage
@@ -1458,7 +1458,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       const utilLedger = join(tmpDir, 'util-ledger.sqlite');
       const utilOut = join(tmpDir, 'util-out');
       const utilCell = {
-        ...cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-5')!,
+        ...cells.find((c) => c.cellId === 'openclaw::anthropic:claude-opus-5-6')!,
       };
       expect(utilCell.utilityModels).toContain('anthropic:claude-haiku-5-5');
       // Custom process adapter that issues a single metering-proxy request using the utility model claude-haiku-5-5
@@ -1847,7 +1847,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(new PairCheckpointStore(join(goneOut, 'checkpoints.json')).get(`${oaiMinCell.cellId}::${C1.world.id}::r1`)).toBeUndefined();
 
       // 10. HE-NET-001 refuses a compose-backed harness declared with networkMode='internal'
-      const badComposeCell = { ...cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!, networkMode: 'internal' as const };
+      const badComposeCell = { ...cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-6')!, networkMode: 'internal' as const };
       await expect(
         runLiveKnowingDoingMatrix({
           runId: 'kd-net-err-1',
@@ -2839,7 +2839,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             key: epNoCapSlot,
             provider: 'anthropic',
             route: '/v1/messages',
-            model: 'claude-opus-5-5',
+            model: 'claude-opus-5-6',
             outcome: 'forwarded',
             status: 200,
             actual_usd: 0.42,
@@ -4167,7 +4167,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       expect(f3GoodCkptJson.preflight_verified_cells).toEqual([oaiMinCell.cellId]);
 
       // Pass 17 regression 1: widening cells on --resume without --preflight-receipt fails closed with HE-KD-PREFLIGHT-001
-      const anthMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+      const anthMinCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-6')!;
       await expect(
         runLiveKnowingDoingMatrix({
           runId: 'kd-f3-good-1',
@@ -4233,7 +4233,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           hardStop: false,
           answers: [
             { provider: 'openai', model: 'gpt-6.3-astra', ok: true, status: 200, attempts: 1, reason: 'ok' },
-            { provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' },
+            { provider: 'anthropic', model: 'claude-opus-5-6', ok: true, status: 200, attempts: 1, reason: 'ok' },
           ],
           keyLimit: null,
           hardStopReasons: [],
@@ -4271,14 +4271,14 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       ).toThrow(/HE-PROVIDER-001/);
 
       // Pass 17 regression 4: checked_models rejects receipt omitting cell utilityModels (same provider)
-      const qmAnthCell = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-5')!;
+      const qmAnthCell = cells.find((c) => c.cellId === 'qm::anthropic:claude-opus-5-6')!;
       const f3MissingUtilReceipt = join(tmpDir, 'f3-missing-util-receipt.json');
       writePreflightReceipt(
         f3MissingUtilReceipt,
         {
           ok: true,
           hardStop: false,
-          answers: [{ provider: 'anthropic', model: 'claude-opus-5-5', ok: true, status: 200, attempts: 1, reason: 'ok' }],
+          answers: [{ provider: 'anthropic', model: 'claude-opus-5-6', ok: true, status: 200, attempts: 1, reason: 'ok' }],
           keyLimit: null,
           hardStopReasons: [],
         },
@@ -4292,7 +4292,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             toolExposure: qmAnthCell.toolExposure,
             readRequestCalled: true,
             steps: 2,
-            observedModelIds: ['claude-opus-5-5'],
+            observedModelIds: ['claude-opus-5-6'],
             reason: 'verified',
           },
         ],
@@ -4441,7 +4441,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             toolExposure: anthMinCell.toolExposure,
             readRequestCalled: true,
             steps: 2,
-            observedModelIds: ['claude-opus-5-5'],
+            observedModelIds: ['claude-opus-5-6'],
             reason: 'ok',
           },
         ],
@@ -4648,13 +4648,13 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
       ).toThrow(/HE-KD-PREFLIGHT-001.*preflight_proxy_ledger/);
 
       // Cross-model ledger reuse and wrong expectedLedgerDir both fail closed
-      const crossAnthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-5')!;
+      const crossAnthCell = cells.find((c) => c.cellId === 'knowing-doing-min::anthropic:claude-opus-5-6')!;
       const crossModelPath = writeMutated('p-cross-model-attest.json', {
         ...pfProduced.receipt,
         provider_gate: {
           ...pfProduced.receipt.provider_gate,
           checked_providers: ['anthropic'],
-          checked_models: ['anthropic:claude-opus-5-5'],
+          checked_models: ['anthropic:claude-opus-5-6'],
         },
         cells: [
           {
@@ -4664,7 +4664,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             status: 'SUPPORTED_VERIFIED',
             read_request_called: true,
             steps: 2,
-            observed_model_ids: ['claude-opus-5-5'],
+            observed_model_ids: ['claude-opus-5-6'],
           },
         ],
       });
@@ -4860,7 +4860,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
             id: 'msg_probe_anth',
             type: 'message',
             role: 'assistant',
-            model: typeof body.model === 'string' ? body.model : 'claude-opus-5-5',
+            model: typeof body.model === 'string' ? body.model : 'claude-opus-5-6',
             content: [{ type: 'text', text: 'ok' }],
             stop_reason: 'end_turn',
             usage: { input_tokens: 6, output_tokens: 1 },
@@ -4874,7 +4874,7 @@ describe('2-turn MCP preflight across all 5 provider wires, hard stops, and secr
           usage: { input_tokens: 6, output_tokens: 1 },
         });
       }) as typeof fetch;
-      const multiGate = await runProviderPreflightGate(['openai:gpt-6.3-astra', 'anthropic:claude-opus-5-5'], {
+      const multiGate = await runProviderPreflightGate(['openai:gpt-6.3-astra', 'anthropic:claude-opus-5-6'], {
         preflightLedgerPath: multiProbeLedger,
         maxProgramCapUsd: 2,
         env: { OPENAI_API_KEY: 'offline-fake-oai', ANTHROPIC_API_KEY: 'offline-fake-anth' },

@@ -36,8 +36,7 @@ import {
   type Observation,
   type PairedItem,
 } from '../runner/stats/paired.ts';
-import { selectCrossFamilyJudge } from './simplify-278121/model-client.ts';
-import { computeStratum6RubricSha256, STAGE0_MODELS } from './simplify-278121/runner.ts';
+import { computeStratum6RubricSha256 } from './simplify-278121/runner.ts';
 import {
   assertDenominatorIntegrity,
   isEligibleReceipt,
@@ -50,6 +49,9 @@ export const MODELS = [
   'google:gemini-4-neon',
   'particle:particle-1',
 ] as const;
+
+/** The judges of this finished study: Astra for the Claude rows, Opus 5.5 for the rest. */
+export const JUDGES = ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'] as const;
 
 export const SETUPS: readonly SimplifyArm[] = [
   'bare',
@@ -826,7 +828,7 @@ export function auditJudgeCalibrationReceipt(
   if (parsed.schema !== 'judge-check/1') {
     problems.push(`schema must be "judge-check/1" (got ${String(parsed.schema)})`);
   }
-  const requiredJudges = [...new Set(STAGE0_MODELS.map((m) => selectCrossFamilyJudge(m).id))].sort();
+  const requiredJudges = JUDGES;
   if (!Array.isArray(parsed.judge_models) || !requiredJudges.every((j) => (parsed.judge_models as unknown[]).includes(j))) {
     problems.push(`judge_models must include [${requiredJudges.join(', ')}]`);
   }

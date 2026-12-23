@@ -20,7 +20,7 @@ The runner sets these variables. An adapter must not require anything else.
 |---|---|
 | `HE_MODEL_BASE_URL` | Provider-specific base URL on the proxy, for example `http://host.docker.internal:8787/<slot>/anthropic`. The harness appends its usual path (`/v1/messages`). |
 | `HE_MODEL_API_KEY` | The per-trial token: `trial-token:<id>.<32 hex>`, random per trial since 2026-10-28 (`trial-token:<id>` before that, `sk-trial-<id>` before 2026-10-26). The proxy forwards a request on the trial's slot only when it presents this token, and meters it under `trial-token:<id>`; a request on the slot without it is refused 403 and logged under `slot:<id>`, outside the trial's usage. Send it as the provider's credential and nothing else. |
-| `HE_MODEL_NAME` | Model id as the provider names it, for example `claude-sonnet-5-5`. The adapter pins the harness to exactly this model; model fallback is forbidden. |
+| `HE_MODEL_NAME` | Model id as the provider names it, for example `claude-sonnet-5-6`. The adapter pins the harness to exactly this model; model fallback is forbidden. |
 | `HE_TIME_BUDGET_S` | Wall-clock budget for the turn, in seconds. |
 | `HE_LOG_DIR` | Writable directory outside `/workspace` for the adapter's own log, the harness's stdout and stderr, and any harness-native transcript. |
 | `HE_SESSION_STATE_DIR` | `/harness-state`. Writable. HOME, XDG dirs and every path in `pin.json` `state_paths` live under it. |

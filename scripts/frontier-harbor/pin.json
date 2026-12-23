@@ -643,7 +643,7 @@
    "install": "agents.py FrontierCursor, as root in the task container: the steps harnesses/cursor/Dockerfile runs (curl the pinned linux-x64 package from downloads.cursor.com, sha256sum -c, tar --strip-components=1 into /opt/frontier-cursor/cursor-agent, sha256sum -c on its cursor-agent launcher, /opt/frontier-cursor/bin/agent linked to it), then agent --version must print 2026.11.05-86047df",
    "harbor_class": "agents:FrontierCursor on harbor.agents.installed.base:BaseInstalledAgent. Harbor 0.24.0 also ships harbor.agents.installed.cursor_cli:CursorCli; it is not subclassed or run (scripts/frontier-harbor/README.md, \"Cursor\")",
    "models": [
-    "anthropic:claude-opus-5-5"
+    "anthropic:claude-opus-5-6"
    ],
    "transport": "cursor-backend: every model call goes from the CLI to Cursor's servers with CURSOR_API_KEY (agent --help, --api-key: 'can also use CURSOR_API_KEY env var'; default endpoint https://api2.cursor.sh). No metering-proxy slot, no broker bind, no lease spend; cost comes from the account's usage export, attributed by trial time window, reported per cell, unreconciled and left out of the rankings (plan item E1)",
    "plan_tier": "Premium (harnesses/cursor/pin.json plan_tier)",

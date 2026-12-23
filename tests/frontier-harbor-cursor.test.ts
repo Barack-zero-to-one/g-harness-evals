@@ -18,7 +18,7 @@ import { auditTrial } from '../scripts/cursor/web-tool-audit.ts';
 
 const ROOT = resolve(import.meta.dir, '..');
 const HERE = join(ROOT, 'scripts/frontier-harbor');
-const MODEL = 'anthropic:claude-opus-5-5';
+const MODEL = 'anthropic:claude-opus-5-6';
 const PATH = process.env.PATH ?? '/usr/bin:/bin';
 const ENV = { PATH, PYTHONDONTWRITEBYTECODE: '1' };
 const tmp = mkdtempSync(join(tmpdir(), 'frontier-cursor-'));
@@ -54,7 +54,7 @@ describe('Cursor cell settings (frontier_settings.py)', () => {
     expect(out.commands.run).not.toContain('--api-key');
   });
 
-  test('any model but Opus 5.5 is refused with HE-CURSOR-001', () => {
+  test('any model but Opus 5.6 is refused with HE-CURSOR-001', () => {
     for (const m of ['openai:gpt-6.1-sol', 'anthropic:claude-fable-5-1', 'particle:particle-1']) {
       const r = render(m);
       expect(r.status).not.toBe(0);
@@ -121,7 +121,7 @@ describe('Cursor routing (plan.ts) and egress', () => {
     expect(jobs).toHaveLength(1);
     const cfg = jobs[0]!.config as any;
     expect(cfg.environment.import_path).toBe('egress:CursorBlocklistDockerEnvironment');
-    expect(cfg.agents[0]).toMatchObject({ import_path: 'agents:FrontierCursor', model_name: 'anthropic/claude-opus-5-5' });
+    expect(cfg.agents[0]).toMatchObject({ import_path: 'agents:FrontierCursor', model_name: 'anthropic/claude-opus-5-6' });
     expect(cfg.agents[0].kwargs).toEqual({ version: cursorPin.version, cell: 'cursor-opus', attempt: 1, cursor_key_file: '/k/key' });
     const keyless = shardJobs(plan, 'cursor-smoke', fresh('jobs'), 'http://127.0.0.1:8791', pin);
     const k = keyless[0]!.config as any;
@@ -154,12 +154,12 @@ describe('Cursor routing (plan.ts) and egress', () => {
     const r = checkWebTools({ smoke: fresh('smoke'), prereg: join(HERE, 'cursor-smoke-prereg.json'), name: 'cursor-smoke' });
     expect(r.pass).toBe(true);
     expect(r.cells[0]).toMatchObject({ cell: 'cursor-opus', harness: 'cursor', status: 'exempt' });
-    expect(reportLines(r)).toContain('web-tools check: cell cursor-opus (cursor, anthropic:claude-opus-5-5): web tools not disableable (documented), audit applies');
+    expect(reportLines(r)).toContain('web-tools check: cell cursor-opus (cursor, anthropic:claude-opus-5-6): web tools not disableable (documented), audit applies');
   });
 });
 
 describe('Cursor trial records and audits', () => {
-  const harbor = (dir: string, over: Partial<HarborTrial> = {}): HarborTrial => ({ name: 'adaptive-rejection-sampler__abc', dir, task: 'adaptive-rejection-sampler', cell: 'cursor-opus', attempt: 1, model: 'anthropic/claude-opus-5-5', started_at: '2026-11-09T10:00:00Z', finished_at: '2026-11-09T10:05:00Z', finished: true, reward: 1, exception: null, ...over } as HarborTrial);
+  const harbor = (dir: string, over: Partial<HarborTrial> = {}): HarborTrial => ({ name: 'adaptive-rejection-sampler__abc', dir, task: 'adaptive-rejection-sampler', cell: 'cursor-opus', attempt: 1, model: 'anthropic/claude-opus-5-6', started_at: '2026-11-09T10:00:00Z', finished_at: '2026-11-09T10:05:00Z', finished: true, reward: 1, exception: null, ...over } as HarborTrial);
   const trial = { id: 'frontier-cursor-smoke/cursor-opus/adaptive-rejection-sampler/a1', cell: 'cursor-opus', task: 'adaptive-rejection-sampler', attempt: 1 } as any;
   const trialDir = (settings: object | null, status: object | null) => {
     const d = join(fresh('trial'), 'cursor-opus__a1', 'adaptive-rejection-sampler__abc');
@@ -253,7 +253,7 @@ describe('agents.py FrontierCursor (against a stub of Harbor 0.24.0\'s classes)'
       '    async def upload_file(self, src, dst):',
       '        self.uploads.append(dst)',
       'logs = sys.argv[1] + "/cursor-opus__a1/t__x/agent"',
-      'a = agents.FrontierCursor(logs_dir=logs, model_name="anthropic/claude-opus-5-5", cell="cursor-opus", attempt=1, cursor_key_file=sys.argv[1] + "/missing")',
+      'a = agents.FrontierCursor(logs_dir=logs, model_name="anthropic/claude-opus-5-6", cell="cursor-opus", attempt=1, cursor_key_file=sys.argv[1] + "/missing")',
       'env = Env()',
       'try:',
       '    asyncio.run(a.setup(env))',

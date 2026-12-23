@@ -11,7 +11,7 @@
 // arms, rungs and setups. <out>/queue.jsonl carries only {item, request_id, skill}, in a seeded order, so whoever grades it
 // cannot tell which arm opened what; <out>/key.jsonl maps each item to the trials that opened it and stays with the
 // analysis until unblinding.
-// run: both graders (GPT-6.3 Astra and Opus 5.5, judge-check.ts grade: the request and that one SKILL.md) grade every item. An
+// run: both graders (GPT-6.3 Astra and Opus 5.6, judge-check.ts grade: the request and that one SKILL.md) grade every item. An
 // item is acceptable only when both say so; a split is not acceptable and is listed. <out>/adjudications.jsonl
 // ({item, request_id, skill, grades, acceptable, split}) is what analyze.ts --adjudications reads; an item whose grading
 // failed is left out and stays pending. --batch <dir> grades through the provider batch APIs (batch.ts), one round per run,
@@ -34,8 +34,8 @@ import { batchCli } from './batch.ts';
 export const SEED = 'harn-107-adjudicate-v1';
 export const GOLD_MIN = 100;
 export const NEAR_DUPLICATE_MIN = 50;
-const JUDGE_SOURCE = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
-/** The two graders, the judges' own models (R160: GPT-6.3 Astra, not judge-check.ts's GPT-6 Astra, which #449 froze). */
+const JUDGE_SOURCE = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-6' } as const;
+/** The two graders, the judges' own models. */
 export const GRADERS: ModelId[] = [JUDGE_SOURCE.astra, JUDGE_SOURCE.opus];
 export type QueueItem = { item: string; request_id: string; skill: string };
 export type Gold = { id: string; skill: string; good: boolean; near_duplicate: boolean; rung: number; adjudicated_by: string; reason: string };
