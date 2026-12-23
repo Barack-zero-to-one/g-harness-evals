@@ -275,13 +275,14 @@ export function create(path: string, out: string) {
   try { db.transaction(() => { db.exec('CREATE TABLE study (out TEXT NOT NULL)'); db.query('INSERT INTO study VALUES (?)').run(out); }).exclusive(); } finally { db.close(); }
 }
 
-/** Holds the study until this process ends. Throws when it was not created, is held by another run, or belongs to another folder. Never creates it. */
+/** Holds the study until this process ends. Throws when it was not created, is held by another run, or belongs to another folder. Never creates it.
+ *  Two starts at the same moment can each block the other, so it tries for a quarter of a second before it refuses. */
 export function hold(path: string, out: string): Database {
   const lost = () => new Error(`${path} is missing or empty; nothing started, because the study may have spent money already`);
   if (!existsSync(path)) throw lost();
   const db = new Database(path, { readwrite: true, create: false });
   try {
-    db.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE');
+    db.exec('PRAGMA busy_timeout = 250; BEGIN EXCLUSIVE');
     if (!db.query("SELECT 1 FROM sqlite_master WHERE name = 'study'").get()) throw lost();
     const first = (db.query('SELECT out FROM study').get() as { out: string } | null)?.out;
     if (!first) throw lost();

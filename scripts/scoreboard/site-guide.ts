@@ -942,6 +942,9 @@ const sizeLine = (b: SiteBenchmark, what: string): string => {
   return `${b.rows.length} setups (${models} ${models === 1 ? 'model' : 'models'}, ${harnesses} ${harnesses === 1 ? 'harness' : 'harnesses'}) on ${b.design.tasks ?? 'the'} ${what}, ${b.design.tested}.`;
 };
 
+/** Both GPT-6.3 Astra runs used a Codex that doesn't know the model: docs/corrections/2026-12-23. */
+const ASTRA_CODEX_WITHDRAWN = "We don't know yet, and we've withdrawn our advice to use Codex here. It ran a version (0.165.0) that doesn't know this model and fell back to generic settings, which may have helped or hurt it. As measured: ";
+
 /** Plain-English card for one benchmark: the question, the answer with its numbers, how it ran, and its limits. */
 export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPlain {
   const base = { settings: settingsPlain(b), score_label: 'Pass rate', cost_label: 'Cost per solved task' };
@@ -1044,7 +1047,7 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         ...base,
         name: 'Coding: GPT-6.3 Astra (OpenClaw & QM refresh)',
         question: 'Did OpenClaw 2026.12.10 or QM main@cca4ad07 catch Codex on GPT-6.3 Astra?',
-        answer: `${pick.harness} kept the lowest metered cost point estimate (${fmtUsd(need(pick.usd_per_solved, 'cost'))}, ${fmtPct(pick.pass_rate)} pass rate; cost ranges overlapped with both challengers) and stayed the recommended pick. ${topPass.harness} had the highest pass-rate point estimate at ${fmtPct(topPass.pass_rate)} (${fmtUsd(need(topPass.usd_per_solved, 'cost'))}) and was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try${openclaw ? `; ${openclaw.harness} solved ${fmtPct(openclaw.pass_rate)} at ${fmtUsd(need(openclaw.usd_per_solved, 'openclaw cost'))} with zero out-of-memory kills` : ''}. Neither challenger showed a clear pass-rate win over ${pick.harness}, and no harness was clearly cheaper than another.`,
+        answer: `${ASTRA_CODEX_WITHDRAWN}${pick.harness} kept the lowest metered cost point estimate (${fmtUsd(need(pick.usd_per_solved, 'cost'))}, ${fmtPct(pick.pass_rate)} pass rate; cost ranges overlapped with both challengers). ${topPass.harness} had the highest pass-rate point estimate at ${fmtPct(topPass.pass_rate)} (${fmtUsd(need(topPass.usd_per_solved, 'cost'))}) and was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try${openclaw ? `; ${openclaw.harness} solved ${fmtPct(openclaw.pass_rate)} at ${fmtUsd(need(openclaw.usd_per_solved, 'openclaw cost'))} with zero out-of-memory kills` : ''}. Neither challenger showed a clear pass-rate win over ${pick.harness}, and no harness was clearly cheaper than another.`,
         how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
         limits: [
           `Explicit API safety stops hit ${safety.totals.explicit_api_safety_stop_trials} tries, and auditing full transcripts found ${safety.totals.silent_in_text_refusal_trials} silent in-text refusals across ${silentTasks} biology and cryptography tasks in all three harnesses, including ${pick.harness} (an observed shift from zero silent refusals in ${pick.harness} on December 12).`,
@@ -1082,7 +1085,7 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         ...base,
         name: 'Coding: GPT-6.3 Astra',
         question: 'Which harness should you run GPT-6.3 Astra in?',
-        answer: `${pick.harness} ${passLead} and ${tiedCost ? `tied ${tiedCost.harness} on` : 'led on'} metered cost per solved task (${fmtUsd(need(pick.usd_per_solved, 'cost'))}). ${behind.length} of ${b.rows.length - 1} other harnesses fell clearly behind on pass rate; ${fastest.harness} was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try (${fmtPct(fastest.pass_rate)}, ${fmtUsd(need(fastest.usd_per_solved, 'cost'))}).`,
+        answer: `${ASTRA_CODEX_WITHDRAWN}${pick.harness} ${passLead} and ${tiedCost ? `tied ${tiedCost.harness} on` : 'led on'} metered cost per solved task (${fmtUsd(need(pick.usd_per_solved, 'cost'))}). ${behind.length} of ${b.rows.length - 1} other harnesses fell clearly behind on pass rate; ${fastest.harness} was fastest at ${fmtTime(need(fastest.wall_median_s, 'time'))} per try (${fmtPct(fastest.pass_rate)}, ${fmtUsd(need(fastest.usd_per_solved, 'cost'))}).`,
         how: sizeLine(b, 'public Terminal-Bench 2.1 coding tasks'),
         limits: [
           `Explicit API safety stops hit ${safety.totals.explicit_api_safety_stop_trials} tries, while auditing full transcripts found ${safety.totals.silent_in_text_refusal_trials} silent in-text refusals across ${silentTasks} biology and cryptography tasks, all in the ${silentHarnesses} non-${pick.harness} harnesses.`,
