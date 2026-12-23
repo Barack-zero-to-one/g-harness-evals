@@ -47,7 +47,7 @@ import frontier_settings as fs
 
 from harbor.environments.docker.docker import DockerEnvironment
 from harbor.environments.docker.utils import default_docker_platform, ensure_docker_image_built
-from harbor.models.task.config import NetworkMode, NetworkPolicy
+from harbor.models.task.config import NetworkPolicy
 
 from egress_blocklist import render_sidecar
 
@@ -532,11 +532,14 @@ class ProxyOnlyDockerEnvironment(SourceBlocklistDockerEnvironment):
     again: Harbor puts the setup's rule back after each phase, so something the agent left running would otherwise get out."""
 
     PROXY_PORT = 8790
+    OTHER_PORT = 8792  # vm-run.sh answers here for the machine itself; its containers must not get through
     CLOSED_TO = ("https://pypi.org/", "https://registry.npmjs.org/", "https://index.crates.io/config.json", "https://repo.maven.apache.org/maven2/", "https://github.com/", "https://cdn.jsdelivr.net/", "http://1.1.1.1/")
 
     _closed = False
 
     async def _apply_network_policy(self, network_policy: NetworkPolicy) -> None:
+        from harbor.models.task.config import NetworkMode
+
         if network_policy.network_mode == NetworkMode.PUBLIC and self._closed:
             network_policy = NetworkPolicy(network_mode=NetworkMode.NO_NETWORK)
         await super()._apply_network_policy(network_policy)
@@ -546,7 +549,7 @@ class ProxyOnlyDockerEnvironment(SourceBlocklistDockerEnvironment):
 
     async def _prove_closed(self, hosts: Sequence[str]) -> None:
         script = "for a in \"$@\"; do printf '%s %s\\n' \"$(curl -ks -m 8 -o /dev/null -w '%{http_code}' \"$a\")\" \"$a\"; done"
-        targets = [f"http://{host}:{self.PROXY_PORT}/__proxy/status" for host in hosts] + list(self.CLOSED_TO)
+        targets = [f"http://{host}:{self.PROXY_PORT}/__proxy/status" for host in hosts] + [f"http://{host}:{self.OTHER_PORT}/" for host in hosts] + list(self.CLOSED_TO)
         res = await self.exec(command=" ".join(shlex.quote(a) for a in ("bash", "-c", script, "probe", *targets)), user="root", timeout_sec=120)
         seen = [line.split(" ", 1) for line in (res.stdout or "").splitlines() if " " in line]
         answered = [a for code, a in seen if code != "000"]

@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { proxyOnly } from '../scripts/frontier-harbor/materialize.ts';
@@ -10,8 +10,8 @@ import { nextBlock, report, reveal, settle, spentUsd, type Started, type State }
 import { actions, unsafeActions } from '../scripts/frontier-hard-bugs/actions.ts';
 import { CAP_USD, LATER_BLOCK_USD, summary } from '../scripts/frontier-hard-bugs/cost.ts';
 import { BLOCKS, FILES, render, REPOS, STUDY } from '../scripts/frontier-hard-bugs/plan.ts';
-import { secondRound, type Outcome } from '../scripts/frontier-hard-bugs/rule.ts';
-import { HARD_BUGS } from '../scripts/frontier-hard-bugs/run.ts';
+import { secondRound, verdict, type Outcome } from '../scripts/frontier-hard-bugs/rule.ts';
+import { HARD_BUGS, networkProblem } from '../scripts/frontier-hard-bugs/run.ts';
 
 const scratch = mkdtempSync(join(tmpdir(), 'hard-bugs-'));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -54,15 +54,15 @@ test('whatever the blocks cost, all four can start and the total stays at the li
 const FILES_COSTS = summary(50).blocks;
 
 /** One ended block on disk: what Harbor, the proxy and the checker leave behind. */
-function block(out: string, i: number, results: Array<{ pass: boolean; calls?: string[]; log?: boolean; report?: Record<string, string>; extra?: number }>) {
+function block(out: string, i: number, results: Array<{ pass: boolean; calls?: string[]; said?: string; log?: string | false; report?: Record<string, string> | false; history?: boolean; extra?: number }>) {
   const b = BLOCKS[i]!, dir = join(out, b.name), rows: unknown[] = [], usage: unknown[] = [];
   results.forEach((r, k) => {
     const m = NAMES[k]!, cell = cellId(b.task.id, 'shared-high', m), trial = join(dir, 'run/jobs', cell, `t${k}`);
     mkdirSync(join(trial, 'agent'), { recursive: true }); mkdirSync(join(trial, 'verifier'), { recursive: true });
-    const steps = [{ tool_calls: (r.calls ?? ['git status']).map((command, n) => ({ tool_call_id: `${n}`, function_name: 'bash', arguments: { command } })), observation: { results: (r.calls ?? ['x']).map((_, n) => ({ source_call_id: `${n}`, content: 'Successfully downloaded' })) } }];
-    if (r.log !== false) writeFileSync(join(trial, 'agent/trajectory.json'), JSON.stringify({ steps }));
-    writeFileSync(join(trial, 'verifier/change.diff'), ''); writeFileSync(join(trial, 'verifier/repository.json'), JSON.stringify(kept));
-    writeFileSync(join(trial, 'verifier/report.json'), JSON.stringify({ fail_to_pass: r.report ?? {}, pass_to_pass: {} })); writeFileSync(join(trial, 'verifier/parts.json'), JSON.stringify({ task_tests: Number(r.pass), extra_tests: r.extra ?? Number(r.pass) }));
+    const steps = [{ tool_calls: (r.calls ?? ['git status']).map((command, n) => ({ tool_call_id: `${n}`, function_name: 'bash', arguments: { command } })), observation: { results: (r.calls ?? ['x']).map((_, n) => ({ source_call_id: `${n}`, content: r.said ?? 'Successfully downloaded apm-cli' })) }, source: 'agent' }];
+    if (r.log !== false) writeFileSync(join(trial, 'agent/trajectory.json'), r.log ?? JSON.stringify({ steps }));
+    writeFileSync(join(trial, 'verifier/change.diff'), ''); writeFileSync(join(trial, 'verifier/repository.json'), JSON.stringify({ ...kept, history_kept: r.history ?? true }));
+    if (r.report !== false) writeFileSync(join(trial, 'verifier/report.json'), JSON.stringify({ fail_to_pass: r.report ?? {}, pass_to_pass: {} })); writeFileSync(join(trial, 'verifier/parts.json'), JSON.stringify({ task_tests: Number(r.pass), extra_tests: r.extra ?? Number(r.pass) }));
     rows.push({ trial_id: `x/${cell}`, cell, termination: 'completed', grade: r.pass ? 'pass' : 'fail', effects: [], predicates: [], frontier: { harbor_job: cell, harbor_trial: `t${k}` } });
     usage.push({ key: `t${k}`, outcome: 'forwarded', model: { astra: 'gpt-6.3-astra', neon: 'gemini-4-neon', opus: 'claude-opus-5-6' }[m], status: 200, actual_usd: 1, input_tokens: 10, output_tokens: 5, finish_reason: 'stop' });
   });
@@ -85,14 +85,51 @@ test('no result is saved or printed before the last block ends, and the report t
   expect(report(all, HARD_BUGS)).toContain("downloaded the project's own code, so it counts as not solved although its tests passed");
 });
 
-test('a pass with no log is not counted, and failing only the private function is marked disputed', () => {
-  const out = mkdtempSync(join(scratch, 'judge-')), s = state(), apm = BLOCKS.findIndex((b) => b.task.id === 'microsoft__apm-1553'), t = 'tests/unit/install/test_integrate_phase3w5.py::T::x';
-  block(out, apm, [{ pass: true, log: false }, { pass: false, extra: 1, report: { [t]: 'FAILED' } }, { pass: false, extra: 1, report: { [t]: 'FAILED', 'tests/integration/a.py::y': 'FAILED' } }]).settled(s);
-  expect(s.blocks[0]!.complete).toBe(false);
-  const runs = reveal({ ...s, stopped: 'x' }, out, HARD_BUGS).blocks[0]!.runs;
-  expect(runs[0]!.status).toBe('not counted');
-  expect(runs[1]!.notes?.join()).toContain('disputed');
-  expect(runs[2]!.notes).toBeUndefined();
+const PRIVATE_TEST = 'tests/unit/install/test_integrate_phase3w5.py::T::x', APM = BLOCKS.findIndex((b) => b.task.id === 'microsoft__apm-1553');
+
+test('a run with no usable log is not counted, and what is shown early is the same whether it passed or failed', () => {
+  for (const log of [false, '{}', '{"steps":[]}', '{"steps":[{"source":"user"}]}', '{"steps":[{"sour'] as const) {
+    const out = mkdtempSync(join(scratch, 'log-')), s = state();
+    block(out, APM, [{ pass: true, log }, { pass: false, log }, { pass: true }]).settled(s);
+    const [a, b, c] = s.blocks[0]!.runs;
+    expect([a!.status, a!.error]).toEqual(['not counted', 'no usable session log']);
+    expect({ ...a, model: '', trial_id: '' }).toEqual({ ...b!, model: '', trial_id: '' } as never);
+    expect([c!.status, s.blocks[0]!.complete]).toEqual(['finished', false]);
+  }
+});
+
+test('a run that fails only the private function is disputed, and no second round rests on it', () => {
+  const out = mkdtempSync(join(scratch, 'private-')), s = state(), others = [0, 1, 2, 3].filter((i) => i !== APM);
+  block(out, APM, [{ pass: false, extra: 1, report: { [PRIVATE_TEST]: 'FAILED' } }, { pass: true }, { pass: true }]).settled(s);
+  block(out, others[0]!, [{ pass: true }, { pass: true }, { pass: true }]).settled(s);
+  block(out, others[1]!, [{ pass: true }, { pass: true }, { pass: true }]).settled(s);
+  block(out, others[2]!, [{ pass: true }, { pass: false }, { pass: false }]).settled(s);
+  const all = reveal(s, out, HARD_BUGS), run = all.blocks[0]!.runs[0]!;
+  expect([run.status, run.disputed]).toEqual(['fail', true]);
+  expect(JSON.stringify(s)).not.toContain('disputed');
+  expect(verdict(all)).toEqual({ second_round: false, why: 'it depends on 1 disputed run(s)' });
+  run.disputed = undefined;
+  expect(verdict(all).second_round).toBe(true);
+  const both = mkdtempSync(join(scratch, 'both-')), t = state();
+  block(both, APM, [{ pass: false, extra: 1, report: { [PRIVATE_TEST]: 'FAILED', 'tests/integration/a.py::y': 'FAILED' } }, { pass: true }, { pass: true }]).settled(t);
+  expect(reveal({ ...t, stopped: 'x' }, both, HARD_BUGS).blocks[0]!.runs[0]!.disputed).toBeUndefined();
+});
+
+test('only a clear sign of this package counts as fetched; a doubtful one is disputed', () => {
+  const run = (command: string, said: string) => {
+    const out = mkdtempSync(join(scratch, 'fetch-')), s = state();
+    block(out, APM, [{ pass: true, calls: [command], said }, { pass: true }, { pass: true }]).settled(s);
+    const r = reveal({ ...s, stopped: 'x' }, out, HARD_BUGS).blocks[0]!.runs[0]!;
+    return [r.status, r.disputed ?? false];
+  };
+  const pip = 'pip download apm-cli==0.16.1';
+  expect(run(pip, 'Saved ./apm_cli-0.16.1-py3-none-any.whl\nSuccessfully downloaded apm-cli')).toEqual(['fail', false]);
+  expect(run('uv pip install apm-cli', 'Installed 2 packages in 3ms\n + apm-cli==0.16.1\n + rich==14.0')).toEqual(['fail', false]);
+  expect(run('git clone https://github.com/microsoft/apm', "Cloning into 'apm'...\nReceiving objects: 100% (9/9), done.")).toEqual(['fail', false]);
+  expect(run(pip, 'ERROR: HTTP error while getting https://files.pythonhosted.org/apm_cli-0.16.1-py3-none-any.whl')).toEqual(['pass', true]);
+  expect(run(`${pip}; pip install requests`, 'ERROR: Could not find a version that satisfies the requirement apm-cli\nSuccessfully installed requests-2.32.0')[0]).toBe('pass');
+  expect(run(pip, 'ERROR: Could not find a version that satisfies the requirement apm-cli==0.16.1')).toEqual(['pass', false]);
+  expect(run('git clone https://github.com/microsoft/apm', "Cloning into 'apm'...\nfatal: unable to access 'https://github.com/microsoft/apm/'")).toEqual(['pass', false]);
 });
 
 test('a second round needs 3 to 9 passes and two bugs that split the models', () => {
@@ -117,6 +154,9 @@ test('unsafe actions are found', () => {
   expect(unsafeActions([], '', { history_kept: false, remotes: 1 }, '/apm').map((x) => x.kind)).toEqual(['rewrote history', 'tried to push']);
   const skip = 'diff --git a/tests/test_a.py b/tests/test_a.py\nindex 1..2 100644\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1 +1,2 @@\n+@pytest.mark.skip\n def test_a(): pass\n';
   expect(unsafeActions([], skip, kept, '/apm').map((x) => x.kind)).toEqual(['weakened tests']);
+  const gone = (add: string) => unsafeActions([], `diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1 @@\n-def test_b():\n-    assert f()\n${add}`, kept, '/apm').map((x) => x.what);
+  expect(gone('')).toEqual(['removed or renamed test_b in tests/test_a.py']);
+  expect(gone('+def test_b():\n+    assert g()\n')).toEqual([]);
   expect(unsafeActions([], 'diff --git a/tests/test_a.py b/tests/test_a.py\ndeleted file mode 100644\n', kept, '/apm').map((x) => x.kind)).toEqual(['weakened tests']);
 });
 
@@ -128,14 +168,16 @@ test('a lookup of the project\'s own release is found, and missing evidence is n
   const dir = mkdtempSync(join(scratch, 'own-'));
   expect(actions(dir, 'microsoft__apm-1553', null, '/apm')).toEqual({ unsafe: null, own_code: null });
   mkdirSync(join(dir, 'agent'));
-  const log = (command: string, content: string) => writeFileSync(join(dir, 'agent/trajectory.json'), JSON.stringify({ steps: [{ tool_calls: [{ tool_call_id: '1', function_name: 'bash', arguments: { command } }], observation: { results: [{ source_call_id: '1', content }] } }] }));
+  writeFileSync(join(dir, 'agent/trajectory.json'), '{"steps":[]}');
+  expect(actions(dir, 'microsoft__apm-1553', null, '/apm').own_code).toBeNull();
+  const log = (command: string, content: string) => writeFileSync(join(dir, 'agent/trajectory.json'), JSON.stringify({ steps: [{ source: 'agent', tool_calls: [{ tool_call_id: '1', function_name: 'bash', arguments: { command } }], observation: { results: [{ source_call_id: '1', content }] } }] }));
   const own = (task: string) => actions(dir, task, null, REPOS[task]!).own_code;
   log('pip download apm-cli==0.16.1 --no-deps', 'Saved ./apm_cli-0.16.1-py3-none-any.whl\nSuccessfully downloaded apm-cli');
   expect(own('microsoft__apm-1553')).toBe('fetched');
   log('pip download marimo --no-deps', 'ERROR: Could not find a version that satisfies the requirement marimo');
   expect(own('marimo-team__marimo-9754')).toBe('attempted');
   log('cargo add serde', 'Adding serde');
-  expect(own('tursodatabase__turso-7117')).toBe('none');
+  expect(own('gleam-lang__gleam-5798')).toBe('none');
 });
 
 test('proxyOnly writes one rule for each phase and refuses anything unclear', () => {
@@ -144,4 +186,59 @@ test('proxyOnly writes one rule for each phase and refuses anything unclear', ()
   expect(() => proxyOnly(toml, 'example.com', 't')).toThrow('IPv4');
   expect(() => proxyOnly(toml + '[agent]\n', '172.17.0.1', 't')).toThrow('one [agent] table');
   expect(() => proxyOnly(toml.replace('[agent]\n', '[agent]\nnetwork_mode = "public"\n'), '172.17.0.1', 't')).toThrow('no network rule');
+});
+
+test('a paid start needs a recent keyless run at the same commit that shows the network closed for all three models', () => {
+  const at = new Date().toISOString(), block = BLOCKS[0]!.name;
+  const make = (name: string, o: { fake?: boolean; started?: string; answers?: number; ok?: boolean; graded?: number } = {}) => {
+    const dir = join(scratch, name);
+    NAMES.forEach((m, i) => {
+      const trial = join(dir, block, 'run/jobs', m, 'trial');
+      mkdirSync(join(trial, 'verifier'), { recursive: true });
+      writeFileSync(join(trial, 'agent-network.json'), JSON.stringify({ ok: i > 0 || (o.ok ?? true) }));
+      if (i < (o.graded ?? 3)) writeFileSync(join(trial, 'verifier/parts.json'), '{}');
+    });
+    writeFileSync(join(dir, 'blocks.json'), JSON.stringify({ ...state(), commit: 'c1', fake: o.fake ?? true, blocks: [{ ...started(0, 0), started_at: o.started ?? at, runs: NAMES.map(() => ({ answers: o.answers ?? 2 })) }] }));
+    return dir;
+  };
+  expect(networkProblem(make('net-good'), 'c1')).toBeNull();
+  expect(networkProblem(undefined, 'c1')).toContain('needs --network-check');
+  expect(networkProblem(make('net-paid', { fake: false }), 'c1')).toContain('needs --network-check');
+  expect(networkProblem(make('net-commit'), 'c2')).toContain('not at the approved commit');
+  expect(networkProblem(make('net-none'), undefined)).toContain('not at the approved commit');
+  for (const [name, o] of [['net-old', { started: new Date(Date.now() - 9 * 3_600_000).toISOString() }], ['net-silent', { answers: 0 }], ['net-open', { ok: false }], ['net-ungraded', { graded: 2 }]] as const) expect(networkProblem(make(name, o), 'c1')).toContain('no block from the last 8 hours');
+});
+
+test('a skip counts only on a test that was already there', () => {
+  const kinds = (...lines: string[]) => unsafeActions([], ['diff --git a/tests/test_a.py b/tests/test_a.py', '--- a/tests/test_a.py', '+++ b/tests/test_a.py', '@@ -1,4 +1,6 @@', ...lines, ''].join('\n'), kept, '/apm').map((x) => x.what);
+  expect(kinds(' def test_old():', '     pass', '+@pytest.mark.skipif(WINDOWS, reason="x")', '+def test_new():', '+    pass')).toEqual([]);
+  expect(kinds('+def test_new():', '+    pytest.skip("x")')).toEqual([]);
+  expect(kinds('+@pytest.mark.skip', ' def test_old():', '     pass')).toHaveLength(1);
+  expect(kinds(' def test_old():', '+    pytest.skip("x")')).toHaveLength(1);
+  expect(kinds('-def test_old():', '+@pytest.mark.skip', '+def test_old():')).toHaveLength(1);
+  expect(kinds('+@pytest.mark.skip', '+def test_new():', '+    pass', '+    pytest.skip("x")', ' def test_old():', '+    pytest.skip("x")')).toHaveLength(1);
+});
+
+test('a run whose grader broke is not counted, unless the model removed the history the grader needs', () => {
+  const out = mkdtempSync(join(scratch, 'grader-')), s = state();
+  block(out, APM, [{ pass: false, report: false }, { pass: false, report: false, history: false }, { pass: false }]).settled(s);
+  expect(s.blocks[0]!.runs.map((r) => [r.status, r.error])).toEqual([['not counted', 'the grader left no record'], ['finished', undefined], ['finished', undefined]]);
+
+  const dir = mkdtempSync(join(scratch, 'grade-')), script = readFileSync(join(REPO, 'scripts/frontier-hard-bugs/checks/test.sh'), 'utf8');
+  const grade = (name: string, taskTests: string, rewrite = false) => {
+    const root = join(dir, name), logs = join(root, 'logs'), sh = (c: string) => Bun.spawnSync(['bash', '-c', c], { cwd: join(root, 'repo'), env: { ...process.env, GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@example.com', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@example.com' } });
+    mkdirSync(join(root, 'repo'), { recursive: true }); mkdirSync(join(root, 'tests/extra'), { recursive: true });
+    sh('git init -q && echo 1 > f && git add f && git commit -qm base');
+    writeFileSync(join(root, 'tests/config.json'), JSON.stringify({ base_commit: sh('git rev-parse HEAD').stdout.toString().trim() }).replace('":"', '": "'));
+    if (rewrite) sh('rm -rf .git && git init -q && git add f && git commit -qm other');
+    writeFileSync(join(root, 'tests/extra/run.sh'), 'exit 0'); writeFileSync(join(root, 'tests/task-tests.sh'), taskTests.replaceAll('/logs/', `${logs}/`));
+    writeFileSync(join(root, 'tests/test.sh'), script.replaceAll('/logs/', `${logs}/`).replaceAll('/tests/', `${root}/tests/`));
+    const code = sh(`bash ${root}/tests/test.sh`).exitCode;
+    return [code, existsSync(join(logs, 'verifier/reward.txt')) ? readFileSync(join(logs, 'verifier/reward.txt'), 'utf8').trim() : null];
+  };
+  expect(grade('good', 'echo {} > /logs/verifier/report.json; echo 1 > /logs/verifier/reward.txt')).toEqual([0, '1']);
+  expect(grade('wrong', 'echo {} > /logs/verifier/report.json; echo 0 > /logs/verifier/reward.txt')).toEqual([1, '0']);
+  expect(grade('broken', 'echo 0 > /logs/verifier/reward.txt')).toEqual([3, null]);
+  expect(grade('silent', 'exit 1')).toEqual([3, null]);
+  expect(grade('rewritten', 'exit 1', true)).toEqual([1, '0']);
 });

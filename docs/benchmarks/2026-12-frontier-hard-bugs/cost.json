@@ -19,8 +19,8 @@
     ]
   },
   "runs": 12,
-  "likely_usd": 32.8,
-  "high_usd": 45.24,
+  "likely_usd": 31.23,
+  "high_usd": 43.35,
   "blocks": {
     "microsoft__apm-1553-shared-high": {
       "likely_usd": 14.93,
@@ -30,9 +30,9 @@
       "likely_usd": 6.29,
       "high_usd": 8.93
     },
-    "tursodatabase__turso-7117-shared-high": {
-      "likely_usd": 5.73,
-      "high_usd": 7.84
+    "gleam-lang__gleam-5798-shared-high": {
+      "likely_usd": 4.21,
+      "high_usd": 5.82
     },
     "marimo-team__marimo-9754-shared-high": {
       "likely_usd": 4.55,

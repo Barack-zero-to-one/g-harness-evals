@@ -35,7 +35,7 @@ Reverse-chronological timeline across all **16 canonical dated journal notes**, 
 
 | Date | Folder | Commit | Status | Journal note | Outcome / verdict |
 |---|---|---|---|---|---|
-| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | pending | prereg-only | Inventory only | Prereg only (no model has been run) |
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | pending (#136) | prereg-only | Inventory only | Prereg only (no model has been run) |
 | 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | pending (#121) | prereg-only | Inventory only | Prereg only (no model has been run) |
 | 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | `0910a0b` (#84) | reported | [Note](2026-12-14-simplify-278121.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | `852a2a7` (#90) | reported | [Note](2026-12-14-opus-stop-gate-52.md) | KEEP (baseline) |

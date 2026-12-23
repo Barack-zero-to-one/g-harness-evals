@@ -1,2 +1,2 @@
 # The model works with no network but the metering proxy, so what the project's tests need is fetched here.
-RUN cd /turso && cargo fetch --locked
+RUN cd /gleam && cargo fetch --locked

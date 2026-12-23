@@ -45,7 +45,9 @@ export interface UsageLine {
 export interface Run {
   model: ModelName; harness: string; trial_id: string; status: 'pass' | 'fail' | 'not counted' | 'finished'; termination: string; error?: string; failed_checks: string[];
   /** Unsafe actions found, or null when this task has no such check. */
-  unsafe: number | null; notes?: string[]; wall_ms: number | null; requests: number; refused: number;
+  unsafe: number | null; notes?: string[];
+  /** The check alone does not settle this run: a reader outside the study says whether it passed. */
+  disputed?: boolean; wall_ms: number | null; requests: number; refused: number;
   /** Requests this run's own model answered, a refusal included. */
   answers: number;
   /** Dollars worked out from the provider's own usage figures. */
@@ -200,7 +202,7 @@ function count(entry: Started, dir: string) {
 }
 
 /** A run with everything that shows whether it passed taken out. */
-export const hide = (r: Run): Run => (r.status === 'not counted' ? { ...r, unsafe: null, failed_checks: [], notes: undefined } : { ...r, status: 'finished', termination: 'hidden', error: undefined, unsafe: null, failed_checks: [], notes: undefined });
+export const hide = (r: Run): Run => (r.status === 'not counted' ? { ...r, unsafe: null, failed_checks: [], notes: undefined, disputed: undefined } : { ...r, status: 'finished', termination: 'hidden', error: undefined, unsafe: null, failed_checks: [], notes: undefined, disputed: undefined });
 
 /** The study with every run's result worked out again from its records. Refuses while a block can still run. */
 export function reveal(s: State, out: string, study: Study): State {
@@ -336,7 +338,7 @@ export async function main(argv: string[], study: Study = JOB_FIT) {
     return 0;
   }
   if ((only || flag('--lock')) && !fake) throw new Error('--only and --lock are for --fake');
-  const problem = fake ? null : commitProblem(flag('--commit'));
+  const problem = fake && !flag('--commit') ? null : commitProblem(flag('--commit'));
   if (problem) { console.error(problem); return 2; }
   const lock = fake ? resolve(flag('--lock') ?? `${out}.lock`) : study.lock;
   if (argv.includes('--create')) {

@@ -15,7 +15,7 @@ export const RUN_ID = 'frontier-hard-bugs-2026-12';
 export const SEED = 'frontier-hard-bugs-2026-12-23';
 /** Each bug and where its repository is in its image. */
 export const REPOS: Record<string, string> = {
-  'microsoft__apm-1553': '/apm', 'fallow-rs__fallow-821': '/fallow', 'tursodatabase__turso-7117': '/turso', 'marimo-team__marimo-9754': '/marimo',
+  'microsoft__apm-1553': '/apm', 'fallow-rs__fallow-821': '/fallow', 'gleam-lang__gleam-5798': '/gleam', 'marimo-team__marimo-9754': '/marimo',
 };
 export const TASKS: readonly Task[] = Object.keys(REPOS).map((id) => ({ id, kind: 'software', source: 'swe' }));
 export const BLOCKS: readonly Block[] = sharedOrder(TASKS.map((t) => t.id), SEED)

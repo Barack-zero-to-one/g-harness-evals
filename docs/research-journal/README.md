@@ -59,7 +59,7 @@ This table reconciles **100% of the repository's 93 benchmark folders** (`docs/b
 
 | Folder | Date | Commit | Indexed | Status | Journal note | Explicit gaps / notes |
 |---|---|---|---|---|---|---|
-| [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | 2026-12-23 | pending | no | prereg-only | Inventory only | plan only (no model has been run) |
+| [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | 2026-12-23 | pending (#136) | no | prereg-only | Inventory only | plan only (no model has been run) |
 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | 2026-12-22 | pending (#121) | no | prereg-only | Inventory only | plan only (no model has been run) |
 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | 2026-12-14 | `0910a0b` (#84) | yes | reported | [Note](2026-12-14-simplify-278121.md) | None (8-part standard, pinned, verified) |
 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | 2026-12-14 | `852a2a7` (#90) | yes | reported | [Note](2026-12-14-opus-stop-gate-52.md) | None (8-part standard, pinned, verified) |

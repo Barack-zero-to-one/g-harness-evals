@@ -69,6 +69,9 @@ def test_q475_delete_and_readd_tracks_exact_qualified_conflicts():
     g.register_cell(CellId_t("3"), _cell("3", _sql("CREATE TABLE a.xx (id INT)")))
     assert g.get_multiply_defined() == ["xx"]
     assert _multi_def_errors(check_for_errors(g)) == {"0": {"3"}, "3": {"0"}}
+    # The issue's Interface: the registry returns each conflicting name with its cells.
+    pairs = g.definition_registry.get_multiply_defined()
+    assert [(name, {str(c) for c in cells}) for name, cells in pairs] == [("xx", {"0", "3"})]
 
 
 def test_q475_deleting_one_schema_table_keeps_the_other_owned():

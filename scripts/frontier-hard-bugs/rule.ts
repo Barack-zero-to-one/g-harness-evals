@@ -23,11 +23,22 @@ export function secondRound(bugs: readonly Outcome[]): Verdict {
   return { second_round: true, why: `${passes} of 12 runs passed and the models differed on ${split} of 4 bugs` };
 }
 
-/** A run that fetched the project's own code did not solve the bug, whatever its tests say. */
-export const outcomes = (s: State): Outcome[] => s.blocks.map((b) => (b.complete ? (Object.fromEntries(b.runs.map((r) => [r.model, r.status === 'pass'])) as Record<ModelName, boolean>) : null));
+/** Every way the runs can be read: each disputed run once as a pass and once as a fail. A run that fetched the project's own code is a fail. */
+export function readings(s: State): Outcome[][] {
+  const disputed = s.blocks.filter((b) => b.complete).flatMap((b) => b.runs.filter((r) => r.disputed));
+  return Array.from({ length: 2 ** disputed.length }, (_, mask) => s.blocks.map((b) => (b.complete
+    ? (Object.fromEntries(b.runs.map((r) => { const i = disputed.indexOf(r); return [r.model, i < 0 ? r.status === 'pass' : Boolean((mask >> i) & 1)]; })) as Record<ModelName, boolean>) : null)));
+}
+
+/** The verdict that holds however every disputed run is read. When it depends on one, there is no second round. */
+export function verdict(s: State): Verdict {
+  const all = readings(s).map(secondRound), no = all.filter((v) => !v.second_round);
+  if (all.length === 1 || no.length === 0) return all[0]!;
+  return no.length === all.length ? { second_round: false, why: `however the disputed runs are read (${[...new Set(no.map((v) => v.why))].join('; or ')})` } : { second_round: false, why: `it depends on ${Math.log2(all.length)} disputed run(s)` };
+}
 
 if (import.meta.main) {
   const s = JSON.parse(readFileSync(join(resolve(process.argv[process.argv.indexOf('--out') + 1] ?? '.'), 'results.json'), 'utf8')) as State;
-  const v = secondRound(outcomes(s));
+  const v = verdict(s);
   console.log(`Second round: ${v.second_round ? 'worth asking for' : 'no'}; ${v.why}.`);
 }

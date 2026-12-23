@@ -12,7 +12,7 @@ export { MACHINES_USD };
 export const CAP_USD = 55;
 /** What stays set aside for each block that has not started, so all four can. */
 export const LATER_BLOCK_USD = 10;
-export const BUGS = ['microsoft__apm-1553', 'fallow-rs__fallow-821', 'tursodatabase__turso-7117', 'marimo-team__marimo-9754'] as const;
+export const BUGS = ['microsoft__apm-1553', 'fallow-rs__fallow-821', 'gleam-lang__gleam-5798', 'marimo-team__marimo-9754'] as const;
 
 /** What each model cost against Opus 5.5 at high effort. The low end is what it cost at medium effort in Pi on the two GitHub tasks of
  *  the last study (garrytan/g-harness-evals#134), the high end what that study had expected at high effort. */

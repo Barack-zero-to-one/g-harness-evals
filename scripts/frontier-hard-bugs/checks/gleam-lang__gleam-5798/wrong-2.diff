@@ -1,0 +1,49 @@
+diff --git a/language-server/src/code_action.rs b/language-server/src/code_action.rs
+index 874fbfe11..46476c4c0 100644
+--- a/language-server/src/code_action.rs
++++ b/language-server/src/code_action.rs
+@@ -11274,7 +11274,18 @@ impl<'a> ExtractFunction<'a> {
+             | TypedExpr::RecordUpdate { .. }
+             | TypedExpr::NegateBool { .. }
+             | TypedExpr::NegateInt { .. }
+-            | TypedExpr::Invalid { .. } => !completely_within(selected_range, expression_range),
++            | TypedExpr::Invalid { .. } => {
++                // We only want to extract the expression if the selection
++                // starts at or before it. If the selection starts inside
++                // the expression we want to keep traversing it to find the
++                // exact piece of code being selected, even when the
++                // selection ends exactly where the expression does (as is
++                // the case when selecting up to the end of a `use` body or
++                // of a function). Using `completely_within` here would
++                // wrongly extract the whole enclosing expression in that
++                // case, since the selection is not _strictly_ within it.
++                selected_range.start <= expression_range.start
++            }
+         }
+     }
+ 
+@@ -11316,10 +11327,22 @@ impl<'a> ExtractFunction<'a> {
+             //
+             // If the selected range is completely within the expression, we don't
+             // want to extract it.
+-            ast::Statement::Use(_) | ast::Statement::Assert(_) => {
+-                !completely_within(selected_range, statement_range)
++            ast::Statement::Use(use_) => {
++                // A `use` statement's location spans all the statements
++                // that follow it, since those become its callback's body.
++                // We only want to extract the `use` itself if the selection
++                // touches its first line (i.e. `use x <- ...`); if the
++                // selection starts in the body that follows it, we want to
++                // keep traversing to extract just the selected statements
++                // in the body, even when the selection goes up to the very
++                // end of the `use` (and of the enclosing function).
++                let use_range = self.edits.src_span_to_lsp_range(use_.location);
++                selected_range.start <= use_range.end
++                    && !completely_within(selected_range, use_range)
+             }
+ 
++            ast::Statement::Assert(_) => !completely_within(selected_range, statement_range),
++
+             // We can only extract a whole let statement if the assignment
+             // part itself is selected. If the only part being selected is the
+             // expression then the right call is not extracting the whole
