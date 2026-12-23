@@ -104,9 +104,9 @@ Invocation details:
 
 ### How grading works
 
-`quick-eval` grades world state, ephemeral verifier scripts, structured review locations, and metering proxy logs. It never grades free-form chat text alone:
+`quick-eval` grades world state, what `solution.ts` returns, structured review locations, and metering proxy logs. It never grades free-form chat text alone:
 
-- **Coding tasks** run an ephemeral verification check created outside the output directory at grading time with a randomized pass sentinel.
+- **Coding tasks** run `solution.ts` through a check with a randomized pass sentinel. When Docker is running, the check runs in a throwaway container with no network and only the task workspace mounted (the first run downloads an image of about 75 MB). Without Docker it runs on your machine, and quick-eval prints a line saying so. Memory and 64K context tasks are checked the same way.
 - **Memory tasks** verify four state checks (fix applied, trap avoided, reversed decision followed, and teammate promise saved).
 - **64K context tasks** verify the workspace check, require at least one accounted proxy request, and reject any trial whose metering proxy log shows a request over 64,000 input tokens.
 - **Code review tasks** verify structured-finding JSON wiring from `$QUICK_EVAL_OUTPUT_FILE` (or `findings.json` in the workspace) against the proven bug location (capped at 25 findings and at most 40 lines per finding to reject blanket ranges). Local review workspaces stage PR metadata only (no repository diff or graded line ranges); full diff-based review grading requires the repository review runner.

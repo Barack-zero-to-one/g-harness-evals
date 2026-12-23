@@ -68,7 +68,7 @@ bun run quick-eval --adapter mock-overspend --mock --cap 0.15
 
 ## 3. Wrap and test your own harness (live, capped)
 
-Save a 10-line wrapper that invokes your agent CLI or custom loop inside `$QUICK_EVAL_WORKSPACE`. The local proxy exports `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, and `GEMINI_BASE_URL` with per-task slot tokens so your adapter never sees your raw API key. The example below wraps the `claude` CLI; swap in your own binary:
+Save a 10-line wrapper that invokes your agent CLI or custom loop inside `$QUICK_EVAL_WORKSPACE`. The local proxy exports `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, and `GEMINI_BASE_URL` with per-task slot tokens so your adapter isn't handed your raw API key. Your harness still runs on your machine with your access, so run quick-eval in a container, or with a key that has a low spending limit. The example below wraps the `claude` CLI; swap in your own binary:
 
 ```bash
 cat <<'EOF' > my-harness-adapter.sh
@@ -89,7 +89,7 @@ bun run quick-eval --adapter ./my-harness-adapter.sh --suite coding --dry-run --
 bun run quick-eval --adapter ./my-harness-adapter.sh --suite coding --cap 10
 ```
 
-Local `quick-eval` stages lightweight stub fixtures to verify wiring, metering, cache reuse, 64K context discipline, and structured grading. Do not compare local stub pass rates directly against full container benchmark baselines.
+Local `quick-eval` stages lightweight stub fixtures to verify wiring, metering, cache reuse, 64K context discipline, and structured grading. When Docker is running, it grades `solution.ts` in a container with no network; otherwise it grades on your machine and says so. Do not compare local stub pass rates directly against full container benchmark baselines.
 
 ## 4. Full replication, recipes, and contributor guides
 
