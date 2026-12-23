@@ -204,3 +204,9 @@ describe('results that fill a row', () => {
     expect(page({ setups, tasks: tasks.map((t) => ({ ...t, job: 'biuld' })) })).toThrow('biuld');
   });
 });
+
+test('a withdrawn harness is not named as the pick, and its row says why', () => {
+  const row = buildPage().split('\n').find((l) => l.startsWith('| GPT-6.3 Astra | '))!;
+  expect(row).toStartWith("| GPT-6.3 Astra | **We don't know yet** | We withdrew Codex on 2026-12-23");
+  expect(row).not.toContain('87.8%');
+});

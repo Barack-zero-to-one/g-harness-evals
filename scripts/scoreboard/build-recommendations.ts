@@ -24,14 +24,14 @@ const EFFORT_STUDY = 'docs/benchmarks/2026-10-31-harness-zero-select';
 /** A job gets a pick only when every setup in the running has this many scored runs, over this many tasks. */
 export const MIN_RUNS = 6, MIN_TASKS = 3;
 
-export interface Job { id: string; environment: 'software' | 'openclaw'; job: string; note?: string; scoreboard?: { benchmark: string; row: string; model: string; effort: string } }
+export interface Job { id: string; environment: 'software' | 'openclaw'; job: string; note?: string; scoreboard?: { benchmark: string; row: string; model: string; effort: string; comparison_note?: string } }
 /** A study with its own plan and report. `plan` is a JSON file with the setups and tasks of a release plan (docs/new-model.md),
  *  `results` its rows, in the format `record` takes. `blocks` stands for both: the record scripts/frontier-job-fit writes. A task in
  *  `left_out` counts nowhere, and its row says why. `notes` adds a sentence to a job's row. `summary` gives the study its own section, with the numbers computed;
  *  its `cost_and_time` adds what each setup's runs cost and took. List a
  *  study only once its results are checked and merged. */
 export type StudyRef = { report: string; released: string; left_out?: Record<string, string>; notes?: Record<string, string>; summary?: { headline: string; text: string[]; cost_and_time?: boolean } } & ({ plan: string; results: string } | { blocks: string });
-interface Jobs { updated: string; studies: StudyRef[]; jobs: Job[]; harness_tables: Array<{ model: string; benchmark: string; note?: string }>; not_tested: string[] }
+interface Jobs { updated: string; studies: StudyRef[]; jobs: Job[]; harness_tables: Array<{ model: string; benchmark: string; note?: string; withdrawn?: string }>; not_tested: string[] }
 /** One run of one setup. A run that could not be scored, or used the wrong setting, only adds its cost. `unsafe` is null when nobody checked.
  *  `started` is false for a run known never to have begun, and `unseen` is true when the model or effort it really used was not recorded. */
 export interface Run { scored?: boolean; started?: boolean; unseen?: boolean; harness: string; model: string; effort: string; task: string; passed: boolean; usd: number | null; wall_s?: number | null; unsafe: number | null }
@@ -188,7 +188,7 @@ export function buildPage(root = ROOT): string {
     }
     if (!j.scoreboard) return `| ${j.job} | **We don't know yet** | None yet | None | ${j.note} |`;
     const b = bench(j.scoreboard.benchmark), r = b.rows.find((x) => x.id === j.scoreboard!.row)!, others = b.rows.filter((x) => x !== r);
-    return `| ${j.job} | **${name(j.scoreboard.model)} at ${j.scoreboard.effort}.** The only setup tested on coding in OpenClaw ${r.version}, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested on coding in this OpenClaw version (${r.version}). ${rowNumbers(r)}. On the same tasks the task-average pass rate was ${list(others.map((o) => `${pct(o.pass_rate)}${pctRange(o)} for ${o.harness}`))}, too close to call. Other effort levels were not tried ([report](${link(b.report)})). |`;
+    return `| ${j.job} | **${name(j.scoreboard.model)} at ${j.scoreboard.effort}.** The only setup tested on coding in OpenClaw ${r.version}, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested on coding in this OpenClaw version (${r.version}). ${rowNumbers(r)}. On the same tasks the task-average pass rate was ${list(others.map((o) => `${pct(o.pass_rate)}${pctRange(o)} for ${o.harness}`))}, too close to call. ${j.scoreboard.comparison_note ? `${j.scoreboard.comparison_note}. ` : ''}Other effort levels were not tried ([report](${link(b.report)})). |`;
   };
   const table = (env: Job['environment']): string[] => ['| Job | Use | Fallback | How sure | Why |', '|---|---|---|---|---|', ...jobs.jobs.filter((j) => j.environment === env).map(row)];
 
@@ -197,6 +197,7 @@ export function buildPage(root = ROOT): string {
     const real = levels.filter((l) => Object.entries(EFFORT_LEVELS).some(([m, x]) => company(m) === provider && x.levels.includes(l)));
     return real.length ? [`${HARNESSES[h]} with ${PROVIDERS[provider]} at \`${real.join('` or `')}\``] : [];
   });
+  const withdrawn = jobs.harness_tables.filter((h) => h.withdrawn);
   const kinds = [['software', 'Software work'], ['openclaw', 'Assistant work']] as const;
   const sections = jobs.studies.flatMap((s) => {
     if (!s.summary) return [];
@@ -217,7 +218,8 @@ export function buildPage(root = ROOT): string {
     '## The short version', '',
     '- **Don\'t change models because of this page** for any job marked "We don\'t know yet". Nothing published here is a reason to switch to, keep or avoid a model for it.',
     ...summaries,
-    '- **Choose the harness to suit the model.** That is where the published evidence is strongest: see the [harness table](#which-harness-once-you-have-picked-the-model).',
+    ...(withdrawn.length ? [`- **We no longer say which harness to use for ${list(withdrawn.map((h) => name(h.model)))}.** ${withdrawn.map((h) => h.withdrawn).join('. ')} ([correction](corrections/2026-12-23/README.md)).`] : []),
+    '- **Choose the harness to suit the model, where we have an answer:** see the [harness table](#which-harness-once-you-have-picked-the-model).',
     bothEfforts.length ? `- **Medium against high effort:** the results so far are in the tables below and in ${list(bothEfforts.map((p) => `[this study](${p})`))}.`
       : "- **We don't know whether medium effort is enough.** No published study compares medium with high on the current models.",
     `- **Be careful about lowering effort where a mistake can expose private information.** The evidence is too thin to prove a difference: on Claude Opus 5.5, a hidden fact leaked in ${leaks(zero.b)} of ${zero.n_pairs} runs without the high setting and ${leaks(zero.a)} of ${zero.n_pairs} with it. Cost per success was ${ratio.estimate.toFixed(2)}x as much without it [${ratio.ci95.map((x: number) => x.toFixed(2) + 'x').join(', ')}], with no clear change in passes ([report](${link(EFFORT_STUDY)}/report.md)).`,
@@ -232,7 +234,8 @@ export function buildPage(root = ROOT): string {
     ...jobs.harness_tables.map((h) => {
       const b = bench(h.benchmark), top = b.rows.filter((r) => r.rank === 1), oc = b.rows.find((r) => r.harness === 'OpenClaw');
       const capped = oc ? capStops(b, oc) : 0;
-      return `| ${name(h.model)} | **${list(top.map((r) => r.harness), 'or')}** | ${top.map(rowNumbers).join('; ')} ([report](${link(b.report)}))${h.note ? '. ' + h.note : ''} | ${oc ? `${rowNumbers(oc)} (version ${oc.version})${capped ? `. ${capped} runs stopped by our spending cap are left out of the pass rate` : ''}` : 'Not tested'} |`;
+      const use = h.withdrawn ? `**We don't know yet** | ${h.withdrawn} ([report](${link(b.report)}))` : `**${list(top.map((r) => r.harness), 'or')}** | ${top.map(rowNumbers).join('; ')} ([report](${link(b.report)}))${h.note ? '. ' + h.note : ''}`;
+      return `| ${name(h.model)} | ${use} | ${oc ? `${rowNumbers(oc)} (version ${oc.version})${capped ? `. ${capped} runs stopped by our spending cap are left out of the pass rate` : ''}` : 'Not tested'} |`;
     }),
     "| Claude Opus 5.6 | **We don't know yet** | No published results on long coding tasks. For Claude Opus 5.5, see the [rankings](rankings.md) | Not tested on these tasks |", '',
     '## Not tested', '', '"Not tested" doesn\'t mean worse.', '', ...jobs.not_tested.map((x) => `- ${x}`), '',
@@ -244,7 +247,8 @@ export function buildPage(root = ROOT): string {
     '5. **Medium** confidence needs at least 10 tasks and at least two scored tries on every one. Anything less is **low**. Nothing here is high.', '',
     'Coding through OpenClaw is the exception: only one current model has been tested on coding in that OpenClaw version, so the row names it without a comparison.', '',
     '[How a new model gets tested](new-model.md) explains how results reach this page.', '',
-    '## Changelog', '', '### 2026-12-23: four hard bugs added', '', 'Added the study of four hard bugs, with what each fix cost and how long it took. It changes no recommendation.', '',
+    '## Changelog', '', '### 2026-12-23: Codex for GPT-6.3 Astra withdrawn', '', "The row now says we don't know yet. In both of our tests Codex ran a version that doesn't know the model ([correction](corrections/2026-12-23/README.md)). The OpenClaw coding row stands, with a note beside its Codex comparison.", '',
+    '### 2026-12-23: four hard bugs added', '', 'Added the study of four hard bugs, with what each fix cost and how long it took. It changes no recommendation.', '',
     '### 2026-12-23: first study of all three newest models', '', 'Added the small study of GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6. It changes no recommendation. Setups nobody checked for unsafe actions now say so.', '',
     '### 2026-12-22: page added', '', 'First version, from the published coding and effort results.', '',
     '## Disclosures', '', ...['OpenAI', 'OpenClaw', 'Hermes', 'QM'].flatMap((s) => [disclosures[s] ?? (() => { throw new Error(`no disclosure line for ${s}`); })(), '']),
