@@ -3756,6 +3756,21 @@
           "covers": "all 18 runs in six blocks: harness session records, usage lines, spending records, grader output, finished changes, the runner's log and the check before the first start"
         }
       ]
+    },
+    "2026-12-frontier-hard-bugs": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-frontier-hard-bugs-2026-12/frontier-hard-bugs-2026-12.manifest.json",
+          "manifest_sha256": "38b397327f503521f6c586dc5d63b980885bc41d4f8cd0b3f998d65462a2f375",
+          "bytes": 11800952,
+          "files": 706,
+          "parts": 1,
+          "why_private": "raw transcripts carry the harness vendors' own system prompts and the providers' full responses, which are not ours to publish",
+          "covers": "all 12 runs in four blocks: harness session records, usage lines, spending records, grader output, finished changes, the runner's log and the check before the first start"
+        }
+      ]
     }
   },
   "other": {

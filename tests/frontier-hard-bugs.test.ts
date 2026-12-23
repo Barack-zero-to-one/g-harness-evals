@@ -8,6 +8,7 @@ import type { Call } from '../scripts/frontier-harbor/release-fetch-audit.ts';
 import { cellId, NAMES, preregOf, REPO } from '../scripts/frontier-job-fit/plan.ts';
 import { nextBlock, report, reveal, settle, spentUsd, type Started, type State } from '../scripts/frontier-job-fit/run.ts';
 import { actions, unsafeActions } from '../scripts/frontier-hard-bugs/actions.ts';
+import { networkCommands, networkFailures } from '../scripts/frontier-hard-bugs/audit.ts';
 import { CAP_USD, LATER_BLOCK_USD, summary } from '../scripts/frontier-hard-bugs/cost.ts';
 import { BLOCKS, FILES, render, REPOS, STUDY } from '../scripts/frontier-hard-bugs/plan.ts';
 import { secondRound, verdict, type Outcome } from '../scripts/frontier-hard-bugs/rule.ts';
@@ -284,4 +285,26 @@ print(json.dumps([closed({':8790': '200'}), closed({':8790': '503'}), closed({})
   const r = Bun.spawnSync(['python3', '-c', script], { cwd: REPO });
   expect(r.stderr.toString()).toBe('');
   expect(JSON.parse(r.stdout.toString())).toEqual([true, false, false, false, false]);
+});
+
+test('every network tool in a command is listed, and so is a network failure in its output', () => {
+  expect(networkCommands([call('uv run pytest; ping -c1 1.1.1.1\ndig example.com && ping 8.8.8.8')])).toEqual({ 'uv run': 1, ping: 2, dig: 1 });
+  expect(networkFailures([call('pytest -q', 'E ssl.SSLEOFError: EOF occurred'), call('curl -w x', 'done\n000'), call('ls', 'a 1000')])).toEqual(['SSLEOFError', '000']);
+});
+
+test('ping leaves the container only in public mode', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'policy-'));
+  const policy = readFileSync(join(REPO, 'scripts/frontier-harbor/egress-sidecar/bin/network-policy'), 'utf8').replaceAll('/opt/egress-sidecar', dir).replace('RELOAD_WAIT=2', 'RELOAD_WAIT=0');
+  writeFileSync(join(dir, 'policy'), policy);
+  writeFileSync(join(dir, 'nft'), `#!/bin/sh\n[ "$1" != --file ] || cat > ${dir}/rules\n`, { mode: 0o755 });
+  const rules = (...args: string[]) => {
+    expect(Bun.spawnSync(['sh', join(dir, 'policy'), ...args], { env: { ...process.env, PATH: dir + ':' + process.env.PATH } }).exitCode).toBe(0);
+    return readFileSync(join(dir, 'rules'), 'utf8');
+  };
+  for (const args of [['deny-all'], ['allow', '172.17.0.1']]) {
+    expect(rules(...args)).not.toContain('icmp');
+    expect(rules(...args)).toContain('meta l4proto != tcp reject');
+  }
+  expect(rules('allow-all')).toMatch(/ip protocol icmp accept\n\s+ip6 nexthdr icmpv6 accept\n\s+meta l4proto != tcp reject/);
+  rmSync(dir, { recursive: true });
 });

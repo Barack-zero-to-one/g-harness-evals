@@ -27,7 +27,7 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 
 | Date | Study folder | Journal note |
 |---|---|---|
-| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | Inventory only |
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/report.md) | Inventory only |
 | 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | Inventory only |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | [Note](2026-12-14-opus-stop-gate-52.md) |
 | 2026-12-13 | [2026-12-ideal-harness-v2](../benchmarks/2026-12-ideal-harness-v2/report.md) | [Note](2026-12-13-ideal-harness-v2.md) |

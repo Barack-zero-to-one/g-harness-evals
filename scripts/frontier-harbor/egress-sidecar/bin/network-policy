@@ -2,7 +2,8 @@
 # Adapted from Harbor 0.24.0's egress sidecar bin/network-policy (Apache-2.0). Changed for the frontier Harbor path
 # (HARN-50): allow-all no longer removes the nftables rules; it sends every controlled TCP connection through gost's
 # blocklist service (:12346), which refuses the hosts in blocklist.txt and passes the rest. deny-all and allow use
-# Harbor's allowlist service (:12345) as before. Non-TCP egress other than DNS to the resolver is rejected in every mode.
+# Harbor's allowlist service (:12345) as before. Non-TCP egress other than DNS to the resolver is rejected in every mode, except
+# that allow-all lets ping through.
 set -eu
 
 ALLOWLIST=/opt/egress-sidecar/allowlist.txt
@@ -48,6 +49,10 @@ nft_dns_rules() {
 
 setup_nftables() {
   port="$1"
+  # Ping leaves only in public mode; an allowlist or a closed network drops it with everything else that isn't TCP.
+  icmp=""
+  [ "$port" != "$BLOCK_PORT" ] || icmp="    ip protocol icmp accept
+    ip6 nexthdr icmpv6 accept"
   nft --file - <<EOF
 add table inet $NFTABLES_RULESET_NAME
 flush table inet $NFTABLES_RULESET_NAME
@@ -68,8 +73,7 @@ $(nft_dns_rules return)
     meta mark $GOST_MARK accept
     fib daddr type local accept
 $(nft_dns_rules accept)
-    ip protocol icmp accept
-    ip6 nexthdr icmpv6 accept
+$icmp
     meta l4proto != tcp reject
   }
 }

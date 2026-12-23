@@ -1,0 +1,3 @@
+{
+  "reason": "All 12 runs are software runs graded by the project's own tests and our stronger ones, which the sampled audit of model graders can't read. The tests were checked before the study on 25 right, wrong and unchanged versions (swe-check.json)."
+}
