@@ -1,0 +1,3 @@
+# Check files out and in with exactly the bytes they were committed with, whatever core.autocrlf says. Published results
+# are checked by hash, and Git for Windows would otherwise rewrite their line endings (tests/line-endings.test.ts).
+* -text
