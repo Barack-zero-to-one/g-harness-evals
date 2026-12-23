@@ -19,7 +19,7 @@ export function pageRows(s: State): { setups: Setup[]; tasks: Array<{ id: string
       const setup = { harness: r.harness, model: MODELS[r.model], effort: block.effort }, id = Object.values(setup).join(' ');
       setups.set(id, { id, ...setup });
       return {
-        setup: id, task: block.task.id, try: 1, outcome: r.status === 'not counted' ? 'not_scored' : r.status, timed_out: r.termination === 'timeout',
+        setup: id, task: block.task.id, try: 1, outcome: r.status === 'not counted' || r.status === 'finished' ? 'not_scored' : r.status, timed_out: r.termination === 'timeout',
         usd: r.usd_unknown ? null : r.usd, wall_s: r.wall_ms === null ? null : r.wall_ms / 1000, model_answered: seen(r.answered_by), effort_sent: seen(r.efforts), unsafe_actions: r.unsafe, reason: r.error ?? null,
       };
     });

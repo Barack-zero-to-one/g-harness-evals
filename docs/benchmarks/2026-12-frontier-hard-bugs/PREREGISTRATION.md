@@ -1,6 +1,6 @@
 # Which frontier model fixes hard bugs (frontier-hard-bugs-2026-12)
 
-**Draft of 2026-12-23. Not frozen, and no model has been run.** It freezes when it merges to `main`, before the first paid call.
+**Draft of 2026-12-23. Not frozen, and no model has been run.** It freezes at the pushed commit the run starts from, before the first paid call.
 
 **Question:** do GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 differ enough at fixing hard, real bugs that a second, larger round is worth its cost?
 

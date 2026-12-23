@@ -66,7 +66,7 @@ export interface Started {
   unknown_usd: number;
   hit_limit: boolean; complete: boolean; note: string | null; runs: Run[];
 }
-export interface State { schema_version: 1; commit: string | null; fake: boolean; blocks: Started[]; gate: Partial<Record<Kind, boolean>>; stopped: string | null }
+export interface State { schema_version: 1; commit: string | null; fake: boolean; boot?: string | null; blocks: Started[]; gate: Partial<Record<Kind, boolean>>; stopped: string | null }
 
 const cents = (x: number) => Math.floor(x * 100 + 1e-6) / 100;
 const readJsonl = <T>(path: string): T[] => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as T) : []);
@@ -327,6 +327,9 @@ export function report(s: State, study: Study = JOB_FIT): string {
   return lines.join('\n') + '\n';
 }
 
+/** Names this machine since its last start, so evidence from another one is not taken for its own. */
+export const bootId = () => (existsSync('/proc/sys/kernel/random/boot_id') ? readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() : null);
+
 export async function main(argv: string[], study: Study = JOB_FIT) {
   const flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
   const out = resolve(flag('--out') ?? (() => { throw new Error('--out <dir> is needed'); })());
@@ -344,7 +347,7 @@ export async function main(argv: string[], study: Study = JOB_FIT) {
   if (argv.includes('--create')) {
     create(lock, out);
     mkdirSync(out, { recursive: true });
-    writeFileSync(file, JSON.stringify({ schema_version: 1, commit: flag('--commit') ?? null, fake, blocks: [], gate: {}, stopped: null } satisfies State, null, 1) + '\n');
+    writeFileSync(file, JSON.stringify({ schema_version: 1, commit: flag('--commit') ?? null, fake, boot: bootId(), blocks: [], gate: {}, stopped: null } satisfies State, null, 1) + '\n');
     console.log(`created the study in ${out}; nothing has run`);
     return 0;
   }

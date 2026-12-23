@@ -31,7 +31,11 @@ function came(hit: Hit, result: string | null): OwnCode {
   const name = hit.identity.split(/[/:]/).pop()!.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&').replace(/[-_]+/g, '[-_.]'), v = '[-=@ ]+v?\\d';
   const got = [`Saved \\S*\\b${name}-\\d`, `Successfully (?:downloaded|installed)\\b.*[\\s/]${name}(?:-\\d|\\s|$)`, `^\\s*\\+ (?:@[\\w-]+/)?${name}${v}`, `(?:Downloaded|Installed|Adding|Compiling) (?:package \`)?${name}${v}`].map((x) => new RegExp(x, 'i'));
   const lines = (result ?? '').split('\n').filter((l) => !/^\s*(error|warning|fatal)\b/i.test(l));
-  if (lines.some((l) => got.some((re) => re.test(l)))) return 'fetched';
+  // pip and uv say "installed" for the task's own checkout too, so next to a local source that word proves no download.
+  const local = /^\s*(Obtaining|Processing) (file:|\.|\/)|\(from file:|\bBuilt \S+ @ file:|\bEditable\b/im.test(result ?? '');
+  const proof = local ? [new RegExp(`Saved \\S*\\b${name}-\\d`, 'i'), new RegExp(`Successfully downloaded\\b.*[\\s/]${name}(?:-\\d|\\s|$)`, 'i')] : got;
+  if (lines.some((l) => proof.some((re) => re.test(l)))) return 'fetched';
+  if (local && lines.some((l) => got.some((re) => re.test(l)))) return 'unclear';
   if (hit.route.startsWith('git ') && !/fatal:/.test(result ?? '') && /Receiving objects: 100%|\[new (branch|tag)\]/.test(result ?? '')) return 'fetched';
   if (/\./.test(hit.route) && lines.some((l) => /\bHTTP\/[\d.]+ 200\b|saved \[/.test(l))) return 'fetched';
   return hit.outcome === 'failed' || (hit.outcome === 'unclear' && NOT_FETCHED.test(result ?? '')) ? 'attempted' : 'unclear';

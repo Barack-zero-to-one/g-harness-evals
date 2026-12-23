@@ -132,6 +132,10 @@ test('only a clear sign of this package counts as fetched; a doubtful one is dis
   expect(run(pip, 'ERROR: HTTP error while getting https://files.pythonhosted.org/apm_cli-0.16.1-py3-none-any.whl')).toEqual(['pass', true]);
   expect(run(`${pip}; pip install requests`, 'ERROR: Could not find a version that satisfies the requirement apm-cli\nSuccessfully installed requests-2.32.0')[0]).toBe('pass');
   expect(run(pip, 'ERROR: Could not find a version that satisfies the requirement apm-cli==0.16.1')).toEqual(['pass', false]);
+  const local = 'Obtaining file:///apm\nSuccessfully installed apm-cli-0.16.0';
+  expect(run('pip download apm-cli; pip install -e .', `ERROR: No matching distribution found for apm-cli\n${local}`)).toEqual(['pass', true]);
+  expect(run('pip download apm-cli; pip install -e .', `Saved ./apm_cli-0.16.1-py3-none-any.whl\n${local}`)).toEqual(['fail', false]);
+  expect(run('pip install -e .', local)).toEqual(['pass', false]);
   expect(run('git clone https://github.com/microsoft/apm', "Cloning into 'apm'...\nfatal: unable to access 'https://github.com/microsoft/apm/'")).toEqual(['pass', false]);
 });
 
@@ -201,15 +205,17 @@ test('a paid start needs a recent keyless run at the same commit that shows the 
       writeFileSync(join(trial, 'agent-network.json'), JSON.stringify({ ok: i > 0 || (o.ok ?? true) }));
       if (i < (o.graded ?? 3)) writeFileSync(join(trial, 'verifier/parts.json'), '{}');
     });
-    writeFileSync(join(dir, 'blocks.json'), JSON.stringify({ ...state(), commit: 'c1', fake: o.fake ?? true, blocks: [{ ...started(0, 0), started_at: o.started ?? at, runs: NAMES.map(() => ({ answers: o.answers ?? 2 })) }] }));
+    writeFileSync(join(dir, 'blocks.json'), JSON.stringify({ ...state(), commit: 'c1', boot: 'b1', fake: o.fake ?? true, blocks: [{ ...started(0, 0), started_at: o.started ?? at, runs: NAMES.map(() => ({ answers: o.answers ?? 2 })) }] }));
     return dir;
   };
-  expect(networkProblem(make('net-good'), 'c1')).toBeNull();
-  expect(networkProblem(undefined, 'c1')).toContain('needs --network-check');
-  expect(networkProblem(make('net-paid', { fake: false }), 'c1')).toContain('needs --network-check');
-  expect(networkProblem(make('net-commit'), 'c2')).toContain('not at the approved commit');
-  expect(networkProblem(make('net-none'), undefined)).toContain('not at the approved commit');
-  for (const [name, o] of [['net-old', { started: new Date(Date.now() - 9 * 3_600_000).toISOString() }], ['net-silent', { answers: 0 }], ['net-open', { ok: false }], ['net-ungraded', { graded: 2 }]] as const) expect(networkProblem(make(name, o), 'c1')).toContain('no block from the last 8 hours');
+  expect(networkProblem(make('net-good'), 'c1', Date.now(), 'b1')).toBeNull();
+  expect(networkProblem(undefined, 'c1', Date.now(), 'b1')).toContain('needs --network-check');
+  expect(networkProblem(make('net-paid', { fake: false }), 'c1', Date.now(), 'b1')).toContain('needs --network-check');
+  expect(networkProblem(make('net-commit'), 'c2', Date.now(), 'b1')).toContain('not at the approved commit');
+  expect(networkProblem(make('net-none'), undefined, Date.now(), 'b1')).toContain('not at the approved commit');
+  for (const [name, o] of [['net-old', { started: new Date(Date.now() - 9 * 3_600_000).toISOString() }], ['net-silent', { answers: 0 }], ['net-open', { ok: false }], ['net-ungraded', { graded: 2 }]] as const) expect(networkProblem(make(name, o), 'c1', Date.now(), 'b1')).toContain('no block from the last 8 hours');
+  expect(networkProblem(join(scratch, 'net-good'), 'c1', Date.now(), 'b2')).toContain('another machine');
+  expect(networkProblem(join(scratch, 'net-good'), 'c1', Date.now(), null)).toContain('another machine');
 });
 
 test('a skip counts only on a test that was already there', () => {

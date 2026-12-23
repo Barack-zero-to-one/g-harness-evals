@@ -10,7 +10,7 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NAMES, type Block } from '../frontier-job-fit/plan.ts';
-import { main, type Run, type State, type Study, type TrialRow } from '../frontier-job-fit/run.ts';
+import { bootId, main, type Run, type State, type Study, type TrialRow } from '../frontier-job-fit/run.ts';
 import { actions } from './actions.ts';
 import { CAP_USD, LATER_BLOCK_USD, MACHINES_USD } from './cost.ts';
 import { BLOCKS, REPOS, STUDY } from './plan.ts';
@@ -49,10 +49,11 @@ export const HARD_BUGS: Study = {
 };
 
 /** Why a --fake run doesn't show that this machine closes the network, or null when it does. */
-export function networkProblem(dir: string | undefined, commit: string | undefined, now = Date.now()): string | null {
+export function networkProblem(dir: string | undefined, commit: string | undefined, now = Date.now(), boot = bootId()): string | null {
   const s = dir ? json<State>(join(dir, 'blocks.json')) : null;
   if (!s?.fake) return 'a paid start needs --network-check with the folder of a --fake run on this machine';
   if (!commit || s.commit !== commit) return `the network check ran at ${s.commit}, not at the approved commit`;
+  if (!boot || s.boot !== boot) return 'the network check ran on another machine, or before this one restarted';
   const shown = s.blocks.some((b) => {
     const jobs = join(dir!, b.block, 'run/jobs'), trials = existsSync(jobs) ? readdirSync(jobs).flatMap((j) => readdirSync(join(jobs, j)).map((t) => join(jobs, j, t))) : [];
     return now - Date.parse(b.started_at) < 8 * 3_600_000 && b.runs.length === NAMES.length && b.runs.every((r) => r.answers > 0) && trials.filter((t) => json<{ ok: boolean }>(join(t, 'agent-network.json'))?.ok && existsSync(join(t, 'verifier/parts.json'))).length === NAMES.length;
