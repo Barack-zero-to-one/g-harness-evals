@@ -22,6 +22,7 @@ import {
   familyWeightedMajority,
   freezeDate,
   GRANDFATHERED_PATH,
+  NO_SETTLED,
   HARBOR_CAP_CROSSCHECK_FROM,
   harborCapProblems,
   ipwKappa,
@@ -268,6 +269,16 @@ describe('prereg.ts runs the practices check', () => {
         const ok = run(...mode);
         expect([mode, ok.status, ok.stdout]).toEqual([mode, 0, expect.stringContaining('prereg-practices: 1 new experiments checked, 0 grandfathered, 0 problems')]);
       }
+      const report = 'docs/benchmarks/new-plan/report.md';
+      writeFileSync(join(dir, report), '# A result\n');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '-A');
+      git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'Report');
+      const warned = run('--public');
+      expect([warned.status, warned.stdout]).toEqual([0, expect.stringContaining(`::warning file=${report},title=A report has no Settled line::${NO_SETTLED}\n`)]);
+      expect(warned.stdout).toContain('0 problems, 1 warnings');
+      const spend = run();
+      expect([spend.status, spend.stdout]).toEqual([1, expect.stringContaining('1 problems, 1 warnings')]);
+      expect(spend.stderr).toContain('spend-internal.md: missing: a run with a report keeps its paid and meter spend here');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 20_000);
 });
