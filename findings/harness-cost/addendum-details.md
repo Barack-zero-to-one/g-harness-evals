@@ -4,8 +4,8 @@ Addendum to [With the model fixed, harnesses differ on cost more than on pass ra
 
 ## The matrix run
 
-- **The biggest pass-rate gaps are on Sol:** OpenClaw +3.9 points over Codex [+0.0, +11.8], and Hermes +3.8 over Codex [+0.0, +10.0]. Holm p = 1 for every primary comparison.
-- **11 tasks passed on every rep in every cell, and 3 tasks never passed in any cell.** Each primary pair differed on 1 to 4 tasks.
+- **The biggest pass-rate gap is on Opus:** OpenClaw +6.3 points over Claude Code [+1.3, +12.5], after the [2026-11-09 correction](../../docs/corrections/2026-11-09/README.md) (first published as 0.0 [-7.5, +7.5]). Adjusted for the six planned comparisons, every pair is still "can't tell apart". The biggest gaps on Sol are OpenClaw +3.9 over Codex [+0.0, +11.8] and Hermes +3.8 over Codex [+0.0, +10.0].
+- **As first graded, 11 tasks passed on every rep in every cell, and 3 tasks never passed in any cell.** Each primary pair differed on 1 to 4 tasks.
 - **Two cells are incomplete, both OpenClaw, both on the last task.** On Opus, two reps of that task ended in a cap stop; on Sol, all 4 reps did, so that task drops from three comparisons. A cap stop ends a cell as incomplete and is never retried.
 - **Claude Code and Codex are never compared with each other.** They can't run the same model.
 - **QM ran on the default Docker bridge,** not the internal network, so every QM comparison is labelled "network not held fixed".

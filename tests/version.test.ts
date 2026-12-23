@@ -83,3 +83,30 @@ test('no Markdown page but CHANGELOG.md names the current release', () => {
   const offenders = files.filter((f) => stamp.test(readFileSync(join(ROOT, f), 'utf8')));
   expect(offenders).toEqual([]);
 });
+
+// Value: protects=a statement one of our corrections withdrew does not stay on, or come back to, a page people read;
+// fails_when=a page states one of WITHDRAWN again; why_new=an outside contributor (Barack-zero-to-one, #127) found the
+// rankings, harness, inventory and findings pages still saying what the 2026-11-09 to 2026-12-22 corrections withdrew;
+// seam=the working tree; no_claim=withdrawn statements in other words, or ones not listed here. It lives in this file
+// because a docs-only change still runs it (DOC_TESTS). Corrections pages and changelogs may quote the old wording.
+const WITHDRAWN: { by: string; statement: RegExp; asPublishedIn?: string }[] = [
+  { by: 'docs/corrections/2026-11-09/README.md', statement: /between 71\.3% and 78\.8%/, asPublishedIn: 'docs/benchmarks/2026-11-04-matrix-mu/report.md' },
+  { by: 'docs/corrections/2026-11-09/README.md', statement: /biggest pass-rate gaps are on Sol/ },
+  { by: 'docs/corrections/2026-11-11/README.md', statement: /without a per-person scope makes failures more common|brain search increased failure rates/ },
+  { by: 'docs/corrections/2026-11-23/README.md', statement: /worth more than about \$31|and about \$31 per extra solve/ },
+  { by: 'docs/corrections/2026-12-22/README.md', statement: /(?<!no longer )shares rank 1 with Pi \(|cheapest \(or tied for rank 1\)/ },
+  { by: 'docs/corrections/2026-12-22/README.md', statement: /OpenClaw on Opus lagged Claude Code/ },
+  { by: 'docs/corrections/2026-12-22/README.md', statement: /Fable 5\.2 matched pass rate/ },
+  { by: 'docs/rankings.md, changelog 2026-12-23', statement: /cost intervals overlap with both challengers, so all three share rank 1/ },
+];
+
+test('no page still states what a correction withdrew', () => {
+  const pages = ['README.md', 'docs/site/data.json', ...['docs', 'findings'].flatMap((d) => [...new Bun.Glob('**/*.md').scanSync(join(ROOT, d))].map((f) => `${d}/${f}`))]
+    .filter((f) => f !== 'docs/corrections.md' && !f.startsWith('docs/corrections/'));
+  expect(pages).toContain('docs/rankings.md');
+  const found = pages.flatMap((f) => {
+    const text = readFileSync(join(ROOT, f), 'utf8');
+    return WITHDRAWN.filter((w) => f !== w.asPublishedIn && w.statement.test(text)).map((w) => `${f}: ${w.statement} (withdrawn by ${w.by})`);
+  });
+  expect(found).toEqual([]);
+});

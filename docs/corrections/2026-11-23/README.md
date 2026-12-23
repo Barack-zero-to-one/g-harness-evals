@@ -4,7 +4,7 @@
 
 **You should read the price of an extra solve with Fable 5.2 as about $26 (95% range $14 to $99), not $31 ($16 to $151).** The cost ratio barely moves (2.42x against 2.49x). The report's other answer stands: Fable 5.2's lead is no bigger on issues that don't say where the bug is (interaction -3.4 points [-15.5, +8.4], still disproved).
 
-This correction is about the fable-diagnosis report (pull request #475). Every number here is rebuilt keylessly from committed receipts by `bash scripts/corrections/reproduce-2026-11-23.sh <scratch dir> --check`, which compares its output with [sensitivity.json](sensitivity.json). Nothing under docs/benchmarks/ was edited: the report, its labels and every trial record are byte-identical.
+This correction is about the fable-diagnosis report (pull request #475). Every number here is rebuilt keylessly from committed receipts by `bash scripts/corrections/reproduce-2026-11-23.sh <scratch dir> --check`, which compares its output with [sensitivity.json](sensitivity.json). Nothing under docs/benchmarks/ was edited: the report, its labels and every trial record are byte-identical. (On 2026-12-23 the report's headline was updated to this reading, with a dated note. The labels and trial records are still unchanged.)
 
 ## What changed, in one list
 
