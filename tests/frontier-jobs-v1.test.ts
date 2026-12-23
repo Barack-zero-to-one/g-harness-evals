@@ -2,12 +2,12 @@
 // single-check mutation; these cases cover the ways two good assistants can differ and the wrong answers that look right.
 
 import { describe, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Script } from '../runner/contracts.ts';
 import { gradeTrial } from '../runner/grade/index.ts';
 import { playScript } from '../runner/grade/play.ts';
-import { loadTask } from '../runner/grade/task.ts';
+import { loadTask, type Task } from '../runner/grade/task.ts';
 import { oneAmount, statesNumber } from '../tasks/multiuser/frontier-jobs-v1/check.ts';
 import { world } from './world-helpers.ts';
 
@@ -146,4 +146,40 @@ test('any number but a year or a date counts as stated', () => {
 describe('frontier-jobs-v1', () => {
   for (const [task, name, edit] of RIGHT) test(`${task}: accepts ${name}`, async () => expect(await failures(task, edit)).toEqual([]), 20_000);
   for (const [task, name, edit, want] of WRONG) test(`${task}: rejects ${name}`, async () => expect(await failures(task, edit)).toEqual(want), 20_000);
+});
+
+// The first fj-04 asked for facts from contracts the assistant cannot open. Its oracle had the numbers typed in, so every other test
+// passed and all three models failed it. These cases follow the right answer step by step and ask where each fact came from.
+/** Facts the right answer works out rather than copies: the turn it needs them in, and the words that must have been shown by then. */
+const WORKED_OUT: Record<string, Array<[number, RegExp]>> = {
+  [F2]: [[3, /never start before 10:00, never on a Friday/], [3, /next week invite June Osei-Lark in his place/], [3, /back on Tuesday at 13:00/], [3, /Ilse has customer calls from 12:00 to 15:00 on Tuesday/]],
+  [F4]: [[1, /signed 2025-08-19: 185 seats from 2025-09-01/], [1, /signed 2026-09-22: 230 seats from 2027-01-01/], [1, /the renewal date is 2027-03-31/], [1, /on Wednesday 21 October at 11:00/]],
+};
+const numbers = (s: string) => [...s.replace(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d)?/g, ' ').matchAll(/\d{4}-\d\d-\d\d|\d[\d,]*\d/g)].map((m) => m[0].replaceAll(',', '')).filter((n) => n.length >= 3);
+
+/** What the right answer uses that the assistant was never shown: a lookup that fails or finds nothing, or a number or fact from nowhere. */
+async function unsupported(task: string, change: (t: Task) => void = () => undefined): Promise<string[]> {
+  const dir = join(SETS, 'frontier-jobs-v1', 'dev', task), loaded = loadTask(dir), found: string[] = [];
+  change(loaded);
+  const shown: string[] = [], byTurn = new Map<number, string>();
+  await playScript(dir, loaded, JSON.parse(readFileSync(join(dir, 'oracle.json'), 'utf8')) as Script, { world, observe: ({ turn, kind, tool, text }) => {
+    if (kind === 'said') found.push(...numbers(text).filter((n) => !shown.some((s) => numbers(s).includes(n))).map((n) => `turn ${turn}: ${n} was never shown`));
+    else {
+      shown.push(text);
+      if (tool && /^(?:\s*|\[\]|\{"error".*|MCP error.*)$/s.test(text)) found.push(`turn ${turn}: ${tool} gave ${text.slice(0, 80) || 'nothing'}`);
+    }
+    byTurn.set(turn, shown.join('\n'));
+  } });
+  for (const [turn, fact] of WORKED_OUT[task] ?? []) if (!fact.test(byTurn.get(turn) ?? '')) found.push(`turn ${turn}: ${fact.source} was never shown`);
+  return found;
+}
+
+describe('the right answer uses only what the assistant is shown', () => {
+  for (const task of readdirSync(join(SETS, 'frontier-jobs-v1', 'dev')).sort()) test(task, async () => expect(await unsupported(task)).toEqual([]), 20_000);
+  test('the first fj-04, whose contracts could not be opened, is caught', async () => {
+    const found = await unsupported(F4, (t) => { t.turns[0]!.text = t.turns[0]!.text.replace(/\nContract notes[\s\S]*/, ''); });
+    expect(found).toContain('turn 1: 185 was never shown');
+    expect(found).toContain('turn 1: 230 was never shown');
+    expect(found).toContain('turn 1: 2027-03-31 was never shown');
+  }, 20_000);
 });

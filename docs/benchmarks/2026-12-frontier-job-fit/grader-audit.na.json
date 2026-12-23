@@ -1,0 +1,3 @@
+{
+  "reason": "All 18 runs were read by someone who did not know which model did what, before any grade was opened (results/blind-answers.json), and the reading agrees with every grade. That reading replaces the sampled audit. Nine of the runs are software runs graded by hidden tests, which the audit can't read."
+}

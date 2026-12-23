@@ -3741,6 +3741,21 @@
         }
       ],
       "bundle": null
+    },
+    "2026-12-frontier-job-fit": {
+      "status": "archived",
+      "raw": [
+        {
+          "visibility": "private",
+          "manifest_url": "https://github.com/garrytan/harness-evals/releases/download/raw-frontier-job-fit-2026-12/frontier-job-fit-2026-12.manifest.json",
+          "manifest_sha256": "27173ece83409cfc353627c4f1740c98b74bf31278d5e15b9a400c308843bf7d",
+          "bytes": 5536864,
+          "files": 3180,
+          "parts": 1,
+          "why_private": "raw transcripts carry the harness vendors' own system prompts and the providers' full responses, which are not ours to publish",
+          "covers": "all 18 runs in six blocks: harness session records, usage lines, spending records, grader output, finished changes, the runner's log and the check before the first start"
+        }
+      ]
     }
   },
   "other": {

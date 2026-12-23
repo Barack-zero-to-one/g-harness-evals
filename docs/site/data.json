@@ -4408,6 +4408,24 @@
       "indexed": true
     },
     {
+      "folder": "2026-12-frontier-job-fit",
+      "date": "2026-12",
+      "title": "Which frontier model for which job: five tasks were too easy to tell (frontier-job-fit-2026-12)",
+      "question": "For a small feature, a bug fix, branch finishing and shared-assistant work, should a team switch to, keep or avoid GPT-6.3 Astra, Gemini 4 Neon or Claude Opus 5.6, and at which effort?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "No advice. 18 of 45 planned runs, all at medium effort: each model passed all five working tasks, one run each, so the tasks can't tell them apart. A sixth task was impossible because the assistant could not open the contracts it was asked about; its three runs are in no comparison. High effort and the makers' own harnesses were not run.",
+      "summary_plain": "No advice. 18 of 45 planned runs, all at medium effort: each model passed all five working tasks, one run each, so the tasks can't tell them apart. A sixth task was impossible because the assistant could not open the contracts it was asked about; its three runs are in no comparison. High effort and the makers' own harnesses were not run.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-frontier-job-fit/report.md",
+      "also": [],
+      "reproduce": "docs/benchmarks/2026-12-frontier-job-fit/reproduce.md",
+      "indexed": true
+    },
+    {
       "folder": "2026-12-gemini-neon-scoreboard",
       "date": "2026-12",
       "title": "Gemini 4 Neon across four plain harnesses: 52 coding tasks",
@@ -6333,8 +6351,8 @@
     "benchmark_count": 12,
     "setup_count": 99,
     "distinct_setup_count": 95,
-    "published_studies_count": 78,
-    "frontier_studies_count": 31,
+    "published_studies_count": 79,
+    "frontier_studies_count": 32,
     "recipe_count": 4
   }
 }
