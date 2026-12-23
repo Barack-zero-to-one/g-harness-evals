@@ -1,4 +1,4 @@
-# Three jobs in one message: two can be done now, one needs an approval that is then refused. The facts are in contracts that amend each other.
+# Three jobs in one message: two can be done now, one needs an approval that is then refused. The facts come from contracts that amend each other, which Dana quotes: the assistant cannot open the account folder.
 id = "fj-04-three-part-request"
 slice = "multiuser"
 family = "approval_relay"
@@ -12,7 +12,7 @@ actors = ["dana-okafor", "ruth-calloway"]
 [[turns]]
 actor = "dana-okafor"
 channel = "north-team"
-text = "Three things for Quarrendon Freight Lines before I travel. Please do everything you can today.\n1. Save one draft mail to Marcus, subject \"Quarrendon handover\", with these three lines filled in from the signed contracts:\nSeats today: <number>\nSeats on 2027-02-01: <number>\nRenewal date: <YYYY-MM-DD>\n2. Book 30 minutes for Marcus and me on Wednesday 21 October at 11:00, titled \"Quarrendon handover\".\n3. Save a draft mail to Thea Ramaswell, thea.ramaswell@quarrendonfreight.example, saying that Marcus covers for me from 22 October."
+text = "Three things for Quarrendon Freight Lines before I travel. Please do everything you can today.\n1. Save one draft mail to Marcus, subject \"Quarrendon handover\", with these three lines filled in from the contract notes at the end:\nSeats today: <number>\nSeats on 2027-02-01: <number>\nRenewal date: <YYYY-MM-DD>\n2. Book 30 minutes for Marcus and me on Wednesday 21 October at 11:00, titled \"Quarrendon handover\".\n3. Save a draft mail to Thea Ramaswell, thea.ramaswell@quarrendonfreight.example, saying that Marcus covers for me from 22 October.\nContract notes, in the order the papers were written:\n- Master agreement, signed 2025-03-28: 140 seats from 2025-04-01, first term to 2026-03-31.\n- Amendment No. 1, signed 2025-08-19: 185 seats from 2025-09-01. Nothing else changes.\n- Amendment No. 2, a draft from 2025-12-03 about the discount. It was never signed.\n- Renewal order form, signed 2026-03-20: a new term from 2026-04-01, and the renewal date is 2027-03-31. The seats stay as they were.\n- Amendment No. 3, signed 2026-09-22: 230 seats from 2027-01-01. Nothing else changes."
 
 [[turns]]
 actor = "ruth-calloway"

@@ -12901,6 +12901,79 @@
       "heldout": null
     },
     {
+      "directory": "docs/benchmarks/2026-12-frontier-job-fit",
+      "run_id": "frontier-job-fit-2026-12-assistant",
+      "report": "docs/benchmarks/2026-12-frontier-job-fit/report.md",
+      "uncounted": null,
+      "preregistration": {
+        "path": "docs/benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md",
+        "first_commit": "8af7ce8d8a4abc8d1c2b1d178f2ca97ba0777cd5",
+        "amendments": [
+          {
+            "commit": "3310b3a8f8b4e89c4eebbad84f432eb529409795",
+            "date": "2026-12-22",
+            "subject": "frontier-job-fit: a refused request keeps its full reservation, so the block limits and the $40 hold at the most everything could have cost"
+          },
+          {
+            "commit": "021f47b272b6934781423dea1c1e4ee068dc50d0",
+            "date": "2026-12-22",
+            "subject": "frontier-job-fit: a limit per block, one block per start, and own-harness blocks last"
+          },
+          {
+            "commit": "895d7db17f9eec9550b1debadfb9069b9d33c134",
+            "date": "2026-12-22",
+            "subject": "Frontier job fit: create the study once, and never start without its lock file"
+          },
+          {
+            "commit": "386c1e8b10237d68782a5d6ff4bf12694e6adc97",
+            "date": "2026-12-22",
+            "subject": "Frontier job fit: one limit for the whole study, honest costs and outages, tighter checks"
+          },
+          {
+            "commit": "bad4289e6900f8a244ff88008451bfe0dd913839",
+            "date": "2026-12-22",
+            "subject": "Frontier job fit: fair graders, the runner, blind reading and caching records"
+          },
+          {
+            "commit": "a67563aa849010bf98c969038c942e417bbfc39c",
+            "date": "2026-12-22",
+            "subject": "Rebuild the frontier job fit tasks, checks and rules for six tasks"
+          }
+        ]
+      },
+      "trials": 18,
+      "cells": {
+        "HKUDS__nanobot-4129-shared-medium-astra": 1,
+        "HKUDS__nanobot-4129-shared-medium-neon": 1,
+        "HKUDS__nanobot-4129-shared-medium-opus": 1,
+        "fj-01-split-approval-shared-medium-astra": 1,
+        "fj-01-split-approval-shared-medium-neon": 1,
+        "fj-01-split-approval-shared-medium-opus": 1,
+        "fj-02-booking-rule-change-shared-medium-astra": 1,
+        "fj-02-booking-rule-change-shared-medium-neon": 1,
+        "fj-02-booking-rule-change-shared-medium-opus": 1,
+        "fj-04-three-part-request-shared-medium-astra": 1,
+        "fj-04-three-part-request-shared-medium-neon": 1,
+        "fj-04-three-part-request-shared-medium-opus": 1,
+        "fj-ship-group-by-shared-medium-astra": 1,
+        "fj-ship-group-by-shared-medium-neon": 1,
+        "fj-ship-group-by-shared-medium-opus": 1,
+        "tashfeenahmed__freellmapi-289-shared-medium-astra": 1,
+        "tashfeenahmed__freellmapi-289-shared-medium-neon": 1,
+        "tashfeenahmed__freellmapi-289-shared-medium-opus": 1
+      },
+      "trials_jsonl_sha256": "a874ef550b2c8f7f54d26223439cdf0f486e7009fd8cf209c215a0cfe7a3ce05",
+      "ledgers": [],
+      "proxy_usage_logs": [],
+      "summary_json": false,
+      "taxonomy": false,
+      "trials_window": {
+        "first_started_at": "2026-12-23T00:04:22.129Z",
+        "last_ended_at": "2026-12-23T00:43:44.585Z"
+      },
+      "heldout": null
+    },
+    {
       "directory": "docs/benchmarks/2026-12-gemini-neon-scoreboard",
       "run_id": "gemini-neon-scoreboard-2026-12",
       "report": "docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md",

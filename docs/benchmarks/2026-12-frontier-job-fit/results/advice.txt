@@ -1,0 +1,12 @@
+software: stopped after batch 1 by the plan's rule
+assistant: stopped after batch 1 by the plan's rule
+In no comparison. A model whose costly runs hit a block's limit can look cheaper than it is:
+- fj-ship-group-by-shared-high: not run
+- fj-ship-group-by-own-high: not run
+- fj-02-booking-rule-change-shared-high: not run
+- fj-01-split-approval-shared-high: not run
+- fj-04-three-part-request-shared-high: not run
+- tashfeenahmed__freellmapi-289-shared-high: not run
+- HKUDS__nanobot-4129-shared-high: not run
+- HKUDS__nanobot-4129-own-high: not run
+- tashfeenahmed__freellmapi-289-own-high: not run

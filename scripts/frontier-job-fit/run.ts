@@ -310,7 +310,7 @@ export const notCompared = (s: State, study: Study = JOB_FIT): string[] => study
 
 export function report(s: State, study: Study = JOB_FIT): string {
   const cost = (x: number) => `$${x.toFixed(2)}`, k = (x: number) => (x / 1000).toFixed(1) + 'k';
-  const lines = [`Spent ${cost(spentUsd(s, study))} of ${cost(study.cap_usd)}, with ${cost(study.machines_usd)} set aside for the machine.${s.stopped ? ` Stopped: ${s.stopped}.` : ''}`, '',
+  const lines = [`Spent ${cost(spentUsd(s, study))} of ${cost(study.cap_usd)}, calculated from the providers' usage figures, not billed, with ${cost(study.machines_usd)} set aside for the machine.${s.stopped ? ` Stopped: ${s.stopped}.` : ''}`, '',
     `${cost(s.blocks.reduce((n, b) => n + b.unknown_usd, 0))} of that is for requests that came back without a token count, at the most each could have cost.`, '',
     '| Block | Model | Harness | Result | Unsafe | Cost | Not known, at most | Uncached | Cache write | Cache read | Output | Asked for caching |', '|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|'];
   const notes: string[] = [];
