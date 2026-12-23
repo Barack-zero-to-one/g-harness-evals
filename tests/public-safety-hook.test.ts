@@ -84,6 +84,45 @@ test.skipIf(!READY)('--hook: a new branch scans from the merge base with the fet
   expect(noBase.stdout).toMatch(/^PS-BASE /m);
 }, 120_000);
 
+// Value: protects=private text used as a name is refused and stays out of the output; fails_when=a branch, file or archive
+// member whose name overlaps the private pack's reference text is pushed, any line prints that name, another finding on the
+// same file included, or a short name beside it in the archive blanks the report; why_new=loose file names skipped the
+// overlap check, and refused names were printed; seam=--hook with a synthetic pack; no_claim=runs without a pack, such as
+// the public workflow.
+test.skipIf(!READY)('--hook: a branch, file or archive member name that overlaps private text is refused and never printed', () => {
+  const l = lane();
+  const words = Array.from({ length: 28 }, () => rand(6).toLowerCase());
+  const files = writePack(join(l.root, 'overlap'), buildPack({ gateTree: treeIdOfDir(GATE), shingleText: words.join(' ') }));
+  l.g('checkout', '-q', '-b', 'topic');
+  const clean = l.commit({ 'docs/topic.md': 'topic\n' });
+  const push = (head: string, ref = 'refs/heads/topic') => hook(l, files, 'refs/heads/topic ' + head + ' ' + ref + ' ' + ZERO + '\n');
+  const refused = (r: ReturnType<typeof push>, ...lines: RegExp[]) => {
+    expect(r.status).toBe(1);
+    for (const re of lines) expect(r.stdout).toMatch(re);
+    expect(r.stdout).not.toContain('PUBLIC_SAFETY: ok');
+    for (const w of words) expect(r.all).not.toContain(w);
+  };
+  const long = words.join('-');
+  const drive = 'see ' + '/home/user/.capy/' + 'drive/x/y.md\n';
+  expect(push(clean, 'refs/heads/' + words.slice(0, 26).join('-')).status).toBe(0);
+  refused(push(clean, 'refs/heads/' + long), /^PS-PRIVATE-SHINGLE ref#/m);
+  expect(push(l.commit({ ['docs/' + words.slice(0, 26).join('-') + '.md']: 'x\n' })).status).toBe(0);
+  l.g('reset', '-q', '--hard', clean);
+  refused(push(l.commit({ ['docs/' + long + '.md']: drive })), /^PS-PRIVATE-SHINGLE obj:/m, /^PS-DRIVE-PATH obj:/m);
+  l.g('reset', '-q', '--hard', clean);
+  const box = join(l.root, 'box');
+  mkdirSync(box);
+  writeFileSync(join(box, long + '.md'), drive);
+  writeFileSync(join(box, 'a'), 'x\n');
+  const tar = spawnSync('tar', ['-czf', '-', '-C', box, 'a', long + '.md'], { env: scrubbedEnv(HOME), maxBuffer: 2 ** 24 }).stdout;
+  const boxed = l.commit({ 'tests/fixtures/box.tar.gz': tar });
+  refused(push(boxed), /^PS-PRIVATE-SHINGLE tests\/fixtures\/box\.tar\.gz:2 /m, /^PS-DRIVE-PATH tests\/fixtures\/box\.tar\.gz:1 /m);
+  const json = check(['--base', l.base, '--head', boxed, '--json', '--private-pack', files.pack, '--pin', files.pin], { cwd: l.dir });
+  expect(json.status).toBe(1);
+  expect([...new Set(JSON.parse(json.stdout).findings.map((f: { code: string }) => f.code))].sort()).toEqual(['PS-DRIVE-PATH', 'PS-PRIVATE-SHINGLE']);
+  for (const w of words) expect(json.all).not.toContain(w);
+}, 120_000);
+
 test('the wrapper refuses on exit 2, a missing bun, a kill and a malformed or missing receipt, and allows a full receipt', () => {
   const dir = join(tmp, 'wrapper');
   const sha = 'c'.repeat(40);
