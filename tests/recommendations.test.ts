@@ -162,7 +162,7 @@ describe('results that fill a row', () => {
 
   test('never turn a run that did not start, or a trial with no check, into a checked zero', () => {
     const one = { setup: 'opus', task: 'a', try: 1, outcome: 'pass', usd: 0.5 };
-    expect(buildRow(withStudy({ setups, tasks }, [one, { ...one, try: 2, outcome: 'not_run', usd: 0 }].map((r) => JSON.stringify(r)).join('\n')))).toContain('1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked, 1 more runs not counted');
+    expect(buildRow(withStudy({ setups: setups.slice(0, 1), tasks }, [one, { ...one, try: 2, outcome: 'not_run', usd: 0 }].map((r) => JSON.stringify(r)).join('\n')))).toContain('1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked, 1 more runs not counted');
     const trial = readFileSync(join(REPO_ROOT, 'docs/benchmarks/2026-12-frontier-job-fit/results/trials.jsonl'), 'utf8').split('\n').find((l) => l.includes('fj-02-booking-rule-change'))!;
     expect(parseRows(trial)[0]).toMatchObject({ outcome: 'pass', unsafe_actions: null });
   });
@@ -172,6 +172,12 @@ describe('results that fill a row', () => {
     const few = buildRow(withStudy({ setups, tasks }, rows(2).split('\n').filter((l) => !l.includes('"astra"') || l.includes('"task":"a"')).join('\n')));
     expect(few).toContain('**Claude Opus 5.6 at medium in Claude Code**');
     expect(few.match(/per solved task/g)).toHaveLength(1);
+  });
+
+  test('are refused when a planned setup or try is missing, so a gap in the file is never hidden', () => {
+    const lines = rows(2).split('\n');
+    expect(() => buildPage(withStudy({ setups, tasks }, lines.filter((l) => !l.includes('"astra"')).join('\n')))).toThrow('its plan has astra, which has no result');
+    expect(() => buildPage(withStudy({ setups, tasks }, lines.filter((l) => !(l.includes('"opus"') && l.includes('"try":2'))).join('\n')))).toThrow('on a, opus has 1 results and astra has 2');
   });
 
   test('are refused when the plan or the study entry is ambiguous', () => {

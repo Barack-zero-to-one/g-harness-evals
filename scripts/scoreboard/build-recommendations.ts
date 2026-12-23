@@ -122,9 +122,16 @@ function studyEvidence(root: string, s: StudyRef): Map<string, JobEvidence> {
     const twice = ids.find((x, i) => ids.indexOf(x) !== i);
     if (twice) bad(`its plan has ${twice} twice`);
   }
+  const checked = checkRows(rows, plan.setups);
+  const absent = plan.setups.find((x) => !checked.some((r) => r.setup === x.id));
+  if (absent) bad(`its plan has ${absent.id}, which has no result; record a run that never happened as not_run`);
+  for (const [task, mine] of Map.groupBy(checked, (r) => r.task)) {
+    const tries = [...Map.groupBy(mine, (r) => r.setup)].map(([id, rs]) => ({ id, n: rs.length })).sort((a, b) => a.n - b.n);
+    if (tries[0]!.n !== tries.at(-1)!.n) bad(`on ${task}, ${tries[0]!.id} has ${tries[0]!.n} results and ${tries.at(-1)!.id} has ${tries.at(-1)!.n}; record a run that never happened as not_run`);
+  }
   const out = new Map(Object.entries(s.left_out ?? {}));
   for (const [id, why] of out) if (!why.trim() || !plan.tasks.some((t) => t.id === id)) bad(`left_out names ${id}, which needs a reason and has to be in its plan`);
-  const byJob = toRuns(plan, checkRows(rows, plan.setups).filter((r) => !out.has(r.task)));
+  const byJob = toRuns(plan, checked.filter((r) => !out.has(r.task)));
   for (const job of Object.keys(s.notes ?? {})) if (!byJob.has(job)) bad(`notes names job ${job}, which it has no results for`);
   return new Map([...byJob].map(([job, runs]) => {
     const mine = plan.tasks.filter((t) => t.job === job);
