@@ -763,6 +763,9 @@ describe('ideal-harness planted-bug selftest & runner helpers', () => {
     expect(anth.providerArg).toBe('anthropic');
     expect(anth.modelArg).toBe('claude-opus-5-5');
     expect(JSON.stringify(anth.json)).toContain('supportsMidConvoEffort');
+    const newer = (buildPiModelsJson('anthropic:claude-opus-5-6', 'http://host.docker.internal:9999/s0', 16384).json.providers as any).anthropic;
+    expect(newer.modelOverrides).toBeUndefined();
+    expect(newer.models).toEqual([expect.objectContaining({ id: 'claude-opus-5-6', maxTokens: 16384, compat: expect.objectContaining({ forceAdaptiveThinking: true, supportsMidConvoEffort: false }) })]);
 
     const goog = buildPiModelsJson('google:gemini-4-neon', 'http://host.docker.internal:9999/s1', 24576);
     expect(goog.providerArg).toBe('ideal-google');

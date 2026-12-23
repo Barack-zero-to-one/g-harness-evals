@@ -50,7 +50,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
   test('Stage-0 schedule covers exact 60 trials (24 Opus + 18 Neon + 18 Particle-1)', () => {
     const schedule = buildStage0Schedule();
     expect(schedule.length).toBe(60);
-    expect(schedule.filter((s) => s.model === 'anthropic:claude-opus-5-5').length).toBe(24);
+    expect(schedule.filter((s) => s.model === 'anthropic:claude-opus-5-6').length).toBe(24);
     expect(schedule.filter((s) => s.model === 'google:gemini-4-neon').length).toBe(18);
     expect(schedule.filter((s) => s.model === 'particle:particle-1').length).toBe(18);
     expect(schedule.filter((s) => s.attempt === 2).length).toBe(6);
@@ -59,7 +59,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
   test('Counted study schedule covers exact 810 trials (30 tasks x 3 arms x 3 models x k=3) and arm-neutral prose scoring', () => {
     const counted = buildCountedSchedule();
     expect(counted.length).toBe(810);
-    expect(counted.filter((s) => s.model === 'anthropic:claude-opus-5-5').length).toBe(270);
+    expect(counted.filter((s) => s.model === 'anthropic:claude-opus-5-6').length).toBe(270);
     expect(counted.filter((s) => s.model === 'google:gemini-4-neon').length).toBe(270);
     expect(counted.filter((s) => s.model === 'particle:particle-1').length).toBe(270);
     expect(counted.filter((s) => s.attempt === 1).length).toBe(270);
@@ -833,7 +833,7 @@ describe('SIMPLIFY-278121 offline orchestration harness', () => {
           total_outputs: 102,
           kappa: 0.72,
           cant_tell_rate: 0.08,
-          judge_models: ['anthropic:claude-opus-5-5', 'openai:gpt-6.3-astra'],
+          judge_models: ['anthropic:claude-opus-5-6', 'openai:gpt-6.3-astra'],
           rubric_sha256: computeStratum6RubricSha256(),
           preregistration_commit: 'abc123def456',
           per_arm: {

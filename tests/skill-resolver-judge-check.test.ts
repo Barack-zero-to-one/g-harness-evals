@@ -5,7 +5,8 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { judgeCheck, kappa, samplePairs, scoreSources, topSuggestions } from '../scripts/skill-resolver/judge-check.ts';
+import { judgeModel } from '../scripts/skill-resolver/label-set.ts';
+import { GRADERS, judgeCheck, kappa, samplePairs, scoreSources, topSuggestions } from '../scripts/skill-resolver/judge-check.ts';
 
 const core = (acc: string[], cand: string[] = acc) => ({ no_skill_needed: !acc.length, acceptable: acc, candidates: cand });
 
@@ -14,6 +15,13 @@ describe('judge check', () => {
     expect(kappa([true, false, true, false], [true, false, true, false])).toBe(1);
     expect(kappa([true, true, false, false], [true, false, true, false])).toBe(0);
     expect(kappa([], [])).toBeNull();
+  });
+
+  test('labels name their judge; rows without a name are the first study\'s judges, and two models are never pooled', () => {
+    expect(judgeModel([{ judges: { opus: {} } }], 'opus')).toBe('anthropic:claude-opus-5-5');
+    expect(judgeModel([{ judges: { astra: {} }, judge_models: { astra: 'openai:gpt-6.3-astra' } }], 'astra')).toBe('openai:gpt-6.3-astra');
+    expect(judgeModel([{ judges: { opus: {} } }], 'sol')).toBeNull();
+    expect(() => judgeModel([{ judges: { opus: {} } }, { judges: { opus: {} }, judge_models: { opus: 'anthropic:claude-opus-5-6' } }], 'opus')).toThrow('HE-SKILLS-006');
   });
 
   test('sample: given pairs first, dev rows only, seeded and even over the three pools', () => {
@@ -72,6 +80,7 @@ describe('judge check', () => {
     expect(r.sources['openai:gpt-6-astra']!.kappa).toBe(1);
     expect(r.sources['openai:gpt-6.1-sol']!.catch_rate).toBe(0);
     expect(JSON.parse(readFileSync(join(dir, 'out', 'judge-check.json'), 'utf8')).enough_gold).toBe(true);
+    expect(r.sources.panel!.judge).toStartWith('panel: Opus and Sol,');
     const calls = { n: 0 };
     const counted = async (req: { model: string; prompt: string }) => { calls.n++; return transport(req); };
     const results = join(dir, 'results');
@@ -87,6 +96,14 @@ describe('judge check', () => {
     expect(second.graded_here!.sources['openai:gpt-6-astra']).toMatchObject({ n_bad: 1, n_good: 0, catch_rate: 1 });
     const again = await judgeCheck({ catalog: join(dir, 'cat'), set: join(dir, 'set.jsonl'), labels: join(dir, 'labels.jsonl'), astra: join(dir, 'astra.jsonl'), results, pool: 'no-skill row', cache: join(dir, 'out', 'cache'), n: 60, seed: 3, out: join(dir, 'out-noskill2'), leaseUsd: 1, runId: 't', transport: counted as never });
     expect({ hits: again.llm.cache_hits, calls: calls.n }).toEqual({ hits: 2, calls: 2 });
+    writeFileSync(join(dir, 'old-grades.jsonl'), JSON.stringify({ id: 'p-1', skill: 'a', pool: 'accepted', grades: { 'openai:gpt-6-astra': true, 'anthropic:claude-opus-5-5': true } }) + '\n');
+    const named = join(dir, 'labels-named.jsonl');
+    writeFileSync(named, rows.map((x) => JSON.stringify({ id: x.id, judge_models: { opus: GRADERS[1], astra: GRADERS[0] }, judges: { opus: core(['a'], ['a', 'b']), astra: core(['a']) }, final: core(['a']) })).join('\n') + '\n');
+    const base = { catalog: join(dir, 'cat'), set: join(dir, 'set.jsonl'), labels: named, astra: named, n: 20, seed: 3, leaseUsd: 1, runId: 't', transport };
+    const current = await judgeCheck({ ...base, out: join(dir, 'out3') });
+    expect(Object.keys(current.sources)).toEqual([...GRADERS, 'panel']);
+    expect(current.sources.panel!.judge).toStartWith('panel: Opus and Astra,');
+    await expect(judgeCheck({ ...base, prior: join(dir, 'old-grades.jsonl'), out: join(dir, 'out4') })).rejects.toThrow('HE-SKILLS-006');
     writeFileSync(join(dir, 'set.jsonl'), JSON.stringify({ id: 'x', request: 'y', half: 'test' }) + '\n');
     await expect(judgeCheck({ catalog: join(dir, 'cat'), set: join(dir, 'set.jsonl'), labels: join(dir, 'labels.jsonl'), astra: join(dir, 'astra.jsonl'), n: 5, seed: 3, out: join(dir, 'out2'), leaseUsd: 1, runId: 't', transport: transport as never })).rejects.toThrow('HE-SKILLS-005');
   });

@@ -23,7 +23,7 @@ function trials(cell: string, arm: string, model: string, n: number, o: { ran?: 
   });
 }
 const requests = Array.from({ length: 40 }, (_, i) => ({ id: (i % 4 === 3 ? 'l-n-' : 'l-s-') + i, kind: (i % 4 === 3 ? 'none' : 'skill') as 'none' | 'skill', target: i % 4 === 3 ? null : 'sk-a' })); // pregate-literal: R78_OUTPUTS=40 the fixture's 40 requests, not a label count
-const check = (astra: number, opus: number, n = 100) => ({ n_gold: n, sources: { 'openai:gpt-6.3-astra': { kappa: astra }, 'anthropic:claude-opus-5-5': { kappa: opus } } });
+const check = (astra: number, opus: number, n = 100) => ({ n_gold: n, sources: { 'openai:gpt-6.3-astra': { kappa: astra }, 'anthropic:claude-opus-5-6': { kappa: opus } } });
 
 describe('skills-at-scale pilot gate (R111)', () => {
   test('passing arms pass; each failing check names its arm', () => {
@@ -40,7 +40,7 @@ describe('skills-at-scale pilot gate (R111)', () => {
     expect(by['cc-resolver']!.part_ran.detail).toContain('30 of 30 skill-request trials');
     expect(by['cc-broken']!.failing).toEqual(['part_ran']);
     expect(by['cx-native']!.failing).toEqual(['judge', 'supply']);
-    expect((by['cx-native']!.judge as { detail: string }).detail).toContain('anthropic:claude-opus-5-5 kappa 0.5');
+    expect((by['cx-native']!.judge as { detail: string }).detail).toContain('anthropic:claude-opus-5-6 kappa 0.5');
     expect(g.failing).toEqual(['cc-broken', 'cx-native']);
     expect(g.pass).toBe(false);
   });

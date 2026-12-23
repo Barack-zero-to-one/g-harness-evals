@@ -6,7 +6,7 @@ Run offline receipt verification without API keys, test a harness adapter locall
 
 - `git`, [Bun](https://bun.sh/) `1.4.3+`, and `python3` (for link checks and Python verification recipes).
 - No API keys are needed for offline verification (`bun run verify`), repository checks, or local `--mock` runs.
-- Live `quick-eval` runs accept `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY` (selected via `--model <provider:model>`, default `anthropic:claude-opus-5-5`) and enforce a hard `--cap` dollar limit through the local SQLite budget ledger. Keep OpenAI Chat Completions requests at `n=1` (see [docs/test-your-harness.md](test-your-harness.md)).
+- Live `quick-eval` runs accept `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY` (selected via `--model <provider:model>`, default `anthropic:claude-opus-5-6`) and enforce a hard `--cap` dollar limit through the local SQLite budget ledger. Keep OpenAI Chat Completions requests at `n=1` (see [docs/test-your-harness.md](test-your-harness.md)).
 - Full container replication via [docs/replicate.md](replicate.md) requires Linux `x86_64`, Docker, and 20 GB free disk space.
 
 ## 1. Verify published findings offline ($0, no API keys)

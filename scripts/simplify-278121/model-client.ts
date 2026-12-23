@@ -3,7 +3,7 @@
  * routed strictly through runner/proxy/metering-proxy.ts in lease mode.
  *
  * Supports all R54 frontier models & cross-family judges:
- *   - anthropic:claude-opus-5-5  (Messages API, output_config.effort=high/low, ephemeral prompt caching)
+ *   - anthropic:claude-opus-5-6  (Messages API, output_config.effort=high/low, ephemeral prompt caching)
  *   - google:gemini-4-neon       (native generateContent, explicit 24,576 maxOutputTokens, thinkingLevel=high)
  *   - particle:particle-1        (direct Particle Chat Completions API, HE-MODEL-002 classification)
  *   - openai:gpt-6.3-astra       (Responses API, store=false, reasoning.effort=low, strict judge tool)
@@ -593,8 +593,8 @@ export function selectCrossFamilyJudge(workerModelId: string): ParsedModelId {
   if (workerModelId.startsWith('anthropic:')) {
     return parseModelId('openai:gpt-6.3-astra');
   }
-  // Gemini 4 Neon & Particle-1 rows judged by Claude Opus 5.5 (cross-family; Google never judges Google)
-  return parseModelId('anthropic:claude-opus-5-5');
+  // Gemini 4 Neon & Particle-1 rows judged by Claude Opus 5.6 (cross-family; Google never judges Google)
+  return parseModelId('anthropic:claude-opus-5-6');
 }
 
 const JUDGE_TOOL: ToolDefinition = {

@@ -15,24 +15,24 @@
 // rejected, and the resolver's top suggestion on rows every label source calls no_skill_needed. The suggestions come from the
 // pilot's trial records under --results (each trial's logs/skill-resolver/status.ndjson, pushed blocks and shadow logs alike:
 // suggestions[0] of every status line), deduplicated by (request, skill); without --results that pool is empty, because the
-// labels carry no candidates on no_skill_needed rows. Two graders, openai:gpt-6-astra and
-// anthropic:claude-opus-5-5 (Garry's R78 amendment, "Use Astra vs opus"), each see the request and that one SKILL.md
+// labels carry no candidates on no_skill_needed rows. Two graders, openai:gpt-6.3-astra and
+// anthropic:claude-opus-5-6 (Garry's R78 amendment, "Use Astra vs opus"), each see the request and that one SKILL.md
 // (first 8,000 characters) and answer whether opening it is correct. A pair is gold only when both agree. Each label source
-// (the Astra labels, the Opus labels, the Sol labels and the panel final) is then scored against gold: catch rate (gold-bad
-// pairs the source rejects), false-fail rate (gold-good pairs it rejects) and Cohen's kappa. The graders are the same models
-// as two label sources, with a different prompt (one skill, its full body, no catalog listing); the report says so.
+// (the Astra labels, the Opus labels, the Sol labels in files that have them, and the panel final), under the model that wrote it, is then scored against gold: catch rate (gold-bad
+// pairs the source rejects), false-fail rate (gold-good pairs it rejects) and Cohen's kappa. The graders use a different
+// prompt (one skill, its full body, no catalog listing); when they are the same models as two label sources, the note says so.
 // Calls go through the metering proxy under a lease (scripts/v03/llm.ts) and responses are cached (<out>/cache, or --cache).
 // --pool grades one pool only, the whole pool whatever --n says; --prior adds an earlier pass's grades.jsonl to the gold the
-// label sources are scored on (pairs graded again here replace theirs), and graded_here scores this pass's pairs alone.
+// label sources are scored on (pairs graded again here replace theirs; grades by other models are refused), and graded_here scores this pass's pairs alone.
 // Output: <out>/judge-check.json (the shape analyze.ts --judge-check reads) and <out>/grades.jsonl.
 
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLlm, LlmError, type Llm, type ModelId, type Transport } from '../v03/llm.ts';
-import { parseJson } from './label-set.ts';
+import { judgeModel, parseJson } from './label-set.ts';
 
-export const GRADERS: ModelId[] = ['openai:gpt-6-astra', 'anthropic:claude-opus-5-5'];
+export const GRADERS: ModelId[] = ['openai:gpt-6.3-astra', 'anthropic:claude-opus-5-6'];
 export const MIN_GOLD = 40;
 type Core = { no_skill_needed: boolean; acceptable: string[]; candidates?: string[] };
 export type Pair = { id: string; skill: string; pool: string };
@@ -143,10 +143,13 @@ export async function judgeCheck(o: { catalog: string; set: string; labels: stri
   const req = new Map(rows.map((r) => [r.id, r.request]));
   const labels = readJsonl(o.labels), astra = readJsonl(o.astra);
   const pick = (rs: any[], f: (r: any) => any) => new Map(rs.filter((r) => f(r)).map((r) => [r.id as string, f(r) as Core]));
-  const sources: Sources = {
-    'openai:gpt-6-astra': pick(astra, (r) => r.judges?.astra), 'anthropic:claude-opus-5-5': pick(labels, (r) => r.judges?.opus),
-    'openai:gpt-6.1-sol': pick(labels, (r) => r.judges?.sol), panel: pick(labels, (r) => r.final),
-  };
+  const sources: Sources = Object.fromEntries([
+    ...([[astra, 'astra'], [labels, 'opus'], [labels, 'sol']] as const).flatMap(([rs, j]) => { const m = judgeModel(rs, j); return m ? [[m, pick(rs, (r) => r.judges?.[j])] as const] : []; }),
+    ['panel', pick(labels, (r) => r.final)] as const,
+  ]);
+  const prior0 = o.prior ? (readJsonl(o.prior) as Array<Pair & { grades: Record<string, boolean | null> }>) : [];
+  const others = [...new Set(prior0.flatMap((g) => Object.keys(g.grades)))].filter((m) => !(GRADERS as string[]).includes(m)).sort();
+  if (others.length) throw new Error('HE-SKILLS-006 ' + o.prior + ' was graded by ' + others.join(', ') + ', not by ' + GRADERS.join(' and ') + '; grades from different models are never pooled');
   const given = o.pairs ? (readJsonl(o.pairs) as Array<{ id: string; skill: string }>) : [];
   const pairs = samplePairs({ dev: new Set(req.keys()), sources, given, suggested: o.results ? topSuggestions(o.results) : [], n: o.n, seed: o.seed, pool: o.pool });
   const body = (s: string) => readFileSync(join(o.catalog, 'skills', s, 'SKILL.md'), 'utf8').slice(0, 8000);
@@ -169,15 +172,16 @@ export async function judgeCheck(o: { catalog: string; set: string; labels: stri
   const stats = await llm.close();
   grades.sort((a, b) => (a.id + a.skill).localeCompare(b.id + b.skill));
   const here = new Set(grades.map((g) => g.id + '|' + g.skill));
-  const prior = o.prior ? (readJsonl(o.prior) as typeof grades).filter((g) => !here.has(g.id + '|' + g.skill)) : [];
+  const prior = prior0.filter((g) => !here.has(g.id + '|' + g.skill));
   const goldOf = (gs: typeof grades) => gs.filter((g) => GRADERS.every((m) => g.grades[m] !== null) && g.grades[GRADERS[0]!] === g.grades[GRADERS[1]!]).map((g) => ({ ...g, good: g.grades[GRADERS[0]!] === true }));
   const both = [...prior, ...grades].filter((g) => GRADERS.every((m) => g.grades[m] !== null));
   const gold = goldOf([...prior, ...grades]);
-  const judges = { panel: 'panel: Opus and Sol, a third Opus pass where they disagreed (label-set.ts)' };
+  const seats = ({ opus: 'Opus', sol: 'Sol', astra: 'Astra' }) as Record<string, string>;
+  const judges = { panel: 'panel: ' + Object.keys(seats).filter((j) => labels.some((r) => r.judges?.[j])).map((j) => seats[j]).join(' and ') + ', a third Opus pass where they disagreed (label-set.ts)' };
   const hereGold = goldOf(grades);
   const result = {
     schema: 'he-skill-resolver-judge-check/1', graders: GRADERS, grader_prompt_sha256: createHash('sha256').update(SYSTEM).digest('hex'),
-    note: 'gold = pairs both graders agree on; the graders are the same models as two label sources, with a different prompt (one skill, its full SKILL.md, no catalog listing)',
+    note: 'gold = pairs both graders agree on; the graders ' + (GRADERS.every((m) => m in sources) ? 'are the same models as two label sources, with' : 'use') + ' a different prompt (one skill, its full SKILL.md, no catalog listing)',
     set: o.set, seed: o.seed, n_pairs: pairs.length, pools: Object.fromEntries(POOLS.map((k) => [k, pairs.filter((p) => p.pool === k).length])),
     ...(o.pool ? { pool_only: o.pool } : {}), ...(o.prior ? { prior: { file: o.prior, n_pairs: prior.length } } : {}),
     n_both_graded: both.length, grader_kappa: kappa(both.map((g) => g.grades[GRADERS[0]!]!), both.map((g) => g.grades[GRADERS[1]!]!)),

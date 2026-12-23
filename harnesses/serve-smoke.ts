@@ -22,7 +22,7 @@
 //   --trial-id ID      HE_TRIAL_ID; names the output directory
 //   --base-url URL     HE_MODEL_BASE_URL (default http://host.docker.internal:8787/anthropic)
 //   --api-key TOKEN    HE_MODEL_API_KEY (the per-trial dummy token; default trial-token:<trial-id>)
-//   --model NAME       HE_MODEL_NAME (default claude-sonnet-5-5)
+//   --model NAME       HE_MODEL_NAME (default claude-sonnet-5-6)
 //   --budget S         per-turn time_budget_s (default 300)
 //   --port N           world port on the docker bridge gateway (default 8791)
 //   --actors A,B       the two members (default dana-okafor,hollis-mbeki)
@@ -59,7 +59,7 @@ const image = arg('image', `harness-eval/${harness.replace(/^_/, '')}:dev`)!;
 const fakeUpstream = process.argv.includes('--fake-upstream');
 let baseUrl = arg('base-url', 'http://host.docker.internal:8787/anthropic')!;
 const apiKey = arg('api-key', `trial-token:${trialId}`)!;
-const model = arg('model', 'claude-sonnet-5-5')!;
+const model = arg('model', 'claude-sonnet-5-6')!;
 const budget = Number(arg('budget', '300'));
 const port = Number(arg('port', '8791'));
 const turnsWanted = Number(arg('turns', '3'));

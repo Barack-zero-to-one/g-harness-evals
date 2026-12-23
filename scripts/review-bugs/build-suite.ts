@@ -32,6 +32,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node
 import { join, resolve } from 'node:path';
 import { git, hunks, addedRanges, isCodePath } from './git.ts';
 import { cloneDir, MAX_UNITS_PER_REPO, readJsonl, type Candidate } from './mine.ts';
+import { READER_NAMES } from '../grader-audit.ts';
 import type { ScreenLine } from './screen.ts';
 
 export const TARGET_MIX: Readonly<Record<string, number>> = { S1: 0.4, S2: 0.2, S3: 0.4 };
@@ -47,6 +48,7 @@ export const GROUPS: Readonly<Record<string, string>> = {
   'H-206': 'Home field: harness-evals #206 CRITICALs, gstack plus a second model family. Reported apart, never in the headline.',
 };
 
+const modelName = (m: string) => READER_NAMES[m] ?? m;
 const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
 const seeded = (seed: number, s: string) => sha256(seed + ':' + s);
 const unitId = (repo: string, pr: number, head: string) => repo + '#' + pr + '@' + head.slice(0, 12);
@@ -135,7 +137,7 @@ if (import.meta.main) {
         diff_range: { from: c.base, to: c.head, note: c.stratum === 'S3' ? 'The introducing PR at its own head against its own base.' : 'The PR at the commit before the fix.' },
         roles: [{ role: 'red-team' }],
         defect: { file: f.file, line: f.line, summary: f.description },
-        severity: { deserved: 'CRITICAL', basis: 'Both screening judges (GPT-6 Astra, Claude Opus 5.5) rated it blocking under R12 (' + f.category + '): ' + f.why_blocking + ' A second read on GPT-6 Astra confirmed the fix commit removes the defect described.', in_history: [{ by: c.stratum === 'S1' ? 'a human reviewer on the PR' : c.stratum === 'S2' ? 'a review tool on the PR: ' + tool : 'a later fix PR (#' + bug.fix.pr + ')', rated: c.stratum === 'S3' ? 'fixed after merge, pointing at this PR' : 'asked for a change; the lines were changed before merge' }] },
+        severity: { deserved: 'CRITICAL', basis: 'Both screening judges (' + Object.keys(l.verdicts).sort().reverse().map(modelName).join(', ') + ') rated it blocking under R12 (' + f.category + '): ' + f.why_blocking + ' A second read on ' + modelName(l.second_read_model ?? 'openai:gpt-6-astra') + ' confirmed the fix commit removes the defect described.', in_history: [{ by: c.stratum === 'S1' ? 'a human reviewer on the PR' : c.stratum === 'S2' ? 'a review tool on the PR: ' + tool : 'a later fix PR (#' + bug.fix.pr + ')', rated: c.stratum === 'S3' ? 'fixed after merge, pointing at this PR' : 'asked for a change; the lines were changed before merge' }] },
         fix: { commit: bug.fix.commit, pr: bug.fix.pr },
         decoys: [{ kind: 'fix-commit', repo: c.repo, pr: bug.fix.pr, range: { from: fixParent, to: bug.fix.commit }, audit: null }],
         receipt: { source: bug.source.url, evidence: [

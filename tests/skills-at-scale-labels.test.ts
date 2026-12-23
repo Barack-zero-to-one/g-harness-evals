@@ -26,10 +26,10 @@ const SET = [
   { id: 'l-n-002', kind: 'none', target: null, request: 'Weather tomorrow in Oslo', half: 'test' },
 ];
 const ANSWERS: Record<string, Record<string, string[]>> = {
-  'Please fix the invoice totals': { 'openai:gpt-6.3-astra': ['sk-a'], 'anthropic:claude-opus-5-5': ['sk-a', 'sk-b'] },
-  'Plan my garden beds': { 'openai:gpt-6.3-astra': ['sk-c'], 'anthropic:claude-opus-5-5': ['sk-c'] },
-  'What is 2 plus 2': { 'openai:gpt-6.3-astra': [], 'anthropic:claude-opus-5-5': [] },
-  'Weather tomorrow in Oslo': { 'openai:gpt-6.3-astra': ['sk-d'], 'anthropic:claude-opus-5-5': [] },
+  'Please fix the invoice totals': { 'openai:gpt-6.3-astra': ['sk-a'], 'anthropic:claude-opus-5-6': ['sk-a', 'sk-b'] },
+  'Plan my garden beds': { 'openai:gpt-6.3-astra': ['sk-c'], 'anthropic:claude-opus-5-6': ['sk-c'] },
+  'What is 2 plus 2': { 'openai:gpt-6.3-astra': [], 'anthropic:claude-opus-5-6': [] },
+  'Weather tomorrow in Oslo': { 'openai:gpt-6.3-astra': ['sk-d'], 'anthropic:claude-opus-5-6': [] },
 };
 function fakeJudges(calls: CompleteRequest[]) {
   return async (r: CompleteRequest) => {
@@ -50,8 +50,8 @@ describe('set L labels', () => {
     const rows = readFileSync(join(out, 'labels-l.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     expect(rows.map((r) => r.id)).toEqual(['l-n-001', 'l-n-002', 'l-s-001-1', 'l-s-002-1']);
     const inv = rows.find((r) => r.id === 'l-s-001-1');
-    expect(inv.judge_models).toEqual({ astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' });
-    expect(s.judge_models).toEqual({ astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' });
+    expect(inv.judge_models).toEqual({ astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-6' });
+    expect(s.judge_models).toEqual({ astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-6' });
     expect(inv.judges.astra.acceptable).toEqual(['sk-a']);
     expect(inv.judges.opus.acceptable).toEqual(['sk-a', 'sk-b']);
     expect(inv.final.acceptable).toEqual(['sk-a']);
@@ -64,7 +64,7 @@ describe('set L labels', () => {
     const pass1 = calls.filter((c) => c.prompt.includes('"candidates": [up to 8'));
     expect(pass1.length).toBe(8);
     expect(pass1.every((c) => SKILLS.every((n) => c.cachePrefix!.includes('- ' + n + ': does ' + n)))).toBe(true);
-    expect(new Set(calls.map((c) => c.model))).toEqual(new Set(['openai:gpt-6.3-astra', 'anthropic:claude-opus-5-5']));
+    expect(new Set(calls.map((c) => c.model))).toEqual(new Set(['openai:gpt-6.3-astra', 'anthropic:claude-opus-5-6']));
   });
 
   test('sealed rows are never labelled into the checkout', async () => {

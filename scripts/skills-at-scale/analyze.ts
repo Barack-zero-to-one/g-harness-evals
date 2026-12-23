@@ -119,8 +119,9 @@ export const PINS_HARNESSES = ['hermes', 'openclaw', 'pi'];
 export const KAPPA_MIN = 0.6;
 export const MIN_GOLD = 100;
 export const PLAN_MARGINS = { one_model: { wrong_skill: 0.045, no_skill_open: 0.045 }, two_models: { wrong_skill: 0.03, no_skill_open: 0.03 } };
-export const JUDGES = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
+export const JUDGES = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-6' } as const;
 const COMPATIBLE_ASTRA_JUDGES: ReadonlySet<string> = new Set([JUDGES.astra, 'openai:gpt-6.2-astra']);
+const COMPATIBLE_OPUS_JUDGES: ReadonlySet<string> = new Set([JUDGES.opus, 'anthropic:claude-opus-5-5']);
 export const PLANNED_EFFECT = { one_model: 0.089, two_models: 0.063 };
 export const INTERIM_SEED = 'harn-107-interim-v1';
 
@@ -483,10 +484,10 @@ export function analyze(o: { trials: ScaleTrial[]; requests: Request[]; labels: 
     }
     const labelAstra = astraSeat.models.size === 1 ? [...astraSeat.models][0]! : null;
     const labelOpus = opusSeat.models.size === 1 ? [...opusSeat.models][0]! : null;
-    const opusKey = labelOpus ?? JUDGES.opus;
-    // Recorded label provenance must match the calibration receipt; unversioned historical runs (e.g. 2026-11-skills-at-scale) fall back strictly to GPT-6.2 Astra and never certify against a GPT-6.3 receipt.
+    // Recorded label provenance must match the calibration receipt; unversioned historical runs (e.g. 2026-11-skills-at-scale) fall back strictly to GPT-6.2 Astra and Opus 5.5 and never certify against a newer judge's receipt.
     const astraKey = labelAstra ?? 'openai:gpt-6.2-astra';
-    if (!COMPATIBLE_ASTRA_JUDGES.has(astraKey) || opusKey !== JUDGES.opus) {
+    const opusKey = labelOpus ?? 'anthropic:claude-opus-5-5';
+    if (!COMPATIBLE_ASTRA_JUDGES.has(astraKey) || !COMPATIBLE_OPUS_JUDGES.has(opusKey)) {
       return { ok: false, keys: [astraKey, opusKey] as [string, string], mismatch: 'label judge_models (' + astraKey + ', ' + opusKey + ') do not match supported cross-family judges' };
     }
     const ok = !!o.judgeCheck && o.judgeCheck.n_gold >= MIN_GOLD && [astraKey, opusKey].every((j) => (o.judgeCheck!.sources[j]?.kappa ?? -1) >= KAPPA_MIN);

@@ -206,6 +206,14 @@ describe('skills-at-scale analysis', () => {
     expect(done.per_rung[0]!.outcomes.opened_right_skill.n_better).toBe(1);
     expect(analyze({ ...base, places: placesFor('claude-code'), trials: ts, queue, judgeCheck: { ...judgeCheck, n_gold: 99 } }).status.final).toBe(false);
 
+    // The current judges, Opus 5.6 included, pass against their own check and not against an Opus 5.5 one; labels from both are refused.
+    const with56 = (jm: (i: number) => string) => LABELS.map((l, i) => ({ ...l, judge_models: { astra: 'openai:gpt-6.3-astra', opus: jm(i) } }));
+    const check56 = { n_gold: 100, sources: { 'openai:gpt-6.3-astra': { kappa: 0.72 }, 'anthropic:claude-opus-5-6': { kappa: 0.65 } } };
+    const status = (labels: LabelRow[], jc: typeof judgeCheck | typeof check56) => (analyze({ ...base, labels, places: placesFor('claude-code'), trials: ts, judgeCheck: jc, queue: [], interim, flagged: [] }).status.judge_check as { passed: boolean }).passed;
+    expect(status(with56(() => 'anthropic:claude-opus-5-6'), check56)).toBe(true);
+    expect(status(with56(() => 'anthropic:claude-opus-5-6'), judgeCheck)).toBe(false);
+    expect(status(with56((i) => (i ? 'anthropic:claude-opus-5-6' : 'anthropic:claude-opus-5-5')), check56)).toBe(false);
+
     // Labels marked GPT-6.2 Astra do NOT pass against a GPT-6.3 Astra judge check.
     const labels62 = LABELS.map((l) => ({ ...l, judge_models: { astra: 'openai:gpt-6.2-astra', opus: 'anthropic:claude-opus-5-5' } }));
     const mismatch = analyze({ ...base, labels: labels62, places: placesFor('claude-code'), trials: ts, judgeCheck, queue: [], interim, flagged: [] });

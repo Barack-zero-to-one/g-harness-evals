@@ -75,7 +75,7 @@ he_turn_wait() {
 : "${HE_WORKSPACE_DIR:=/workspace}"
 : "${HE_SESSION_STATE_DIR:=/harness-state}"
 : "${HE_LOG_DIR:?HE_LOG_DIR must be set}"
-: "${HE_MODEL_NAME:=claude-opus-5-5}"
+: "${HE_MODEL_NAME:=claude-opus-5-6}"
 : "${HE_TIME_BUDGET_S:=300}"
 : "${HE_TRIAL_ID:=unknown}"
 if [ "${HE_SESSION_SCOPE:-conversation}" != conversation ]; then echo "cursor adapter: HE_SESSION_SCOPE=${HE_SESSION_SCOPE} is not supported (only the openclaw adapter keys sessions per turn)" >&2; exit 2; fi

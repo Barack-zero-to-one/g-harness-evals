@@ -58,7 +58,7 @@ describe('a cell effort on the frontier Harbor path', () => {
   };
 
   test('Opus 5.6 renders on its four harnesses at every level, and the settings record names the level that runs', () => {
-    expect(loadPin().models[OPUS]).toMatchObject({ context_window: 1_000_000, max_output_tokens: 128_000, harnesses: ['claude-code', 'hermes', 'openclaw', 'pi'] });
+    expect(loadPin().models[OPUS]).toMatchObject({ context_window: 1_000_000, max_output_tokens: 128_000, harnesses: ['claude-code', 'cursor', 'hermes', 'openclaw', 'pi'] });
     for (const h of ['claude-code', 'hermes', 'openclaw', 'pi']) {
       expect(rendered(h, OPUS).settings.effort.requested).toBe('high');
       for (const level of ['low', 'medium', 'xhigh', 'max']) {

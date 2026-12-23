@@ -290,7 +290,7 @@ describe('plan.ts with the SWE-rebench task list', () => {
     expect(() => loadPlan(f)).toThrow(/not from the terminal-bench-2.1 source/);
   });
   test('refuses a Cursor cell, whose environment has only the Terminal-Bench 2.1 blocklist, on the SWE-rebench source', () => {
-    const f = prereg((p) => { p.cells[1].harness = 'cursor'; });
+    const f = prereg((p) => { p.cells[1].harness = 'cursor'; p.cells[1].model = 'anthropic:claude-opus-5-6'; });
     expect(() => loadPlan(f)).toThrow(/cell opus55-a: cursor runs in egress:CursorBlocklistDockerEnvironment, which has only the Terminal-Bench 2.1 blocklist.*the task list is the swe-rebench-07-2026 source/);
   });
 });

@@ -167,6 +167,10 @@ A `gbrain-install` cell asks a freshly set-up harness to install gbrain, then ch
 
 ## Changelog
 
+### 2026-12-23: Claude Sonnet 5.6
+
+`prices-2026-12-23.json` is `prices-2026-12-22.json` plus `anthropic:claude-sonnet-5-6` ($2 in, $10 out, $0.10 cache read, $2.50 cache write per million tokens, read from Anthropic's pricing page). `runner/proxy/effort-levels.json` lists its effort levels.
+
 ### 2026-12-22: Claude Opus 5.6, and a cell's own effort level
 
 `prices-2026-12-22.json` is `prices-2026-12-11.json` plus `anthropic:claude-opus-5-6` ($4 in, $20 out, $0.20 cache read, $5 cache write per million tokens, read from Anthropic's pricing page). `runner/proxy/effort-levels.json` lists the effort levels each provider documents for a model, and `requireEffort` refuses any other with HE-FRONTIER-017. The proxy now records Gemini's `xhigh` thinking level, which Google documents for Gemini 4 Neon; before, it was logged as an unrecognized value.

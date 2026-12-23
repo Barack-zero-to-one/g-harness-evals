@@ -67,7 +67,7 @@ he_turn_wait() {
 # is unset before Hermes starts.
 [ "${HE_INSTALL_MODE:-}" != 1 ] || HE_MODEL_API_KEY=install-mode-reads-HE_MODEL_API_KEY_FILE
 : "${HE_MODEL_API_KEY:?HE_MODEL_API_KEY must be set}"
-: "${HE_MODEL_NAME:=claude-sonnet-5-5}"
+: "${HE_MODEL_NAME:=claude-sonnet-5-6}"
 : "${HE_TIME_BUDGET_S:=300}"
 : "${HE_TRIAL_ID:=unknown}"
 # HE_SESSION_SCOPE=turn (the per-turn session cell, docs/adapters.md) is only implemented by the OpenClaw adapter;
@@ -173,7 +173,7 @@ case "${HE_MODEL_BASE_URL%/}" in
 esac
 [ -e "$HERMES_HOME/config.yaml" ] || cp /opt/harness/config/config.yaml "$HERMES_HOME/config.yaml"
 # internal-task: while config.yaml is still exactly one of the templates, its model.default is set to the cell model, as --model
-# is on every turn, so no request names another model. The templates' default (claude-sonnet-5-5, gpt-6-luna) otherwise
+# is on every turn, so no request names another model. The templates' default (claude-sonnet-5-6, gpt-6-luna) otherwise
 # shows up in Hermes's metadata read GET /v1/models/<default> beside the one for the cell model (keyless capture,
 # 2026-10-31). Each template has exactly one "  default:" line. Any other config.yaml (one a home already had, or the gstack
 # overlay's copy with its approvals block) is left as it is.

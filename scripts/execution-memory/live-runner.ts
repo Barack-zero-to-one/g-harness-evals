@@ -209,7 +209,7 @@ export class MeteredAnthropicClient {
       ],
       messages: params.messages,
     };
-    // Note: claude-opus-5-5 deprecates `temperature`; omit unless explicitly supported.
+    // Note: Claude Opus 5.5 and later deprecate `temperature`; omit unless explicitly supported.
     if (params.tools && params.tools.length > 0) {
       // Cache fixed tool schema prefix too
       const cachedTools = params.tools.map((t, idx) =>
@@ -1320,7 +1320,7 @@ export async function runStage0Pilot(opts: {
     throw err;
   }
 
-  const model = opts.model ?? 'claude-opus-5-5';
+  const model = opts.model ?? 'claude-opus-5-6';
   const maxBudgetUsd = opts.maxBudgetUsd ?? 50.0; // Observational safety guard (R167)
   const client = new MeteredAnthropicClient({ model, maxBudgetUsd, apiLogPath });
   try {

@@ -26,7 +26,7 @@ done
 node -e 'const [log, home, key, ...a] = process.argv.slice(1); if (log) require("fs").appendFileSync(log, JSON.stringify({ args: a, home, key_set: key === "1" }) + "\n")' "${STUB_LOG:-}" "$HOME" "$([ -n "${CURSOR_API_KEY:+x}" ] && echo 1 || echo 0)" "${args[@]}"
 [ -n "$chat" ] || chat=$(node -e 'console.log(require("crypto").randomUUID())')
 case "$prompt" in *'[stub:unreachable]'*) echo "✗ Failed to reach the Cursor API. Check that your proxy (http://host.docker.internal:1/) is reachable." >&2; exit 1 ;; esac
-model='Claude Opus 5.5'
+model='Claude Opus 5.6'
 case "$prompt" in *'[stub:other-model]'*) model='Claude Sonnet 5.5' ;; esac
 printf '{"type":"system","subtype":"init","apiKeySource":"env","cwd":"%s","session_id":"%s","model":"%s","permissionMode":"default"}\n' "$PWD" "$chat" "$model"
 case "$prompt" in *'[stub:crash]'*) echo "Error: stub crash" >&2; exit 1 ;; esac

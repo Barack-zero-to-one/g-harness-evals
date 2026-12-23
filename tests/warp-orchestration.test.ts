@@ -304,7 +304,7 @@ describe('WARP-285329 orchestration topology eval harness ($0 offline)', () => {
   test('computes priced paid-expansion table from canonical active price table with $0 spent now', () => {
     const table = buildPaidExpansionTable();
     expect(table.billed_usd_spent_now).toBe(0);
-    expect(table.price_table.file).toBe('runner/pricing/prices-2026-12-22.json');
+    expect(table.price_table.file).toBe('runner/pricing/prices-2026-12-23.json');
     expect(table.families.length).toBe(3);
     for (const fam of table.families) {
       expect(fam.rows.length).toBe(6);

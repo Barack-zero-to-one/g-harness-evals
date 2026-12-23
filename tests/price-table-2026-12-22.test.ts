@@ -8,7 +8,7 @@ const RATES = { input: 4, output: 20, cache_read: 0.2, cache_write: 5 };
 
 describe('prices-2026-12-22', () => {
   test('keeps the previous header and rows except for the date and the Claude Opus 5.6 row', () => {
-    expect(PRICE_TABLE_FILE).toBe('prices-2026-12-22.json');
+    expect(['prices-2026-12-22.json', 'prices-2026-12-23.json']).toContain(PRICE_TABLE_FILE);
     // pregate-literal: PRICE_TABLE_FILE=prices-2026-12-11.json the new table is checked against the table it replaces
     const { date: _was, rows: beforeRows, ...beforeHeader } = read('prices-2026-12-11.json');
     const { date, rows, ...header } = read('prices-2026-12-22.json');

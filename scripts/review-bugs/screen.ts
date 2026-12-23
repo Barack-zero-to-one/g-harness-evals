@@ -4,7 +4,7 @@
 //   bun scripts/review-bugs/screen.ts --work <dir> --lease-usd 250 [--run-id review-bugs-screen-2026-11] [--limit <n>]
 //       [--concurrency 6] [--no-second-read] [--batch 100] [--stop-units 150] [--seed 2665]
 //
-// Each candidate bug in <work>/candidates.jsonl goes to GPT-6 Astra and to Claude Opus 5.5 as one structured call each
+// Each candidate bug in <work>/candidates.jsonl goes to GPT-6.3 Astra and to Claude Opus 5.6 as one structured call each
 // (scripts/failure-mining/llm.ts: Opus with the CREW.md judge settings, Astra with a strict schema, both with the fixed
 // prefix cached). The packet holds the unit's diff for the file, the file at the unit head around the named line, what
 // the source said (the review comment for S1 and S2, the fix PR's title and body for S3) and the fix's diff. Each judge
@@ -35,8 +35,9 @@ import { git } from './git.ts';
 import { rankUnits } from './build-suite.ts';
 import { cloneDir, MAX_UNITS_PER_REPO, readJsonl, type Bug, type Candidate } from './mine.ts';
 
-export const SCREEN_MODELS: readonly ModelId[] = ['openai:gpt-6-astra', 'anthropic:claude-opus-5-5'];
-export const SECOND_READ_MODEL: ModelId = 'openai:gpt-6-astra';
+const OPUS: ModelId = 'anthropic:claude-opus-5-6', ASTRA: ModelId = 'openai:gpt-6.3-astra';
+export const SCREEN_MODELS: readonly ModelId[] = [ASTRA, OPUS];
+export const SECOND_READ_MODEL: ModelId = ASTRA;
 export const TOOL = { name: 'record_screen', description: 'Record the screening verdict for this candidate bug.' };
 export const SECOND_TOOL = { name: 'record_second_read', description: 'Record whether the description matches the fix.' };
 const BACKOFF_MS = [2_000, 4_000, 8_000, 16_000, 32_000];
@@ -145,7 +146,10 @@ export interface ScreenRecord {
 export interface SecondRecord { fix_addresses_it: boolean; accurate: boolean; corrected_description: string | null; note: string }
 export interface ScreenLine {
   unit: string; bug: number; stratum: string; verdicts: Record<string, ScreenRecord | null>; kept: boolean;
-  second: SecondRecord | null; final: { file: string; line: number; description: string; why_blocking: string; category: string } | null; dropped: string | null;
+  second: SecondRecord | null;
+  /** The second read's model. Lines written before 2026-12-23 don't name it; theirs was GPT-6 Astra. */
+  second_read_model?: ModelId;
+  final: { file: string; line: number; description: string; why_blocking: string; category: string } | null; dropped: string | null;
 }
 
 export function validScreen(v: unknown): v is ScreenRecord {
@@ -203,6 +207,9 @@ export function fullRepos(lines: readonly ScreenLine[], units: readonly Candidat
   return new Set([...per].filter(([, n]) => n >= cap).map(([r]) => r));
 }
 
+/** The judges named in earlier lines that this screen does not use. */
+export const otherJudges = (lines: readonly ScreenLine[]): string[] => [...new Set(lines.flatMap((l) => Object.keys(l.verdicts)))].filter((m) => !(SCREEN_MODELS as readonly string[]).includes(m)).sort();
+
 /** A bug whose judge call failed is not written to screen.jsonl, so the next run asks again. */
 export const NO_RECORD = 'a judge returned no record';
 
@@ -216,7 +223,7 @@ export async function screenBug(llm: Llm, c: Candidate, b: number, dir: string, 
     verdicts[m] = (r.value as ScreenRecord) ?? null;
   }));
   const base = { unit: c.id, bug: b, stratum: c.stratum, verdicts };
-  const opus = verdicts['anthropic:claude-opus-5-5'] ?? null, astra = verdicts['openai:gpt-6-astra'] ?? null;
+  const opus = verdicts[OPUS] ?? null, astra = verdicts[ASTRA] ?? null;
   if (!opus || !astra) return { ...base, kept: false, second: null, final: null, dropped: NO_RECORD };
   if (!says(opus) || !says(astra)) return { ...base, kept: false, second: null, final: null, dropped: 'not blocking for both judges' };
   if (!secondRead) return { ...base, kept: true, second: null, final: null, dropped: null };
@@ -230,11 +237,11 @@ export async function screenBug(llm: Llm, c: Candidate, b: number, dir: string, 
   onUsage(SECOND_READ_MODEL, s.usage);
   const sr = (s.value as SecondRecord) ?? null;
   if (!sr) return { ...base, kept: false, second: null, final: null, dropped: 'the second read returned no record' };
-  if (!sr.fix_addresses_it) return { ...base, kept: false, second: sr, final: null, dropped: 'the second read found the fix does not address the description' };
+  if (!sr.fix_addresses_it) return { ...base, kept: false, second: sr, second_read_model: SECOND_READ_MODEL, final: null, dropped: 'the second read found the fix does not address the description' };
   const options = [sr.accurate ? opus.description : sr.corrected_description, astra.description].filter((d): d is string => !!d);
   const description = options.find((d) => sharedRuns(d, bug.source.text).length === 0);
-  if (!description) return { ...base, kept: false, second: sr, final: null, dropped: 'no description free of the source text' };
-  return { ...base, kept: true, second: sr, final: { file: opus.file, line: opus.line, description, why_blocking: opus.why_blocking, category: opus.category }, dropped: null };
+  if (!description) return { ...base, kept: false, second: sr, second_read_model: SECOND_READ_MODEL, final: null, dropped: 'no description free of the source text' };
+  return { ...base, kept: true, second: sr, second_read_model: SECOND_READ_MODEL, final: { file: opus.file, line: opus.line, description, why_blocking: opus.why_blocking, category: opus.category }, dropped: null };
 }
 
 function flagsOf(argv: string[]): Map<string, string> {
@@ -251,7 +258,10 @@ if (import.meta.main) {
   const out = join(work, 'screen');
   mkdirSync(out, { recursive: true });
   const outFile = join(out, 'screen.jsonl');
-  const done = new Set(existsSync(outFile) ? readJsonl<ScreenLine>(outFile).map((l) => l.unit + ' ' + l.bug) : []);
+  const earlier = existsSync(outFile) ? readJsonl<ScreenLine>(outFile) : [];
+  const others = otherJudges(earlier);
+  if (others.length) { process.stderr.write('screen: ' + outFile + ' holds verdicts from ' + others.join(', ') + ', not this screen\'s judges (' + SCREEN_MODELS.join(', ') + '). Use a new --work folder, so one pool is never screened by two sets of judges.\n'); process.exit(2); }
+  const done = new Set(earlier.map((l) => l.unit + ' ' + l.bug));
   const reproFile = join(work, 'repro', 'results.jsonl');
   const confirmed = new Set((existsSync(reproFile) ? readJsonl<{ unit: string; bug: number; status: string }>(reproFile) : []).filter((r) => r.status === 'confirmed').map((r) => r.unit + ' ' + r.bug));
   const screenable = (c: Candidate, b: number) => c.stratum !== 'S3' || confirmed.has(c.id + ' ' + b);

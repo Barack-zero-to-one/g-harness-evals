@@ -45,6 +45,7 @@ import type { TrialRecord, TrialSetT } from '../../runner/contracts.ts';
 import { clopperPearson } from '../../runner/stats/exact.ts';
 import { clusteredPairedDelta, exactMcNemar, holmAdjusted, nonInferiorityP, type PairedDelta, type PairedItem } from '../../runner/stats/paired.ts';
 import { overlapBin } from './check-set-t.ts';
+import { judgeModel } from './label-set.ts';
 import { SET_T_SLICE } from '../../runner/trial/set-t.ts';
 
 export const SEED = 20261108;
@@ -69,7 +70,8 @@ const CONFIG_ARMS: Record<string, string> = {
 export type LabelCore = { no_skill_needed: boolean; acceptable: string[]; judge: string };
 export type Label = { id: string; set: string; half: string | null; no_skill_needed: boolean; acceptable: string[]; bin: string | null; cluster?: string;
   by_family?: Partial<Record<'anthropic' | 'openai', LabelCore>> };
-/** R78 (amended by Garry, "Use Astra vs opus"): a cell is scored with labels from a judge of the other family. */
+/** R78 (amended by Garry, "Use Astra vs opus"): a cell is scored with labels from a judge of the other family. These are the
+ *  judges of label files that don't name their models; newer files name them (label-set.ts judge_models), and that name is used. */
 export const JUDGE_BY_FAMILY: Record<'anthropic' | 'openai', string> = { anthropic: 'openai:gpt-6-astra', openai: 'anthropic:claude-opus-5-5' };
 export const KAPPA_MIN = 0.6;
 export type JudgeCheck = { n_gold: number; sources: Record<string, { judge: string; kappa: number | null; catch_rate: number | null; false_fail_rate: number | null; n_bad: number; n_good: number }> };
@@ -158,10 +160,12 @@ export function loadLabels(specs: Array<[string, string]>, requests: Array<[stri
   }
   const core = (v: any, judge: string): LabelCore | undefined => (v ? { no_skill_needed: v.no_skill_needed === true, acceptable: (v.acceptable ?? []).map(String), judge } : undefined);
   for (const [set, file] of crossFamily) {
-    const astra = new Map(readJsonl(file).map((r) => [r.id as string, r.judges?.astra]));
+    const rows = readJsonl(file), own = [...readOnce(specs, set).values()];
+    const judges = { anthropic: judgeModel(rows, 'astra') ?? JUDGE_BY_FAMILY.anthropic, openai: judgeModel(own, 'opus') ?? JUDGE_BY_FAMILY.openai };
+    const astra = new Map(rows.map((r) => [r.id as string, r.judges?.astra]));
     for (const l of out.values()) if (l.set === set) {
       const row = readOnce(specs, set).get(l.id);
-      l.by_family = { anthropic: core(astra.get(l.id), JUDGE_BY_FAMILY.anthropic), openai: core(row?.judges?.opus, JUDGE_BY_FAMILY.openai) };
+      l.by_family = { anthropic: core(astra.get(l.id), judges.anthropic), openai: core(row?.judges?.opus, judges.openai) };
     }
   }
   return out;
@@ -266,12 +270,18 @@ export function analyze(o: { trials: Trial[]; labels: Map<string, Label>; reacha
   const sensitivity = contrast(inSet(PRIMARY_SET, 'test'), 'native', 'resolver-on', got, elig);
   const setR = contrast(inSet('R'), 'native', 'resolver-on', got, elig);
   const panelPrimary = cross ? contrast(primarySet, 'native', 'resolver-on', gotPanel, eligPanel) : null;
-  const usedSources = cross ? [...new Set(primarySet.map((t) => JUDGE_BY_FAMILY[t.model.split(':')[0] as 'anthropic' | 'openai']).filter(Boolean))].sort() : ['panel'];
+  const judgeOf = (f: 'anthropic' | 'openai') => {
+    const used = new Set([...labels.values()].map((l) => l.by_family?.[f]?.judge).filter((j) => j !== undefined));
+    if (used.size > 1) throw new Error('HE-SKILLS-006 the label sets were judged by two models: ' + [...used].sort().join(', ') + '; scores from different judges are never pooled');
+    return [...used][0] ?? JUDGE_BY_FAMILY[f];
+  };
+  const judges: Record<string, string> = { anthropic: judgeOf('anthropic'), openai: judgeOf('openai') };
+  const usedSources = cross ? [...new Set(primarySet.map((t) => judges[t.model.split(':')[0]!]).filter((j) => j !== undefined))].sort() : ['panel'];
   const checks = usedSources.map((src) => ({ source: src, check: o.judgeCheck?.sources[src] ?? null }));
   // R78: the claim needs every primary trial scored with the other family's label; the panel labels are a sensitivity only.
   const crossLabelled = cross && primarySet.every((t) => { const f = t.model.split(':')[0] as 'anthropic' | 'openai'; return f in JUDGE_BY_FAMILY && !!labels.get(t.task)?.by_family?.[f]; });
   const gates = !!o.judgeCheck && o.judgeCheck.n_gold >= 40 && checks.every((c) => c.check?.kappa !== null && c.check?.kappa !== undefined && c.check.kappa >= KAPPA_MIN);
-  const judge = { label_source: cross ? { 'anthropic cells': JUDGE_BY_FAMILY.anthropic, 'openai cells': JUDGE_BY_FAMILY.openai } : 'panel (label-set.ts final)',
+  const judge = { label_source: cross ? { 'anthropic cells': judges.anthropic, 'openai cells': judges.openai } : 'panel (label-set.ts final)',
     check: o.judgeCheck ? { n_gold: o.judgeCheck.n_gold, sources: checks } : 'not supplied', kappa_min: KAPPA_MIN, gates_verdict: gates,
     note: gates ? 'judge check passed for every label source the primary uses' : 'Got the skill is descriptive: the judge check is missing, has fewer than 40 gold outputs, or a label source has kappa under ' + KAPPA_MIN };
 

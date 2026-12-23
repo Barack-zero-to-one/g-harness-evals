@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // The R78 check of the matching judge for review-proven-bugs (internal-task; plan "Judge check"): each judge is checked
 // against at least MIN_OUTPUTS of its outputs, labelled blind by a model panel (Gemini 4 Neon, Gemini 4 Carbon, GPT-6.3
-// Astra, Claude Opus 5.5, less the judge's own family, plus a 4th independent provider family — xai:grok-4.7 — whenever
+// Astra, Claude Opus 5.6, less the judge's own family, plus a 4th independent provider family — xai:grok-4.7 — whenever
 // excluding the judge's family leaves fewer than 3 provider families, per org rules R131 & R138 amended 2026-12-01,
 // HA217 B1), with a row per arm and both raw stratified kappa and IPW population kappa at least KAPPA_BAR, read per arm.
 // Checked by a model panel, not people. The panel's label is family-weighted (org rule R138): one vote per provider
