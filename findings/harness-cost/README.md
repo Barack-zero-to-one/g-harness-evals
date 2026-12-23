@@ -7,11 +7,11 @@
 ## Evidence
 
 - **The run.** Seven plain harness setups on 20 public tasks, 4 repetitions each, 560 trials. On Opus 5.5: Claude Code, OpenClaw, Hermes Agent and QM. On GPT-6.1 Sol: Codex, OpenClaw and Hermes Agent.
-- **Pass rate.** Every cell passed between 71.3% and 78.8%, and every interval is 32 to 39 points wide. All six preregistered comparisons: can't tell apart.
-- **Cost per solved task on Opus.** OpenClaw **$0.44 [$0.33, $0.63]**. Claude Code $0.22 [$0.16, $0.30], Hermes $0.24 [$0.18, $0.36] and QM $0.19 [$0.13, $0.28]. On Sol, Codex, OpenClaw and Hermes ran $0.17 to $0.22 (descriptive, no test).
+- **Pass rate.** Every cell passed between 71.3% and 86.3% ([corrected 2026-11-09](../../docs/corrections/2026-11-09/README.md); first published as 71.3% to 78.8%). All six preregistered comparisons: can't tell apart.
+- **Cost per solved task on Opus.** OpenClaw **$0.40 [$0.30, $0.53]**. Claude Code $0.21 [$0.16, $0.28], Hermes $0.23 [$0.17, $0.33] and QM $0.18 [$0.12, $0.27]. On Sol, Codex, OpenClaw and Hermes ran $0.17 to $0.19 (descriptive, no test). These are the 2026-11-09 corrected figures; OpenClaw on Opus was first published at $0.44.
 - **Where the gap comes from.** In a separate cost breakdown run on the same task set, Claude Code cost $0.165 less per trial than OpenClaw on Opus [-$0.206, -$0.128], at the same pass rate (80% each). About 81% of the gap is cache writes: OpenClaw re-sends a much bigger system prompt and bigger tool results.
 
-**Main caveat:** these tasks are too easy to separate harnesses. 14 of the 20 tasks scored the same in every cell, so a pass-rate gap smaller than 7.7 to 14.2 points could hide here. The cost gap is descriptive, with no test. Every number is dev, at the pinned versions.
+**Main caveat:** these tasks are too easy to separate harnesses. As first graded, 14 of the 20 tasks scored the same in every cell, so a pass-rate gap smaller than 7.7 to 14.2 points could hide here. The cost gap is descriptive, with no test. Every number is dev, at the pinned versions.
 
 ## More
 
