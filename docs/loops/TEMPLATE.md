@@ -1,6 +1,6 @@
 # Loop preregistration: <loop name>
 
-Copy this file to `docs/loops/<yyyy-mm-dd>-<loop-name>.md`, fill every section, and merge it to main before the loop's first iteration. It is the loop's R7 preregistration ([methodology](../methodology.md), item 14). A change after the first iteration is a dated amendment at the bottom, committed before the iterations it affects; a change to the keep rule, the frozen surface or the noise floor is a new loop.
+Copy this file to `docs/loops/<yyyy-mm-dd>-<loop-name>.md`, fill every section, and commit and push it before the loop's first iteration. It is the loop's R7 preregistration ([methodology](../methodology.md), item 14). A change after the first iteration is a dated amendment at the bottom, committed before the iterations it affects; a change to the keep rule, the frozen surface or the noise floor is a new loop.
 
 ## What the loop changes and why
 

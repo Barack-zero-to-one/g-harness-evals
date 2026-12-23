@@ -771,7 +771,7 @@ function publicMain(entries: ManifestEntry[], ledgerPath: string, publication?: 
 }
 
 async function practicesMain(entries: ManifestEntry[], spend: boolean): Promise<number> {
-  const { checkPractices, GRANDFATHERED_PATH, NO_SETTLED, SETTLED_BLOCKS } = await import('./practices.ts');
+  const { checkPractices, GRANDFATHERED_PATH } = await import('./practices.ts');
   if (!existsSync(GRANDFATHERED_PATH)) {
     console.log(`prereg-practices: skipped, this repository has no ${GRANDFATHERED_PATH}`);
     return 0;
@@ -783,11 +783,9 @@ async function practicesMain(entries: ManifestEntry[], spend: boolean): Promise<
     console.error(`prereg-practices: ${(e as Error).message}`);
     return 1;
   }
-  const warnings = SETTLED_BLOCKS ? [] : result.problems.filter((p) => p.problem === NO_SETTLED);
-  const problems = result.problems.filter((p) => !warnings.includes(p));
-  for (const p of warnings) console.log(`::warning file=${p.file},title=A report has no Settled line::${p.problem}`);
+  const { problems } = result;
   for (const p of problems) console.error(`prereg-practices: ${p.id}: ${p.file}: ${p.problem}`);
-  console.log(`prereg-practices: ${result.checked} new experiments checked, ${result.grandfathered} grandfathered, ${problems.length} problems${warnings.length ? `, ${warnings.length} warnings` : ''}`);
+  console.log(`prereg-practices: ${result.checked} new experiments checked, ${result.grandfathered} grandfathered, ${problems.length} problems`);
   return problems.length;
 }
 

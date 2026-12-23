@@ -1,8 +1,8 @@
 // The eval-loop practices check (runner/prereg/practices.ts): a new preregistration states the decision (R97), a pilot
 // per arm (R111), the judge check per arm (R78) and the half-way look above $500 paid (R113); a declared quick look
-// (R112) is exempt; a new run's report names the call it settled and its spend-internal.md the paid and meter spend.
+// (R112) is exempt; a new run's spend-internal.md names the paid and meter spend.
 //
-// Value: protects=a new plan that skips one of the four practices, or a new results page without its Settled or spend
+// Value: protects=a new plan that skips one of the four practices, or a new results page without its spend
 // lines, fails CI; fails_when=the check passes a plan missing a section, flags a quick look or a grandfathered run, or
 // accepts an edited grandfather list; why_new=the org's eval-loop audit (2026-11-19) found nearly a quarter of eval spend
 // settled nothing, the largest loss a judge that failed its check after the whole grid ran; seam=fixture preregistrations
@@ -22,7 +22,6 @@ import {
   familyWeightedMajority,
   freezeDate,
   GRANDFATHERED_PATH,
-  NO_SETTLED,
   HARBOR_CAP_CROSSCHECK_FROM,
   harborCapProblems,
   ipwKappa,
@@ -195,7 +194,7 @@ describe('the judge check\'s labelled-output floor follows the plan\'s freeze da
 describe('which experiments the check reads', () => {
   test('a grandfathered experiment is not read, and neither is its run folder\'s report', () => {
     expect(check([entry('missing-decision')], { old: ['missing-decision'] })).toEqual({ grandfathered: 1, checked: 0, problems: [] });
-    const extension = check([entry('missing-settled'), entry('missing-settled', 'prereg-harbor-s01.json', 'old-shard')], { old: ['old-shard'] });
+    const extension = check([entry('missing-spend'), entry('missing-spend', 'prereg-harbor-s01.json', 'old-shard')], { old: ['old-shard'] });
     expect(extension.problems).toEqual([]);
   });
 
@@ -273,21 +272,16 @@ describe('prereg.ts runs the practices check', () => {
       writeFileSync(join(dir, report), '# A result\n');
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'add', '-A');
       git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qm', 'Report');
-      const warned = run('--public');
-      expect([warned.status, warned.stdout]).toEqual([0, expect.stringContaining(`::warning file=${report},title=A report has no Settled line::${NO_SETTLED}\n`)]);
-      expect(warned.stdout).toContain('0 problems, 1 warnings');
+      const open = run('--public');
+      expect([open.status, open.stdout]).toEqual([0, expect.stringContaining('0 problems')]);
       const spend = run();
-      expect([spend.status, spend.stdout]).toEqual([1, expect.stringContaining('1 problems, 1 warnings')]);
+      expect([spend.status, spend.stdout]).toEqual([1, expect.stringContaining('1 problems')]);
       expect(spend.stderr).toContain('spend-internal.md: missing: a run with a report keeps its paid and meter spend here');
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }, 20_000);
 });
 
-describe('a new run\'s results carry the call it settled and its spend', () => {
-  test('a report with no Settled line fails', () => {
-    expect(check([entry('missing-settled')]).problems).toEqual([{ id: 'missing-settled', file: 'missing-settled/report.md', problem: 'no "- **Settled:**" line naming the ship-or-kill call this result settled, or "none"' }]);
-  });
-
+describe('a new run\'s results carry its spend', () => {
   test('spend-internal.md without the meter spend line fails in the private check, and the public check does not read it', () => {
     expect(check([entry('missing-spend')]).problems).toEqual([{ id: 'missing-spend', file: 'missing-spend/spend-internal.md', problem: 'no "- **Meter spend:** $<n>" line' }]);
     expect(check([entry('missing-spend')], { spend: false }).problems).toEqual([]);

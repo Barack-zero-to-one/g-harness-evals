@@ -23,7 +23,6 @@ date: "<YYYY-MM-DD>"
 - **The lesson this run is after:** <One falsifiable question.>
 - **Answer:** **<One sentence that includes the main caveat.>**
 - **Verdict:** <Exact frozen decision and its practical meaning. Preserve the indexed verdict quotation verbatim.>
-- **Settled:** <Decision the experiment settled, or none.>
 - **Status:** <Publication status, results PR, independent check status and grader audit status or reason not applicable.> [Report standard](../../report-standard.md) · [Grader audit](../../grader-audit.md) · [Glossary](../../glossary.md)
 - **Verify offline ($0, no API keys):** `bun run verify --run <folder>` → <expected output and number of comparisons>.
 
@@ -115,7 +114,7 @@ bun run verify --run <folder>
 
 <Identify raw transcripts, proxy records, ledgers and any sealed banks by archive or manifest SHA-256. Explain why each is private and which claims require it. Distinguish unavailable evidence from evidence that does not exist.>
 
-## 7. Open questions, falsification test, and product disposition
+## 7. Open questions and falsification test
 
 ### Open questions
 
@@ -128,30 +127,9 @@ bun run verify --run <folder>
 
 <Specify a prospective design before collecting new results. Name the tasks, minimum separating sample, controls, repetitions, exact statistical, calibration and safety thresholds, and the outcome that would reverse the recommendation. State what would leave it unchanged.>
 
-### Product disposition
-
-<!-- Required for every operational recommendation. Record a decision, not a claim that the change has shipped. -->
-
-| Field | Value |
-|---|---|
-| `product_captain` | `<owning-product-track>` |
-| `disposition_ticket` | `<existing-issue>` |
-| `disposition` | <Exact verdict and scoped next action preserving the frozen baseline.> |
-| `acceptance_test` | <Measurable threshold, scope and safety conditions before adoption.> |
-| `rollback_trigger` | <Divergence requiring immediate disablement and the revert mechanism.> |
-| `independent_verifier` | `<independent-product-verification-owner>` |
-
 ## Next time
 
-<!-- Required for run folders dated 2026-11-16 or later. Keep at least one bullet in the exact form below. -->
-
-### What we would change if we ran this again
-
-- <change>, because <reason>.
-
-### Ideas to improve the evaluation
-
-- <change>, because <reason>.
+- <What we'd change if we ran this again, or an idea to improve the eval>, because <reason>.
 
 ## 8. Non-author reproduction check
 
