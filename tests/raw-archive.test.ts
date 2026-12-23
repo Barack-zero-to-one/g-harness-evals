@@ -35,6 +35,8 @@ describe('key values and newer key formats', () => {
     const masked = strip(bin, values);
     expect(masked.out.length).toBe(bin.length);
     expect(scan(masked.out, values)).toEqual({});
+    const accented = 'clé-' + 'q'.repeat(20);
+    expect(strip(new TextEncoder().encode('a ' + accented), [['MADE_UP_SECRET', accented]]).hits).toEqual({ key_value: 1 });
   });
   test('a Gemini key in the newer format is redacted', () => {
     const { out, hits } = strip(new TextEncoder().encode('key ' + p('A', 'Q.', 'd'.repeat(48)) + ' end'), []);

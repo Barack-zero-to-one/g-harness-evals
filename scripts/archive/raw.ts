@@ -18,7 +18,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { recipeRequirements, type Recipe } from '../verify/recipes.ts';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { setKeyValues, type KeyValue } from '../key-values.ts';
+import { latin1Values, setKeyValues, type KeyValue } from '../key-values.ts';
 import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 
 export const SCHEMA = 'harness-evals/raw-archive/1';
@@ -64,7 +64,7 @@ export function strip(data: Uint8Array, values: readonly KeyValue[] = setKeyValu
   const binary = isBinary(data);
   let s = Buffer.from(data).toString('latin1');
   const hits: Record<string, number> = {};
-  for (const [, value] of values) {
+  for (const value of latin1Values(values)) {
     const pieces = s.split(value);
     if (pieces.length === 1) continue;
     hits.key_value = (hits.key_value ?? 0) + pieces.length - 1;
@@ -99,7 +99,7 @@ export function scan(data: Uint8Array, values: readonly KeyValue[] = setKeyValue
     re.lastIndex = 0;
     for (const m of s.matchAll(re)) if (!allowed(m[0])) hits[name] = (hits[name] ?? 0) + 1;
   }
-  for (const [, value] of values) if (s.includes(value)) hits.key_value = (hits.key_value ?? 0) + s.split(value).length - 1;
+  for (const value of latin1Values(values)) if (s.includes(value)) hits.key_value = (hits.key_value ?? 0) + s.split(value).length - 1;
   return hits;
 }
 

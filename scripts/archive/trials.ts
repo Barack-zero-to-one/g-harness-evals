@@ -34,7 +34,7 @@ import {
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { setKeyValues } from '../key-values.ts';
+import { latin1Values, setKeyValues } from '../key-values.ts';
 import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 import { entryHead, EXTRA_PATTERNS, readIndex, type TrialsRef } from './raw.ts';
 
@@ -304,13 +304,13 @@ const TRIAL_SCAN_PATTERNS: [string, RegExp][] = [
 const isAllowedHit = (hit: string) => ALLOW.some((a) => a.test(hit));
 
 function scanBytesForSecrets(buf: Uint8Array): string[] {
-  const values = setKeyValues();
+  const values = latin1Values(setKeyValues());
   const found = new Set<string>();
   const step = CHUNK_BYTES;
   const overlap = 16 * 1024;
   for (let off = 0; off < buf.length; off += step) {
     const s = Buffer.from(buf.subarray(off, Math.min(buf.length, off + step + overlap))).toString('latin1');
-    if (values.some(([, value]) => s.includes(value))) found.add('key_value');
+    if (values.some((value) => s.includes(value))) found.add('key_value');
     for (const [name, re] of TRIAL_SCAN_PATTERNS) {
       re.lastIndex = 0;
       for (const m of s.matchAll(re)) {

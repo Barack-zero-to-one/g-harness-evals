@@ -31,10 +31,10 @@ export interface KeyHit { path: string; rule: string; line: number }
 /** Every (rule, line) a text matches: the key shapes, and the exact values of the keys set on this machine, by name. */
 export function scanText(text: string, values: readonly KeyValue[] = setKeyValues()): Array<{ rule: string; line: number }> {
   const out: Array<{ rule: string; line: number }> = [];
-  text.split('\n').forEach((l, i) => {
-    for (const r of KEY_RULES) if (r.re.test(l)) out.push({ rule: r.rule, line: i + 1 });
-    for (const [name, value] of values) if (l.includes(value)) out.push({ rule: 'value-of-' + name, line: i + 1 });
-  });
+  text.split('\n').forEach((l, i) => { for (const r of KEY_RULES) if (r.re.test(l)) out.push({ rule: r.rule, line: i + 1 }); });
+  for (const [name, value] of values) {
+    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) out.push({ rule: 'value-of-' + name, line: text.slice(0, at).split('\n').length });
+  }
   return out;
 }
 

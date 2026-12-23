@@ -11,3 +11,6 @@ export type KeyValue = readonly [name: string, value: string];
 export function setKeyValues(env: Record<string, string | undefined> = process.env): KeyValue[] {
   return Object.entries(env).flatMap(([name, value]) => (KEY_NAME.test(name) && value && value.length >= MIN_LENGTH ? [[name, value] as const] : []));
 }
+
+/** The same values as latin1 text, one character per UTF-8 byte, for scans that read files as latin1. */
+export const latin1Values = (values: readonly KeyValue[]): string[] => values.map(([, value]) => Buffer.from(value).toString('latin1'));

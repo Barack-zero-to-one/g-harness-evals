@@ -13,7 +13,7 @@ key_patterns() {
   local k
   printf '%s\n' "$1"
   while IFS= read -r k; do
-    printf '%s\n' "${!k}" | grep -E '.{16,}' | sed 's/[][\\.*^$+?(){}|]/\\&/g'
+    printf '%s\n' "${!k}" | sed -nE -e '/.{16}/!d' -e 's/[][\\.*^$+?(){}|]/\\&/g' -e p
   done < <(compgen -e | grep -E '_(API_KEY|TOKEN|SECRET)$')
 }
 # The provider keys one shard gets (internal-task), one name per line: shard_keys "<the shard's models>" "<google route>", the models as

@@ -32,6 +32,7 @@ test('newer key formats match, and the exact value of a set key is reported by i
   expect(scanText('A' + 'Q.' + 'd'.repeat(48), [])).toEqual([{ rule: 'google-api-key', line: 1 }]);
   expect(scanText('a\nb ' + made, values)).toEqual([{ rule: 'value-of-MADE_UP_API_KEY', line: 2 }]);
   expect(scanText('a\nb ' + made, [])).toEqual([]);
+  expect(scanText('a\nb first-line\nsecond-line c', [['MADE_UP_SECRET', 'first-line\nsecond-line']])).toEqual([{ rule: 'value-of-MADE_UP_SECRET', line: 2 }]);
 });
 
 describe('per-file key scan', () => {
