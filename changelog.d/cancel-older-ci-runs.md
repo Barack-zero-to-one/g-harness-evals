@@ -1,0 +1,1 @@
+- A CI run that was still waiting for a machine when a newer push replaced its commit now stops at once instead of testing that commit in full. A run already testing an older commit is still cancelled when the newer run starts. Runs on `main`, re-runs and the leak checks are unchanged.
