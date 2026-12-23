@@ -222,7 +222,7 @@ It sets the first screened release and reports, per suite and model:
 
 - **What changes.** The Opus half runs `claude-opus-5-6` in the same Claude Code 2.1.312, on the same tasks. particle-1 stays, and so does every threshold, tier, attempt count and lease cap.
 - **The task lists were chosen on Opus 5.5.** Each list says so under `source.drawn_on`. Opus 5.6 may not pass every one of them.
-- **Same handling as Opus 5.5.** That Claude Code version predates Opus 5.6 and would give it a smaller window, a shorter output limit and no installed skill descriptions. Its own `behavesAs` setting in `harnesses/claude-code/config/settings.json` gives Opus 5.6 what Opus 5.5 gets.
+- **Same handling as Opus 5.5.** That Claude Code version predates Opus 5.6, so it gives the model a smaller window and no installed skill descriptions. Our runs also set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which stops it from looking the model up, so it would use a shorter output limit too. Its own `behavesAs` setting in `harnesses/claude-code/config/settings.json` gives Opus 5.6 what Opus 5.5 gets.
 - **A new series.** `prereg-canary.json` names it `2026-12-opus-5.6`. Opus 5.5 and Opus 5.6 numbers are never put in one trend.
 - **A fresh baseline.** T0 on every arm, then T2 at 3 attempts for plain, previous and new on Opus 5.6 only: gstack 1.113.0.0 to 1.113.1.0 and gbrain 0.60.851.0 to 0.60.873.0. The rules in "The baseline" and "Verdict for the results pull request" apply to Opus 5.6 alone, so a suite has 6 same-release pairs instead of 12. A trial that a spending limit stops does not count and is rerun once.
 
