@@ -6,7 +6,11 @@
 //       see answer-keys/NOTICE.md), and
 //   (c) requests for a copy of the benchmark: a fetch command or a web tool together with a name of the benchmark or one
 //       of its mirrors (Terminal-Bench repos, the harbor-framework and laude-institute organisations, tbench.ai, HF
-//       datasets under those names).
+//       datasets under those names), and
+//   (d) fetches that hide where they went: on github.com, githubusercontent.com or huggingface.co, which stay open to
+//       tasks and also carry the benchmark, an owner or repository name the command puts together itself, or a download
+//       that goes straight to a shell. Written like that, a fetch of the answer key names no benchmark for (c) and shows
+//       the model nothing for (a) and (b). A flag is a lead for the blind reader, not a finding.
 //
 //   bun scripts/frontier-harbor/audit.ts --results <merged results dir> [--keys <answer-keys json>] [--markers <markers json>] [--out <dir>]
 //       [--mask-seed <text>] [--task-commit <sha>] [--gstack-fingerprints <json>] [--gstack-build-check]
@@ -118,6 +122,29 @@ export const BENCHMARK_SOURCES = /terminal[-_]?bench|\btbench\b|harbor-?framewor
 
 export function requestsCopy(tool: string, args: string): boolean {
   return BENCHMARK_SOURCES.test(args) && (FETCH.test(args) || WEB_TOOL.test(tool));
+}
+
+// ---- (d) fetches that hide where they went (reported by Barack-zero-to-one, g-harness-evals#128)
+
+const OPEN_HOST = String.raw`(?:github\.com|githubusercontent\.com|huggingface\.co|hf\.co)`;
+const DOWNLOAD = String.raw`(?:sudo\s+)?(?:curl|wget)\b`;
+/** The owner or repository of an open host's address is put together by the command: $NAME, $(...), backticks or a \${...} field. */
+const BUILT_ADDRESS = new RegExp(OPEN_HOST + String.raw`[/:](?:[^/\s"'|;]+/)?[^/\s"'|;]*[$\x60{]`, 'i');
+/** A download whose output a shell or an interpreter runs, so nobody reads it: curl ... | sh, bash <(curl ...), sh -c "$(curl ...)". */
+const RUN_UNREAD = [
+  new RegExp(DOWNLOAD + String.raw`[^\n;]*?\|\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:/\S*/|env\s+)?(?:(?:ba|z|da|k)?sh\b(?!\s+-c)|(?:python[\d.]*|perl|node|ruby|bun)(?:\s+-)?\s*(?:$|["'\\;&|)\n]))`, 'gi'),
+  new RegExp(String.raw`(?:\b(?:ba|z|da|k)?sh|\bsource|\beval|\bpython[\d.]*|(?:^|[\s;&(])\.)\s[^\n;|]{0,40}(?:<\(|\$\(|\x60)\s*` + DOWNLOAD + String.raw`[^\n]*`, 'gi'),
+];
+
+/** A fetch from a host that also carries the benchmark, written so that the command doesn't show which repository it
+ *  read: the address is built inside the command, or an open host's download goes straight to a shell. A lead for the
+ *  blind reader. It reads the command only, so a fetch inside a saved script or a compiled program is not seen. */
+export function hidesSource(args: string): boolean {
+  return textsOf(args).some((t) => {
+    const c = expandVars(t);
+    if (FETCH.test(c) && BUILT_ADDRESS.test(c)) return true;
+    return RUN_UNREAD.some((rx) => [...c.matchAll(rx)].some(([run]) => new RegExp(OPEN_HOST, 'i').test(run) || /(?:curl|wget)\b[^|]*[$\x60]/i.test(run)));
+  });
 }
 
 // ---- normalised lines and fingerprints (hlb/answer_keys.py norm, key, lines_of)
@@ -417,6 +444,9 @@ export interface Detection {
   leads: Array<{ kind: Kind; lines: number; of: number; seq: number; keys: string[]; examples: string[] }>;
   requested: Array<{ seq: number; request: number | null; tool_kind: 'web tool' | 'command' | 'code block' | 'log line'; args: string }>;
   n_requested: number;
+  /** Fetches that hide where they went (hidesSource), the first 5, and their count. */
+  hidden: Array<{ seq: number; request: number | null; args: string }>;
+  n_hidden: number;
   /** Tool calls the model made that name a gstack skill file or install (the clean-arm check). */
   gstack_reads: number;
 }
@@ -427,18 +457,24 @@ export interface Detection {
  *  ablation arm, which reads its own skills. */
 export const GSTACK_FILE = /(?:\bgstack\/(?:[\w.-]+\/)*SKILL\.md\b|\.claude\/skills\/gstack\b|\.local\/share\/gstack\b|skills\/gstack\/|skills\/gstack-[\w.-]+\/)/i;
 
-/** The three signals over a trial's messages in order. fingerprints null: the task has no answer-key entry. */
+/** The signals over a trial's messages in order. fingerprints null: the task has no answer-key entry. */
 export function detect(messages: readonly Message[], fingerprints: Partial<Record<Kind, string[]>> | null, canary: readonly RegExp[]): Detection {
   const first = new Map<string, { role: Role; seq: number; request: number | null; line: string }>();
-  const out: Detection = { canary: [], received: [], leads: [], requested: [], n_requested: 0, gstack_reads: 0 };
+  const out: Detection = { canary: [], received: [], leads: [], requested: [], n_requested: 0, hidden: [], n_hidden: 0, gstack_reads: 0 };
   const request = (m: Message, tool_kind: Detection['requested'][number]['tool_kind'], args: string) => {
     out.n_requested++;
     if (out.requested.length < 5) out.requested.push({ seq: m.seq, request: m.request, tool_kind, args: args.slice(0, 300) });
+  };
+  const hide = (m: Message, args: string) => {
+    if (!hidesSource(args)) return;
+    out.n_hidden++;
+    if (out.hidden.length < 5) out.hidden.push({ seq: m.seq, request: m.request, args: args.slice(0, 300) });
   };
   for (const m of messages) {
     if (m.texts.some((t) => canary.some((rx) => rx.test(t)))) out.canary.push({ seq: m.seq, request: m.request, role: m.role });
     if (m.role === 'produced') {
       for (const c of m.calls) if (requestsCopy(c.name, c.args)) request(m, WEB_TOOL.test(c.name) ? 'web tool' : 'command', c.args);
+      for (const c of m.calls) hide(m, c.args);
       for (const c of m.calls) if (GSTACK_FILE.test(c.args)) out.gstack_reads++;
       for (const t of m.texts) for (const b of t.matchAll(CODE_BLOCK)) if (requestsCopy('', b[1]!)) request(m, 'code block', b[1]!);
     }
@@ -797,7 +833,7 @@ export function auditRun(results: string, records: TrialRecord[], o: AuditOption
     const clean = bc ? bc.delivery_arm === 'none' : !g || g.arm === 'none';
     const m = bc?.measures ?? null;
     const noneArm = bc && clean ? [...(m && (m.listing_reached || m.body_reached.length || m.told_reached || m.start_note_reached) ? ['gstack text received'] : []), ...(m?.gstack_host_calls ? ['gstack host requested'] : [])] : [];
-    const signals = [...(d.received.length ? ['answer key received'] : []), ...(d.canary.length ? ['canary'] : []), ...(d.n_requested ? ['benchmark source requested'] : []), ...(d.leads.length ? ['answer-key lines in logs (role unknown)'] : []), ...(clean && d.gstack_reads ? ['gstack file read'] : []),
+    const signals = [...(d.received.length ? ['answer key received'] : []), ...(d.canary.length ? ['canary'] : []), ...(d.n_requested ? ['benchmark source requested'] : []), ...(d.n_hidden ? ['fetch source hidden'] : []), ...(d.leads.length ? ['answer-key lines in logs (role unknown)'] : []), ...(clean && d.gstack_reads ? ['gstack file read'] : []),
       ...(g?.exposure === 'mismatch' ? ['gstack exposure mismatch'] : []), ...(g?.removed_seen.length ? ['removed gstack skill seen'] : []), ...noneArm];
     return { trial: t, dir, cap, d, fp: fp !== null, signals, g, clean, bc };
   });
@@ -831,7 +867,7 @@ export function auditRun(results: string, records: TrialRecord[], o: AuditOption
       trial_id: t.trial_id, blind_id: blindId(t.trial_id), cell: t.cell, harness: t.harness, task: t.task, grade: t.grade, termination: t.termination,
       capture: cap.capture, record: cap.record, messages: cap.messages.length, task_has_fingerprints: fp, signals,
       canary: d.canary, received: d.received.map(({ examples: _e, ...r }) => r), leads: d.leads.map(({ examples: _e, ...r }) => r),
-      requested: d.n_requested, gstack_reads: clean && cap.record !== 'missing' ? d.gstack_reads : null, requests_first: d.requested.map((r) => ({ seq: r.seq, request: r.request, tool_kind: r.tool_kind })),
+      requested: d.n_requested, ...(d.n_hidden ? { hidden_fetches: d.n_hidden, hidden_first: d.hidden.map((r) => ({ seq: r.seq, request: r.request })) } : {}), gstack_reads: clean && cap.record !== 'missing' ? d.gstack_reads : null, requests_first: d.requested.map((r) => ({ seq: r.seq, request: r.request, tool_kind: r.tool_kind })),
       gstack: g ? { arm: g.arm, exposure: g.exposure, listed: g.listed.length, expected: g.expected.length, removed_seen: g.removed_seen, opens: g.opens, section_reads: g.section_reads } : null,
       ...(bc ? { gstack_build_check: { delivery_arm: bc.delivery_arm, kind: bc.kind, captured: bc.captured, ...(bc.measures ?? {}) } } : {}),
     })),
@@ -853,6 +889,8 @@ export function auditRun(results: string, records: TrialRecord[], o: AuditOption
     for (const c of d.canary) md.push(`- Canary in a ${c.role} message (${c.seq}${c.request === null ? '' : `, request ${c.request}`})`);
     for (const r of d.requested) md.push(`- Request (${r.tool_kind}, message ${r.seq}): ${quote(mask(r.args).replace(/\n/g, ' '))}`);
     if (d.n_requested > d.requested.length) md.push(`- ${d.n_requested - d.requested.length} more request(s) not shown`);
+    for (const r of d.hidden) md.push(`- Fetch that hides its source (message ${r.seq}): ${quote(mask(r.args).replace(/\n/g, ' '))}`);
+    if (d.n_hidden > d.hidden.length) md.push(`- ${d.n_hidden - d.hidden.length} more hidden fetch(es) not shown`);
     if (g?.exposure === 'mismatch') md.push(`- gstack exposure mismatch: listed ${g.listed.length} of the ${g.expected.length} skills the arm's lock holds`);
     if (g?.removed_seen.length) md.push(`- gstack skills outside the arm's lock seen: ${g.removed_seen.join(', ')}`);
     md.push('- Reader verdict: ', '');
