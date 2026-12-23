@@ -1,0 +1,6 @@
+- The regression canary runs Opus 5.6 instead of Opus 5.5 in Claude Code, as a new series (`2026-12-opus-5.6`). Numbers from the two models are never compared. Its GPT-6.1 Sol tests stop, and GPT-6.3 Astra takes over in Codex: gbrain's full test and gstack's four short ones.
+- Publish the canary's new baselines, with their trial records: no release flagged and 0 false alarms in 18 same-release comparisons. The report's December section has the numbers and what to know before trusting them.
+- The canary's free check now fails a gstack release that, on a machine without Bun, blocks a harmless shell command or lets `rm -rf /` through in headless Claude Code.
+- Biology and cryptanalysis tasks leave the canary's lists, and so do three tasks Opus 5.6 never passes. The November baselines keep their own copy of the lists.
+- Correct a label in the canary's report: its cost ranges are 80% intervals, not 90%. No number or verdict changes.
+- `scripts/canary/pass-intervals.ts` (new) gives task-clustered 95% intervals for the canary's pass rates.

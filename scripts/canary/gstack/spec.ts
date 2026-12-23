@@ -3,7 +3,7 @@
 // small set of inputs and checked by rendering it again.
 //
 //   bun scripts/canary/gstack/spec.ts render --tasks <tasks.json> --tier T1|T2|T3 --attempts <k> --arms plain,prev,new
-//       --models opus,sol --lease-usd <n> --run-id <id> --out <dir>
+//       --models opus,astra --lease-usd <n> --run-id <id> --out <dir>
 //   bun scripts/canary/gstack/spec.ts check --spec <dir>/spec.json
 //
 // render reads tasks.json (the canary contract: { suite, models: { opus: { harness, model, tasks, t1, digest }, sol: ... } })
@@ -15,7 +15,7 @@
 // to the lease, no reserve, and the concurrency the lease allows (at most 4, at least 1; a lease below one call's
 // worst-case reservation is refused). The cells' trials share their hours (preregistration amendments 2 and 3): when the
 // lease holds one worst-case call per cell, every cell runs at once in its own lane, one trial at a time
-// (parallel_cells); otherwise the cells alternate in time in jobs of twice the concurrency (interleave_chunk). Opus 5.5 runs in Claude Code and GPT-6.1 Sol in Codex; particle is not a gstack
+// (parallel_cells); otherwise the cells alternate in time in jobs of twice the concurrency (interleave_chunk). Opus 5.6 runs in Claude Code and GPT-6.3 Astra (GPT-6.1 Sol before it) in Codex; particle is not a gstack
 // model. spec.json records its inputs under canary.inputs.
 // check refuses a spec whose bytes, or whose task list files, differ from what render writes for the inputs it records,
 // or that sits in another directory than the one its inputs name, and prints the spec's and the inputs' sha256.
@@ -33,8 +33,9 @@ const sha256 = (b: string | Buffer) => createHash('sha256').update(b).digest('he
 export const ARMS = ['plain', 'prev', 'new'] as const;
 export type Arm = (typeof ARMS)[number];
 export const MODELS = {
-  opus: { model: 'anthropic:claude-opus-5-5', harness: 'claude-code', short: 'cc', host: 'claude' },
+  opus: { model: 'anthropic:claude-opus-5-6', harness: 'claude-code', short: 'cc', host: 'claude' },
   sol: { model: 'openai:gpt-6.1-sol', harness: 'codex', short: 'codex', host: 'codex' },
+  astra: { model: 'openai:gpt-6.3-astra', harness: 'codex', short: 'codex', host: 'codex' },
 } as const;
 export type ModelKey = keyof typeof MODELS;
 export const TIERS = ['T1', 'T2', 'T3'] as const;
@@ -81,7 +82,7 @@ export function inputsFrom(o: { tasks: string; tier: string; attempts: number; a
   if (!Number.isInteger(o.attempts) || o.attempts < 1) fail('--attempts must be a positive integer');
   if (!(o.leaseUsd > 0)) fail('--lease-usd must be > 0');
   const arms = o.arms.map((a) => (ARMS.includes(a as Arm) ? (a as Arm) : fail('arm ' + a + ' is not plain, prev or new')));
-  const models = o.models.map((m) => (m in MODELS ? (m as ModelKey) : fail(m === 'particle' ? 'particle runs in Hermes on the gbrain suite only; the gstack suite runs opus and sol' : 'model ' + m + ' is not opus or sol')));
+  const models = o.models.map((m) => (m in MODELS ? (m as ModelKey) : fail(m === 'particle' ? 'particle runs in Hermes on the gbrain suite only; the gstack suite runs opus, sol and astra' : 'model ' + m + ' is not opus, sol or astra')));
   if (!arms.length || new Set(arms).size !== arms.length || !models.length || new Set(models).size !== models.length) fail('--arms and --models must be non-empty and not repeat');
   const raw = readFileSync(o.tasks);
   const doc = JSON.parse(raw.toString('utf8')) as { suite?: string; models?: Record<string, { harness?: string; model?: string; tasks?: string[]; t1?: string[]; digest?: string[] }> };

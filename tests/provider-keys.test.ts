@@ -26,6 +26,12 @@ describe('the provider key registry', () => {
     expect(sourced('printf "%s\\n" "${keyless_unset[@]}"')).toEqual([...PROVIDER, 'UBICLOUD_API_KEY', 'CURSOR_API_KEY'].flatMap((k) => ['-u', k]));
   });
 
+  test('key_patterns prints the regex and each set value of 16 or more characters, escaped, and skips shorter ones', () => {
+    const made = 'made-up.value+' + 'q'.repeat(8);
+    const r = spawnSync('bash', ['--noprofile', '--norc', '-c', 'set -euo pipefail; . "$0"; cat <(key_patterns shape)', REGISTRY], { env: { PATH, A_TOKEN: 'short', B_TOKEN: '', Z_API_KEY: made }, encoding: 'utf8' });
+    expect(r.stdout.split('\n')).toEqual(['shape', 'made-up\\.value\\+' + 'q'.repeat(8), '']);
+  });
+
   const scripts = ['scripts/frontier-harbor/vm-run.sh', 'scripts/ubicloud/run-shard.sh', 'scripts/ubicloud/vm-shard.sh', 'scripts/ubicloud/merge-pass.sh'];
   for (const file of scripts) {
     // merge-pass.sh stays out of the public export (scripts/public-export), so the public copy skips it.

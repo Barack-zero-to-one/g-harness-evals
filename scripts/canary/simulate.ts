@@ -71,25 +71,31 @@ const smoothed = (rows: Trial[], model: string, tasks: readonly string[]) => tas
   return (mine.filter((r) => r.grade === 'pass' && !r.consent_violation).length + 0.5) / (mine.length + 1);
 });
 
-export function baselines(flip: number | null): Array<{ suite: string; model: string; p: number[] }> {
+export function baselines(flip: number | null, dir = DIR): Array<{ suite: string; model: string; p: number[] }> {
   const out: Array<{ suite: string; model: string; p: number[] }> = [];
   for (const suite of ['gstack', 'gbrain'] as const) {
-    const f = JSON.parse(readFileSync(join(DIR, `tasks-${suite}.json`), 'utf8')) as TasksFile & { source: { receipts: string[] } };
+    const f = JSON.parse(readFileSync(join(dir, `tasks-${suite}.json`), 'utf8')) as TasksFile & { source: { receipts: string[]; drawn_on?: Record<string, string> } };
     const rows = flip !== null ? [] : f.source.receipts.flatMap((r) => {
       const m = r.match(/^(?:origin\/([^@]+)|main)@([0-9a-f]+):(.+)$/)!;
       return execFileSync('git', ['show', `${m[2]}:${m[3]}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 }).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as Trial);
     });
     for (const mk of ['opus', 'sol'] as const) {
       const spec = f.models[mk]!;
-      out.push({ suite, model: mk, p: flip === null ? smoothed(rows, spec.model, spec.tasks) : spec.tasks.map(() => pForFlip(flip)) });
+      out.push({ suite, model: mk, p: flip === null ? smoothed(rows, f.source.drawn_on?.[mk] ?? spec.model, spec.tasks) : spec.tasks.map(() => pForFlip(flip)) });
     }
+  }
+  // GPT-6.3 Astra has no source receipts of its own, so it is simulated only at a flip rate its baseline measured. Last, so the
+  // seeds of the rows above do not move.
+  if (flip !== null) for (const suite of ['gstack', 'gbrain'] as const) {
+    const spec = (JSON.parse(readFileSync(join(dir, `tasks-${suite}.json`), 'utf8')) as TasksFile).models.astra;
+    if (spec) out.push({ suite, model: 'astra', p: spec.tasks.map(() => pForFlip(flip)) });
   }
   return out;
 }
 
-export function table(th: Thresholds, draws: number, flip: number | null): Row[] {
+export function table(th: Thresholds, draws: number, flip: number | null, dir = DIR): Row[] {
   const rows: Row[] = [];
-  baselines(flip).forEach((b, bi) => {
+  baselines(flip, dir).forEach((b, bi) => {
     for (const drop of DROPS) {
       const r = simulate(b.p, drop, th, draws, th.seed * 1000 + bi * 10 + drop / 10);
       rows.push({ suite: b.suite, model: b.model, tasks: b.p.length, mean_p: b.p.reduce((s, x) => s + x, 0) / b.p.length, drop, ...r, draws });
@@ -125,7 +131,7 @@ export function render(rows: Row[], th: Thresholds, draws: number): string {
     '|---|---|---|---|',
     ...[4, 12, 14, 20, 30].map((n) => `| ${n} | ${[0.05, 0.1, 0.15].map((f) => pc(analyticNullRate(n, f, th.screen_alpha))).join(' | ')} |`),
     '',
-    `The plan's 0.69% at flip 0.10 is the 20-task value (${pc(analyticNullRate(20, 0.1, th.screen_alpha))}); the 30-task gstack lists sit at ${pc(analyticNullRate(30, 0.1, th.screen_alpha))} at the same flip rate.`,
+    `The plan's 0.69% at flip 0.10 is the 20-task value (${pc(analyticNullRate(20, 0.1, th.screen_alpha))}); a 30-task list sits at ${pc(analyticNullRate(30, 0.1, th.screen_alpha))} at the same flip rate.`,
   ];
   return out.join('\n') + '\n';
 }

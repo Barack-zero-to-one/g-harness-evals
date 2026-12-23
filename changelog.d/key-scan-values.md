@@ -1,0 +1,1 @@
+- The key scans (`scripts/review-proven-bugs/rig/key-scan.ts`, `scripts/ubicloud/run-shard.sh`, `scripts/frontier-harbor/work-git.sh` and the archive tools) also compare files with the exact values of the keys set on the machine, reported by name only, and match the newer Anthropic and Gemini key formats.

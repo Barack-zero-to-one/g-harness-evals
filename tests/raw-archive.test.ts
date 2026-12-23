@@ -22,6 +22,29 @@ describe('scanChunked', () => {
   });
 });
 
+describe('key values and newer key formats', () => {
+  const made = p('made', '-up.value+', 'q'.repeat(20));
+  const values = [['MADE_UP_API_KEY', made]] as const;
+  test('the exact value of a set key is redacted in text, masked in binary files and counted by scan', () => {
+    const text = new TextEncoder().encode('a ' + made + ' b ' + made);
+    expect(scan(text, values)).toEqual({ key_value: 2 });
+    const { out, hits } = strip(text, values);
+    expect(hits).toEqual({ key_value: 2 });
+    expect(new TextDecoder().decode(out)).toBe('a [REDACTED:key_value] b [REDACTED:key_value]');
+    const bin = new Uint8Array([0, 1, ...new TextEncoder().encode(made), 0]);
+    const masked = strip(bin, values);
+    expect(masked.out.length).toBe(bin.length);
+    expect(scan(masked.out, values)).toEqual({});
+    const accented = 'clé-' + 'q'.repeat(20);
+    expect(strip(new TextEncoder().encode('a ' + accented), [['MADE_UP_SECRET', accented]]).hits).toEqual({ key_value: 1 });
+  });
+  test('a Gemini key in the newer format is redacted', () => {
+    const { out, hits } = strip(new TextEncoder().encode('key ' + p('A', 'Q.', 'd'.repeat(48)) + ' end'), []);
+    expect(hits).toEqual({ google: 1 });
+    expect(new TextDecoder().decode(out)).toBe('key [REDACTED:google] end');
+  });
+});
+
 describe('strip', () => {
   test('redacts key shapes in text and names only the pattern', () => {
     const { out, hits } = strip(new TextEncoder().encode('a ' + fakeAnthropic + ' b ' + fakeGithub + '\n' + fakeEnv + '\nWintermute said hi'));

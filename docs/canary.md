@@ -14,9 +14,11 @@ Status: preregistered ([PREREGISTRATION.md](benchmarks/2026-11-09-regression-can
 
 Two exams, one per product, because gstack is for coding work and gbrain is for memory work:
 
-- **gstack suite:** 30 Terminal-Bench 2.1 tasks per model, Opus 5.5 in Claude Code and GPT-6.1 Sol in Codex. Tasks are ones that model passed on both of #337's attempts, at $1.00 a trial or less, drawn with a fixed seed. Lists: `tasks-gstack.json`.
-- **gbrain suite:** brain tasks from the harness-zero-h2h dev-draw-2 receipts, every task the model's gbrain cell passed: 12 for Opus, 14 for Sol. particle-1 runs Sol's 14 as a labelled third model; it never raises REGRESSION. Lists: `tasks-gbrain.json`.
+- **gstack suite:** 28 Terminal-Bench 2.1 tasks, on Opus 5.6 in Claude Code. They are tasks that Opus 5.5 passed on both of #337's attempts, at $1.00 a trial or less, drawn with a fixed seed. Biology and cryptanalysis tasks are left out (amendment 19), and so is one task Opus 5.6 never passes (amendment 23). Lists: `tasks-gstack.json`.
+- **gbrain suite:** brain tasks from the harness-zero-h2h dev-draw-2 receipts, on Opus 5.6: the 12 tasks the gbrain cell passed on Opus 5.5, less two that Opus 5.6 never passes (amendment 19). particle-1 runs the 14 that GPT-6.1 Sol passed, as a labelled extra model; it never raises REGRESSION. Lists: `tasks-gbrain.json`.
+- **OpenAI's side.** GPT-6.3 Astra in Codex took over from GPT-6.1 Sol on 2026-12-24. On gbrain it runs every paid tier, on the 14 tasks Sol passed, and has its own baseline (amendment 17). On gstack it runs only the four short tests, with no baseline: a flag there is reported as unconfirmed and starts no bigger test, and a task that fails on both releases is put down to the model (amendment 18). gstack's full test on Astra waits for its baseline, planned for January. T0 still installs both products in Codex every night and checks the first request.
 - **Three arms in the same window:** plain (no gstack, no gbrain), the previous stable release and the new one. The plain arm is the headroom reading. It never changes a verdict.
+- **Bun in gstack's containers:** every arm's task container has Bun, plain too, because gstack asks people to install it. T0 also runs both gstack releases without it, and a release that then blocks a harmless command is BROKEN (amendment 20).
 - **Codex arms start answered:** both gstack arms' Codex installs come with gstack's one-time first-run questions already answered (telemetry off, no update check, no routing section), because from gstack 1.102 a skill under `codex exec` stops at a question nobody answers (amendment 9; scripts/canary/gstack/README.md, "First-run answers").
 - **Releases:** gstack's `stable` branch head with its VERSION file; gbrain's `stable` tag, peeled to its commit, with its `stable-v*` tag. Every arm is pinned by commit sha (`scripts/canary/releases.ts`).
 
@@ -26,7 +28,7 @@ Most nights nothing moved, and the run ends at about $0 with a quiet history lin
 
 | Tier | When | What runs | Model calls |
 |---|---|---|---|
-| T0 install | every stable move | each arm installs; skills, router or MCP tools are present | none |
+| T0 install | every stable move | each arm installs; skills, router or MCP tools are present; with gstack installed, a harmless shell command runs, with Bun on the machine and without it | none |
 | T1 probe | every stable move | 4 fixed tasks per model, previous and new, one attempt | yes |
 | T2 screen | every 30 days per product, and at once after a T1 or safety flag | the full list per model, all three arms, one attempt, plus the digest tasks | yes |
 | T3 confirm | after a T2 pass-rate, cost or safety flag | fresh trials of previous and new, two attempts, on the flagged model | yes |
@@ -38,7 +40,7 @@ Most nights nothing moved, and the run ends at about $0 with a quiet history lin
 
 Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is `scripts/canary/decide.ts`. A try that ran out of time or ended in a harness error counts as a fail, even when its tests passed.
 
-- **BROKEN:** T0 fails, or a trial's first captured request is missing gstack's skills or router, or gbrain's tools. One such trial is enough, because none of these is behaviour.
+- **BROKEN:** T0 fails (including gstack blocking a harmless command), or a trial's first captured request is missing gstack's skills or router, or gbrain's tools. One such trial is enough, because none of these is behaviour.
 - **WATCH (a screen flag):** at T1 or T2, more tasks got worse than better and the exact one-sided sign test gives p 0.10 or less. Or cost per task rose by 1.25 times or more with a 90% lower bound of 1.10. Or the skill-load or gbrain tool-call rate fell: on trials paired by task, more tasks lost loads or calls than gained them, with an exact one-sided sign test p of 0.05 or less (amendment 2; at T1's 4 tasks this can't reach 0.05, so it acts from T2). Or, for gbrain, a cross-scope read or hidden-fact leak the previous release did not have.
 - **REGRESSION:** T3 confirms it: a paired drop of 10 points or more with sign-flip p 0.05 or less, or the cost rise again with a 95% lower bound of 1.10, or the leak again.
 - **REGRESSION at once (gbrain 0.60.621.0 and later):** that release fixed the member-bound write leak into the default source, so any cross-scope read or leak on it or a later release is a REGRESSION without waiting for T3, even if the previous release leaked too (`gbrain_leak_free_from` in the preregistration).
@@ -47,11 +49,24 @@ Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is 
 - **OK:** nothing above.
 - **Improvements** (the digest tasks) go into a weekly digest line, never an alert.
 
-**How big a drop it catches** (from `power.md`, 10,000 seeded draws per row):
+**How big a drop it catches** (simulated, 10,000 seeded draws each):
 
-- gstack, 30 tasks per model: a 30-point drop is confirmed about 87% of the time, a 20-point drop about half the time. A single screen flags a release with no change about 4% of the time; with T3 the false alarm rate is under 0.1%.
-- gbrain, 12 and 14 tasks: a 30-point drop is confirmed 31% (Opus) and 52% (Sol) of the time. Small lists only catch big drops.
+- gstack, 28 tasks on Opus: a 30-point drop is confirmed about 85% of the time, a 20-point drop about half the time. That uses the tasks' pass rates from before the baseline (`power.md`). At the flip rate the baseline measured, a 30-point drop is confirmed 94% of the time. A single screen flags a release with no change about 3% of the time; with T3 the false alarm rate is under 0.1%.
+- gbrain, 10 tasks on Opus and 14 on Astra: a 30-point drop is confirmed 20% of the time on Opus and 48% on Astra, at the flip rate each baseline measured. Small lists only catch big drops.
 - Small pass-rate regressions get through. Install, exposure, cost and safety carry most of the sensitivity.
+
+## Series
+
+**Numbers from two series are never compared.** A series is one set of models. `series` in `prereg-canary.json` names the current one, and `run.sh` writes it on every product line of `history.jsonl`.
+
+| Series | Models | Since |
+|---|---|---|
+| none named | Opus 5.5, GPT-6.1 Sol, particle-1 | 2026-11-15 |
+| `2026-12-opus-5.6` | Opus 5.6, GPT-6.3 Astra (on gstack, only the four short tests) and particle-1 | the night of 2026-12-24 |
+
+- **Every verdict stays inside one night.** The previous and the new release run on the same model that night, so a model change never reads as a release change.
+- **The task lists are the ones Opus 5.5 passed.** Opus 5.6 runs the same tasks, and each list says so under `source.drawn_on`.
+- **A baseline of only some models** sets the last screened release but does not count as the product's monthly T2 (`models` on its history line).
 
 ## The alert
 
@@ -108,8 +123,8 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 
 - **Monthly lease:** `canary-YYYY-MM`, $1,000. Every tier reserves its estimate from it and settles to the metered spend.
 - **T1 reserve:** $200 of each month is kept for T0 and T1. When the rest is used up, T2, T3 and bisect wait, the verdict says so, and the pending tier runs when the lease renews next month.
-- **Per run leases** (prereg `leases`, priced from the source receipts and the two T1 smokes): T1 $10 gstack, $20 gbrain (amendment 2); T2 $105 gstack, $40 gbrain; T3 $70 (gstack) or $25 (gbrain) per flagged model; baseline $450 gstack (amendment 4), $100 gbrain, under the ledger named in `leases.baseline_ledger`. Each lease is an upper bound that also leaves room for one worst-case call, which the metering proxy reserves before it forwards the call; spend settles to the metered cost.
-- **Expected spend** at today's cadence (about 13 gstack and 12 gbrain stable moves a month): about $50 of T1 probes plus about $120 for the two monthly screens, so roughly $170 in a month with no flag. Each flag adds a screen and a confirm on one model, about $150 for gstack or $45 for gbrain. A night with no move costs only the automation's wake-up.
+- **Per run leases** (prereg `leases`, priced from the source receipts and the two T1 smokes): T1 $31 gstack (amendment 18), $20 gbrain (amendment 2); T2 $105 gstack, $51 gbrain (amendment 17); T3 $70 (gstack) or $25 (gbrain) per flagged model; baseline $450 gstack (amendment 4), $126 gbrain (amendment 17), under the ledger named in `leases.baseline_ledger`. Each lease is an upper bound that also leaves room for one worst-case call, which the metering proxy reserves before it forwards the call; spend settles to the metered cost.
+- **What drives the spend:** how often stable moves, because every move runs T1, plus one T2 per product a month. Each flag adds a screen and a confirm on one model. An earlier version of this page estimated the monthly cost too low, so read the ledger, not an estimate. A night with no move costs only the automation's wake-up.
 
 ## Pausing it
 
@@ -138,3 +153,7 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 ### 2026-12-22: a failed discovery job raises an alert of its own
 
 "The alert" now says that `run.sh` prints a second alert when the discovery job after a nightly run fails, also on an OK night. Why: the job's problems were only in its night file and a local log, so nobody was told. Tested in `tests/canary-core-run.test.ts`.
+
+### 2026-12-23: Opus 5.6 as a new series, and GPT-6.3 Astra in Codex (amendments 15 to 23)
+
+"Series" is new: it names the two sets of models and says their numbers are never compared. "What it checks" names Opus 5.6 and says which tests run on GPT-6.3 Astra. The lists are shorter: biology and cryptanalysis tasks are out, and so are two gbrain tasks and one gstack task Opus 5.6 never passes. "Cost" no longer gives a monthly estimate, because the old one was too low. T0 now runs a harmless shell command in every gstack arm, with Bun and without it. Why: gstack 1.113.3.0 blocks every command in a headless Claude Code session on a machine without Bun, and the night of 2026-12-23 passed it. Tested in `tests/canary-core.test.ts` and `tests/canary-core-run.test.ts`; running T0 on that release now fails, as it should. In Claude Code without Bun, the new release must also block `rm -rf /`; its hooks are only asked, and the command never runs. The new baselines are in the report's December section.

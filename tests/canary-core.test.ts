@@ -12,7 +12,7 @@ import { CACHE_TTL_S, cacheFreeloadDiagnostic, decide, fisherLessP, flaggedModel
 import { current, describe as describeRelease, fixtureLayer, moves, type Layer } from '../scripts/canary/releases.ts';
 import { prepare, state } from '../scripts/canary/receipts.ts';
 import { analyticNullRate, pForFlip, simulate } from '../scripts/canary/simulate.ts';
-import { sharedOrder } from '../scripts/canary/select-tasks.ts';
+import { CANNOT_PASS, RULED_OUT, sharedOrder } from '../scripts/canary/select-tasks.ts';
 
 const ROOT = join(import.meta.dir, '..');
 const DIR = join(ROOT, 'docs/benchmarks/2026-11-09-regression-canary');
@@ -28,7 +28,7 @@ const TASKS = Array.from({ length: 30 }, (_, i) => 'task-' + String(i).padStart(
 const tasksFile = (suite: 'gstack' | 'gbrain'): TasksFile => ({
   suite,
   models: {
-    opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-5', tasks: TASKS, t1: TASKS.slice(0, 4), digest: ['mid-0', 'mid-1', 'mid-2', 'mid-3'] },
+    opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-6', tasks: TASKS, t1: TASKS.slice(0, 4), digest: ['mid-0', 'mid-1', 'mid-2', 'mid-3'] },
     sol: { harness: 'codex', model: 'openai:gpt-6.1-sol', tasks: TASKS, t1: TASKS.slice(0, 4), digest: ['mid-0', 'mid-1', 'mid-2', 'mid-3'] },
     ...(suite === 'gbrain' ? { particle: { harness: 'hermes', model: 'particle:particle-1', tasks: TASKS, t1: TASKS.slice(0, 4), digest: [], label: 'no particle-1 receipts; descriptive only' } } : {}),
   },
@@ -123,7 +123,7 @@ describe('decide: the rule', () => {
     expect(v.reasons.find((r) => r.rule === 'pass_confirm')).toBeDefined();
   });
   test('a T3 that could not run keeps the T2 screen flag in the verdict and names the flagged model in the alert', () => {
-    for (const [who, name] of [['opus', 'Opus 5.5 in Claude Code'], ['sol', 'GPT-6.1 Sol in Codex']] as const) {
+    for (const [who, name] of [['opus', 'Opus 5.6 in Claude Code'], ['sol', 'GPT-6.1 Sol in Codex']] as const) {
       const t2 = decide(input('gstack', 'T2', trials('gstack', 'T2', ['plain', 'prev', 'new'], ['opus', 'sol'], 1, regress(BAD6, who))));
       for (const failure of [{ detail: 'no Ubicloud room for the T3 VM', check_first: 'Ubicloud usage', infra: true }, { detail: 'T3 could not be decided', check_first: 'the run log' }]) {
         const v = decide(input('gstack', 'T3', [], { earlier: t2, failure }));
@@ -283,7 +283,7 @@ describe('decide: the rule', () => {
         t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: 0, cached_tokens: 0 };
       },
     });
-    const noCacheDiag = cacheFreeloadDiagnostic(noCacheRows.filter((r) => r.canary.arm === 'prev'), noCacheRows.filter((r) => r.canary.arm === 'new'), noCacheRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const noCacheDiag = cacheFreeloadDiagnostic(noCacheRows.filter((r) => r.canary.arm === 'prev'), noCacheRows.filter((r) => r.canary.arm === 'new'), noCacheRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(noCacheDiag).toMatchObject({ within_ttl_pairs: 4, new_first: 4, timing_skewed: true, billing_consistent: false, suspected: false });
 
     // Different conv_sha256 (changed system prompt) prevents prefix match even if boundary_sha256 (messages[0]) matches
@@ -296,7 +296,7 @@ describe('decide: the rule', () => {
         t.canary.first_request = { at, provider: 'anthropic', conv_sha256: isNew ? 'conv-new' : 'conv-prev', boundary_sha256: 'same-msg0', cache_write_tokens: isNew ? 10000 : 0, cached_tokens: isNew ? 0 : 10000 };
       },
     });
-    const diffConvDiag = cacheFreeloadDiagnostic(diffConvRows.filter((r) => r.canary.arm === 'prev'), diffConvRows.filter((r) => r.canary.arm === 'new'), diffConvRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const diffConvDiag = cacheFreeloadDiagnostic(diffConvRows.filter((r) => r.canary.arm === 'prev'), diffConvRows.filter((r) => r.canary.arm === 'new'), diffConvRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(diffConvDiag).toMatchObject({ within_ttl_pairs: 4, same_boundary_pairs: 0, same_boundary_within_ttl: 0, new_first: 0, suspected: false });
 
     // Mixed timestamp sources (first_request.at on one arm, only started_at on the other) are never compared
@@ -308,7 +308,7 @@ describe('decide: the rule', () => {
         t.canary.first_request = isNew ? { at, provider: 'anthropic', conv_sha256: 'same', cache_write_tokens: 10000, cached_tokens: 0 } : null;
       },
     });
-    const mixedDiag = cacheFreeloadDiagnostic(mixedTsRows.filter((r) => r.canary.arm === 'prev'), mixedTsRows.filter((r) => r.canary.arm === 'new'), mixedTsRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const mixedDiag = cacheFreeloadDiagnostic(mixedTsRows.filter((r) => r.canary.arm === 'prev'), mixedTsRows.filter((r) => r.canary.arm === 'new'), mixedTsRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(mixedDiag).toMatchObject({ pairs: 4, timed_pairs: 0, prev_first: 0, new_first: 0, suspected: false });
 
     // Billing from a non-overlapping pair (>300s apart) cannot trigger billing_consistent / suspected for unrelated zero-cache overlapping pairs
@@ -322,7 +322,7 @@ describe('decide: the rule', () => {
       t.usage = { ...t.usage!, cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
       t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
     }
-    const splitBillingDiag = cacheFreeloadDiagnostic(splitBillingRows.filter((r) => r.canary.arm === 'prev'), splitBillingRows.filter((r) => r.canary.arm === 'new'), splitBillingRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const splitBillingDiag = cacheFreeloadDiagnostic(splitBillingRows.filter((r) => r.canary.arm === 'prev'), splitBillingRows.filter((r) => r.canary.arm === 'new'), splitBillingRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(splitBillingDiag).toMatchObject({ pairs: 4, within_ttl_pairs: 3, new_first: 3, cache_write_tokens_new: 12500, timing_skewed: true, billing_consistent: false, suspected: false });
   });
   test('one planted gbrain leak is WATCH at once and triggers T2', () => {
@@ -415,6 +415,29 @@ describe('decide: the rule', () => {
     expect(v.reasons.map((r) => r.rule)).toEqual([]);
     expect(v.status).toBe('OK');
   });
+  test('a T1 flag on a model the suite has no full test for is reported as unconfirmed, starts no T2 and survives one', () => {
+    const bad = regress(new Set(TASKS.slice(0, 4)), 'sol');
+    const t1 = decide(input('gstack', 'T1', trials('gstack', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, bad), { full_models: ['opus'] }));
+    expect([t1.status, t1.next]).toEqual(['WATCH', 'none']);
+    expect(t1.reasons).toHaveLength(1);
+    expect(t1.reasons[0]).toMatchObject({ rule: 'pass_screen', model: 'sol', sticky: true });
+    expect(t1.reasons[0]!.confirm_with).toBeUndefined();
+    expect(t1.reasons[0]!.detail).toContain('unconfirmed on gstack 1.98.0.0, because gstack has no full test on openai:gpt-6.1-sol yet');
+    expect(renderAlert(t1)).toContain('Tasks that got worse: ' + TASKS.slice(0, 4).join(', '));
+    const t2 = decide(input('gstack', 'T2', trials('gstack', 'T2', ['plain', 'prev', 'new'], ['opus'], 1), { full_models: ['opus'], earlier: t1, expected: { arms: ['plain', 'prev', 'new'], models: ['opus'] } }));
+    expect([t2.status, t2.next]).toEqual(['WATCH', 'none']);
+    expect(t2.cleared).toEqual([]);
+    expect(flaggedModels(t2)).toEqual([]);
+    const both = decide(input('gstack', 'T1', trials('gstack', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, bad), { full_models: ['opus', 'sol'] }));
+    expect([both.status, both.next]).toEqual(['WATCH', 'T2']);
+  });
+  test('a task that fails on both releases on such a model is put down to the model, not the release', () => {
+    const rows = trials('gstack', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, { pass: (m, _arm, task) => !(m === 'sol' && task === TASKS[1]) });
+    const v = decide(input('gstack', 'T1', rows, { full_models: ['opus'] }));
+    expect([v.status, v.next]).toEqual(['OK', 'none']);
+    expect(v.digest).toEqual([`gstack sol (codex): ${TASKS[1]} failed on both releases, so the task doesn't work on openai:gpt-6.1-sol; that says nothing about gstack 1.98.0.0`]);
+    expect(decide(input('gstack', 'T1', rows)).digest).toEqual([]);
+  });
   test('particle-1 never yields REGRESSION: flags go to the digest, and WATCH only on two screens in a row', () => {
     const rows = trials('gbrain', 'T2', ['plain', 'prev', 'new'], ['opus', 'sol', 'particle'], 1, regress(BAD6, 'particle'));
     const first = decide(input('gbrain', 'T2', rows));
@@ -440,7 +463,7 @@ describe('alert', () => {
   test('golden: a confirmed regression', () => {
     expect(renderAlert(v)).toBe([
       'Harness Evals canary: REGRESSION in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9)',
-      '- What moved: Opus 5.5 in Claude Code: pass 30/30 -> 24/30 (6 tasks got worse, 0 got better; screen p 0.0156; confirm -20.0 points [-33.3, -6.7])',
+      '- What moved: Opus 5.6 in Claude Code: pass 30/30 -> 24/30 (6 tasks got worse, 0 got better; screen p 0.0156; confirm -20.0 points [-33.3, -6.7])',
       '- Cost per trial: $0.30 -> $0.30 (x1.00 [1.00, 1.00]); tokens per trial 1,100 -> 1,100',
       '- Exposure: called in 60/60 -> 60/60; install route ./setup --host claude at 91009308',
       '- No-gstack/no-brain arm (same window): 30/30',
@@ -567,10 +590,24 @@ describe('select-tasks', () => {
     }
     const g = JSON.parse(readFileSync(join(DIR, 'tasks-gstack.json'), 'utf8'));
     expect([g.pools.opus.qualified, g.pools.opus.after_cost_cut, g.pools.sol.qualified, g.pools.sol.after_cost_cut]).toEqual([44, 38, 42, 41]);
-    expect(g.models.opus.tasks.length).toBe(30);
+    expect(g.models.opus.tasks.length).toBe(28);
+    expect(g.models.astra).toEqual({ ...g.models.sol, model: 'openai:gpt-6.3-astra' });
     const b = JSON.parse(readFileSync(join(DIR, 'tasks-gbrain.json'), 'utf8'));
     expect(b.models.particle.label).toBe('no particle-1 receipts; descriptive only');
     expect(b.models.particle.tasks).toEqual(b.models.sol.tasks);
+    expect(b.models.astra).toEqual({ ...b.models.sol, model: 'openai:gpt-6.3-astra' });
+    expect(b.source.drawn_on).toEqual({ opus: 'anthropic:claude-opus-5-5', astra: 'openai:gpt-6.1-sol' });
+  });
+  test('the biology and cryptanalysis tasks are on no gstack list, and the tasks Opus 5.6 never passed are off its lists only', () => {
+    const g = JSON.parse(readFileSync(join(DIR, 'tasks-gstack.json'), 'utf8')), b = JSON.parse(readFileSync(join(DIR, 'tasks-gbrain.json'), 'utf8'));
+    const on = (m: { tasks: string[]; t1: string[]; digest: string[] }) => [...m.tasks, ...m.t1, ...m.digest];
+    for (const m of Object.values(g.models) as any[]) expect(on(m).filter((t) => RULED_OUT.includes(t))).toEqual([]);
+    expect(on(b.models.opus).filter((t) => CANNOT_PASS.gbrain.opus!.includes(t))).toEqual([]);
+    expect(on(g.models.opus).filter((t) => CANNOT_PASS.gstack.opus!.includes(t))).toEqual([]);
+    expect(b.models.astra.digest).toEqual(expect.arrayContaining(CANNOT_PASS.gbrain.opus!));
+    expect(g.models.astra.digest).toEqual(expect.arrayContaining(CANNOT_PASS.gstack.opus!));
+    expect([g.models.opus.tasks.length, g.models.astra.tasks.length, b.models.opus.tasks.length]).toEqual([28, 27, 10]);
+    expect([g.source.removed, b.source.removed]).toEqual([{ ruled_out: RULED_OUT, cannot_pass: CANNOT_PASS.gstack }, { ruled_out: [], cannot_pass: CANNOT_PASS.gbrain }]);
   });
   test.skipIf(!hasFrontier)('a rebuild from the receipts gives the frozen files', () => {
     const r = spawnSync('bun', [join(ROOT, 'scripts/canary/select-tasks.ts'), '--check'], { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -654,6 +691,14 @@ describe('receipts helpers', () => {
     expect(s.hours_since_last).toBe(48);
     expect(state(lines.slice(0, 2), at(6)).products.gstack).toMatchObject({ pending: 'T2', pending_month: '2026-11' });
     expect(s.products.gbrain.screened).toBeNull();
+  });
+  test('state: a run that measured only some of the models sets the screened release but is not the last T2', () => {
+    const at = (d: number) => new Date(Date.UTC(2026, 11, d, 9)).toISOString();
+    const lines: HistoryLine[] = [
+      { schema: 'canary-history/1', at: at(15), run_id: 'a', product: 'gstack', status: 'OK', tiers: ['T0', 'T1', 'T2'], prev: { sha: 'p', version: '1' }, new: { sha: 'n', version: '2' }, verdict: 'runs/a/gstack/verdict.json' },
+      { schema: 'canary-history/1', at: at(23), run_id: 'b', product: 'gstack', status: 'OK', tiers: ['T0', 'T2'], prev: { sha: 'n', version: '2' }, new: { sha: 'm', version: '3' }, verdict: 'runs/b/gstack/verdict.json', mode: 'baseline', series: 'opus-5.6', models: ['opus'] },
+    ];
+    expect(state(lines, at(24)).products.gstack).toMatchObject({ screened: { sha: 'm', version: '3' }, last_t2_at: at(15), t2_verdict: 'runs/a/gstack/verdict.json' });
   });
 });
 

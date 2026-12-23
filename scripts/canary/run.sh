@@ -109,9 +109,9 @@ finish() {
     verdicts+=("$out/$p/verdict.json")
     local s; s=$(jq -r .status "$out/$p/verdict.json")
     [ "$(rank "$s")" -le "$(rank "$worst")" ] || worst=$s
-    jq -c --arg at "$now" --arg month "$month" --arg mode "$mode" --arg pending "${pending[$p]:-}" --argjson spend "${spend[$p]:-0}" --arg v "runs/$run_id/$p/verdict.json" \
+    jq -c --arg at "$now" --arg month "$month" --arg mode "$mode" --arg series "$(P '.series // empty' 2>/dev/null)" --arg pending "${pending[$p]:-}" --argjson spend "${spend[$p]:-0}" --arg v "runs/$run_id/$p/verdict.json" \
       '{schema: "canary-history/1", at: $at, run_id, product: .suite, status, tiers: .tiers_run, prev: .release.prev, new: .release.new, next,
-        pending: (if $pending == "" then null else $pending end), lease_month: $month, spend_usd: $spend, digest, particle_flags, verdict: $v, mode: $mode}' \
+        pending: (if $pending == "" then null else $pending end), lease_month: $month, spend_usd: $spend, digest, particle_flags, verdict: $v, mode: $mode} + (if $series == "" then {} else {series: $series} end)' \
       "$out/$p/verdict.json" >> "$lines"
   done
   if [ ${#verdicts[@]} -eq 0 ]; then

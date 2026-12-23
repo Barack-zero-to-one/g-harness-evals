@@ -1,8 +1,9 @@
 {
   "schema": "canary/1",
   "run_id": "regression-canary-2026-11",
+  "series": "2026-12-opus-5.6",
   "status": "preregistered: frozen by the pull request that adds PREREGISTRATION.md; canary_rig is set by the dated amendment described there",
-  "canary_rig": "3c187b1a2f67ee5e61f18e048c2e83dce446ed89",
+  "canary_rig": "ffb5e31faed5cbc629393ab7730a5df85583ee31",
   "canary_rig_rule": "scripts/canary/run.sh refuses unless HEAD is this commit. A rig change is a dated amendment that sets a new commit and resets the previous-screened baseline; the release under test is the only thing that moves.",
   "products": {
     "gstack": {
@@ -20,7 +21,7 @@
     "gstack": {
       "tasks": {
         "path": "docs/benchmarks/2026-11-09-regression-canary/tasks-gstack.json",
-        "sha256": "9471760e36551c1b31a0a21f4a7486520b048cc1e5c43ecb65536c4d7b497339"
+        "sha256": "7b55516ce0e5dd4b99c8b1580b3c29e2e217f4092a596151f5ba7aac827f4090"
       },
       "install_route": {
         "claude-code": "./setup --host claude",
@@ -29,11 +30,10 @@
       "models": {
         "T1": [
           "opus",
-          "sol"
+          "astra"
         ],
         "T2": [
-          "opus",
-          "sol"
+          "opus"
         ],
         "T3": "flagged frontier models"
       },
@@ -42,7 +42,7 @@
     "gbrain": {
       "tasks": {
         "path": "docs/benchmarks/2026-11-09-regression-canary/tasks-gbrain.json",
-        "sha256": "cb932c618cd18092b56bdb3d43e1711dc33ea85c47ea3caf791d1034b653cc92"
+        "sha256": "1be19b6abdcbec884e0c01e02392745df339758aa345b279ab9bb28ab1348346"
       },
       "install_route": {
         "claude-code": "gbrain installer, told-scoped, for Claude Code",
@@ -52,11 +52,11 @@
       "models": {
         "T1": [
           "opus",
-          "sol"
+          "astra"
         ],
         "T2": [
           "opus",
-          "sol",
+          "astra",
           "particle"
         ],
         "T3": "flagged frontier models"
@@ -140,12 +140,12 @@
     },
     "per_run_usd": {
       "T1": {
-        "gstack": 10,
+        "gstack": 31,
         "gbrain": 20
       },
       "T2": {
         "gstack": 105,
-        "gbrain": 40
+        "gbrain": 51
       },
       "T3_per_model": {
         "gstack": 70,
@@ -155,7 +155,7 @@
     "baseline_ledger": "canary-baseline-4",
     "baseline_usd": {
       "gstack": 450,
-      "gbrain": 100
+      "gbrain": 126
     }
   },
   "schedule": {

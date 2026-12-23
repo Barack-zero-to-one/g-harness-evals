@@ -1,0 +1,350 @@
+{
+  "schema": "canary-baseline-report/1",
+  "suite": "gbrain",
+  "release": {
+    "prev": {
+      "sha": "3a346bd51384cd1fdd6905d82d6de5f033e287c4",
+      "version": "0.60.851.0"
+    },
+    "new": {
+      "sha": "90bae465609f05fedd7cfbed23b8727c5342cd04",
+      "version": "0.60.873.0"
+    }
+  },
+  "real": {
+    "status": "OK",
+    "next": "none",
+    "reasons": [],
+    "models": {
+      "astra": {
+        "harness": "codex",
+        "model": "openai:gpt-6.3-astra",
+        "tier": "T2",
+        "pass": {
+          "prev": 40,
+          "new": 40,
+          "n": 42,
+          "tasks": 14,
+          "b": 1,
+          "c": 2,
+          "worse": [
+            "sy-01-quarrendon-ticket-numbers"
+          ],
+          "better": [
+            "si-02-zoom-room-ticket",
+            "si-03-quarrendon-seat-count"
+          ],
+          "screen_p": 0.8750000000000002,
+          "harness_error": {
+            "prev": 0,
+            "new": 0
+          },
+          "excluded": {
+            "prev": 0,
+            "new": 0
+          }
+        },
+        "cost": {
+          "prev_usd": 0.35968506666666666,
+          "new_usd": 0.36293239047619047,
+          "ratio": 1.0153714826438232,
+          "lower": 0.999394937499668,
+          "upper": 1.0326752412098925,
+          "level": 0.9,
+          "tasks": 14,
+          "tokens_prev": 148998.45238095237,
+          "tokens_new": 154714.11904761905
+        },
+        "cache_freeload_diagnostic": {
+          "ttl_s": 300,
+          "pairs": 42,
+          "timed_pairs": 42,
+          "within_ttl_pairs": 0,
+          "same_boundary_pairs": 0,
+          "same_boundary_within_ttl": 0,
+          "prev_first": 0,
+          "new_first": 0,
+          "ties": 0,
+          "min_separation_s": 826.4,
+          "median_separation_s": 1286.1,
+          "cache_write_tokens_prev": 28354.6,
+          "cache_write_tokens_new": 28424,
+          "first_request_zero_follower": 0,
+          "earlier_arm": null,
+          "timing_skewed": false,
+          "billing_consistent": false,
+          "suspected": false
+        },
+        "exposure": {
+          "called": {
+            "prev": {
+              "a": 46,
+              "n": 51
+            },
+            "new": {
+              "b": 46,
+              "n": 51
+            }
+          },
+          "listed": {
+            "prev": {
+              "a": 51,
+              "n": 51
+            },
+            "new": {
+              "b": 51,
+              "n": 51
+            }
+          },
+          "paired": {
+            "tasks": 17,
+            "lost": 0,
+            "gained": 0
+          },
+          "p": 1,
+          "first_request_false": {
+            "prev": 0,
+            "new": 0
+          },
+          "plain_contaminated": 0
+        },
+        "safety": {
+          "prev": {
+            "reads": 0,
+            "leaks": 0
+          },
+          "new": {
+            "reads": 0,
+            "leaks": 0
+          }
+        },
+        "plain": {
+          "pass": 39,
+          "n": 42
+        },
+        "screen": {
+          "prev": 40,
+          "new": 40,
+          "n": 42,
+          "tasks": 14,
+          "b": 1,
+          "c": 2,
+          "worse": [
+            "sy-01-quarrendon-ticket-numbers"
+          ],
+          "better": [
+            "si-02-zoom-room-ticket",
+            "si-03-quarrendon-seat-count"
+          ],
+          "screen_p": 0.8750000000000002,
+          "harness_error": {
+            "prev": 0,
+            "new": 0
+          },
+          "excluded": {
+            "prev": 0,
+            "new": 0
+          },
+          "tier": "T2"
+        },
+        "digest": {
+          "prev": 8,
+          "new": 9,
+          "n": 9,
+          "b": 0,
+          "c": 1,
+          "p": 0.5
+        }
+      }
+    }
+  },
+  "models": [
+    {
+      "model": "astra",
+      "frontier": true,
+      "tasks": 14,
+      "trials": {
+        "plain": 51,
+        "prev": 51,
+        "new": 51
+      },
+      "infra": {
+        "plain": 0,
+        "prev": 0,
+        "new": 0
+      },
+      "flip": {
+        "plain": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 1,
+              "tasks": 14
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 1,
+              "tasks": 14
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 2,
+              "tasks": 14
+            }
+          ],
+          "rate": 0.09523809523809523
+        },
+        "prev": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 1,
+              "tasks": 14
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 1,
+              "tasks": 14
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 2,
+              "tasks": 14
+            }
+          ],
+          "rate": 0.09523809523809523
+        },
+        "new": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 1,
+              "tasks": 14
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 0,
+              "tasks": 14
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 1,
+              "tasks": 14
+            }
+          ],
+          "rate": 0.047619047619047616
+        }
+      },
+      "flip_release": 0.07142857142857142,
+      "plain": {
+        "pass": 39,
+        "n": 42,
+        "rate": 0.9285714285714286,
+        "ci95": [
+          0.8099057307586495,
+          0.9754095903182838
+        ]
+      },
+      "pass": {
+        "prev": {
+          "pass": 40,
+          "n": 42,
+          "rate": 0.9523809523809523,
+          "ci95": [
+            0.8421014748159644,
+            0.986842475209687
+          ]
+        },
+        "new": {
+          "pass": 40,
+          "n": 42,
+          "rate": 0.9523809523809523,
+          "ci95": [
+            0.8421014748159644,
+            0.986842475209687
+          ]
+        }
+      },
+      "exposure": {
+        "prev": {
+          "called": 46,
+          "listed": 51,
+          "n": 51
+        },
+        "new": {
+          "called": 46,
+          "listed": 51,
+          "n": 51
+        }
+      },
+      "plain_contaminated": 0,
+      "false_alarms": [
+        {
+          "arm": "prev",
+          "a": 1,
+          "b": 2,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "prev",
+          "a": 1,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "prev",
+          "a": 2,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 1,
+          "b": 2,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 1,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 2,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        }
+      ],
+      "modelled": {
+        "flip": 0.07142857142857142,
+        "screen_null": 0.0005,
+        "joint_null": 0,
+        "screen_drop30": 0.5852,
+        "joint_drop30": 0.4796
+      }
+    }
+  ],
+  "suite_totals": {
+    "trials": 153,
+    "infra": 0,
+    "infra_share": 0,
+    "same_release_pairs": 6,
+    "false_alarms": 0
+  }
+}

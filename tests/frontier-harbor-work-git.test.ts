@@ -38,8 +38,8 @@ function work(task: string) {
   expect(spawnSync('tar', ['-C', join(dir, 'work'), '-xf', base(task)]).status).toBe(0);
   return dir;
 }
-function run(args: string[]) {
-  const r = spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8', env: ENV, timeout: 60_000 });
+function run(args: string[], env: Record<string, string> = {}) {
+  const r = spawnSync('bash', [SCRIPT, ...args], { encoding: 'utf8', env: { ...ENV, ...env }, timeout: 60_000 });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 /** Every non-ignored file under a work tree, outside .git: its bytes, its executable bit, or its symlink target. */
@@ -137,6 +137,17 @@ describe('work-git.sh packs a finished trial\'s work trees against the task base
     expect(p.code).toBe(3);
     expect(p.err).toContain('key-shaped text in a commit of repo');
     expect(p.err).not.toContain(KEY_SHAPED);
+  }, 60_000);
+
+  test('the exact value of a set key in a commit stops the pack with exit 3, and is not printed', () => {
+    const dir = work('gd-dev-ship-01');
+    const made = 'made-up.value+' + 'q'.repeat(20);
+    shipSession(dir, made);
+    const args = (out: string) => ['pack', join(dir, 'work'), base('gd-dev-ship-01'), join(dir, out), '--scan', 'no-such-shape'];
+    const p = run(args('packed'), { MADE_UP_API_KEY: made });
+    expect(p.code).toBe(3);
+    expect(p.out + p.err).not.toContain(made);
+    expect(run(args('packed-2'), { MADE_UP_API_KEY: 'another.value+' + 'z'.repeat(20) }).code).toBe(0);
   }, 60_000);
 
   test('key-shaped text that patch text never shows stops the pack: a tag message, a blob a ref names, binary bytes, a merge, a reflog', () => {

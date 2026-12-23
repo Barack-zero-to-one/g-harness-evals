@@ -218,6 +218,59 @@ It sets the first screened release and reports, per suite and model:
 - **canary_rig** is set to 3c187b1a2f67ee5e61f18e048c2e83dce446ed89 by this commit. The tag `canary-rig-8` on origin will keep that commit reachable.
 - Tests: `tests/canary-gstack.test.ts` covers five cases against gstack's first-run gates as 55aaa6c4 writes them. Without answers, a headless skill stops at the intro question, and an interactive one doesn't stop. With arm.json's Codex answers, no question is asked, not even the upgrade offer an older arm gets. Leaving out one answer brings its question back. Claude Code arms carry no answers. A `gstack-config` that doesn't keep an answer fails the build, and bad arguments are refused. `tests/gbrain-ingest.test.ts` answers the 0.60.743.0 way and fails any write that sends `fact` or `valid_from` at the top level, and `tests/gbrain-recall.test.ts` accepts the one-item shape. At rig 8 those, `tests/canary-gbrain.test.ts`, `canary-gstack`, `canary-core`, `canary-core-run` and the tests 407b7eaf68 changed pass: 229 of 238, none failing, with the other 9 (in `tests/gbrain-image.test.ts`) skipped because they need a built gbrain sidecar image, and `bunx tsc --noEmit` is clean.
 
+**Amendment 15, 2026-12-23: Opus 5.6 replaces Opus 5.5, as a new series.** Written before any counted Opus 5.6 trial. Amendments 10 to 14 changed only the nightly's own code and are not in this copy.
+
+- **What changes.** The Opus half runs `claude-opus-5-6` in the same Claude Code 2.1.312, on the same tasks. particle-1 stays, and so does every threshold, tier, attempt count and lease cap.
+- **The task lists were chosen on Opus 5.5.** Each list says so under `source.drawn_on`. Opus 5.6 may not pass every one of them.
+- **Same handling as Opus 5.5.** That Claude Code version predates Opus 5.6, so it gives the model a smaller window and no installed skill descriptions. Our runs also set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`, which stops it from looking the model up, so it would use a shorter output limit too. Its own `behavesAs` setting in `harnesses/claude-code/config/settings.json` gives Opus 5.6 what Opus 5.5 gets.
+- **A new series.** `prereg-canary.json` names it `2026-12-opus-5.6`. Opus 5.5 and Opus 5.6 numbers are never put in one trend.
+- **A fresh baseline.** T0 on every arm, then T2 at 3 attempts for plain, previous and new on Opus 5.6 only: gstack 1.113.0.0 to 1.113.1.0 and gbrain 0.60.851.0 to 0.60.873.0. The rules in "The baseline" and "Verdict for the results pull request" apply to Opus 5.6 alone, so a suite has 6 same-release pairs instead of 12. A trial that a spending limit stops does not count and is rerun once.
+
+**Amendment 16, 2026-12-23: the paid GPT-6.1 Sol tests stop.** The OpenAI half should run on OpenAI's newest model, and an older model is not tested in the meantime. The free install checks in Codex go on every night.
+
+**Amendment 17, 2026-12-23: gbrain's OpenAI half comes back on GPT-6.3 Astra, after its own baseline.** Written before any counted GPT-6.3 Astra trial.
+
+- **What changes.** gbrain's OpenAI half runs `gpt-6.3-astra` in Codex 0.165.0 at effort `medium`, on the tasks Sol passed. It is a new model key, `astra`, so its numbers never join Sol's.
+- **Codex needs to be told about the model.** Codex 0.165.0 predates GPT-6.3 Astra. Left alone it uses fallback metadata, a generic system prompt and no `apply_patch` tool. The canary gives it Codex's own entry for GPT-6 Astra under the new name.
+- **The baseline.** T2 at 3 attempts for plain, previous and new, on gbrain 0.60.851.0 to 0.60.873.0, judged as in amendment 15. gbrain's nightly names `astra` only once that baseline is in.
+- **Lease caps.** gbrain's T2 cap goes from $40 to $51 and its baseline cap from $100 to $126.
+
+**Amendment 18, 2026-12-23: gstack's four short Codex tests run on GPT-6.3 Astra, with no baseline yet.** Written before any counted gstack trial on GPT-6.3 Astra.
+
+- **What changes.** gstack's T1 runs Opus 5.6 in Claude Code and GPT-6.3 Astra in Codex. The old and the new release are compared directly. gstack's full test on Astra waits for its own baseline, planned for January.
+- **A flag on Astra is reported as unconfirmed.** It names the release and the tasks and starts no bigger test. A task that fails on both releases is put down to the model, not to the release.
+- **Lease cap.** gstack's T1 cap goes from $10 to $31, because the runner sets aside the worst case of each Astra call before it sends it and settles to the real cost.
+
+**Amendment 19, 2026-12-23: six tasks leave the lists, with no replacements.** Written while the Opus 5.6 baseline was running, and prompted by what its first trials showed. The baseline report gives gbrain's result on the old list and on the new one.
+
+- **Biology and cryptanalysis tasks leave gstack's lists for every model.** This project no longer uses them in model tests. That removes `feal-linear-cryptanalysis`, `dna-insert`, `dna-assembly` and `protein-assembly`. Opus 5.6's own safety filter also refused the first three, with and without gstack.
+- **Two gbrain tasks leave the Opus 5.6 list:** `ar-01-tansley-parcel-rate-marcus` and `ar-02-tansleigh-packaging-rate-pree`. Opus 5.6 failed both in all six release trials, so they could not show a worse release.
+- **What is left.** The four T1 tasks do not change on any list.
+
+| List | Before | Now | A 20-point drop is confirmed | A 30-point drop is confirmed |
+|---|---|---|---|---|
+| gstack, Opus 5.6 | 30 tasks, 4 digest | 29 tasks, 2 digest | 51% of the time (was 53%) | 86% (was 87%) |
+| gstack, GPT-6.3 Astra (full test from January) | 30 tasks, 4 digest | 27 tasks, 4 digest | 47% (was 54%) | 83% (was 88%) |
+| gbrain, Opus 5.6 | 12 tasks, 4 digest | 10 tasks, 4 digest | 4% (was 8%) | 21% (was 31%) |
+
+- **In plain words:** gstack's check is almost as sensitive as before. gbrain's Opus check catches less. Its install, tool use, cost and leak checks do not depend on the number of tasks.
+
+**Amendment 20, 2026-12-23: Bun in gstack's task containers, and a free check that commands still run.** Written while gstack's Opus 5.6 baseline was running.
+
+- **What went wrong.** On the night of 2026-12-23 the canary passed gstack 1.113.3.0, and it should not have. In a headless Claude Code session on a machine without Bun, that release's destructive-command guard can't start, and it then blocks every shell command, even `echo`. The task containers had no Bun, and T0 never tried a command.
+- **Bun is now in every task container,** on both releases and in the plain arm, because gstack asks people to install it.
+- **T0 now runs a harmless command** in every arm, in Claude Code and in Codex, and runs both releases again without Bun. A release that blocks the command is BROKEN. If the command fails in the plain arm, the run is an infrastructure failure and says nothing about gstack.
+- **1.113.3.0 does not count as passed.** The next night compares gstack with 1.113.1.0 again. Run on 1.113.3.0, the new T0 fails.
+- **What this does to the baseline.** gstack's Opus 5.6 baseline ran without Bun. Commands ran anyway, because the guard in both of its releases lets a command through when it can't start. From here on, gstack's guard and helper programs work where they didn't before.
+
+**Amendment 21, 2026-12-23: a crashed or timed-out try counts as a fail.** The rule always said so, but `passed()` in `scripts/canary/decide.ts` did not check how a try ended. gbrain on Opus 5.6 goes from 28 to 27 of 30 on the previous release and from 30 to 28 on the new one. gbrain on GPT-6.3 Astra does not change, and gstack's new baseline is scored only with the fixed count. An outside contributor found it (#120). The November baselines keep their own task lists, in `results/tasks-2026-11/`, so amendment 19's shorter lists don't change how they rebuild.
+
+**Amendment 22, 2026-12-23: without Bun, a gstack release must also block `rm -rf /`.** The free check asks gstack's own Claude Code hooks about the command, in the task container, as a headless session would. The command never runs. Only the new release can fail on it. How gstack does it doesn't matter: it may find another Bun, or check with python3 or node. gstack's fix for 1.113.3.0, at 31479eb0, passes. The Codex arm carries no gstack hooks, so there the harmless command is the only test.
+
+**Amendment 23, 2026-12-23: one more gstack task leaves the Opus 5.6 list.** Written after gstack's Opus 5.6 baseline was in. Opus 5.6 failed `configure-git-webserver` in all nine trials, with and without gstack, so it can't show a worse release. That is amendment 19's rule. The list is now 28 tasks, and the report gives the result on both lists. In the simulation, a 30-point drop is confirmed 85% of the time (was 86%).
+
+**The nightly's commit.** `canary_rig` is now ffb5e31faed5cbc629393ab7730a5df85583ee31, which holds amendments 10 to 23 and its own copy of the pass-counting fix. The baselines ran from 7c647e8681b69e9f97e88bdc1e39cc8934bbc70f, and their reruns and the Astra baseline from 6f10418f7008cc6c437a5f1677f0d4f7cc64c06d.
+
 ## Disclosures
 
 gstack is Garry Tan's own project.

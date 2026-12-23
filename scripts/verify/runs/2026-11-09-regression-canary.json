@@ -1,6 +1,6 @@
 {
   "run": "2026-11-09-regression-canary",
-  "about": "The regression canary baselines: each scored report (baseline-report.ts on the committed T2 trial records, release shas from the report) for gbrain baseline 1, the gbrain a3 re-baseline, the gstack a4 re-baseline, the first gstack baseline under amendment 2's paired rule and the stopped a3 gstack half.",
+  "about": "The regression canary baselines: each scored report (baseline-report.ts on the committed T2 trial records, release shas from the report) for gbrain baseline 1, the gbrain a3 re-baseline, the gstack a4 re-baseline, the first gstack baseline under amendment 2's paired rule and the stopped a3 gstack half, and the December baselines on Claude Opus 5.6 (gbrain, gstack) and GPT-6.3 Astra (gbrain).",
   "steps": [
     {
       "cmd": [
@@ -10,6 +10,8 @@
         "gbrain",
         "--trials",
         "{run}/results/trials/baseline-2026-11-12-gbrain-t2-gbrain.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-11",
         "--prev-sha",
         "27f8b9d6287c2ba635532c7d3bc015c50e1d769b",
         "--prev-version",
@@ -35,6 +37,8 @@
         "gbrain",
         "--trials",
         "{run}/results/trials/baseline-2026-11-13-a3-gbrain.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-11",
         "--prev-sha",
         "27f8b9d6287c2ba635532c7d3bc015c50e1d769b",
         "--prev-version",
@@ -60,6 +64,8 @@
         "gstack",
         "--trials",
         "{run}/results/trials/baseline-2026-11-11-r2-gstack.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-11",
         "--prev-sha",
         "e75a69c9e15164d090e080fa001dc515495ec350",
         "--prev-version",
@@ -85,6 +91,8 @@
         "gstack",
         "--trials",
         "{run}/results/trials/baseline-2026-11-13-a3-gstack.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-11",
         "--prev-sha",
         "e75a69c9e15164d090e080fa001dc515495ec350",
         "--prev-version",
@@ -110,6 +118,8 @@
         "gstack",
         "--trials",
         "{run}/results/trials/baseline-2026-11-14-a4-gstack.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-11",
         "--prev-sha",
         "e75a69c9e15164d090e080fa001dc515495ec350",
         "--prev-version",
@@ -125,6 +135,106 @@
       ],
       "outputs": [
         "results/rebaseline-gstack-a4.json"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/canary/baseline-report.ts",
+        "--suite",
+        "gbrain",
+        "--trials",
+        "{run}/results/trials/baseline-2026-12-23-gbrain-opus56.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-12",
+        "--prev-sha",
+        "3a346bd51384cd1fdd6905d82d6de5f033e287c4",
+        "--prev-version",
+        "0.60.851.0",
+        "--new-sha",
+        "90bae465609f05fedd7cfbed23b8727c5342cd04",
+        "--new-version",
+        "0.60.873.0",
+        "--draws",
+        "10000",
+        "--out",
+        "{run}/results/baseline-2026-12-gbrain-opus56.json"
+      ],
+      "outputs": [
+        "results/baseline-2026-12-gbrain-opus56.json"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/canary/baseline-report.ts",
+        "--suite",
+        "gbrain",
+        "--trials",
+        "{run}/results/trials/baseline-2026-12-23-gbrain-astra63.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-12",
+        "--prev-sha",
+        "3a346bd51384cd1fdd6905d82d6de5f033e287c4",
+        "--prev-version",
+        "0.60.851.0",
+        "--new-sha",
+        "90bae465609f05fedd7cfbed23b8727c5342cd04",
+        "--new-version",
+        "0.60.873.0",
+        "--draws",
+        "10000",
+        "--out",
+        "{run}/results/baseline-2026-12-gbrain-astra63.json"
+      ],
+      "outputs": [
+        "results/baseline-2026-12-gbrain-astra63.json"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/canary/baseline-report.ts",
+        "--suite",
+        "gstack",
+        "--trials",
+        "{run}/results/trials/baseline-2026-12-23-gstack-opus56.jsonl",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-12",
+        "--prev-sha",
+        "0a620134b68f2ad8dc738b99e87bb62056ffac69",
+        "--prev-version",
+        "1.113.0.0",
+        "--new-sha",
+        "5f8995cc2232539f9e991e1f7c05064f63d2663a",
+        "--new-version",
+        "1.113.1.0",
+        "--draws",
+        "10000",
+        "--out",
+        "{run}/results/baseline-2026-12-gstack-opus56.json"
+      ],
+      "outputs": [
+        "results/baseline-2026-12-gstack-opus56.json"
+      ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/canary/pass-intervals.ts",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-12",
+        "--trials",
+        "gstack={run}/results/trials/baseline-2026-12-23-gstack-opus56.jsonl",
+        "--trials",
+        "gbrain={run}/results/trials/baseline-2026-12-23-gbrain-opus56.jsonl",
+        "--trials",
+        "gbrain={run}/results/trials/baseline-2026-12-23-gbrain-astra63.jsonl",
+        "--out",
+        "{run}/results/pass-intervals-2026-12.json"
+      ],
+      "outputs": [
+        "results/pass-intervals-2026-12.json"
       ]
     }
   ],

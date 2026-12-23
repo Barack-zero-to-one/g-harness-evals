@@ -490,7 +490,7 @@ pull_results() {
 # vm-map.jsonl stays at <replicate-to>. A hit keeps every previous archive. to-trials.ts recover --mirror <replicate-to>/<shard>
 # unpacks results.tar.* itself; by hand, tar -C <dir> --zstd -xf <replicate-to>/<shard>/results.tar.zst. The pull
 # into <dest> still brings them back, and so does the teardown pull.
-key_shapes='sk-''ant-(api|admin|oat)[0-9]{2}-[A-Za-z0-9_-]{16,}|sk-''(proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|sk-''or-v1-[0-9a-f]{64}|xai''-[A-Za-z0-9]{20,}|AI''za[0-9A-Za-z_-]{35}'
+key_shapes='sk-''ant-((api|admin|oat)[0-9]{2}-[A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{40,})|sk-''(proj|svcacct|admin)-[A-Za-z0-9_-]{16,}|sk-''or-v1-[0-9a-f]{64}|xai''-[A-Za-z0-9]{20,}|AI''za[0-9A-Za-z_-]{35}|(^|[^0-9A-Za-z_-])A''Q\.[0-9A-Za-z_-]{40,}'
 # cursor_scan <dir>: how many files under <dir> hold the literal CURSOR_API_KEY value (whole, first 16, last 12
 # characters; gzip decoded; an unreadable file counts; regular files only, like find -type f, so a FIFO such as the
 # Cursor adapter's never blocks the read), 0 when this shell has no key. Never prints the value or a path.
@@ -622,7 +622,7 @@ mirror() {
     done
   done
   for t in ${packs[@]+"${packs[@]}"}; do for w in repo remote.git; do [ ! -d "$dest/$t/work/$w" ] || raw+=("$dest/$t/work/$w"); done; done
-  hits=$({ grep -rIlE "$key_shapes" "$stage" ${raw[@]+"${raw[@]}"} 2>/dev/null || true; } | sed -e "s#^$stage/##" -e "s#^$dest/##" | sort -u | head -3 | paste -sd' ' -)
+  hits=$({ grep -rIlE -f <(key_patterns "$key_shapes") "$stage" ${raw[@]+"${raw[@]}"} 2>/dev/null || true; } | sed -e "s#^$stage/##" -e "s#^$dest/##" | sort -u | head -3 | paste -sd' ' -)
   if [ -n "$hits" ]; then log "WARNING: replicate: key-shaped text in $hits; $to keeps the previous mirror"; rm -rf "$stage"; return 1; fi
   if [ "$workload" = frontier-harbor ] || [ "${UBI_MIRROR_PACK:-0}" = 1 ]; then
     mkdir -p "$to" || { log "WARNING: replicate: $to cannot be created; retried at the next interval"; rm -rf "$stage"; return 1; }

@@ -18,6 +18,7 @@ import { basename, dirname, join, relative, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { recipeRequirements, type Recipe } from '../verify/recipes.ts';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import { latin1Values, setKeyValues, type KeyValue } from '../key-values.ts';
 import { ALLOW, TOKEN_PATTERNS } from '../publish-audit.ts';
 
 export const SCHEMA = 'harness-evals/raw-archive/1';
@@ -57,11 +58,18 @@ const allowed = (hit: string) => ALLOW.some((a) => a.test(hit)) && !/sk-trial-/.
 const isBinary = (b: Uint8Array) => b.subarray(0, 8192).includes(0);
 
 /** Redact every hit in place of its text (text files) or mask it with X of the same length (binary files, so their
- *  structure survives). Returns the new bytes and the hit counts by pattern. */
-export function strip(data: Uint8Array): { out: Uint8Array; hits: Record<string, number> } {
+ *  structure survives). The exact values of the keys set on this machine count as hits too. Returns the new bytes and the
+ *  hit counts by pattern. */
+export function strip(data: Uint8Array, values: readonly KeyValue[] = setKeyValues()): { out: Uint8Array; hits: Record<string, number> } {
   const binary = isBinary(data);
   let s = Buffer.from(data).toString('latin1');
   const hits: Record<string, number> = {};
+  for (const value of latin1Values(values)) {
+    const pieces = s.split(value);
+    if (pieces.length === 1) continue;
+    hits.key_value = (hits.key_value ?? 0) + pieces.length - 1;
+    s = pieces.join(binary ? 'X'.repeat(value.length) : '[REDACTED:key_value]');
+  }
   for (let pass = 0; pass < 4; pass++) if (!stripPass()) break;
   return { out: Object.keys(hits).length ? new Uint8Array(Buffer.from(s, 'latin1')) : data, hits };
 
@@ -84,13 +92,14 @@ export function strip(data: Uint8Array): { out: Uint8Array; hits: Record<string,
 }
 
 /** Hit counts without changing anything: the scan over a finished archive. */
-export function scan(data: Uint8Array): Record<string, number> {
+export function scan(data: Uint8Array, values: readonly KeyValue[] = setKeyValues()): Record<string, number> {
   const s = Buffer.from(data).toString('latin1');
   const hits: Record<string, number> = {};
   for (const [name, re] of ALL_PATTERNS) {
     re.lastIndex = 0;
     for (const m of s.matchAll(re)) if (!allowed(m[0])) hits[name] = (hits[name] ?? 0) + 1;
   }
+  for (const value of latin1Values(values)) if (s.includes(value)) hits.key_value = (hits.key_value ?? 0) + s.split(value).length - 1;
   return hits;
 }
 
