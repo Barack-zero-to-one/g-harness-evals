@@ -10,12 +10,13 @@
 
 Every evaluated model ID is indexed separately across generations (for example, `gpt-6.1-sol` vs `gpt-6.2-sol`, and `gpt-6-astra` vs `gpt-6.3-astra`), extracted strictly from structured run files (`trials.jsonl`, `prereg*.json`, `summary.json`, and verified setup tables, never regex over prose). Observer, judge, labeller, extraction, and housekeeping models are listed in their own section at the end so they are never mixed with evaluated subjects.
 
-## `anthropic:claude-opus-5-6` (1 benchmark folder, 0 journal notes)
+## `anthropic:claude-opus-5-6` (2 benchmark folders, 0 journal notes)
 
 *Anthropic Claude Opus 5.6*
 
 | Date | Study folder | Status | Journal note |
 |---|---|---|---|
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | prereg-only | Inventory only |
 | 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Inventory only |
 
 ## `anthropic:claude-opus-5-5` (59 benchmark folders, 12 journal notes)
@@ -176,7 +177,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 | 2026-10-31 | [2026-10-30-gstack-native-pilot](../benchmarks/2026-10-30-gstack-native-pilot/PREREGISTRATION.md) | prereg-only | Inventory only |
 | 2026-10-28 | [2026-10-27-gbrain-memory-fix](../benchmarks/2026-10-27-gbrain-memory-fix/PREREGISTRATION.md) | prereg-only (superseded) | Inventory only |
 
-## `openai:gpt-6.3-astra` (3 benchmark folders, 2 journal notes)
+## `openai:gpt-6.3-astra` (4 benchmark folders, 2 journal notes)
 
 *OpenAI GPT-6.3 Astra*
 
@@ -186,6 +187,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 
 | Date | Study folder | Status | Journal note |
 |---|---|---|---|
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | prereg-only | Inventory only |
 | 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Inventory only |
 | 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | [Note](2026-12-13-openclaw-2026-12-10-astra.md) |
 | 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | [Note](2026-12-12-gpt-6.3-astra-scoreboard.md) |
@@ -279,7 +281,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 |---|---|---|---|
 | 2026-11-03 | [2026-10-30-host-harness-pilot](../benchmarks/2026-10-30-host-harness-pilot/report.md) | reported | Inventory only |
 
-## `google:gemini-4-neon` (7 benchmark folders, 5 journal notes)
+## `google:gemini-4-neon` (8 benchmark folders, 5 journal notes)
 
 *Google Gemini 4 Neon*
 
@@ -292,6 +294,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 
 | Date | Study folder | Status | Journal note |
 |---|---|---|---|
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | prereg-only | Inventory only |
 | 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Inventory only |
 | 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | reported | [Note](2026-12-14-simplify-278121.md) |
 | 2026-12-14 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | reported | [Note](2026-12-14-execution-memory.md) |
