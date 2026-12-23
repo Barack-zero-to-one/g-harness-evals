@@ -43,7 +43,7 @@ The world is a simulated company, Pemberline, seeded from gbrain-evals' `messy-c
 
 ## What paid work costs
 
-Paid work needs `ANTHROPIC_API_KEY` in the proxy's environment only and a ledger lease under a cap; the metering proxy refuses a call without a lease ([runner/README.md](../runner/README.md)). A counted run also needs its preregistration merged before its first trial, which `bun runner/prereg/prereg.ts` checks against main's history rather than the runner at run time; the gbrain check below writes a scratch preregistration of its own and is never counted. What a run costs, from the ledgers above: a 300-trial run of three harnesses on 20 tasks was $1.84 on Haiku and $35.67 on Sonnet; a 400-trial four-cell Haiku run with gbrain was $3.36 to $3.47; the 900-trial v0.2 held-out run on both models was $76.60 by proxy usage ($77.04 committed). The paid gbrain check, `bun scripts/gbrain-check.ts --gbrain <ref> --harness openclaw,hermes`, runs a scratch dev-split cell against a committed baseline for about $0.35 ($0.3526 for 40 trials; [docs/gbrain-arm.md](../docs/gbrain-arm.md), "Checking a gbrain commit"). Sharded runs go to Ubicloud VMs through `scripts/ubicloud/fanout.sh` ([docs/ubicloud.md](../docs/ubicloud.md)).
+Paid work needs `ANTHROPIC_API_KEY` in the proxy's environment only and a ledger lease under a cap; the metering proxy refuses a call without a lease ([runner/README.md](../runner/README.md)). A counted run also needs its preregistration committed and pushed before its first trial, and merged before its results are. `bun runner/prereg/prereg.ts` checks the order against main's history rather than the runner at run time; the gbrain check below writes a scratch preregistration of its own and is never counted. What a run costs, from the ledgers above: a 300-trial run of three harnesses on 20 tasks was $1.84 on Haiku and $35.67 on Sonnet; a 400-trial four-cell Haiku run with gbrain was $3.36 to $3.47; the 900-trial v0.2 held-out run on both models was $76.60 by proxy usage ($77.04 committed). The paid gbrain check, `bun scripts/gbrain-check.ts --gbrain <ref> --harness openclaw,hermes`, runs a scratch dev-split cell against a committed baseline for about $0.35 ($0.3526 for 40 trials; [docs/gbrain-arm.md](../docs/gbrain-arm.md), "Checking a gbrain commit"). Sharded runs go to Ubicloud VMs through `scripts/ubicloud/fanout.sh` ([docs/ubicloud.md](../docs/ubicloud.md)).
 
 ## What a results directory holds
 
@@ -72,6 +72,10 @@ Paid work needs `ANTHROPIC_API_KEY` in the proxy's environment only and a ledger
 - **What comes next.** This gate fires after a run has spent. The bigger saving is a headroom check before a run spends (the control arm between about 20% and 80% on a pilot, at least 10 tasks that can tell arms apart) and a two-stage design; neither is built yet.
 
 ## Changelog
+
+### 2026-12-23: a run no longer waits for its plan to merge
+
+The setup section says a counted run needs a pushed plan before its first trial, and a merged one before its results.
 
 ### 2026-11-21: build note on the gbrain section
 

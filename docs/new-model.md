@@ -6,7 +6,9 @@ One command, `bun scripts/model-release/cli.ts`, takes a new model from its anno
 2. A quick run gives the first numbers.
 3. Someone who didn't write the plan checks them.
 4. The checked numbers are published as an early release.
-5. A fuller rerun goes through the same check and updates the same page.
+5. A fuller rerun goes through the same check and updates the same page. It can start as soon as the quick run is recorded.
+
+**No run waits for a check, a review or a merge.** The independent check comes before publishing, not before running.
 
 **It can't spend money by itself.** Only `run` starts paid work, and it refuses until someone with the authority to spend has approved a cap for that exact plan.
 
@@ -20,11 +22,11 @@ One command, `bun scripts/model-release/cli.ts`, takes a new model from its anno
 | Quick run | `run <model> --stage quick` | start without an approved cap and a committed plan, or run a stage twice |
 | Check | `check <model> --stage quick --by "<name>" --by-model openai:gpt-6.3-astra --verdict pass --note "<what they checked>"` | accept the plan's author, or a model from the same company as the one tested |
 | Early release | `release <model> --stage quick` | publish results that are unchecked, failed their check, or changed since |
-| Full rerun | the same `run`, `check` and `release` with `--stage full` | start before the early release, or replace the early numbers (they stay on the page) |
+| Full rerun | the same `run`, `check` and `release` with `--stage full` | start before the quick run is recorded, be released before the early release, or replace the early numbers (they stay on the page) |
 
 `status <model>` prints the next step. `verify` checks every committed study, and the test suite runs it, so a page with no passing check fails CI even if someone wrote it by hand.
 
-Everything lives in `docs/model-releases/<model>/`: `release.json` (what happened and when), `plan.json` (the plan as frozen), `quick.jsonl` and `full.jsonl` (one row per planned run) and `README.md` (the page, generated from the other files). Commit the folder after each step. Two people who announce the same model on two branches write the same path, so Git shows the clash.
+Everything lives in `docs/model-releases/<model>/`: `release.json` (what happened and when), `plan.json` (the plan as frozen), `quick.jsonl` and `full.jsonl` (one row per planned run) and `README.md` (the page, generated from the other files). Commit and push the plan before the quick run, and commit the folder after each step. Merge the plan before the results, in an earlier pull request. Two people who announce the same model on two branches write the same path, so Git shows the clash.
 
 ## Before the plan
 
@@ -99,6 +101,14 @@ If the runner finishes but its results weren't recorded, use `record` with its o
 A **quick look** ([methodology](methodology.md), item 16) answers an internal question and publishes no number. An **early release** publishes numbers, so it needs the fixed plan and the independent check on this page, and it is labelled early until the full rerun replaces it.
 
 ## Changelog
+
+### 2026-12-23: a run no longer waits for a check or a merge
+
+The full rerun can start once the quick run is recorded. Before, it waited for the quick results to be checked and released. Publishing still needs the independent check, and the early numbers are still released first. The plan has to be pushed before the first run, and merged before the results.
+
+### 2026-12-23: studies with their own plan and report
+
+Says how such a study reaches the recommendations page and which rows are refused or not counted. A run nobody checked for unsafe actions reads "not checked", never zero.
 
 ### 2026-12-22: page added
 

@@ -137,9 +137,13 @@ The tables below price future live frontier runs directly from [runner/pricing/p
 | `openai:gpt-6.3-astra` + `openai:gpt-6.2-sol` | `adaptive` | $0.5508 | $5.51 | $11.02 | $11.02 | $22.03 |
 | **GPT-6.3 Astra family (all 6 setups combined)** | **all 6** | **$3.5773** | **$35.77** | **$71.55** | **$71.55** | **$143.09** |
 
-Live runs require an explicit approved budget cap, a pre-run plan merged before the first counted trial, and isolated per-trial API leases via `openOrchestrationLiveLease`.
+Live runs require an explicit approved budget cap, a plan committed and pushed before the first counted trial (and merged before the results), and isolated per-trial API leases via `openOrchestrationLiveLease`.
 
 ## Changelog
+
+### 2026-12-23: a run no longer waits for its plan to merge
+
+Live runs need a pushed plan before the first counted trial, and a merged one before the results.
 
 ### 2026-12-18: first version and pre-merge hardening
 

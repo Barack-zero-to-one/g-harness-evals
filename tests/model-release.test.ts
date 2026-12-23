@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { main } from '../scripts/model-release/cli.ts';
-import { announce, approve, capLeft, check, freezePlan, parseRows, plannedRuns, publish, recordStage, Release, releaseKey, REPO_ROOT, runStage, summarize, verifyAll, type PlanInput } from '../scripts/model-release/release.ts';
+import { announce, approve, capLeft, check, freezePlan, nextStep, parseRows, plannedRuns, publish, recordStage, Release, releaseKey, REPO_ROOT, runStage, summarize, verifyAll, type PlanInput } from '../scripts/model-release/release.ts';
 
 const NEON = 'google:gemini-4-neon';
 const AT = '2026-12-22T18:00:00.000Z';
@@ -204,7 +204,7 @@ describe('an unchecked result', () => {
 describe('early release, then the fuller rerun', () => {
   test('update one page, and the early numbers stay on it', () => {
     const release = study();
-    expect(() => recordStage(release, 'full', recorded.join('\n'), { at: AT, replayOf: RECORDED })).toThrow('after the early release');
+    expect(() => recordStage(release, 'full', recorded.join('\n'), { at: AT, replayOf: RECORDED })).toThrow('after the quick run');
     recordStage(release, 'quick', quickRows.join('\n'), { at: AT, replayOf: RECORDED });
     pass(release);
     const early = publish(release, 'quick', AT);
@@ -223,9 +223,10 @@ describe('early release, then the fuller rerun', () => {
   });
 });
 
+const git = (dir: string, ...a: string[]) => { const r = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } }); if (r.status !== 0) throw new Error(r.stderr); };
+const commit = (dir: string) => { git(dir, 'init', '-q'); git(dir, 'config', 'user.name', 'test'); git(dir, 'config', 'user.email', 'test@example.com'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'plan'); };
+
 describe('spending', () => {
-  const git = (dir: string, ...a: string[]) => { const r = spawnSync('git', ['-C', dir, ...a], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: dir, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_SYSTEM: '/dev/null' } }); if (r.status !== 0) throw new Error(r.stderr); };
-  const commit = (dir: string) => { git(dir, 'init', '-q'); git(dir, 'config', 'user.name', 'test'); git(dir, 'config', 'user.email', 'test@example.com'); git(dir, 'add', '-A'); git(dir, 'commit', '-qm', 'plan'); };
   const RUNNER = `
     const p = JSON.parse(require('fs').readFileSync(process.env.MODEL_RELEASE_RUNS, 'utf8'));
     require('fs').writeFileSync('started', process.env.BRAINBENCH_BUDGET_USD);
@@ -275,6 +276,30 @@ describe('spending', () => {
     expect(() => approve(release, 5, 'Owner', AT, 1)).toThrow('already cost $2.5000');
     approve(release, 5, 'Owner', AT, 3.25);
     expect(capLeft(release)).toBe(1.75);
+  });
+});
+
+describe('the full rerun', () => {
+  test('starts before the quick results are checked, and is published only after the early release', () => {
+    const dir = root();
+    const all = `const p = JSON.parse(require('fs').readFileSync(process.env.MODEL_RELEASE_RUNS, 'utf8'));
+      require('fs').writeFileSync(process.env.MODEL_RELEASE_OUT, p.runs.map((r) => JSON.stringify({ ...r, outcome: 'pass', usd: 0.01, model_answered: 'gemini-4-neon', effort_sent: 'high' })).join('\\n'));`;
+    writeFileSync(join(dir, 'runner.ts'), all);
+    const release = study({ runner: [process.execPath, 'runner.ts'] }, dir);
+    approve(release, 5, 'Owner', AT);
+    commit(dir);
+    const env = { PATH: process.env.PATH, HOME: dir };
+    expect(() => runStage(release, 'full', AT, env)).toThrow('after the quick run');
+    runStage(release, 'quick', AT, env);
+    expect(nextStep(release)).toContain('--stage full');
+    expect(runStage(release, 'full', AT, env).rows.every((r) => r.outcome === 'pass')).toBe(true);
+    expect(() => publish(release, 'full', AT)).toThrow('have not been checked');
+    pass(release, 'full');
+    expect(() => publish(release, 'full', AT)).toThrow('the early release comes first');
+    pass(release);
+    publish(release, 'quick', AT);
+    expect(publish(release, 'full', AT).version).toBe(2);
+    expect(verifyAll(dir)).toEqual([]);
   });
 });
 
