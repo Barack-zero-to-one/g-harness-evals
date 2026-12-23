@@ -18,7 +18,9 @@ export const REPOS: Record<string, string> = {
   'microsoft__apm-1553': '/apm', 'fallow-rs__fallow-821': '/fallow', 'gleam-lang__gleam-5798': '/gleam', 'marimo-team__marimo-9754': '/marimo',
 };
 export const TASKS: readonly Task[] = Object.keys(REPOS).map((id) => ({ id, kind: 'software', source: 'swe' }));
-export const BLOCKS: readonly Block[] = sharedOrder(TASKS.map((t) => t.id), SEED)
+/** The seeded order, with gleam moved to the end: its text was still being checked when the study was to start, so it can be left out. */
+const LAST = 'gleam-lang__gleam-5798', seeded = sharedOrder(TASKS.map((t) => t.id), SEED);
+export const BLOCKS: readonly Block[] = [...seeded.filter((id) => id !== LAST), LAST]
   .map((id) => ({ name: `${id}-shared-high`, batch: 1, setting: 'shared-high', effort: 'high', task: TASKS.find((t) => t.id === id)! }));
 const LEASE_USD = Math.floor((CAP_USD - MACHINES_USD) * 100) / 100;
 

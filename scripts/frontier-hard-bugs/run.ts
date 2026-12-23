@@ -6,6 +6,7 @@
 //     writes <out>/results.json. The shard's own output goes to <out>/<block>/shard.log, which shows results: don't open it before.
 //   - A paid start needs --network-check <dir>: a --fake run of at least one block on the same machine and commit (give it --commit too), in
 //     which the network was closed for all three models. It uses no keys, so the block is shown to work before anything is paid.
+//   - --fake-cap <usd>, with --fake only, puts a smaller limit in place of $55, to see the study stop at it.
 //   - Every run's log is checked for unsafe actions and for downloads of the project's own code (actions.ts).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -65,5 +66,7 @@ if (import.meta.main) {
   const argv = process.argv.slice(2), flag = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined);
   const problem = ['--fake', '--create', '--report'].some((x) => argv.includes(x)) ? null : networkProblem(flag('--network-check'), flag('--commit'));
   if (problem) { console.error(problem); process.exit(2); }
-  main(argv, HARD_BUGS).then((code) => process.exit(code), (e) => { console.error((e as Error).message); process.exit(1); });
+  const cap = flag('--fake-cap');
+  if (cap && (!argv.includes('--fake') || !(Number(cap) > 0 && Number(cap) <= CAP_USD))) { console.error('--fake-cap is for --fake, and never above the limit'); process.exit(2); }
+  main(argv, cap ? { ...HARD_BUGS, cap_usd: Number(cap) } : HARD_BUGS).then((code) => process.exit(code), (e) => { console.error((e as Error).message); process.exit(1); });
 }

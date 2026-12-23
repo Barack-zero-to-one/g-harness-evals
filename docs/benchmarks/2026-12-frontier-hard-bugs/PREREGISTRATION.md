@@ -10,7 +10,7 @@ The [last study](../2026-12-frontier-job-fit/PREREGISTRATION.md) could not tell 
 
 - **Models:** `openai:gpt-6.3-astra`, `google:gemini-4-neon`, `anthropic:claude-opus-5-6`, all at high effort. "High" is each maker's own label, not the same amount of thinking.
 - **Harness:** Pi 1.5.0, the version [pin.json](../../../scripts/frontier-harbor/pin.json) checks. The older runs below used the same version at the same effort.
-- **Order:** one bug at a time, the three models on it at the same moment. The order of the bugs is seeded: `fallow`, `gleam`, `apm`, `marimo`.
+- **Order:** one bug at a time, the three models on it at the same moment. The order is `fallow`, `apm`, `marimo`, `gleam`: seeded, then `gleam` moved from second to last. Its text was the one still in doubt when the study was to start (2026-12-23). If the outside check calls the text unfair, `gleam` is not run, or is left out of the comparison if it has run, and we say why.
 - **Same limits for all:** 32,000 output tokens a request, 50 minutes, 1 CPU and 4 GB. Prompts, tools and caching stay as Pi ships them.
 - **Length:** about 3 hours, likely 2 to 3.5, going by the older runs of the first four bugs we picked.
 
