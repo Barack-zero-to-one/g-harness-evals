@@ -127,6 +127,10 @@ bun run verify --run <folder>
 
 <Specify a prospective design before collecting new results. Name the tasks, minimum separating sample, controls, repetitions, exact statistical, calibration and safety thresholds, and the outcome that would reverse the recommendation. State what would leave it unchanged.>
 
+## Next time
+
+- <What we'd change if we ran this again, or an idea to improve the eval>, because <reason>.
+
 ## 8. Non-author reproduction check
 
 **PENDING.** An independent verifier, distinct from both the study author and prose drafter, must complete this section before merge. Update the frontmatter to match the completed check.

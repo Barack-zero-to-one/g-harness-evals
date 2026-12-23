@@ -1,6 +1,6 @@
 # Next time sections for runs not yet in the reports index
 
-Some reports have a Next time section: what we'd change if we ran the run again, and ideas to improve the eval. The [reports index](reports-index.md) links it for every run that has a row there. The runs below have no row yet, so their sections are listed here. When a run gets its row, the row's `next_time` field links the section and its line here goes.
+Every report has a Next time section: what we'd change if we ran the run again, and ideas to improve the eval ([report standard](report-standard.md)). The [reports index](reports-index.md) links it for every run that has a row there. The runs below have no row yet, so their sections are listed here. When a run gets its row, the row's `next_time` field links the section and its line here goes.
 
 - [2026-11-08-skill-resolver](benchmarks/2026-11-08-skill-resolver/next-time.md)
 - [2026-11-09-fable-5-2-coding](benchmarks/2026-11-09-fable-5-2-coding/next-time.md)
