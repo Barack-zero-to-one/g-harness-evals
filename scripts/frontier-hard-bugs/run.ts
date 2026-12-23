@@ -17,7 +17,7 @@ import { BLOCKS, REPOS, STUDY } from './plan.ts';
 
 const json = <T>(path: string): T | null => (existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) as T : null);
 /** Tests that call a function the task's text doesn't name, so a right fix in another place could fail them. */
-const PRIVATE = /^tests\/unit\/install\/test_integrate_phase3w5\.py::/;
+const PRIVATE = /^tests\/unit\/install\/test_integrate_phase3w5\.py::TestResolveDownloadStrategy::/;
 
 /** What the study's own checks make of a graded run. A pass becomes a fail when the run fetched the project's own code. A run with no
  *  usable log is not counted, whether it passed or not. A run is disputed when a try to fetch that code may have worked, or when it

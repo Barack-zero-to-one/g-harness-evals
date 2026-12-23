@@ -553,10 +553,10 @@ class ProxyOnlyDockerEnvironment(SourceBlocklistDockerEnvironment):
         res = await self.exec(command=" ".join(shlex.quote(a) for a in ("bash", "-c", script, "probe", *targets)), user="root", timeout_sec=120)
         seen = [line.split(" ", 1) for line in (res.stdout or "").splitlines() if " " in line]
         answered = [a for code, a in seen if code != "000"]
-        ok = [a for _, a in seen] == targets and answered == targets[: len(hosts)]
+        ok = [a for _, a in seen] == targets and answered == targets[: len(hosts)] and all(code == "200" for code, _ in seen[: len(hosts)])
         _write_json_nofollow(Path(self.trial_paths.trial_dir) / "agent-network.json", {"allowed": list(hosts), "seen": seen, "ok": ok})
         if not ok:
-            raise RuntimeError(f"HE-FRONTIER-018 while the agent works only {', '.join(targets[: len(hosts)])} may answer; these did: {', '.join(answered) or 'none'}")
+            raise RuntimeError(f"HE-FRONTIER-018 while the agent works only {', '.join(targets[: len(hosts)])} may answer; these did: {', '.join(f'{a} ({code})' for code, a in seen if code != '000') or 'none'}")
 
 
 class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):

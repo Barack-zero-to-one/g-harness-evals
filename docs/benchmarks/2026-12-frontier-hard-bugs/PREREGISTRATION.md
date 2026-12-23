@@ -52,7 +52,7 @@ Real GitHub issues from the public SWE-rebench July 2026 set. The older runs are
 **Known weak points**
 
 - **`gleam` may be easy:** all four older Claude Code runs passed. Its example shows code chosen at the end of a block, while most of its tests choose code elsewhere in one. The title, "extracts too much", covers both.
-- **`apm`:** one of its tests calls a private function. A right fix made elsewhere could fail it. A run that fails only such tests is marked disputed and read by someone outside the study.
+- **`apm`:** its own tests also call a private function, `_resolve_download_strategy`. A right fix made elsewhere could fail them. Two of them ask for a fresh download when the requested version changed, or when neither a commit nor a hash is recorded; the text doesn't say so. A run that fails only such tests is marked disputed and read by someone outside the study.
 - **`marimo`:** the text asks for a new return value in one file. It says to preserve conflict reporting, but does not name the method that older runs broke.
 - **All four fixes are public.** A model may have seen them in training. We can't rule that out.
 
@@ -92,7 +92,7 @@ The command checks raised no false alarm on 33 logs of older runs. The test chec
 
 ## Nobody sees results early
 
-Until all four blocks have ended, the runner saves and prints only whether each run finished, its cost and any setup error. The grader's own files stay on the machine, and whoever runs the study does not open them. Then `run.ts --report` works out all 12 results at once.
+Until all four blocks have ended, the runner saves and prints only whether each run finished, its cost and any setup error. The grader's own files stay on the machine, and whoever runs the study does not open them. Then `run.ts --report` works out all 12 results at once. This is a rule we follow, not a lock: whoever runs the study could open those files.
 
 ## What we will say
 
