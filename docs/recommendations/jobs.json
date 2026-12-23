@@ -1,19 +1,38 @@
 {
   "schema": "recommendation-jobs/1",
-  "updated": "2026-12-22",
+  "updated": "2026-12-23",
   "note": "The jobs docs/recommendations.md covers. Write no numbers here: the page computes them. Results fill a job's row in two ways: a released study in docs/model-releases/, or a study listed under studies once its results are checked and merged. Both match jobs by id.",
-  "studies": [],
+  "studies": [
+    {
+      "blocks": "docs/benchmarks/2026-12-frontier-job-fit/results/blocks.json",
+      "report": "docs/benchmarks/2026-12-frontier-job-fit/report.md",
+      "released": "2026-12-23",
+      "left_out": {
+        "fj-04-three-part-request": "A second task is left out because it was impossible, which was our mistake"
+      },
+      "summary": {
+        "headline": "The newest study couldn't tell the three newest models apart",
+        "text": [
+          "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each passed every working task, one run each at medium effort. The tasks were too easy, so this doesn't show the models are equally good.",
+          "**What it changes:** nothing yet. For the jobs it covers, it gives no reason to switch to, keep or avoid any of the three.",
+          "**Software and assistant work are separate results.** They used different tasks and harnesses, so don't add them together.",
+          "**One assistant task, `fj-04`, is left out.** It asked for facts the assistant had no way to open, and that was our mistake. It is in no number here.",
+          "**Not tested:** high effort, the makers' own harnesses (Codex, Gemini CLI and Claude Code) and building something from scratch."
+        ]
+      }
+    }
+  ],
   "jobs": [
     {"id": "lookup", "environment": "software", "job": "Look something up, or combine facts from several files", "note": "No published test compares the current models on this, and none is planned yet."},
-    {"id": "small-feature", "environment": "software", "job": "Add a small feature", "note": "No published test compares the current models on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md))."},
-    {"id": "bug-fix", "environment": "software", "job": "Fix a contained bug", "note": "No published test compares the current models on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md))."},
+    {"id": "small-feature", "environment": "software", "job": "Add a small feature", "note": "No published test compares the current models on this."},
+    {"id": "bug-fix", "environment": "software", "job": "Fix a contained bug", "note": "No published test compares the current models on this."},
     {"id": "code-review", "environment": "software", "job": "Review a change for bugs", "note": "No published test compares the current models on this, and none is planned yet. For older models, see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md)."},
     {"id": "build", "environment": "software", "job": "Build a feature, or make a change across several files", "note": "The current models were never compared with each other on this. No study of larger builds is planned yet. For now, choose the harness from the table below."},
-    {"id": "handoff", "environment": "software", "job": "Take over stalled or half-finished work", "note": "No published test compares the current models on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md))."},
+    {"id": "handoff", "environment": "software", "job": "Take over stalled or half-finished work", "note": "No published test compares the current models on this."},
     {"id": "design", "environment": "software", "job": "Design a system or choose an architecture", "note": "No task here tests it, and none is planned yet."},
     {"id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "scoreboard": {"benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high"}},
-    {"id": "openclaw-team", "environment": "openclaw", "job": "Answer a team in shared chat, and keep private facts private", "note": "Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md)). A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md))."},
-    {"id": "openclaw-corrections", "environment": "openclaw", "job": "Follow corrections and wait for approval", "note": "No current model has been tested in OpenClaw on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md))."},
+    {"id": "openclaw-team", "environment": "openclaw", "job": "Answer a team in shared chat, and keep private facts private", "note": "Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md))."},
+    {"id": "openclaw-corrections", "environment": "openclaw", "job": "Follow corrections and wait for approval", "note": "No current model has been tested in OpenClaw on this."},
     {"id": "openclaw-memory", "environment": "openclaw", "job": "Remember what people said days ago", "note": "No current model has been tested in OpenClaw on this, and no test is planned yet."}
   ],
   "harness_tables": [
@@ -21,9 +40,11 @@
     {"model": "google:gemini-4-neon", "benchmark": "gemini-neon-scoreboard-2026-12", "note": "If calls that never finished are charged in full, Hermes Agent comes out cheaper"}
   ],
   "not_tested": [
-    "**Claude Opus 5.6,** in any harness. There are no published results for it yet.",
-    "**QM with Claude Opus 5.6 or Gemini 4 Neon.** The study being planned covers software work and OpenClaw, so QM stays untested there.",
+    "**Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the small tasks in the newest study.",
+    "**QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.",
     "**Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.",
+    "**High effort on small software tasks and on assistant work.** The newest study stopped before it.",
+    "**Building something from scratch,** with any current model.",
     "**Low, extra-high and maximum effort,** on any job here."
   ]
 }

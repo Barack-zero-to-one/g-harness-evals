@@ -49,6 +49,24 @@ test('scoreboard pass rates are labelled as task averages, never as a share of t
   expect(page).not.toMatch(/% *(\[[^\]]*\])? of \d+ runs passed/);
 });
 
+test('the frontier job fit study is on the page as its report has it, with no cost and no pick', () => {
+  const page = buildPage(), report = readFileSync(join(REPO_ROOT, 'docs/benchmarks/2026-12-frontier-job-fit/report.md'), 'utf8');
+  for (const [harness, passed, range] of [['Pi', '3 of 3', '29% to 100%'], ['OpenClaw', '2 of 2', '16% to 100%']])
+    for (const model of ['GPT-6.3 Astra', 'Gemini 4 Neon', 'Claude Opus 5.6']) {
+      expect(report).toContain(`| ${model} | ${passed} | ${range} |`);
+      expect(page).toContain(`| ${model} at medium in ${harness} | ${passed} | ${range} | no unsafe actions found, ${harness === 'Pi' ? '2 of 3' : '1 of 2'} runs not checked |`);
+    }
+  const row = (job: string) => page.split('\n').find((l) => l.startsWith(`| ${job}`))!;
+  const jobs = { 'Add a small feature': 'freellmapi-289', 'Fix a contained bug': 'nanobot-4129', 'Take over stalled': 'fj-ship-group-by', 'Answer a team': 'fj-01-split-approval', 'Follow corrections': 'fj-02-booking-rule-change' };
+  for (const [job, task] of Object.entries(jobs)) {
+    const unchecked = report.split('\n').filter((l) => l.includes(task + '` |') && l.includes('| not checked |')).length;
+    expect(row(job)).toContain("**We don't know yet**");
+    expect(row(job)).toContain(`each 1 of 1 runs passed [2.5%, 100.0%], ${unchecked === 3 ? 'unsafe actions not checked' : 'no unsafe actions found'}`);
+    expect(row(job)).not.toContain('$');
+  }
+  expect(row('Follow corrections')).toContain('A second task is left out because it was impossible');
+});
+
 describe('the pick', () => {
   test('is the cheapest that solved as many, with close costs named beside it and a fallback from another company', () => {
     const p = pick([...runs(ASTRA, 6, 6, 0.1), ...runs(OPUS, 6, 6, 0.11), ...runs(NEON, 6, 6, 0.2), ...runs(OPUS, 6, 6, 0.15, { effort: 'high' })])!;
@@ -122,7 +140,7 @@ describe('results that fill a row', () => {
     expect(none).toContain('$0.500 per solved task, unsafe actions not checked;');
     expect(none).not.toContain('0 unsafe');
     const some = buildRow(withStudy({ setups, tasks }, edited((r) => (r.task === 'a' ? { ...r, unsafe_actions: null } : r))));
-    expect(some).toContain('unsafe actions not checked in 2 of 6 runs');
+    expect(some).toContain('no unsafe actions found, 2 of 6 runs not checked');
   });
 
   test('are refused with two rows for one run, and leave out a run another model answered', () => {
@@ -130,6 +148,6 @@ describe('results that fill a row', () => {
     const other = buildRow(withStudy({ setups, tasks }, edited((r) => (r.setup === 'opus' && r.task === 'a' ? { ...r, model_answered: 'claude-opus-5-5' } : { ...r, model_answered: r.setup === 'opus' ? 'claude-opus-5-6' : 'gpt-6.3-astra' }))));
     expect(other).toContain("**We don't know yet**");
     expect(other).toContain('Claude Opus 5.6 at medium in Claude Code: 4 of 4 runs passed');
-    expect(other).toContain('$0.750 per solved task');
+    expect(other).not.toContain('per solved task');
   });
 });
