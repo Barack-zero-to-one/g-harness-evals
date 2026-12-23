@@ -8,11 +8,11 @@ Baseline pass probability per task: the pooled pass rate over every cell of the 
 
 | Suite | Model | Tasks | Mean baseline p | Drop (points) | Screen flags | Screen and T3 |
 |---|---|---|---|---|---|---|
-| gstack | opus | 29 | 0.890 | 0 | 3.46% | 0.07% |
-| gstack | opus | 29 | 0.890 | 10 | 26.49% | 9.44% |
-| gstack | opus | 29 | 0.890 | 20 | 63.39% | 51.30% |
-| gstack | opus | 29 | 0.890 | 30 | 88.18% | 86.37% |
-| gstack | opus | 29 | 0.890 | 40 | 97.71% | 97.62% |
+| gstack | opus | 28 | 0.896 | 0 | 3.14% | 0.05% |
+| gstack | opus | 28 | 0.896 | 10 | 25.59% | 8.37% |
+| gstack | opus | 28 | 0.896 | 20 | 62.01% | 49.84% |
+| gstack | opus | 28 | 0.896 | 30 | 87.51% | 85.22% |
+| gstack | opus | 28 | 0.896 | 40 | 97.67% | 97.55% |
 | gstack | sol | 27 | 0.887 | 0 | 2.91% | 0.04% |
 | gstack | sol | 27 | 0.887 | 10 | 24.69% | 7.88% |
 | gstack | sol | 27 | 0.887 | 20 | 59.87% | 46.56% |

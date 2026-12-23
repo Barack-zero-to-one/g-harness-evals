@@ -70,7 +70,9 @@ export function baselineReport(input: {
   release: BaselineReport['release'];
 }): BaselineReport {
   const { suite, tasks, thresholds: th } = input;
-  const rows = input.trials.filter((t) => t.canary?.suite === suite && t.canary.tier === 'T2');
+  // A baseline can hold trials of a task that has since left its model's lists; they stay in the results file and out of the score.
+  const listed = (t: CanaryTrial) => { const m = tasks.models[t.canary.model_key]; return !m || m.tasks.includes(t.canary.task) || m.digest.includes(t.canary.task); };
+  const rows = input.trials.filter((t) => t.canary?.suite === suite && t.canary.tier === 'T2' && listed(t));
   if (!rows.length) throw new Error('baseline-report: no ' + suite + ' T2 trials to report on; the trials file is empty, missing or holds another suite');
   const models = (Object.keys(tasks.models) as ModelKey[]).filter((m) => rows.some((t) => t.canary.model_key === m));
   const real = decide({ suite, tier: 'T2', trials: rows, tasks, thresholds: th, expected: { arms: ['plain', 'prev', 'new'], models }, release: input.release, run_id: 'baseline-report' });

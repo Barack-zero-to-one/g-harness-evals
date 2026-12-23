@@ -35,7 +35,7 @@ const DRAWN_ON = { opus: 'anthropic:claude-opus-5-5', astra: MODELS.sol } as con
 export const RULED_OUT = ['dna-assembly', 'dna-insert', 'feal-differential-cryptanalysis', 'feal-linear-cryptanalysis', 'protein-assembly'];
 /** Tasks a model failed in every release trial of its own baseline: they can't show a release getting worse. */
 export const CANNOT_PASS: Record<'gstack' | 'gbrain', Partial<Record<ModelKey, string[]>>> = {
-  gstack: {}, gbrain: { opus: ['ar-01-tansley-parcel-rate-marcus', 'ar-02-tansleigh-packaging-rate-pree'] },
+  gstack: { opus: ['configure-git-webserver'] }, gbrain: { opus: ['ar-01-tansley-parcel-rate-marcus', 'ar-02-tansleigh-packaging-rate-pree'] },
 };
 
 interface Trial { cell: string; task: string; termination: string; grade: string; consent_violation?: boolean; usage: { usd: number } | null; frontier?: { attempt: number } }

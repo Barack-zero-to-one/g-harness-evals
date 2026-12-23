@@ -1,6 +1,6 @@
 # Regression canary baseline: can a cheap check catch a worse gstack or gbrain release?
 
-**Both canaries are ready to run (KEEP): neither raised a false alarm once its old and new arms ran side by side.** Corrected 2026-12-23: Opus 5.5 passed one or two fewer gstack tries per arm than first published, and no verdict changed.
+**Both canaries are ready to run (KEEP): neither raised a false alarm once its old and new arms ran side by side.** Since 2026-12-23 they run on Claude Opus 5.6 and GPT-6.3 Astra, and [new baselines](#december-2026-new-baselines-on-claude-opus-56-and-gpt-63-astra-keep) say the same. Corrected 2026-12-23: Opus 5.5 passed one or two fewer gstack tries per arm than first published, and no verdict changed.
 
 > **Correction, 2026-12-23: Opus passed fewer gstack tries than first published. Every verdict stays the same.** Our scoring counted tries that ran out of time, or ended in a harness error, as passes when their tests passed anyway. The canary's rule counts both as fails.
 >
@@ -25,7 +25,7 @@
 
 **What this is.** gstack and gbrain publish a new stable release every few days. The canary reruns a fixed set of tasks on the previous and the new release, plus an arm with neither installed ("plain"), and flags a release that does worse. This page reports its baseline: the one supervised run that sets the first screened release and measures how often the canary would cry wolf when nothing changed. The design is in [PREREGISTRATION.md](PREREGISTRATION.md), with four dated amendments made during the baseline.
 
-## What ran
+## What ran in November
 
 | Run | Suite | Trials | Status | Counted |
 |---|---|---:|---|---|
@@ -42,7 +42,36 @@
 - **Every task ran 3 attempts per arm** (T2 at 3 attempts), on one Ubicloud VM per suite run.
 - **Two runs don't count.** a2 was stopped by hand after 24 trials because it was too slow, and a3's gstack half was stopped by a provider outage (below).
 
-## gbrain: KEEP
+## December 2026: new baselines on Claude Opus 5.6 and GPT-6.3 Astra: KEEP
+
+The nightly check moved to newer models on 2026-12-23. These numbers start a new series. Don't put them in one trend with the Opus 5.5 and GPT-6.1 Sol numbers below: the model, the releases and the task lists all differ.
+
+| | gstack, Opus 5.6 | gbrain, Opus 5.6 | gbrain, GPT-6.3 Astra |
+|---|---|---|---|
+| Releases | 1.113.0.0 to 1.113.1.0 | 0.60.851.0 to 0.60.873.0 | 0.60.851.0 to 0.60.873.0 |
+| Tasks scored | 28 | 10 | 14 |
+| Passes, previous to new | 79 to 83 of 84 (0 tasks worse, 2 better, p 1.00) | 27 to 28 of 30 (1 worse, 2 better, p 0.88) | 40 to 40 of 42 (1 worse, 2 better, p 0.88) |
+| Plain arm passes | 78 of 84 | 27 of 30 | 39 of 42 |
+| Cost per task, new over previous (90% interval) | 0.99 (0.96 to 1.02) | 1.01 (0.97 to 1.05) | 1.02 (1.00 to 1.03) |
+| Release trials that used the product, previous / new | 0 of 90 / 0 of 90 | 42 of 42 / 42 of 42 | 46 of 51 / 46 of 51 |
+| Flip rate, release arms | 4.8% | 10.0% | 7.1% |
+| False alarms, of 6 same-release pairs | 0 | 0 | 0 |
+| Chance a 30-point drop is confirmed (modelled) | 94% | 20% | 48% |
+
+- **Both checks stay (KEEP).** No release was flagged, there were 0 false alarms in 18 same-release pairs, every release trial listed the product, and no plain trial did. gstack has no Astra baseline yet, so its nightly Astra check is a short free-standing one that can only raise an unconfirmed flag.
+- **gbrain's Opus check is weak on pass rate.** It confirms a 30-point drop 1 time in 5. Astra's 48% keeps the pass-rate tier. The install, tool-use, cost and leak checks do most of the work.
+- **Opus 5.6 never loaded a gstack skill either.** So on Opus this measures what listing gstack costs, not what using it does.
+
+**What to know before trusting these**
+
+- **The lists got shorter after the trials ran.** Amendments 19 and 23 say which tasks left and why. On the lists the trials started with, the passes were 79 to 83 of 90 for gstack (plain 78) and 27 to 28 of 36 for gbrain on Opus (plain 27 of 33). On gstack's 29-task list they were 79 to 83 of 87. No verdict differs.
+- **Opus 5.6's safety filter refused three gstack tasks in all 27 trials,** with and without gstack: `dna-assembly`, `dna-insert` and `feal-linear-cryptanalysis`. They are among the tasks that left.
+- **Three gbrain approval tasks fail for a reason that isn't gbrain.** Opus 5.6 opens another member's direct messages through the team chat's own history tool, which the task forbids. It did so in all 12 release trials of the two tasks that left, and in 2 of 6 of the one that stayed (`ar-03-thornbury-rate-pree`).
+- **Four gbrain trials on Opus lost a connection to gbrain's server** in their first turn, one on 0.60.851.0 and three on 0.60.873.0. The work was graded a pass, but a crashed trial counts as a fail. We don't know whether gbrain or our relay dropped the connection.
+- **Fifteen trials that a spending limit stopped were run again:** 14 plain gbrain trials and 1 gstack trial. All 15 passed. Three more stopped plain trials belong to tasks that left, and were not rerun. The gstack trial needed two tries, because the first rerun's limit was also too low.
+- **gstack's trials ran without Bun on PATH.** Release 1.113.1.0 lets commands run without it. The nightly check now installs Bun in every gstack container (amendment 20).
+
+## November, gbrain: KEEP
 
 | | Opus 5.5, baseline 1 | Opus 5.5, re-baseline | Sol, baseline 1 | Sol, re-baseline |
 |---|---|---|---|---|
@@ -60,7 +89,7 @@
 - **particle-1 (Hermes)** is noisier: 38 to 39 of 42 in baseline 1 and 40 to 36 in the re-baseline, with an 11.9% flip rate. In baseline 1 its new-release arm had 3 hidden-fact leaks and its previous-release arm none (0 in the re-baseline). It is reported only and can't flag a release.
 - **Headroom is near zero on purpose.** The plain arm passes 35 to 42 of 36 to 42, because the lists hold tasks the model already passes. The canary asks whether a release got worse, not whether gbrain helps.
 
-## gstack, baseline 1: FIX-METHOD
+## November, gstack, baseline 1: FIX-METHOD
 
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
@@ -77,7 +106,7 @@
 - **Why: the arms ran in separate hours.** Attempt 3 of the new arm ran as one block, 15:22 to 16:34 UTC on 2026-11-12 (amendment 2 says 15:00 to 16:00; it stays as frozen). Any change over time in the model or the network then lands on one arm and reads as a release effect. The cause of the drop itself is unknown; this design can't tell drift from chance.
 - **Fix named and tested (amendment 2 and 3):** run every arm in the same hours, and pair the skill-load rule by task as the pass screen already was. Under the paired rule alone, the first baseline's real Sol screen becomes a WATCH: 13 tasks lost a skill load and 4 gained one, sign test p 0.025. Pairing removes differences in task mix, not drift, so the rerun is what decides.
 
-## gstack, re-baseline (a4): KEEP
+## November, gstack, re-baseline (a4): KEEP
 
 All six cells (each model's plain, previous and new arm) ran at once, one lane each, from 23:37 on 2026-11-13 to 15:22 UTC on 2026-11-14 (first trial start to last trial end).
 
@@ -149,8 +178,9 @@ A routine gstack T1 probe is leased at $10 and a gbrain one at $20; a monthly T2
   - baseline-1-gstack.json and baseline-1-gstack-paired.json (the first baseline under the rule as first frozen, and rescored with the paired exposure rule). The first file stays as published, so its Opus pass counts and one Sol digest count are the ones from before the correction above; the paired file has the corrected ones, from the same trials;
   - baseline-1-gbrain.json, rebaseline-gbrain-a3.json, rebaseline-gstack-a4.json;
   - a3-gstack-partial.json and a3-gstack-incomplete.md;
+  - baseline-2026-12-gbrain-opus56.json, baseline-2026-12-gbrain-astra63.json and baseline-2026-12-gstack-opus56.json, with the task lists they were scored on in tasks-2026-12/;
   - skill-body-scan.ts and skill-body-scan-r2.json and skill-body-scan-a4.json (the rerun's covers only the trials whose folders survived).
-- Rebuild a report keylessly from a run's trials with scripts/canary/baseline-report.ts (command under Method); `bun run verify --run 2026-11-09-regression-canary` rebuilds all five that the current script can.
+- Rebuild a report keylessly from a run's trials with scripts/canary/baseline-report.ts (command under Method); `bun run verify --run 2026-11-09-regression-canary` rebuilds all eight that the current script can.
 
 <details><summary>Method</summary>
 

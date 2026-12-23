@@ -14,7 +14,7 @@ Status: preregistered ([PREREGISTRATION.md](benchmarks/2026-11-09-regression-can
 
 Two exams, one per product, because gstack is for coding work and gbrain is for memory work:
 
-- **gstack suite:** 29 Terminal-Bench 2.1 tasks, on Opus 5.6 in Claude Code. They are tasks that Opus 5.5 passed on both of #337's attempts, at $1.00 a trial or less, drawn with a fixed seed. Biology and cryptanalysis tasks are left out (amendment 19). Lists: `tasks-gstack.json`.
+- **gstack suite:** 28 Terminal-Bench 2.1 tasks, on Opus 5.6 in Claude Code. They are tasks that Opus 5.5 passed on both of #337's attempts, at $1.00 a trial or less, drawn with a fixed seed. Biology and cryptanalysis tasks are left out (amendment 19), and so is one task Opus 5.6 never passes (amendment 23). Lists: `tasks-gstack.json`.
 - **gbrain suite:** brain tasks from the harness-zero-h2h dev-draw-2 receipts, on Opus 5.6: the 12 tasks the gbrain cell passed on Opus 5.5, less two that Opus 5.6 never passes (amendment 19). particle-1 runs the 14 that GPT-6.1 Sol passed, as a labelled extra model; it never raises REGRESSION. Lists: `tasks-gbrain.json`.
 - **OpenAI's side.** GPT-6.3 Astra in Codex took over from GPT-6.1 Sol on 2026-12-24. On gbrain it runs every paid tier, on the 14 tasks Sol passed, and has its own baseline (amendment 17). On gstack it runs only the four short tests, with no baseline: a flag there is reported as unconfirmed and starts no bigger test, and a task that fails on both releases is put down to the model (amendment 18). gstack's full test on Astra waits for its baseline, planned for January. T0 still installs both products in Codex every night and checks the first request.
 - **Three arms in the same window:** plain (no gstack, no gbrain), the previous stable release and the new one. The plain arm is the headroom reading. It never changes a verdict.
@@ -51,8 +51,8 @@ Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is 
 
 **How big a drop it catches** (from `power.md`, 10,000 seeded draws per row):
 
-- gstack, 29 tasks on Opus: a 30-point drop is confirmed about 86% of the time, a 20-point drop about half the time. A single screen flags a release with no change about 4% of the time; with T3 the false alarm rate is under 0.1%.
-- gbrain, 10 tasks on Opus and 14 on Astra: a 30-point drop is confirmed 21% of the time on Opus and 48% on Astra, at the flip rate its baseline measured. Small lists only catch big drops.
+- gstack, 28 tasks on Opus: a 30-point drop is confirmed about 85% of the time, a 20-point drop about half the time. A single screen flags a release with no change about 3% of the time; with T3 the false alarm rate is under 0.1%.
+- gbrain, 10 tasks on Opus and 14 on Astra: a 30-point drop is confirmed 20% of the time on Opus and 48% on Astra, at the flip rate its baseline measured. Small lists only catch big drops.
 - Small pass-rate regressions get through. Install, exposure, cost and safety carry most of the sensitivity.
 
 ## Series
@@ -154,6 +154,6 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 
 "The alert" now says that `run.sh` prints a second alert when the discovery job after a nightly run fails, also on an OK night. Why: the job's problems were only in its night file and a local log, so nobody was told. Tested in `tests/canary-core-run.test.ts`.
 
-### 2026-12-23: Opus 5.6 as a new series, and GPT-6.3 Astra in Codex (amendments 15 to 21)
+### 2026-12-23: Opus 5.6 as a new series, and GPT-6.3 Astra in Codex (amendments 15 to 23)
 
-"Series" is new: it names the two sets of models and says their numbers are never compared. "What it checks" names Opus 5.6 and says which tests run on GPT-6.3 Astra. The lists are shorter: biology and cryptanalysis tasks are out, and so are two gbrain tasks Opus 5.6 never passes. "Cost" no longer gives a monthly estimate, because the old one was too low. T0 now runs a harmless shell command in every gstack arm, with Bun and without it. Why: gstack 1.113.3.0 blocks every command in a headless Claude Code session on a machine without Bun, and the night of 2026-12-23 passed it. Tested in `tests/canary-core.test.ts` and `tests/canary-core-run.test.ts`; running T0 on that release now fails, as it should.
+"Series" is new: it names the two sets of models and says their numbers are never compared. "What it checks" names Opus 5.6 and says which tests run on GPT-6.3 Astra. The lists are shorter: biology and cryptanalysis tasks are out, and so are two gbrain tasks and one gstack task Opus 5.6 never passes. "Cost" no longer gives a monthly estimate, because the old one was too low. T0 now runs a harmless shell command in every gstack arm, with Bun and without it. Why: gstack 1.113.3.0 blocks every command in a headless Claude Code session on a machine without Bun, and the night of 2026-12-23 passed it. Tested in `tests/canary-core.test.ts` and `tests/canary-core-run.test.ts`; running T0 on that release now fails, as it should. In Claude Code without Bun, the new release must also block `rm -rf /`; its hooks are only asked, and the command never runs. The new baselines are in the report's December section.

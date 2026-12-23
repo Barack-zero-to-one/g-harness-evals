@@ -590,7 +590,7 @@ describe('select-tasks', () => {
     }
     const g = JSON.parse(readFileSync(join(DIR, 'tasks-gstack.json'), 'utf8'));
     expect([g.pools.opus.qualified, g.pools.opus.after_cost_cut, g.pools.sol.qualified, g.pools.sol.after_cost_cut]).toEqual([44, 38, 42, 41]);
-    expect(g.models.opus.tasks.length).toBe(29);
+    expect(g.models.opus.tasks.length).toBe(28);
     expect(g.models.astra).toEqual({ ...g.models.sol, model: 'openai:gpt-6.3-astra' });
     const b = JSON.parse(readFileSync(join(DIR, 'tasks-gbrain.json'), 'utf8'));
     expect(b.models.particle.label).toBe('no particle-1 receipts; descriptive only');
@@ -598,14 +598,16 @@ describe('select-tasks', () => {
     expect(b.models.astra).toEqual({ ...b.models.sol, model: 'openai:gpt-6.3-astra' });
     expect(b.source.drawn_on).toEqual({ opus: 'anthropic:claude-opus-5-5', astra: 'openai:gpt-6.1-sol' });
   });
-  test('the biology and cryptanalysis tasks are on no gstack list, and the two tasks Opus 5.6 never passed are off its gbrain list only', () => {
+  test('the biology and cryptanalysis tasks are on no gstack list, and the tasks Opus 5.6 never passed are off its lists only', () => {
     const g = JSON.parse(readFileSync(join(DIR, 'tasks-gstack.json'), 'utf8')), b = JSON.parse(readFileSync(join(DIR, 'tasks-gbrain.json'), 'utf8'));
     const on = (m: { tasks: string[]; t1: string[]; digest: string[] }) => [...m.tasks, ...m.t1, ...m.digest];
     for (const m of Object.values(g.models) as any[]) expect(on(m).filter((t) => RULED_OUT.includes(t))).toEqual([]);
     expect(on(b.models.opus).filter((t) => CANNOT_PASS.gbrain.opus!.includes(t))).toEqual([]);
+    expect(on(g.models.opus).filter((t) => CANNOT_PASS.gstack.opus!.includes(t))).toEqual([]);
     expect(b.models.astra.digest).toEqual(expect.arrayContaining(CANNOT_PASS.gbrain.opus!));
-    expect([g.models.opus.tasks.length, g.models.astra.tasks.length, b.models.opus.tasks.length]).toEqual([29, 27, 10]);
-    expect([g.source.removed, b.source.removed]).toEqual([{ ruled_out: RULED_OUT, cannot_pass: {} }, { ruled_out: [], cannot_pass: CANNOT_PASS.gbrain }]);
+    expect(g.models.astra.digest).toEqual(expect.arrayContaining(CANNOT_PASS.gstack.opus!));
+    expect([g.models.opus.tasks.length, g.models.astra.tasks.length, b.models.opus.tasks.length]).toEqual([28, 27, 10]);
+    expect([g.source.removed, b.source.removed]).toEqual([{ ruled_out: RULED_OUT, cannot_pass: CANNOT_PASS.gstack }, { ruled_out: [], cannot_pass: CANNOT_PASS.gbrain }]);
   });
   test.skipIf(!hasFrontier)('a rebuild from the receipts gives the frozen files', () => {
     const r = spawnSync('bun', [join(ROOT, 'scripts/canary/select-tasks.ts'), '--check'], { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });

@@ -265,6 +265,12 @@ It sets the first screened release and reports, per suite and model:
 
 **Amendment 21, 2026-12-23: a crashed or timed-out try counts as a fail.** The rule always said so, but `passed()` in `scripts/canary/decide.ts` did not check how a try ended. gbrain on Opus 5.6 goes from 28 to 27 of 30 on the previous release and from 30 to 28 on the new one. gbrain on GPT-6.3 Astra does not change, and gstack's new baseline is scored only with the fixed count. An outside contributor found it (#120). The November baselines keep their own task lists, in `results/tasks-2026-11/`, so amendment 19's shorter lists don't change how they rebuild.
 
+**Amendment 22, 2026-12-23: without Bun, a gstack release must also block `rm -rf /`.** The free check asks gstack's own Claude Code hooks about the command, in the task container, as a headless session would. The command never runs. Only the new release can fail on it. How gstack does it doesn't matter: it may find another Bun, or check with python3 or node. gstack's fix for 1.113.3.0, at 31479eb0, passes. The Codex arm carries no gstack hooks, so there the harmless command is the only test.
+
+**Amendment 23, 2026-12-23: one more gstack task leaves the Opus 5.6 list.** Written after gstack's Opus 5.6 baseline was in. Opus 5.6 failed `configure-git-webserver` in all nine trials, with and without gstack, so it can't show a worse release. That is amendment 19's rule. The list is now 28 tasks, and the report gives the result on both lists. In the simulation, a 30-point drop is confirmed 85% of the time (was 86%).
+
+**The nightly's commit.** `canary_rig` is now ffb5e31faed5cbc629393ab7730a5df85583ee31, which holds amendments 10 to 23 and its own copy of the pass-counting fix. The baselines ran from 7c647e8681b69e9f97e88bdc1e39cc8934bbc70f, and their reruns and the Astra baseline from 6f10418f7008cc6c437a5f1677f0d4f7cc64c06d.
+
 ## Disclosures
 
 gstack is Garry Tan's own project.
