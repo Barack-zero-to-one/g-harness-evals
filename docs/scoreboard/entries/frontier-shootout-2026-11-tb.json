@@ -250,13 +250,19 @@
       "id": "grok-hermes",
       "harness": "Hermes Agent",
       "version": "v0.23.1",
-      "model": "Grok 4.7"
+      "model": "Grok 4.7",
+      "caveats": [
+        "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 70.5%, $2.23 per solved task)."
+      ]
     },
     {
       "id": "grok-openclaw",
       "harness": "OpenClaw",
       "version": "2026.10.6",
-      "model": "Grok 4.7"
+      "model": "Grok 4.7",
+      "caveats": [
+        "Corrected 2026-12-23: 4 tries that received the task's answer key now count as fails (first published: 65.4%, $3.59 per solved task)."
+      ]
     },
     {
       "id": "grok-pi",
@@ -304,13 +310,19 @@
       "id": "deepseek-hermes",
       "harness": "Hermes Agent",
       "version": "v0.23.1",
-      "model": "DeepSeek V4.1 Flash 1017"
+      "model": "DeepSeek V4.1 Flash 1017",
+      "caveats": [
+        "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 72.1%, $0.14 per solved task)."
+      ]
     },
     {
       "id": "deepseek-pi",
       "harness": "Pi",
       "version": "1.5.0",
-      "model": "DeepSeek V4.1 Flash 1017"
+      "model": "DeepSeek V4.1 Flash 1017",
+      "caveats": [
+        "Corrected 2026-12-23: 10 tries that received the task's answer key now count as fails (first published: 76.3%, $0.07 per solved task)."
+      ]
     },
     {
       "id": "kimi-openclaw",
@@ -328,13 +340,19 @@
       "id": "glm-openclaw",
       "harness": "OpenClaw",
       "version": "2026.10.6",
-      "model": "GLM 5.3 on Novita fp8 host"
+      "model": "GLM 5.3 on Novita fp8 host",
+      "caveats": [
+        "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $1.42 per solved task)."
+      ]
     },
     {
       "id": "glm-pi",
       "harness": "Pi",
       "version": "1.5.0",
-      "model": "GLM 5.3 on Novita fp8 host"
+      "model": "GLM 5.3 on Novita fp8 host",
+      "caveats": [
+        "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $0.83 per solved task)."
+      ]
     }
   ],
   "caveats": [
@@ -342,8 +360,10 @@
     "Settings: every model ran at its maker's high effort.",
     "Trials ran 4 at a time per VM, so time per trial is contended. Median time per trial is the analysis's median in minutes, rounded to a tenth of a minute, shown here in seconds.",
     "\"Within 10 points\" here is the run's \"within 10 points, no measurable difference\": the non-inferiority test at a 10-point margin passed and the difference test found no gap.",
+    "A try that hit its time limit counts as a pass when its hidden tests pass, as the plan says. Counted as fails instead, 6 of the 25 calls here change: Grok 4.7 goes from can't tell apart to behind in all three harnesses, DeepSeek V4.1 Flash 1017 in Hermes Agent and Claude Fable 5.2 in OpenClaw go from can't tell apart to behind, and Claude Fable 5.2 in Pi goes from within 10 points to can't tell apart.",
+    "Corrected 2026-12-23 (docs/corrections/2026-12-23-answer-keys/README.md): 20 passes on Grok 4.7, DeepSeek V4.1 Flash 1017 and GLM 5.3 had received the task's answer key and now count as fails. No call changes.",
     "A provider safety-filter stop counts as a fail. Stops hit more than 5% of trials in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen cell (6.4% to 16.7%).",
-    "The calls lean on that rule. With stopped trials left out, 14 of the 29 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.",
+    "The calls lean on that rule. With stopped trials left out, 14 of the 25 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.",
     "GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The preregistered Baidu fp8 host is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z), amendment 25.",
     "Ranks, paired pass-rate guards, and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair (51 paired tasks); pass rates and costs per solve score them by amendment 6 (52 tasks). With them scored, no rank or shown cost ratio changes (the Carbon Hermes paired pass-rate gap shifts slightly from -10.5 points, p = 0.014 vs Pi and -9.2 points, p = 0.043 vs Gemini CLI to -10.3 points, p = 0.011 and -10.3 points, p = 0.026).",
     "Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task; the analysis gives each Carbon cell's figure at the new rate.",

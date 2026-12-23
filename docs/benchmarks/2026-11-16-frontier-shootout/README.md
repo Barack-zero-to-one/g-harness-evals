@@ -8,10 +8,11 @@
 > | DeepSeek in Hermes | 2 | 72.1% [62.8%, 81.1%] | 70.8% [60.9%, 80.4%] | $0.14 [$0.10, $0.19] | $0.15 [$0.10, $0.20] |
 > | Grok in OpenClaw | 4 | 65.4% [54.5%, 75.6%] | 62.8% [51.9%, 73.7%] | $3.59 [$2.55, $5.01] | $3.75 [$2.65, $5.22] |
 > | Grok in Hermes | 2 | 70.5% [60.3%, 80.1%] | 69.2% [59.0%, 78.8%] | $2.23 [$1.66, $2.99] | $2.28 [$1.69, $3.05] |
-> | GLM in OpenClaw | 1 | 54.5% [42.9%, 66.0%] | 53.8% [42.0%, 65.4%] | $1.42 [$0.97, $2.06] | $1.44 [$0.98, $2.10] |
-> | GLM in Pi | 1 | 54.5% [44.2%, 64.7%] | 53.8% [42.9%, 64.1%] | $0.83 [$0.54, $1.24] | $0.84 [$0.54, $1.27] |
+> | GLM (Novita fp8 host) in OpenClaw | 1 | 54.5% [42.9%, 66.0%] | 53.8% [42.0%, 65.4%] | $1.42 [$0.97, $2.06] | $1.44 [$0.98, $2.10] |
+> | GLM (Novita fp8 host) in Pi | 1 | 54.5% [44.2%, 64.7%] | 53.8% [42.9%, 64.1%] | $0.83 [$0.54, $1.24] | $0.84 [$0.54, $1.27] |
 >
 > - **No label and no recommendation changes.** Against Opus 5.5, Grok, DeepSeek and GLM keep the labels they had, with wider gaps. In our [rankings](../../rankings.md), Grok in OpenClaw moves from rank 3 to rank 4.
+> - **Costs are at list price.** Novita's own bill for GLM was lower, and is under Costs below. GLM's own endpoint wasn't used, and an fp8 host may understate it.
 > - Every figure below is corrected, and the trial records are unchanged. The tries, how we checked them and what the check can't see: [corrections/2026-12-23-answer-keys](../../corrections/2026-12-23-answer-keys/README.md).
 
 **We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own.** No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in Hermes, OpenClaw and Pi unless cost decides it.
@@ -21,6 +22,18 @@
 **We learned that Gemini 4 Carbon and Claude Fable 5.2 trail Opus 5.5 on Terminal-Bench, by 31 and 7 points.** Carbon hit the time limit on 35 to 54% of its Terminal-Bench trials. On the fresh GitHub issues both were within 10 points of Opus, at about 3 times its cost per solve.
 
 The plan is in [PREREGISTRATION.md](PREREGISTRATION.md), and all 27 dated changes to it are in [AMENDMENTS.md](AMENDMENTS.md). Every number below comes from [results/analysis/analysis.md](results/analysis/analysis.md), which the merged trial records in [results/shards/](results/shards/) produce. The raw transcripts behind them are listed in [reproduce.md](reproduce.md).
+
+## Three labels depend on how late passes count
+
+**If you are choosing between Opus 5.5 and Grok 4.7, Muse Wonder or Gemini 4 Carbon, read this first.** By our plan, a trial that hit its time limit still passes when its hidden tests pass. 219 of the 6,530 trials passed that way. Counted as fails instead, three of the 15 labels in the next two tables change:
+
+| Model and tasks | Now, late passes count | If late passes were fails |
+|---|---|---|
+| Grok 4.7, Terminal-Bench | can't tell, -13.1 [-24.4, -2.2] | behind, -17.6 [-29.6, -6.0] |
+| Muse Wonder, Terminal-Bench | within 10 points, -0.6 [-8.3, +7.3] | can't tell, -1.3 [-9.0, +6.6] |
+| Gemini 4 Carbon, fresh set | within 10 points, +1.4 [-5.6, +8.4] | can't tell, -8.4 [-16.4, -0.5] |
+
+Under either rule, no model beats Opus 5.5, and the cheaper choices we recommend are the same. Added 2026-12-23. The labels that change one harness at a time are in the [correction](../../corrections/2026-12-23-answer-keys/README.md).
 
 ## What we ran
 

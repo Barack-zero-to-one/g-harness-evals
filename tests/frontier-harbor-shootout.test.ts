@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analyzeShootout, cellStats, labelOf, loadShootout, markLookups, pairCells, stopSignals, withUnrecorded, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
+import { analyzeShootout, cellStats, labelOf, loadShootout, markLookups, pairCells, readLookups, stopSignals, withUnrecorded, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
 import { creditStop, reclassify } from '../scripts/frontier-harbor/shootout-merge.ts';
 import { unrecordedLine } from '../scripts/frontier-harbor/usage-digest.ts';
 
@@ -65,7 +65,17 @@ describe('shootout.ts calls', () => {
     expect(after).toMatchObject({ passes: 30, scored: 32, lookup_fails: ['run/m-pi/t0/a1', 'run/m-pi/t0/a2'], safety_stops: { trials: 0 } });
     expect(after.cost.usd).toBe(before.cost.usd);
     expect(out.per_harness['tb/m']!.with_stops[0]!.delta).toBeCloseTo(0.4375, 6);
+    const left = [rec('m-pi', 't0', 1, null)];
+    expect(cellStats(spec.cells.find((c) => c.id === 'm-pi')!, undefined, left, new Map([['run/m-pi/t0/a1', { stops: [], openrouter_usd: 0, lookup: true }]]), spec)).toMatchObject({ scored: 0, passes: 0 });
     expect(() => markLookups(facts, ['run/m-pi/none/a1'])).toThrow('no record: run/m-pi/none/a1');
+  });
+  test('--lookup-fails with no file, no list or an empty list stops the run', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lookups-'));
+    const file = (body: unknown) => { const p = join(dir, 'l.json'); writeFileSync(p, JSON.stringify(body)); return p; };
+    for (const bad of [undefined, '--out', file({ trials: ['a'] })]) expect(() => readLookups(bad)).toThrow('non-empty trial_ids list');
+    expect(() => readLookups(file({ trial_ids: [] }))).toThrow('non-empty trial_ids list');
+    expect(readLookups(file({ trial_ids: ['a'] }))).toEqual(['a']);
+    rmSync(dir, { recursive: true });
   });
   test('identical results leave the bootstrap empty, so the call is not tested and reads "can\'t tell"', () => {
     const records = ['pi', 'hermes'].flatMap((h) => tasks.flatMap((t, i) => [1, 2].flatMap((a) => [rec('m-' + h, t, a, i % 2 === 0), rec('o-' + h, t, a, i % 2 === 0)])));

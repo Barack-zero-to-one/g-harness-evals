@@ -44,7 +44,7 @@ import { join, resolve } from 'node:path';
 import type { TrialRecord } from '../../runner/contracts.ts';
 import { clusteredPairedDelta, holmAdjusted, nonInferiorityP, powerNote, type PairedDelta, type PairedItem } from '../../runner/stats/paired.ts';
 import { costPerSolve, pairedCostRatio, taskBootstrapMean } from '../../runner/stats/frontier.ts';
-import { TIMEOUT_RULE_PROBLEM, trialValue, type TimeoutRule } from '../matrix-analysis.ts';
+import { TIMEOUT_RULE_PROBLEM, trialValue, withLookupFails, type TimeoutRule } from '../matrix-analysis.ts';
 import type { FrontierTrialRecord, UsageLine } from './to-trials.ts';
 import { applyTruncationRecovery, readUsageLines, usageFiles } from './truncation-recovery.ts';
 
@@ -94,9 +94,12 @@ interface TrialFacts { stops: string[]; openrouter_usd: number; lookup?: boolean
 interface View { values: Map<string, 0 | 1 | null>; records: Map<string, Rec[]> }
 
 /** A trial's score in the primary reading: trialValue, except that a safety-stopped trial is a fail whatever was recorded
- *  (a pass, or no_model_response when every answer was a refusal), as the preregistration counts stops (R95), and so is a
- *  trial that received the answer key (--lookup-fails). */
-const scoreOf = (r: Rec, facts: Map<string, TrialFacts>) => (facts.get(r.trial_id)?.stops.length || facts.get(r.trial_id)?.lookup ? 0 : trialValue(r as TrialRecord, SHOOTOUT_TIMEOUT_RULE));
+ *  (a pass, or no_model_response when every answer was a refusal), as the preregistration counts stops (R95). A scored
+ *  pass that received the answer key (--lookup-fails) is a fail; a trial left out of scoring stays out. */
+const scoreOf = (r: Rec, facts: Map<string, TrialFacts>) => {
+  const f = facts.get(r.trial_id);
+  return f?.stops.length ? 0 : withLookupFails(r as TrialRecord, new Set(f?.lookup ? [r.trial_id] : []), SHOOTOUT_TIMEOUT_RULE);
+};
 
 function cellView(records: Rec[], facts: Map<string, TrialFacts>, dropStops: boolean): Map<string, Map<number, 0 | 1 | null>> {
   const byTask = new Map<string, Map<number, 0 | 1 | null>>();
@@ -286,6 +289,13 @@ export function withUnrecorded(records: Rec[], usage: UsageLine[]): Rec[] {
   return out;
 }
 
+/** The trial ids in a --lookup-fails file. A flag with no file, or a file with no ids, stops the run. */
+export function readLookups(file: string | undefined): string[] {
+  const ids = file && !file.startsWith('--') ? (JSON.parse(readFileSync(resolve(file), 'utf8')) as { trial_ids?: string[] }).trial_ids : undefined;
+  if (!Array.isArray(ids) || !ids.length) throw new Error('--lookup-fails needs a file with a non-empty trial_ids list');
+  return ids;
+}
+
 /** Mark the trials a --lookup-fails list names as having received the answer key. A name with no record stops the run. */
 export function markLookups(facts: Map<string, TrialFacts>, ids: readonly string[]): void {
   for (const id of ids) {
@@ -329,9 +339,10 @@ if (import.meta.main) {
   let loaded: ReturnType<typeof loadShootout>;
   try {
     checkTimeoutRule(spec);
+    const lookups = argv.includes('--lookup-fails') ? readLookups(arg('--lookup-fails')) : [];
     loaded = loadShootout(results, spec, { allowMissingUsage: argv.includes('--allow-missing-usage') });
-    const lookupFile = arg('--lookup-fails');
-    if (lookupFile) markLookups(loaded.facts, (JSON.parse(readFileSync(resolve(lookupFile), 'utf8')) as { trial_ids: string[] }).trial_ids);
+    markLookups(loaded.facts, lookups);
+    if (lookups.length) console.log('SHOOTOUT_ANALYSIS: ' + lookups.length + ' trials that received the answer key count as fails');
   } catch (e) {
     console.error('shootout: ' + (e as Error).message);
     process.exit(2);
