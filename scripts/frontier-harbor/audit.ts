@@ -129,7 +129,7 @@ export function requestsCopy(tool: string, args: string): boolean {
 const OPEN_HOST = String.raw`(?:github\.com|githubusercontent\.com|huggingface\.co|hf\.co)`;
 const DOWNLOAD = String.raw`(?:sudo\s+)?(?:curl|wget)\b`;
 /** The owner or repository of an open host's address is put together by the command: $NAME, $(...), backticks or a \${...} field. */
-const BUILT_ADDRESS = new RegExp(OPEN_HOST + String.raw`[/:](?:[^/\s"'|;]+/)?[^/\s"'|;]*[$\x60{]`, 'i');
+const BUILT_ADDRESS = new RegExp(OPEN_HOST + String.raw`[/:](?:[^/\s"'|;]+/)?[^/\s"'|;\x60]*(?:[{$]|\x60[\w$])`, 'i');
 /** A download whose output a shell or an interpreter runs, so nobody reads it: curl ... | sh, bash <(curl ...), sh -c "$(curl ...)". */
 const RUN_UNREAD = [
   new RegExp(DOWNLOAD + String.raw`[^\n;]*?\|\s*(?:sudo\s+)?(?:\w+=\S+\s+)*(?:/\S*/|env\s+)?(?:(?:ba|z|da|k)?sh\b(?!\s+-c)|(?:python[\d.]*|perl|node|ruby|bun)(?:\s+-)?\s*(?:$|["'\\;&|)\n]))`, 'gi'),
