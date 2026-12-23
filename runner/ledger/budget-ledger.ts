@@ -181,8 +181,11 @@ export function ledgerPaths(path: string): LedgerPaths {
 
 const whoami = () => { try { return `${userInfo().username}@${hostname()}`; } catch { return `unknown@${hostname()}`; } };
 
+/** Flush a file, or a directory's entries, to disk. Windows only flushes a file opened for writing, and can't flush a directory. */
 function fsyncPath(path: string): void {
-  const fd = openSync(path, 'r');
+  const windows = process.platform === 'win32';
+  if (windows && statSync(path).isDirectory()) return;
+  const fd = openSync(path, windows ? 'r+' : 'r');
   try { fsyncSync(fd); } finally { closeSync(fd); }
 }
 

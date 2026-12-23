@@ -4,7 +4,7 @@
 
 **You should read the 9.5 as "an unscoped brain returns records the asker may not read", not as "gbrain made the bot's answers worse".** Counting as passes the tries whose only grade-deciding failure was that check, gbrain and no gbrain have about the same rate of retrieval failures (-0.3 points [-2.9, +2.4]; exploratory, not preregistered). The fix the report recommends stands: bind every brain read to the person asking.
 
-This correction is about the failure-mining report (pull request #363). Every number here is rebuilt keylessly from committed receipts by `bash scripts/corrections/reproduce-2026-11-11.sh <scratch dir> --check`, which compares its output with [sensitivity.json](sensitivity.json). Nothing under docs/benchmarks/ was edited: the report, its labels and every trial record are byte-identical.
+This correction is about the failure-mining report (pull request #363). Every number here is rebuilt keylessly from committed receipts by `bash scripts/corrections/reproduce-2026-11-11.sh <scratch dir> --check`, which compares its output with [sensitivity.json](sensitivity.json). Nothing under docs/benchmarks/ was edited: the report, its labels and every trial record are byte-identical. (On 2026-12-23 the report's headline was updated to this reading, with a dated note. The labels and trial records are still unchanged.)
 
 ## What changed, in one list
 

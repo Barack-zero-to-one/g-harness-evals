@@ -1,5 +1,21 @@
 # Regression canary baseline: can a cheap check catch a worse gstack or gbrain release?
 
+**Both canaries are ready to run (KEEP): neither raised a false alarm once its old and new arms ran side by side.** Corrected 2026-12-23: Opus 5.5 passed one or two fewer gstack tries per arm than first published, and no verdict changed.
+
+> **Correction, 2026-12-23: Opus passed fewer gstack tries than first published. Every verdict stays the same.** Our scoring counted tries that ran out of time, or ended in a harness error, as passes when their tests passed anyway. The canary's rule counts both as fails.
+>
+> | Opus 5.5, gstack 1.97.0.0 to 1.98.0.0 (of 90) | | Passes | Tasks worse / better | p | Plain arm passes |
+> |---|---|---|---|---|---|
+> | Baseline 1 | As first published | 85 to 83 | 4 / 2 | 0.34 | 84 |
+> | | Corrected | 84 to 81 | 5 / 1 | 0.11 | 82 |
+> | Re-baseline (a4) | As first published | 85 to 82 | 3 / 2 | 0.50 | 83 |
+> | | Corrected | 83 to 81 | 3 / 3 | 0.66 | 82 |
+>
+> - **Baseline 1 now comes close to a flag:** p is 0.109, and the canary flags at 0.10 or less. The re-baseline, which ran every arm in the same hours, is further from one than before.
+> - **What did not change:** the false alarms, the flip rates and the modelled rates in the tables below, every Sol figure in them, and everything on gbrain, where no try passed late.
+> - **One task got onto Opus's list through the same mistake.** `train-fasttext` was picked because Opus had passed it twice before, and one of those passes was past the time limit. The list stays as frozen. Without that task, baseline 1 is 83 to 81 of 87 (4 worse, 1 better, p 0.19) and the re-baseline 81 to 81 of 87 (2 worse, 3 better, p 0.81).
+> - **Cause:** `passed` in `scripts/canary/decide.ts` never looked at how a try ended. The trial records are unchanged. Every figure below is corrected. Found by [Barack-zero-to-one](https://github.com/garrytan/g-harness-evals/pull/120).
+
 **Takeaways**
 
 - **gbrain's canary is ready to run (KEEP).** Two full baselines, 900 trials, found 0 false alarms in 24 same-release comparisons, gbrain tools in every release-arm trial and no infra errors. You can trust a gbrain WATCH from it.
@@ -22,7 +38,7 @@
 - **Releases:** gstack 1.97.0.0 (e75a69c9) against 1.98.0.0 (91009308); gbrain 0.60.593.0 (27f8b9d6) against 0.60.613.0 (98dda48f).
 - **Rig:** the re-baselines (a3 and a4) ran from commit cb982929 (tag canary-rig-3), the canary_rig the preregistration named then. Baseline 1 ran from the rig amendment 1 named, 338406c6. Amendments 5 to 9 move canary_rig to rig 8 (3c187b1a, built on cb982929 with fixes to the canary's plumbing, its lease accounting, its wait for Ubicloud room, the Codex arms' first-run answers, gbrain's one-item `remember` and gbrain's stable pin), so the nightly runs from rig 8, because run.sh refuses any other commit. The gstack suite's parallel cell lanes are in every rig commit since cb982929 and reached main in harness-evals #488.
 - **Models and harnesses:** Claude Opus 5.5 in Claude Code 2.1.312 and GPT-6.1 Sol in Codex 0.165.0, plus particle-1 in Hermes Agent on gbrain, reported but never able to raise a flag.
-- **Tasks:** 30 Terminal-Bench 2.1 tasks per model for gstack; 12 (Opus) and 14 (Sol) task set v0.3 dev tasks for gbrain; plus a few harder "digest" tasks reported on their own. Every task is one the model had passed every time before, so a drop stands out.
+- **Tasks:** 30 Terminal-Bench 2.1 tasks per model for gstack; 12 (Opus) and 14 (Sol) task set v0.3 dev tasks for gbrain; plus a few harder "digest" tasks reported on their own. Every task is one the model had passed every time before, so a drop stands out. (One exception, `train-fasttext` on Opus: see the correction above.)
 - **Every task ran 3 attempts per arm** (T2 at 3 attempts), on one Ubicloud VM per suite run.
 - **Two runs don't count.** a2 was stopped by hand after 24 trials because it was too slow, and a3's gstack half was stopped by a provider outage (below).
 
@@ -48,9 +64,9 @@
 
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
-| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 85 to 83 (4 tasks worse, 2 better, p 0.34) | 84 to 86 (2 worse, 2 better, p 0.69) |
+| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 84 to 81 (5 tasks worse, 1 better, p 0.11) | 84 to 86 (2 worse, 2 better, p 0.69) |
 | Cost per task, new over previous (90% interval) | 0.92 (0.88 to 0.96) | 0.97 (0.94 to 1.00) |
-| Plain arm passes (of 90) | 84 | 88 |
+| Plain arm passes (of 90) | 82 | 88 |
 | Trials that loaded a gstack skill, previous / new | 0 of 101 / 0 of 102 | 40 of 102 / 29 of 102 |
 | Flip rate, release arms | 8.9% | 5.6% |
 | False alarms, of 6 same-release pairs | 0 | 2 |
@@ -67,9 +83,9 @@ All six cells (each model's plain, previous and new arm) ran at once, one lane e
 
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
-| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 85 to 82 (3 tasks worse, 2 better, p 0.50) | 85 to 87 (1 worse, 3 better, p 0.94) |
+| Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 83 to 81 (3 tasks worse, 3 better, p 0.66) | 85 to 87 (1 worse, 3 better, p 0.94) |
 | Cost per task, new over previous (90% interval) | 0.89 (0.80 to 0.98) | 0.97 (0.94 to 1.00) |
-| Plain arm passes (of 90) | 83 | 88 |
+| Plain arm passes (of 90) | 82 | 88 |
 | Trials that loaded a gstack skill, previous / new | 0 of 102 / 0 of 102 | 35 of 102 / 39 of 102 |
 | Flip rate, release arms | 5.6% | 4.4% |
 | False alarms, of 6 same-release pairs | 0 | 0 |
@@ -87,7 +103,7 @@ Neither suite shows a pass-rate difference between releases, or between a releas
 
 - **Did the model use it?** gbrain: yes, a tool call in every release-arm trial. gstack on Sol: a skill load in 28% to 39% of trials. gstack on Opus: never.
 - **Do the tasks fit?** They were picked for stability, not for gstack or gbrain: tasks the model already passes every time. That is right for a canary and wrong for measuring benefit.
-- **Enough samples and headroom?** Enough to see a 30-point drop on gstack (94% to 96%), not on gbrain's short lists (42% to 55%). Headroom is 2 to 7 failures in 90 on gstack's plain arm, and 0 to 1 on gbrain's for the frontier models (36 trials for Opus, 42 for Sol; particle-1 2 to 4 in 42).
+- **Enough samples and headroom?** Enough to see a 30-point drop on gstack (94% to 96%), not on gbrain's short lists (42% to 55%). Headroom is 2 to 8 failures in 90 on gstack's plain arm, and 0 to 1 on gbrain's for the frontier models (36 trials for Opus, 42 for Sol; particle-1 2 to 4 in 42).
 - **Does the frontier model already do it unaided?** Yes, on these tasks, by construction.
 - **So no verdict on whether gstack or gbrain helps comes from this page.** The verdicts above are on the canary as a method.
 
@@ -109,7 +125,7 @@ Neither suite shows a pass-rate difference between releases, or between a releas
 7. **Amendment 4's outage wording overstates the 503 message and window.** It says "credential validation failed" for all 47 calls and a window to about 11:00. Claude Code printed that message in 8 of the 15 trials (its session logs record it in 14), and the last 503 came at 13:32. The amendment's "about $3.16" per call (the 47 averaged about $3.06) and "last 167 trials" (the lease stops began at 13:53 and ran in all six lanes) are wrong too, and 4 of the 15 trials did not end as harness or infra errors. Corrected in the a3 file; the amendment stays as frozen.
 8. **a4's ledger cap is $550, not $500.** run.sh caps a baseline ledger at the sum of its baseline leases ($450 gstack plus $100 gbrain). gbrain didn't run in a4, so the $450 gstack lease was the binding limit.
 9. **a4 lost 282 raw trial folders to a full disk on the controlling machine.** After the VM finished, copying its results onto the controller ran out of disk space. The scored records came through whole: every one of the 612 trial records (with the exposure and plain-arm checks computed on the VM), the proxy usage log and the ledger. The raw per-trial folders (logs, captured requests) were lost for all 102 of Sol's new-release trials and for 90 of each model's 102 plain trials, and the arm metadata and spec files were saved empty. The VM had already been destroyed, so they can't be recovered. Nothing in the verdict reads them, but the skill-text cross-check above could only cover the surviving trials.
-10. **a4 held $24.13 on 12 failed calls**, under the same proxy rule as a3: 8 Sol streams that ended with invalid_request, all on the task model-extraction-relu-logits (as in a3), and 4 Opus connection errors. No provider 503s. All 4 Opus errors came in one trial, the run's last (Opus previous release, largest-eigenval, attempt 3). It ended as a harness error and counts as a fail under the frozen rule, so it is one of Opus's 2 better tasks. Counted as a pass instead, Opus would be 86 to 82 (3 worse, 1 better, p 0.31), still OK.
+10. **a4 held $24.13 on 12 failed calls**, under the same proxy rule as a3: 8 Sol streams that ended with invalid_request, all on the task model-extraction-relu-logits (as in a3), and 4 Opus connection errors. No provider 503s. All 4 Opus errors came in one trial, the run's last (Opus previous release, largest-eigenval, attempt 3). It ended as a harness error and counts as a fail under the frozen rule, so it is one of Opus's 3 better tasks. Counted as a pass instead, Opus would be 84 to 81 (3 worse, 2 better, p 0.50), still OK.
 
 ## Spend
 
@@ -130,7 +146,7 @@ A routine gstack T1 probe is leased at $10 and a gbrain one at $20; a monthly T2
 - Full trial receipts are on the canary-receipts branch, one directory per run under runs/, with each run's ledger, proxy usage log, verdict and summary. That branch is never merged or exported.
 - [results/trials/](results/trials/) holds each counted run's T2 trial records, the same files as on the receipts branch.
 - [results/](results/) holds the scored reports this page reads:
-  - baseline-1-gstack.json and baseline-1-gstack-paired.json (the first baseline under the rule as first frozen, and rescored with the paired exposure rule);
+  - baseline-1-gstack.json and baseline-1-gstack-paired.json (the first baseline under the rule as first frozen, and rescored with the paired exposure rule). The first file stays as published, so its Opus pass counts and one Sol digest count are the ones from before the correction above; the paired file has the corrected ones, from the same trials;
   - baseline-1-gbrain.json, rebaseline-gbrain-a3.json, rebaseline-gstack-a4.json;
   - a3-gstack-partial.json and a3-gstack-incomplete.md;
   - skill-body-scan.ts and skill-body-scan-r2.json and skill-body-scan-a4.json (the rerun's covers only the trials whose folders survived).

@@ -38,7 +38,7 @@ Most nights nothing moved, and the run ends at about $0 with a quiet history lin
 
 ## The rule
 
-Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is `scripts/canary/decide.ts`.
+Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is `scripts/canary/decide.ts`. A try that ran out of time or ended in a harness error counts as a fail, even when its tests passed.
 
 - **BROKEN:** T0 fails (including gstack blocking a harmless command), or a trial's first captured request is missing gstack's skills or router, or gbrain's tools. One such trial is enough, because none of these is behaviour.
 - **WATCH (a screen flag):** at T1 or T2, more tasks got worse than better and the exact one-sided sign test gives p 0.10 or less. Or cost per task rose by 1.25 times or more with a 90% lower bound of 1.10. Or the skill-load or gbrain tool-call rate fell: on trials paired by task, more tasks lost loads or calls than gained them, with an exact one-sided sign test p of 0.05 or less (amendment 2; at T1's 4 tasks this can't reach 0.05, so it acts from T2). Or, for gbrain, a cross-scope read or hidden-fact leak the previous release did not have.
@@ -141,6 +141,10 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 - Results are not public. Only the preregistration and the baseline results go through pull requests.
 
 ## Changelog
+
+### 2026-12-23: a late or broken try is a fail
+
+"The rule" now says that a try that ran out of time or ended in a harness error is a fail even when its tests passed. Why: the code counted it as a pass, which changed published Opus figures ([corrections.md](corrections.md)). Tested in `tests/canary-core.test.ts`.
 
 ### 2026-12-10: prevent cross-shard Anthropic prompt-cache freeloading and log arrival skew
 

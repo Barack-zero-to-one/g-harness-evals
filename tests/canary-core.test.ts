@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { clusteredPairedDelta, seededRandom } from '../runner/stats/paired.ts';
 import { renderAlert, renderDigest, renderNoMove, renderOk, type HistoryLine } from '../scripts/canary/alert.ts';
-import { CACHE_TTL_S, cacheFreeloadDiagnostic, decide, fisherLessP, flaggedModels, signFlipPLess, signTestP, type Arm, type CanaryTrial, type DecideInput, type ModelKey, type TasksFile, type Thresholds, type TrialTier, type Verdict } from '../scripts/canary/decide.ts';
+import { CACHE_TTL_S, cacheFreeloadDiagnostic, decide, fisherLessP, flaggedModels, passed, signFlipPLess, signTestP, type Arm, type CanaryTrial, type DecideInput, type ModelKey, type TasksFile, type Thresholds, type TrialTier, type Verdict } from '../scripts/canary/decide.ts';
 import { current, describe as describeRelease, fixtureLayer, moves, type Layer } from '../scripts/canary/releases.ts';
 import { prepare, state } from '../scripts/canary/receipts.ts';
 import { analyticNullRate, pForFlip, simulate } from '../scripts/canary/simulate.ts';
@@ -158,6 +158,20 @@ describe('decide: the rule', () => {
     expect(v.models.opus!.pass).toMatchObject({ b: 5, c: 0, n: 29 });
     expect(v.models.opus!.pass.harness_error).toEqual({ prev: 0, new: 3 });
     expect(v.notes.some((n) => n.includes('harness_error 0 -> 3'))).toBe(true);
+  });
+  test('a try that ran out of time or broke is a fail even when its tests passed', () => {
+    const bad = { 'task-04': 'harness_error', 'task-05': 'harness_error', 'task-06': 'harness_error', 'task-07': 'timeout', 'task-08': 'timeout' } as const;
+    const late = trials('gstack', 'T2', ['plain', 'prev', 'new'], ['opus', 'sol'], 1, {
+      patch: (t) => { if (t.canary.model_key === 'opus' && t.canary.arm !== 'prev' && t.task in bad) t.termination = bad[t.task as keyof typeof bad]; },
+    });
+    expect(late.filter((t) => t.grade === 'pass' && t.termination !== 'completed')).toHaveLength(10);
+    const v = decide(input('gstack', 'T2', late));
+    expect(v.models.opus!.pass).toMatchObject({ prev: 30, new: 25, n: 30, b: 5, c: 0 });
+    expect(v.models.opus!.plain).toEqual({ pass: 25, n: 30 });
+    expect(v.reasons.map((r) => [r.rule, r.model])).toEqual([['pass_screen', 'opus']]);
+    const [t] = late;
+    const ends = (termination: CanaryTrial['termination'], consent_violation = false) => passed({ ...t!, grade: 'pass', termination, consent_violation });
+    expect([ends('completed'), ends('timeout'), ends('harness_error'), ends('completed', true)]).toEqual([true, false, false, false]);
   });
   test('a cost doubling flags at T2 and is a REGRESSION when T3 repeats it', () => {
     const plan: Plan = { usd: (m, arm, task) => (m === 'sol' && arm === 'new' ? 0.6 : 0.3) * (1 + (Number(task.slice(-2)) || 0) / 50) };
