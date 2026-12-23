@@ -253,7 +253,17 @@
       "model": "Grok 4.7",
       "caveats": [
         "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 70.5%, $2.23 per solved task)."
-      ]
+      ],
+      "first_published": {
+        "pass_rate": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].pass_rate.estimate"
+        },
+        "usd_per_solved": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].cost.per_solve.usd"
+        }
+      }
     },
     {
       "id": "grok-openclaw",
@@ -262,7 +272,17 @@
       "model": "Grok 4.7",
       "caveats": [
         "Corrected 2026-12-23: 4 tries that received the task's answer key now count as fails (first published: 65.4%, $3.59 per solved task)."
-      ]
+      ],
+      "first_published": {
+        "pass_rate": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].pass_rate.estimate"
+        },
+        "usd_per_solved": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].cost.per_solve.usd"
+        }
+      }
     },
     {
       "id": "grok-pi",
@@ -313,7 +333,17 @@
       "model": "DeepSeek V4.1 Flash 1017",
       "caveats": [
         "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 72.1%, $0.14 per solved task)."
-      ]
+      ],
+      "first_published": {
+        "pass_rate": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].pass_rate.estimate"
+        },
+        "usd_per_solved": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].cost.per_solve.usd"
+        }
+      }
     },
     {
       "id": "deepseek-pi",
@@ -322,7 +352,17 @@
       "model": "DeepSeek V4.1 Flash 1017",
       "caveats": [
         "Corrected 2026-12-23: 10 tries that received the task's answer key now count as fails (first published: 76.3%, $0.07 per solved task)."
-      ]
+      ],
+      "first_published": {
+        "pass_rate": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].pass_rate.estimate"
+        },
+        "usd_per_solved": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].cost.per_solve.usd"
+        }
+      }
     },
     {
       "id": "kimi-openclaw",
@@ -343,7 +383,17 @@
       "model": "GLM 5.3 on Novita fp8 host",
       "caveats": [
         "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $1.42 per solved task)."
-      ]
+      ],
+      "first_published": {
+        "pass_rate": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].pass_rate.estimate"
+        },
+        "usd_per_solved": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].cost.per_solve.usd"
+        }
+      }
     },
     {
       "id": "glm-pi",
@@ -352,7 +402,17 @@
       "model": "GLM 5.3 on Novita fp8 host",
       "caveats": [
         "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $0.83 per solved task)."
-      ]
+      ],
+      "first_published": {
+        "pass_rate": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].pass_rate.estimate"
+        },
+        "usd_per_solved": {
+          "file": "results/first-published.json",
+          "path": "cells[id={cell}].cost.per_solve.usd"
+        }
+      }
     }
   ],
   "caveats": [

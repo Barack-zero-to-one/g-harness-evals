@@ -31,7 +31,7 @@ const DISCLOSURE_SUBJECTS: [RegExp, string][] = [
 export interface Comparison { a: string; b: string; verdict?: string | null; tested?: boolean | null }
 
 export interface Row {
-  id: string; harness: string; version: string; model: string; caveats: string[];
+  id: string; harness: string; version: string; model: string; caveats: string[]; first_published?: { pass_rate: number; usd_per_solved: number };
   passes: number; scored: number; pass_rate: number; pass_ci95: [number, number];
   usd_per_solved: number | null; usd_per_solved_ci95: [number, number] | null; usd_per_solved_interval_basis?: number;
   usd_per_trial: number; wall_median_s: number; call: string;
@@ -189,7 +189,7 @@ export function buildTable(entry: Entry, readJson: (path: string) => unknown): T
     if ((v.usd_per_solved === null) !== (v.usd_per_solved_ci95 === null)) throw new Error(`${entry.run_id}: ${c.id} has a cost per solved task without its 95% range, or the reverse`);
     if ((v.usd_per_solved === null) !== (passes === 0)) throw new Error(`${entry.run_id}: ${c.id} has ${passes} passes, so its cost per solved task must be ${passes === 0 ? 'null' : 'a number'}`);
     return {
-      id: c.id, harness: c.harness, version: c.version, model: c.model, caveats: c.caveats ?? [],
+      id: c.id, harness: c.harness, version: c.version, model: c.model, caveats: c.caveats ?? [], ...(c.first_published ? { first_published: { pass_rate: num(read(c.first_published.pass_rate, c.id), 'first_published.pass_rate'), usd_per_solved: num(read(c.first_published.usd_per_solved, c.id), 'first_published.usd_per_solved') } } : {}),
       passes, scored: num(v.scored, 'scored'), pass_rate: num(v.pass_rate, 'pass_rate'), pass_ci95: pair(v.pass_ci95, 'pass_ci95'),
       usd_per_solved: v.usd_per_solved === null ? null : num(v.usd_per_solved, 'usd_per_solved'),
       usd_per_solved_ci95: v.usd_per_solved_ci95 === null ? null : pair(v.usd_per_solved_ci95, 'usd_per_solved_ci95'),

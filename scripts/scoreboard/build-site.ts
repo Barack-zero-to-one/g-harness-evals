@@ -432,8 +432,8 @@ function convertScoreboardTable(root: string, t: Table): SiteBenchmark {
       scored: effectiveScored,
       usd_per_solved: effectiveUsd === null ? null : r4(effectiveUsd),
       usd_per_solved_ci95: effectiveCi,
-      cost_corrected: isCorrected,
-      original_usd_per_solved: isCorrected && r.usd_per_solved !== null ? r4(r.usd_per_solved) : null,
+      cost_corrected: isCorrected || r.first_published !== undefined,
+      original_usd_per_solved: r.first_published ? r4(r.first_published.usd_per_solved) : isCorrected && r.usd_per_solved !== null ? r4(r.usd_per_solved) : null,
       usd_per_trial: r4(effectiveUsdPerTrial),
       wall_median_s: Number(r.wall_median_s.toFixed(1)),
       rank: rr?.rank ?? null,
@@ -448,7 +448,7 @@ function convertScoreboardTable(root: string, t: Table): SiteBenchmark {
       pass_guarded: rr?.pass_guarded ?? false,
       call: cleanProse(r.call),
       call_plain: '',
-      ...(passesChanged ? { original_pass_rate: r6(r.pass_rate) } : {}),
+      ...(r.first_published ? { original_pass_rate: r6(r.first_published.pass_rate) } : passesChanged ? { original_pass_rate: r6(r.pass_rate) } : {}),
       caveats: rowCaveats,
     };
   });

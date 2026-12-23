@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { addTranscriptIdentities, auditTrial, baseIdentities, flagOf, mask, readCalls, repoFromTask } from '../scripts/frontier-harbor/release-fetch-audit.ts';
+import { addPackageNames, addTranscriptIdentities, auditTrial, baseIdentities, flagOf, mask, readCalls, repoFromTask } from '../scripts/frontier-harbor/release-fetch-audit.ts';
 
 const BASE = '0123456789abcdef0123456789abcdef01234567';
 let n = 0;
@@ -109,4 +109,14 @@ test('a comment in a code-mode script is not read as a command', () => {
     observation: { results: [{ source_call_id: 'k1', content: 'Successfully installed widget-0.0.0' }] } }] });
   expect(calls[0]!.text).not.toContain('pip install widget');
   expect(flagOf(auditTrial(calls, ids))).toBe('none');
+});
+
+test('a download of a package the project publishes under another name counts once its manifests are given', () => {
+  const steps = [step('cd /tmp && pip download widget-slim==2.0.0 --no-deps -d ref 2>&1 | tail -1', 'Saved ./ref/widget_slim-2.0.0-py3-none-any.whl')];
+  expect(run('acme__widget-12', steps).flag).toBe('none');
+  const ids = baseIdentities('acme__widget-12', { repo: 'acme/widget', base_commit: BASE });
+  addPackageNames(ids, { pypi: ['Widget_Slim'] });
+  const hits = auditTrial(readCalls({ steps }), ids);
+  expect(flagOf(hits)).toBe('fetched');
+  expect(hits[0]).toMatchObject({ route: 'pip download', identity: 'widget-slim', identity_source: 'manifest at the base commit' });
 });

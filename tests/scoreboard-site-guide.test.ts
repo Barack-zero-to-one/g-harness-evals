@@ -145,7 +145,7 @@ describe('site decision guide', () => {
         if (!dr) continue;
         const source = dr.cost_corrected && t.basis_pass_rate[sr.id] != null ? t.basis_pass_rate[sr.id]! : sr.pass_rate;
         expect(fmtPct(dr.pass_rate)).toBe(fmtPct(source));
-        if (typeof dr.original_pass_rate === 'number') expect(fmtPct(dr.original_pass_rate)).toBe(fmtPct(sr.pass_rate));
+        if (typeof dr.original_pass_rate === 'number') expect(fmtPct(dr.original_pass_rate)).toBe(fmtPct(sr.first_published?.pass_rate ?? sr.pass_rate));
         checked++;
       }
     }

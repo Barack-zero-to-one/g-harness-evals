@@ -74,6 +74,14 @@
     {
       "what": "The usage digests (results/shards/*/digest.proxy-usage.ndjson) that the analysis reads for safety stops, OpenRouter-reported cost, the amendment 6 checks and the spend with no record",
       "reason": "scripts/frontier-harbor/usage-digest.ts wrote them from each shard's proxy-usage.ndjson (about 200 MB in all), which stays in the private raw release listed in reproduce.md. Per trial, a digest keeps its safety stop lines and its OpenRouter-reported cost, and for the 3 Hermes effort_mismatch trials every usage line. For s01, s02 and s05, one more line carries the spend a recovered stage's usage log holds for no record (amendment 7 section 3)."
+    },
+    {
+      "what": "results/contamination/release-fetch.json",
+      "reason": "Summarised from scripts/frontier-harbor/release-fetch-audit.ts, which reads the GitHub-issue tries' transcripts in the private raw release listed in reproduce.md. Its figures with the three passes as fails come from this recipe's analysis step with the three ids added to lookup-fails.json."
+    },
+    {
+      "what": "results/first-published.json",
+      "reason": "The six corrected rows as first published, from this recipe's analysis step without --lookup-fails."
     }
   ]
 }
