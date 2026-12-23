@@ -16,7 +16,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 
 | Date | Study folder | Status | Journal note |
 |---|---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Inventory only |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | reported | Inventory only |
 
 ## `anthropic:claude-opus-5-5` (59 benchmark folders, 12 journal notes)
 
@@ -186,7 +186,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 
 | Date | Study folder | Status | Journal note |
 |---|---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Inventory only |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | reported | Inventory only |
 | 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | [Note](2026-12-13-openclaw-2026-12-10-astra.md) |
 | 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | [Note](2026-12-12-gpt-6.3-astra-scoreboard.md) |
 
@@ -292,7 +292,7 @@ Every evaluated model ID is indexed separately across generations (for example, 
 
 | Date | Study folder | Status | Journal note |
 |---|---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Inventory only |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | reported | Inventory only |
 | 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | reported | [Note](2026-12-14-simplify-278121.md) |
 | 2026-12-14 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | reported | [Note](2026-12-14-execution-memory.md) |
 | 2026-12-13 | [2026-12-ideal-harness-v2](../benchmarks/2026-12-ideal-harness-v2/report.md) | reported | [Note](2026-12-13-ideal-harness-v2.md) |

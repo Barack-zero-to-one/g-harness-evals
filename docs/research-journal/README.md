@@ -51,7 +51,7 @@ Whenever a new counted benchmark or major additive correction merges to `main`, 
 
 This table reconciles **100% of the repository's 92 benchmark folders** (`docs/benchmarks/`) and **100% of its 15 standalone findings files** (`findings/`) against [docs/reports-index.md](../reports-index.md) and [docs/backfill-inventory.md](../backfill-inventory.md), without duplicating full report bodies. Status counts match `docs/backfill-inventory.md` exactly:
 
-- **Benchmark folders:** **92 total** (66 indexed in `docs/scoreboard/reports.json`, 26 unindexed; **81 reported** [2 published under the eight-part [report standard](../report-standard.md) + 79 legacy-format reported runs] and **11 prereg-only** [4 `v04` folders with raw results but no `report.md` linking `PREREGISTRATION.md`, 1 cancelled, 1 design-only, 1 superseded, and 4 plans without counted results]).
+- **Benchmark folders:** **92 total** (67 indexed in `docs/scoreboard/reports.json`, 25 unindexed; **82 reported** [3 published under the eight-part [report standard](../report-standard.md) + 79 legacy-format reported runs] and **10 prereg-only** [4 `v04` folders with raw results but no `report.md` linking `PREREGISTRATION.md`, 1 cancelled, 1 design-only, 1 superseded, and 3 plans without counted results]).
 - **Known metadata & artifact gaps (surfaced transparently):** 5 reported folders use an alternate entry document (`README.md` or `results/README.md`) instead of `report.md`; 1 reported folder lacks a `scripts/verify/runs/` recipe (`2026-11-17-gbrain-install`); 2 legacy folders omit exact API model strings in their reports; 23 legacy folders omit exact host-harness version strings in their top-level doc (several still pin `gbrain` or `gstack`, shown in [By Harness & Version](by-harness.md)).
 - **Standalone findings:** **15 total** under `findings/` (5 frontier topic pages, 4 topic addenda, 2 frontier claim files, 1 guest pilot from `garrytan/gstack-evals`, and 3 legacy Sonnet/Haiku-only claim files marked not for publication).
 
@@ -59,7 +59,7 @@ This table reconciles **100% of the repository's 92 benchmark folders** (`docs/b
 
 | Folder | Date | Commit | Indexed | Status | Journal note | Explicit gaps / notes |
 |---|---|---|---|---|---|---|
-| [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | 2026-12-22 | pending (#121) | no | prereg-only | Inventory only | plan only (no model has been run) |
+| [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | 2026-12-23 | `65d5791` | yes | reported | Inventory only | 8-part standard |
 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | 2026-12-14 | `0910a0b` (#84) | yes | reported | [Note](2026-12-14-simplify-278121.md) | None (8-part standard, pinned, verified) |
 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | 2026-12-14 | `852a2a7` (#90) | yes | reported | [Note](2026-12-14-opus-stop-gate-52.md) | None (8-part standard, pinned, verified) |
 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | 2026-12-14 | `9bf3370` (#83) | yes | reported | [Note](2026-12-14-execution-memory.md) | legacy format (pre-8-part) |

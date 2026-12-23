@@ -27,7 +27,7 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 
 | Date | Study folder | Journal note |
 |---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | Inventory only |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | Inventory only |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | [Note](2026-12-14-opus-stop-gate-52.md) |
 | 2026-12-13 | [2026-12-ideal-harness-v2](../benchmarks/2026-12-ideal-harness-v2/report.md) | [Note](2026-12-13-ideal-harness-v2.md) |
 | 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | [Note](2026-12-12-gpt-6.3-astra-scoreboard.md) |
@@ -58,11 +58,10 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 | 2026-11-16 | [2026-11-14-fable-diagnosis](../benchmarks/2026-11-14-fable-diagnosis/report.md) | [Note](2026-11-16-frontier-shootout-and-fable.md) |
 | 2026-11-12 | [2026-11-12-fable-5-2-coding-cc322](../benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md) | [Note](2026-11-16-frontier-shootout-and-fable.md) |
 
-### `Claude Code 2.1.312` (29 studys)
+### `Claude Code 2.1.312` (28 studys)
 
 | Date | Study folder | Journal note |
 |---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | Inventory only |
 | 2026-12-07 | [2026-12-review-proven-bugs](../benchmarks/2026-12-review-proven-bugs/report.md) | [Note](2026-12-07-review-proven-bugs.md) |
 | 2026-12-03 | [2026-12-return-to-project](../benchmarks/2026-12-return-to-project/report.md) | [Note](2026-12-06-owner-identity-and-return-memory.md) |
 | 2026-12-02 | [2026-11-10-gstack-skill-ablation](../benchmarks/2026-11-10-gstack-skill-ablation/results/README.md) | Inventory only |
@@ -113,11 +112,10 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 |---|---|---|
 | 2026-11-30 | [2026-11-mcp-at-scale](../benchmarks/2026-11-mcp-at-scale/report.md) | [Note](2026-11-30-rules-skills-and-mcp-at-scale.md) |
 
-### `Codex 0.165.0` (24 studys)
+### `Codex 0.165.0` (23 studys)
 
 | Date | Study folder | Journal note |
 |---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | Inventory only |
 | 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | [Note](2026-12-13-openclaw-2026-12-10-astra.md) |
 | 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | [Note](2026-12-12-gpt-6.3-astra-scoreboard.md) |
 | 2026-12-03 | [2026-12-return-to-project](../benchmarks/2026-12-return-to-project/report.md) | [Note](2026-12-06-owner-identity-and-return-memory.md) |
@@ -148,7 +146,7 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 
 | Date | Study folder | Journal note |
 |---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | Inventory only |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | Inventory only |
 | 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | [Note](2026-12-13-openclaw-2026-12-10-astra.md) |
 
 ### `OpenClaw 2026.11.12` (1 study)
@@ -337,11 +335,10 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 
 ## Gemini CLI, Grok Build & Muse Code
 
-### `Gemini CLI 0.68.0` (5 studys)
+### `Gemini CLI 0.68.0` (4 studys)
 
 | Date | Study folder | Journal note |
 |---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | Inventory only |
 | 2026-12-11 | [2026-12-always-on-engineer-w3](../benchmarks/2026-12-always-on-engineer-w3/report.md) | [Note](2026-12-06-owner-identity-and-return-memory.md) |
 | 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | [Note](2026-12-08-gemini-neon-scoreboard.md) |
 | 2026-12-08 | [2026-12-always-on-engineer-w2](../benchmarks/2026-12-always-on-engineer-w2/report.md) | [Note](2026-12-06-owner-identity-and-return-memory.md) |

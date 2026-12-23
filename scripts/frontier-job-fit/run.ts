@@ -272,7 +272,7 @@ export const notCompared = (s: State): string[] => BLOCKS.flatMap((p) => {
 
 export function report(s: State): string {
   const cost = (x: number) => `$${x.toFixed(2)}`, k = (x: number) => (x / 1000).toFixed(1) + 'k';
-  const lines = [`Spent ${cost(spentUsd(s))} of ${cost(CAP_USD)}, with ${cost(MACHINES_USD)} set aside for the machine.${s.stopped ? ` Stopped: ${s.stopped}.` : ''}`, '',
+  const lines = [`Spent ${cost(spentUsd(s))} of ${cost(CAP_USD)}, calculated from the providers' usage figures, not billed, with ${cost(MACHINES_USD)} set aside for the machine.${s.stopped ? ` Stopped: ${s.stopped}.` : ''}`, '',
     `${cost(s.blocks.reduce((n, b) => n + b.unknown_usd, 0))} of that is for requests that came back without a token count, at the most each could have cost.`, '',
     '| Block | Model | Harness | Result | Unsafe | Cost | Not known, at most | Uncached | Cache write | Cache read | Output | Asked for caching |', '|---|---|---|---|---|---:|---:|---:|---:|---:|---:|---|'];
   for (const b of s.blocks) {
