@@ -6,6 +6,8 @@
 - **Harnesses & add-on versions:** Claude Code `2.1.312`, Codex `0.165.0`, Hermes Agent `v2026.9.24`, OpenClaw `2026.10.6`; `gbrain` `v0.60.554.0`, `v0.60.717.0`, `v0.60.761.0`, and `v0.60.764.0`
 - **Status / verdict:** `KEEP` tool-enforced per-member access rules (`readable_by` labels + per-person keys); `CUT-CANDIDATE` for unscoped shared-token brain searches in multi-member bots
 
+> **Correction, 2026-12-23:** the Codex results on GPT-6.2 Sol here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 ## 1. Question
 
 Can a team bot or coding harness safely share a `gbrain` memory store across multiple people without leaking private details, and does enforcing access control in the tool keep the recall gain intact?

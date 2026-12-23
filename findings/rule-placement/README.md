@@ -1,5 +1,7 @@
 # Where to put a rule so an agent follows it
 
+> **Correction, 2026-12-23:** the Codex numbers from the rerun on GPT-6.2 Sol here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../../docs/corrections/2026-12-23/README.md).
+
 - **We learned that agents follow a rule they see on every turn. You should put a must-follow rule in a per-turn hook or the system prompt.**
 - **We learned that a skill file nobody mentions can sit unread. You should name the skill in the prompt if you rely on it.**
 - **We learned that a rule given once fades on later turns of a session. You should repeat it on every turn.**

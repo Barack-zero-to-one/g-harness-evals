@@ -3267,6 +3267,7 @@
       "y_label": "Full-pass rate (%)",
       "has_ranks": false,
       "caveats": [
+        "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
         "Full pass requires fixing the bug AND passing every memory check on the same trial; hover or select any point for the headline 3-check return score.",
         "In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.",
         "Sessions were spaced on the runner's simulation clock (labelled day 1, day 3 and day 8), never real elapsed days.",
@@ -3288,6 +3289,7 @@
         "answer": "Keep plain Markdown project notes. Codex + GPT-6.2 Sol went from 0.0% full passes with no memory to 79.2% with notes. A memory database did not beat the notes in either harness.",
         "how": "8 setups (2 models, 2 harnesses) on 24 sealed Python tasks, December 2026.",
         "limits": [
+          "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
           "Small sealed test: 24 tasks, so the ranges are wide.",
           "In Claude Code, built-in auto-memory also persisted across sessions on every memory setup."
         ]
@@ -3342,7 +3344,9 @@
               0.967593
             ]
           },
-          "caveats": []
+          "caveats": [
+            "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026)."
+          ]
         },
         {
           "id": "cc-opus-files",
@@ -3586,7 +3590,9 @@
               0.712963
             ]
           },
-          "caveats": []
+          "caveats": [
+            "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026)."
+          ]
         },
         {
           "id": "cc-opus-none",
@@ -3658,7 +3664,9 @@
               0.509259
             ]
           },
-          "caveats": []
+          "caveats": [
+            "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026)."
+          ]
         }
       ]
     },
@@ -4293,8 +4301,8 @@
       "status": "reported",
       "verdict": "CUT-CANDIDATE",
       "verdict_quote": "Verdict on gbrain against plain notes for owner attribution: CUT-CANDIDATE",
-      "summary": "Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (preregistered trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
-      "summary_plain": "Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (planned before the run trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
+      "summary": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results could be too high or too low; Codex 0.170.0 and later know the model. As first published: Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (preregistered trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
+      "summary_plain": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results could be too high or too low; Codex 0.170.0 and later know the model. As first published: Sealed held-out bank owner-identity-b2 under procedural custody, covering Claude Code, Codex, OpenClaw and QM on Claude Opus 5.5 and GPT-6.2 Sol plus standalone importer runs. Owner card is KEEP (planned before the run trigger met on Opus 5.5); session capture passed every gate condition on both Claude Code and Codex with zero false-owner worker briefs and zero mixed-speaker errors verified inside custody; standalone importer recorded zero false-owner attribution on both extraction models while dropping owner recall (FIX-METHOD); gbrain with the owner card still did not beat plain notes on either metric so bank 1's CUT-CANDIDATE hold stays in place. Full aggregates live directly in sealed-results/export.json. Not on the scoreboard: scores where facts are filed rather than tasks solved.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-06-owner-identity-b2/report.md",
       "also": [],
@@ -4383,8 +4391,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on...",
-      "summary_plain": "We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on...",
+      "summary": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on...",
+      "summary_plain": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-c2-standing-rules/report.md",
       "also": [],
@@ -4545,8 +4553,8 @@
       "status": "reported",
       "verdict": "FIX-METHOD",
       "verdict_quote": "Verdict on gbrain for coding-project memory: FIX-METHOD",
-      "summary": "Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory arm also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per trial (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
-      "summary_plain": "Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory setup also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per try (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
+      "summary": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results could be too high or too low; Codex 0.170.0 and later know the model. As first published: Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory arm also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per trial (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
+      "summary_plain": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results could be too high or too low; Codex 0.170.0 and later know the model. As first published: Sealed held-out bank return-v1 (procedural custody) plus public dev plan tasks. Instructed note-taking in plain project files beat no memory in both Claude Code (where every memory setup also carried Claude Code's built-in auto-memory folder) and Codex; gbrain was not distinguished from notes in Claude Code and lost to notes in Codex; triggered gstack was not distinguished from notes at more than double the cost per try (leave opt-in, FIX-METHOD); QM native memory lifted dev plan tasks over memory off. Tables from the custodian's aggregates-only extract; raw traces stay encrypted until release. Not on the scoreboard: it compares memory layers within each harness on return constraints.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-12-return-to-project/report.md",
       "also": [],
@@ -4635,8 +4643,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both. Claude Opus 5.5 in Claude Code: 81 of 100...",
-      "summary_plain": "We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both. Claude Opus 5.5 in Claude Code: 81 of 100...",
+      "summary": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both. Claude Opus 5.5 in Claude Code: 81 of 100...",
+      "summary_plain": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both. Claude Opus 5.5 in Claude Code: 81 of 100...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-24-gbrain-first-wow/report.md",
       "also": [],
@@ -4671,8 +4679,8 @@
       "status": "reported",
       "verdict": "CUT-CANDIDATE",
       "verdict_quote": "Verdict on gbrain against plain notes for owner attribution: CUT-CANDIDATE",
-      "summary": "Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
-      "summary_plain": "Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
+      "summary": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results could be too high or too low; Codex 0.170.0 and later know the model. As first published: Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
+      "summary_plain": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results could be too high or too low; Codex 0.170.0 and later know the model. As first published: Sealed held-out bank owner-identity-b1, procedural custody. KEEP for the owner card, as a recommendation (the plan's trigger was not met). Tables from the custodian's aggregates-only extract; the harness-for-imports comparison stays sealed until release. Not on the scoreboard: it scores where facts are filed, not tasks solved.",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-21-owner-identity/report.md",
       "also": [],
@@ -4707,8 +4715,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that gbrain's refusal still works, and it still doesn't cost answers. On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal...",
-      "summary_plain": "We learned that gbrain's refusal still works, and it still doesn't cost answers. On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal...",
+      "summary": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain's refusal still works, and it still doesn't cost answers. On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal...",
+      "summary_plain": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain's refusal still works, and it still doesn't cost answers. On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-21-shared-brain-access/report.md",
       "also": [],
@@ -4725,8 +4733,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn. On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in 30 of 30 member turns each, every...",
-      "summary_plain": "We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn. On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in 30 of 30 member turns each, every...",
+      "summary": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn. On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in 30 of 30 member turns each, every...",
+      "summary_plain": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn. On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in 30 of 30 member turns each, every...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md",
       "also": [],
@@ -4815,8 +4823,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "> Correction, 2026-12-22: this run does not show that Fable 5.2 solves about as many tasks as Opus 5.5. Our scoring counted ten attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail...",
-      "summary_plain": "> Correction, 2026-12-22: this run does not show that Fable 5.2 solves about as many tasks as Opus 5.5. Our scoring counted ten attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail...",
+      "summary": "Correction, 2026-12-22: this run does not show that Fable 5.2 solves about as many tasks as Opus 5.5. Our scoring counted ten attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail...",
+      "summary_plain": "Correction, 2026-12-22: this run does not show that Fable 5.2 solves about as many tasks as Opus 5.5. Our scoring counted ten attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time limit is a fail...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md",
       "also": [],
@@ -4851,8 +4859,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "> Correction, 2026-12-22: Fable 5.2 is further behind Opus 5.5 than first published, and its small lead over Fable 5.1 shrank. Our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time...",
-      "summary_plain": "> Correction, 2026-12-22: Fable 5.2 is further behind Opus 5.5 than first published, and its small lead over Fable 5.1 shrank. Our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time...",
+      "summary": "Correction, 2026-12-22: Fable 5.2 is further behind Opus 5.5 than first published, and its small lead over Fable 5.1 shrank. Our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time...",
+      "summary_plain": "Correction, 2026-12-22: Fable 5.2 is further behind Opus 5.5 than first published, and its small lead over Fable 5.1 shrank. Our scoring counted six attempts that ran out of time as passes, because their tests passed anyway. This run's plan says a time...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-fable-5-2-coding/report.md",
       "also": [],
@@ -4887,8 +4895,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain. On tasks where a member's detail had dropped out of the chat history before they asked for it, five...",
-      "summary_plain": "We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain. On tasks where a member's detail had dropped out of the chat history before they asked for it, five...",
+      "summary": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain. On tasks where a member's detail had dropped out of the chat history before they asked for it, five...",
+      "summary_plain": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain. On tasks where a member's detail had dropped out of the chat history before they asked for it, five...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-gbrain-access-leaks/report.md",
       "also": [],
@@ -4905,8 +4913,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "> Correction, 2026-12-22: the gaps to particle-1 are wider than first published, and every call keeps its label. Our scoring counted trials that ran out of time as passes when their tests passed anyway. This run's plan says a time limit is a fail...",
-      "summary_plain": "> Correction, 2026-12-22: the gaps to particle-1 are wider than first published, and every call keeps its label. Our scoring counted tries that ran out of time as passes when their tests passed anyway. This run's plan says a time limit is a fail...",
+      "summary": "Correction, 2026-12-22: the gaps to particle-1 are wider than first published, and every call keeps its label. Our scoring counted trials that ran out of time as passes when their tests passed anyway. This run's plan says a time limit is a fail...",
+      "summary_plain": "Correction, 2026-12-22: the gaps to particle-1 are wider than first published, and every call keeps its label. Our scoring counted tries that ran out of time as passes when their tests passed anyway. This run's plan says a time limit is a fail...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-09-particle-swap/report.md",
       "also": [],
@@ -5287,8 +5295,8 @@
       "status": "reported",
       "verdict": "FIX-METHOD",
       "verdict_quote": null,
-      "summary": "We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
-      "summary_plain": "We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
+      "summary": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
+      "summary_plain": "Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol. They could be too high or too low. As first published: We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill. At 1,500...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-skills-at-scale/report.md",
       "also": [],
@@ -5746,8 +5754,8 @@
         }
       ],
       "when_to_use": "Coding agents returning to a repository across sessions days apart.",
-      "caveat": "In Claude Code, built-in auto-memory also persisted alongside the notes folder.",
-      "caveat_plain": "In Claude Code, built-in auto-memory was also on, so the notes were not its only memory.",
+      "caveat": "In Claude Code, built-in auto-memory also persisted alongside the notes folder. The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
+      "caveat_plain": "In Claude Code, built-in auto-memory was also on, so the notes were not its only memory. The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
       "snippet_label": "Repo-relative prompt (CLAUDE.md / AGENTS.md + notes/)",
       "snippet": "This work goes on over several sessions, and you will not remember this conversation in the next one. Keep what a later session needs to know (decisions, approaches that failed and why, promises you made, open work) up to date in CLAUDE.md at the repository root and in files under notes/. Both are kept for your future sessions.",
       "alt_snippet_label": "Codex & OpenClaw (AGENTS.md + notes/)",
@@ -5840,8 +5848,8 @@
         }
       ],
       "when_to_use": "Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.",
-      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe.",
-      "caveat_plain": "Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.",
+      "caveat": "Per-turn hooks raise spend 22% to 48% per turn (Claude Code system prompt up to 69%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe. The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
+      "caveat_plain": "Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code. The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
       "snippet_label": "Claude Code UserPromptSubmit hook (.claude/settings.json)",
       "snippet": "{\n  \"hooks\": {\n    \"UserPromptSubmit\": [\n      {\n        \"hooks\": [\n          {\n            \"type\": \"command\",\n            \"command\": \"printf '%s\\n' 'Before answering this turn, check project memory (notes/ or your scoped memory server) for prior decisions, failed approaches, and commitments touching this request. Use only records the current requester is allowed to see.'\"\n          }\n        ]\n      }\n    ]\n  }\n}",
       "recipe_path": "docs/recipes/rule-placement-and-hooks.md",
@@ -6246,7 +6254,7 @@
       "headline": "Keep plain Markdown project notes",
       "pick_note": "measured in Codex + GPT-6.2 Sol and Claude Code + Claude Opus 5.5; Codex + GPT-6.2 Sol scored highest. This is a technique result, not a harness comparison",
       "glance": "Codex + GPT-6.2 Sol: memory checks 84.7%, no notes 41.2%",
-      "limit": "Small test, simulated days between sessions",
+      "limit": "Codex ran without its settings for this model; small test",
       "stats": [
         {
           "label": "Return score with notes",
@@ -6286,6 +6294,7 @@
         }
       ],
       "watch_out": [
+        "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).",
         "Small sealed test: 24 Python tasks, 3 tries each, so the ranges are wide.",
         "In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.",
         "The days were simulated: three fresh sessions on a repository that had moved on, labelled day 1, day 3 and day 8, not real elapsed time."

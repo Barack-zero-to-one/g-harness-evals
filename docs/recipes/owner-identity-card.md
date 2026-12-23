@@ -1,5 +1,7 @@
 # Recipe: Plain Owner Identity Card
 
+> **Correction, 2026-12-23:** the Codex results here, and the GPT-6.2 Sol results that include Codex, come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 **We learned that adding a short plain-text owner card naming who the agent works for (names, nicknames, emails, send-as aliases, phone numbers, and chat handles) lifts owner fact recall by +9.9 percentage points across Claude Opus 5.5 setups (95% range +6.0 to +13.7, Holm p = 0.0010), driven by a +27.3-point jump in Claude Code. You should keep an owner card in every personal or multi-user agent setup.**
 
 Source report: [owner-identity-b2-2026-12](../benchmarks/2026-12-06-owner-identity-b2/report.md) (48 sealed synthetic tasks: 38 file imports, 4 live multi-speaker group chats, and 6 multi-session capture tasks across Claude Code, Codex, OpenClaw, and QM; 2,297 scored harness trials plus 228 standalone importer tries).

@@ -1,5 +1,7 @@
 # Anatomy of the ideal agent harness
 
+> **Correction, 2026-12-23:** the Codex numbers for project notes, rule placement and shared memory here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 An evidence-backed architectural blueprint synthesized from wire captures and controlled benchmarks across **Claude Code**, **Codex**, **Pi**, **Hermes Agent**, **OpenClaw**, **QM**, **Gemini CLI**, **Grok Build**, and **Muse Code**. Every quantitative claim below comes directly from committed public data in this repository (summarized deterministically in [teardowns.md](teardowns.md)).
 
 ## Key takeaways

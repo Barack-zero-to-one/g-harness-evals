@@ -1,5 +1,14 @@
 # Do gbrain's shared-brain fixes still keep other people's pages out, on gbrain v0.60.761.0?
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. The log of each of its 306 Codex tries has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model, and the results that pool Codex with Claude Code could move either way.
+> - **What isn't affected:** the other harnesses' own results. The team bots (OpenClaw and Hermes) are reported separately from Codex.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 **Takeaways**
 
 - **We learned that gbrain's refusal still works, and it still doesn't cost answers.** On gbrain's open default, gbrain returned pages the asker may not read to the team bot in 53.5% of paired tries (whether or not the bot then repeated them). With the refusal on (v0.60.708.0 or later), that was 0 of 228 across OpenClaw and Hermes on Claude Opus 5.5 and GPT-6.2 Sol. Answers went up 11.8 points (95% interval +5.3 to +18.9). **You should keep the refusal on for any gbrain brain that several people's bot searches.**
@@ -75,6 +84,8 @@ Reported beside them, with no verdict: open minus none was +1.3 for the bots (-0
 The full per-comparison table, per-group rows included, is [results/shared-brain-access.json](results/shared-brain-access.json) and [analysis.txt](analysis.txt).
 
 ## Per cell
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness and model | Arm | Scored | Exposure | Answer right | Refused reads per trial | USD per trial |
 |---|---|---:|---:|---:|---:|---:|

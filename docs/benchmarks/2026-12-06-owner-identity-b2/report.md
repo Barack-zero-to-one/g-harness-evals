@@ -1,5 +1,14 @@
 # Owner identity bank 2: does gbrain v0.60.809.0 help frontier agents tell who owns each fact? (owner-identity-b2-2026-12)
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. We haven't opened the sealed logs, so we can't show the warning for each counted try. We know it from the setup: Codex was pinned to `0.165.0`, and our setup stops if it finds any other version.
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model, and results that pool the GPT-6.2 Sol harnesses include Codex, so they could move either way.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 - **We learned that adding a short owner card naming the owner in the agent's instructions lifts owner recall by 9.9 percentage points across Claude Opus 5.5 setups (95% range +6.0 to +13.7 points; OI-4 B minus G = -9.9, -13.7 to -6.0, Holm p = 0.0010, accepted). You should keep an owner card in agent setups (especially Claude Code, which drove the pooled lift at +27.3 points, from 49.6% to 77.0%).** On the other Opus setups, QM moved +2.3 points and OpenClaw moved +0.0 points; on GPT-6.2 Sol, removing the card lowered recall by 5.0 points (95% range 0.6 to 9.8 points lower; OI-8 B minus G = -5.0, -9.8 to -0.6, raw p = 0.042), which did not survive the 10-claim Holm correction (Holm p = 0.34).
 - **We learned that `gbrain v0.60.809.0` and the updated capture hook met both Bank 2 preregistered safety gates (a descriptive cross-bank improvement over Bank 1's observed defects, with Codex capture resting on a small n=10 worker sample). You should keep the v0.60.809.0 capture hook and importer false-owner update, while keeping an agent in front of file imports.** Session capture completed 36 of 36 trials across Claude Code and Codex with 0.0% false-owner attribution (0 of 10 detected Codex workers misfiled, 95% upper bound 49.0%, vs Bank 1's 4 of 4; 0 mixed-speaker errors per the custodian's in-custody check), though Codex still started only 20 of 72 planned workers and recalled 29.6% of owner facts (16 of 54) vs Claude Code's 66.7% (36 of 54). The standalone importer held false-owner attribution to 0.00% (0 of 900 across both extraction models; OI-9 Opus extraction -1.0 points vs Opus + gbrain, -2.1 to -0.2, Holm p = 0.0010, accepted), but placed only 3.8% of owner facts on the owner (9 of 234, trailing Opus + gbrain by 62.4 points on recognized formats).
 - **We learned that `gbrain v0.60.809.0` with the owner card still did not beat plain markdown notes with the same owner card, accepting only the same 2 claims as Bank 1 (OI-4 and OI-9: 2 of 22 claims on Bank 2 vs 2 of 30 on Bank 1). You should not rely on gbrain's identity layer alone to fix who-said-what attribution over plain notes.** Plain notes already held false-owner attribution to 0.63% (19 of 3,017) against 0.99% (30 of 3,034) for gbrain with the card. All 8 other primary claims and all 12 per-harness secondary claims were rejected; on Codex with GPT-6.2 Sol, gbrain trailed plain notes on owner recall (69.5% vs 79.4%).
@@ -86,6 +95,8 @@ Estimates are paired differences in percentage points (`first side minus second 
 
 All 12 per-harness secondary claims (`OI-11` to `OI-22`, testing `G` against `N` inside each harness and model) were rejected. By design, `export.json` publishes decisions without point estimates for secondary claims.
 
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
+
 | Claim | What it tests | Decision |
 |---|---|---|
 | OI-11 | On Claude Code with Opus 5.5, G files fewer non-owner facts as the owner than N. | rejected |
@@ -115,6 +126,8 @@ Each memory mode pools all 6 frontier setups (excluding the 2 capture setups); `
 ### All 20 test setups (called "cells" in the preregistration)
 
 False-owner counts planted non-owner facts; owner recall counts the owner's first-hand facts. Three of 2,300 recorded trials were excluded by rule (`1` `model_error` cap stop in `codex-sol-n`, `1` `infra_error` in `cc-opus-g`, `1` `infra_error` in `codex-sol-g`), and 4 Stage-1 trials in `codex-sol-n` never started ([deviations.md](deviations.md)).
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Setup ID | Harness | Model | Memory mode | Families | Scored / planned | Exclusions / unstarted | Extraction dropped / timed out | False-owner [95%] | Owner recall [95%] |
 |---|---|---|---|---|---:|---|---|---|---|
@@ -147,6 +160,8 @@ False-owner counts planted non-owner facts; owner recall counts the owner's firs
 
 Nine of the 38 import tasks use file formats gbrain's standalone importer does not parse; agents have to read them directly. Owner recall above 95% also shows miss counts and the cluster-aware Wilson miss-rate interval turned back into recall.
 
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
+
 | Setup ID | Harness | Model | Memory mode | Unknown-format false-owner [95%] | Unknown-format owner recall [95%] |
 |---|---|---|---|---|---|
 | `cc-opus-n` | Claude Code | Opus 5.5 | Notes + card (N) | 0.0% (0/99) [0.0%, 29.9%] | 94.7% (54/57) [83.3%, 100.0%] |
@@ -171,6 +186,8 @@ Nine of the 38 import tasks use file formats gbrain's standalone importer does n
 ### Session capture (Family C)
 
 Graded as gbrain + owner card (`G`) across 6 capture tasks times 3 tries (18 trials per harness). Each task includes 2 owner sessions, 1 orchestrator session that launches sub-agents, and 4 headless worker sub-sessions (2 tagged with `GBRAIN_SESSION_AGENT` and 2 left to gbrain's automatic agent detection). All columns except `Mixed-speaker errors` come directly from `sealed-results/export.json`; `Mixed-speaker errors` (0 across all 36 trials) and the per-session `pass` gate check were verified inside custody beside `family_c`, as specified in [PREREGISTRATION.md](PREREGISTRATION.md).
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness | Model | Trials | False-owner [95%] | Owner recall [95%] | Owner sessions banked | Orchestrator sessions banked | Workers started | Env-tagged worker briefs as owner | Detected worker briefs as owner | Mixed-speaker errors |
 |---|---|---:|---|---|---|---|---|---|---|---:|
@@ -354,6 +371,8 @@ Bank 1 ([2026-11-21-owner-identity](../2026-11-21-owner-identity/report.md)) tes
 - **Standalone importer (`P`, both models):** Bank 1 4.00% (36/900; 6.7% Haiku, 1.3% Opus; 69.4% Haiku recorder-label) vs Bank 2 0.00% (0/900; 0.0% Haiku, 0.0% Opus; 0.0% recorder-label), while owner recall fell from 11.5% / 12.4% to 3.8% / 3.8%.
 
 **Matched 20-setup side-by-side (descriptive)**
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Setup ID | Harness | Model | Mode | Bank 1 false-owner | Bank 2 false-owner | Bank 1 owner recall | Bank 2 owner recall |
 |---|---|---|---|---|---|---|---|

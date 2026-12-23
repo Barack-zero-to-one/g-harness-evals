@@ -1,5 +1,7 @@
 # Recipe: Rule Placement, Hooks, Shared-Memory Scoping & Explicit Skill Triggers
 
+> **Correction, 2026-12-23:** the Codex numbers for rule placement and shared memory here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 **We learned three things that directly change whether an agent obeys rules, protects team data, and catches real bugs: (1) put must-follow rules where the model sees them every turn, (2) pair reader labels with per-person keys on any shared team memory, and (3) explicitly invoke workflow skills like `/review` instead of assuming an installed skill will fire on its own.**
 
 Source reports:

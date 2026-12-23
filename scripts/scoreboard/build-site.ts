@@ -24,6 +24,7 @@ import {
 } from './build.ts';
 import { validateReports, type ReportRow } from './schema.ts';
 import {
+  CODEX_SOL_FALLBACK,
   benchmarkPlain,
   buildDecisions,
   buildPrinciples,
@@ -608,7 +609,9 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
           ? ['Claude Code built-in auto-memory also persisted across sessions.']
           : id === 'cc-opus-gstack-plain'
             ? ['Descriptive 1 repetition per task (n = 24); skill opened 0/24 times.']
-            : [],
+            : id.startsWith('codex-sol')
+              ? [CODEX_SOL_FALLBACK]
+              : [],
     };
   });
 
@@ -626,6 +629,7 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
     y_label: 'Full-pass rate (%)',
     has_ranks: false,
     caveats: [
+      CODEX_SOL_FALLBACK,
       'Full pass requires fixing the bug AND passing every memory check on the same trial; hover or select any point for the headline 3-check return score.',
       'In Claude Code, built-in auto-memory also persisted across sessions on every memory setup.',
       'Sessions were spaced on the runner\'s simulation clock (labelled day 1, day 3 and day 8), never real elapsed days.',
@@ -967,6 +971,9 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
   const lines = md.split('\n');
   let title = '';
   let summary = '';
+  let correction = '';
+  const quoted = lines.filter((l) => l.startsWith('>')).join('\n');
+  const numbersStand = /^> \*\*Correction, [^\n]*/.test(quoted) && quoted.includes('no measured number has changed');
   const verdicts = new Set<NonNullable<SiteStudy['verdict']>>();
   let inconclusive = false;
   for (const raw of lines) {
@@ -991,6 +998,7 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
       line.length > 35
     ) {
       let cleaned = line
+        .replace(/^>\s+/, '')
         .replace(/^[-*]\s+/, '')
         .replace(/\*\*([^*]+)\*\*/g, '$1')
         .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
@@ -999,8 +1007,12 @@ function firstHeadingAndSummary(md: string): { title: string; summary: string; v
       if (/\bCaptain\b|\b(?:HARN|GST)-\d+\b/.test(cleaned)) continue;
       if (/^Status\s*\(/.test(cleaned)) continue;
       cleaned = cleanProse(cleaned);
+      if (numbersStand && line.startsWith('>')) {
+        correction ||= `${cleaned} As first published: `;
+        continue;
+      }
       if (cleaned.length > 260) cleaned = cleaned.slice(0, 257).replace(/\s+\S*$/, '') + '...';
-      summary = cleaned;
+      summary = correction + cleaned;
     }
   }
   const verdict: SiteStudy['verdict'] = inconclusive
@@ -1247,8 +1259,8 @@ function compileRecipes(root: string): SiteRecipe[] {
         },
       ],
       when_to_use: 'Coding agents returning to a repository across sessions days apart.',
-      caveat: 'In Claude Code, built-in auto-memory also persisted alongside the notes folder.',
-      caveat_plain: 'In Claude Code, built-in auto-memory was also on, so the notes were not its only memory.',
+      caveat: `In Claude Code, built-in auto-memory also persisted alongside the notes folder. ${CODEX_SOL_FALLBACK}`,
+      caveat_plain: `In Claude Code, built-in auto-memory was also on, so the notes were not its only memory. ${CODEX_SOL_FALLBACK}`,
       snippet_label: 'Repo-relative prompt (CLAUDE.md / AGENTS.md + notes/)',
       snippet_match: /up to date in CLAUDE\.md at the repository root/,
       alt_snippet_label: 'Codex & OpenClaw (AGENTS.md + notes/)',
@@ -1341,8 +1353,8 @@ function compileRecipes(root: string): SiteRecipe[] {
         },
       ],
       when_to_use: 'Enforcing must-follow rules, scoping shared team memory, or running deep PR reviews.',
-      caveat: `Per-turn hooks raise spend ${hookOverheadLo}% to ${hookOverheadHi}% per turn (Claude Code system prompt up to ${ccSysOverhead}%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe.`,
-      caveat_plain: `Per-turn hooks raise spend ${hookOverheadLo}% to ${hookOverheadHi}% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.`,
+      caveat: `Per-turn hooks raise spend ${hookOverheadLo}% to ${hookOverheadHi}% per turn (Claude Code system prompt up to ${ccSysOverhead}%); Claude Code review verdicts stayed INCONCLUSIVE on clean PR count and Codex catch gain did not pass. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe. ${CODEX_SOL_FALLBACK}`,
+      caveat_plain: `Per-turn hooks raise spend ${hookOverheadLo}% to ${hookOverheadHi}% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code. ${CODEX_SOL_FALLBACK}`,
       snippet_label: 'Claude Code UserPromptSubmit hook (.claude/settings.json)',
       snippet_match: /UserPromptSubmit/,
       recipe_path: 'docs/recipes/rule-placement-and-hooks.md',
