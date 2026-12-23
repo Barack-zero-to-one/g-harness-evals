@@ -2,11 +2,11 @@
 # One tier of the gbrain suite of the regression canary (docs/canary.md):
 #
 #   scripts/canary/gbrain/run-tier.sh --tier T1|T2|T3 --prev <sha|tag> --new <sha|tag> --tasks <tasks.json> --attempts <k>
-#       --arms plain,prev,new --models opus,sol[,particle] --lease-usd <n> --run-id <id> --out <dir>
+#       --arms plain,prev,new --models opus,astra[,particle] --lease-usd <n> --run-id <id> --out <dir>
 #       [--fake [--fake-break prev|new]] [--remote]
 #
 # It renders one spec per arm (canary.ts render: the h2h told-scoped cell for each model in its home harness, Claude Code on
-# Opus 5.6, Codex on GPT-6.1 Sol, Hermes on particle-1, on the tier's tasks of tasks.json; the release arms carry the gbrain
+# Opus 5.6, Codex on GPT-6.3 Astra, Hermes on particle-1, on the tier's tasks of tasks.json; the release arms carry the gbrain
 # block, the gbrain-memory preamble, the release's peeled commit as gbrain_commit and its image's measured tool counts; the
 # plain arm carries none of them; each arm's spec has its own run id, <run-id>-<arm>), writes their sha256s to
 # <out>/specs/canary-spec.json, and runs each arm as one scripts/run-shard.sh shard on this machine, trials sequential
@@ -65,7 +65,7 @@ if [ "$remote" -eq 1 ]; then
   hours=$(( (40 + trials * 4) / 60 + 2 ))
   keys=()
   case ",$models," in *,opus,*) keys+=(ANTHROPIC_API_KEY) ;; esac
-  case ",$models," in *,sol,*) keys+=(OPENAI_API_KEY) ;; esac
+  case ",$models," in *,sol,*|*,astra,*) keys+=(OPENAI_API_KEY) ;; esac
   case ",$models," in *,particle,*) keys+=(PARTICLE_API_KEY) ;; esac
   rest=(); skip=0
   for a in "${argv[@]}"; do

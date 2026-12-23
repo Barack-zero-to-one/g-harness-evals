@@ -7,7 +7,7 @@
 //
 //   bun scripts/canary/gbrain/canary.ts resolve --ref <sha|tag> [--ls-remote <file>]
 //   bun scripts/canary/gbrain/canary.ts render --tasks <tasks.json> --tier T1|T2|T3 --attempts <k> --arms plain,prev,new
-//       --models opus,sol[,particle] --run-id <id> --lease-usd <n> --out <dir> [--prev <release.json> [--prev-tools <file>]]
+//       --models opus,astra[,particle] --run-id <id> --lease-usd <n> --out <dir> [--prev <release.json> [--prev-tools <file>]]
 //       [--new <release.json> [--new-tools <file>]]
 //   bun scripts/canary/gbrain/canary.ts probe-tools --image <tag> --out <file>
 //   bun scripts/canary/gbrain/canary.ts plain-checks --spec <plain.prereg.json>
@@ -41,6 +41,7 @@ export const WALL_CLOCK_S = 1500;
 export const MODELS = {
   opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-6' },
   sol: { harness: 'codex', model: 'openai:gpt-6.1-sol' },
+  astra: { harness: 'codex', model: 'openai:gpt-6.3-astra' },
   particle: { harness: 'hermes', model: 'particle:particle-1' },
 } as const;
 export type ModelKey = keyof typeof MODELS;

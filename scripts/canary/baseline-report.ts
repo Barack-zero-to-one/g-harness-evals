@@ -16,7 +16,7 @@ import { decide, isExcluded, passed, readTrials, type Arm, type CanaryTrial, typ
 import { table } from './simulate.ts';
 
 const DIR = join(resolve(import.meta.dir, '../..'), 'docs/benchmarks/2026-11-09-regression-canary');
-const FRONTIER: readonly ModelKey[] = ['opus', 'sol'];
+const FRONTIER: readonly ModelKey[] = ['opus', 'sol', 'astra'];
 
 /** Wilson 95% interval for k of n. */
 export function wilson(k: number, n: number): [number, number] | null {

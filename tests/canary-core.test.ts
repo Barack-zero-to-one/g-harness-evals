@@ -401,6 +401,29 @@ describe('decide: the rule', () => {
     expect(v.reasons.map((r) => r.rule)).toEqual([]);
     expect(v.status).toBe('OK');
   });
+  test('a T1 flag on a model the suite has no full test for is reported as unconfirmed, starts no T2 and survives one', () => {
+    const bad = regress(new Set(TASKS.slice(0, 4)), 'sol');
+    const t1 = decide(input('gstack', 'T1', trials('gstack', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, bad), { full_models: ['opus'] }));
+    expect([t1.status, t1.next]).toEqual(['WATCH', 'none']);
+    expect(t1.reasons).toHaveLength(1);
+    expect(t1.reasons[0]).toMatchObject({ rule: 'pass_screen', model: 'sol', sticky: true });
+    expect(t1.reasons[0]!.confirm_with).toBeUndefined();
+    expect(t1.reasons[0]!.detail).toContain('unconfirmed on gstack 1.98.0.0, because gstack has no full test on openai:gpt-6.1-sol yet');
+    expect(renderAlert(t1)).toContain('Tasks that got worse: ' + TASKS.slice(0, 4).join(', '));
+    const t2 = decide(input('gstack', 'T2', trials('gstack', 'T2', ['plain', 'prev', 'new'], ['opus'], 1), { full_models: ['opus'], earlier: t1, expected: { arms: ['plain', 'prev', 'new'], models: ['opus'] } }));
+    expect([t2.status, t2.next]).toEqual(['WATCH', 'none']);
+    expect(t2.cleared).toEqual([]);
+    expect(flaggedModels(t2)).toEqual([]);
+    const both = decide(input('gstack', 'T1', trials('gstack', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, bad), { full_models: ['opus', 'sol'] }));
+    expect([both.status, both.next]).toEqual(['WATCH', 'T2']);
+  });
+  test('a task that fails on both releases on such a model is put down to the model, not the release', () => {
+    const rows = trials('gstack', 'T1', ['prev', 'new'], ['opus', 'sol'], 1, { pass: (m, _arm, task) => !(m === 'sol' && task === TASKS[1]) });
+    const v = decide(input('gstack', 'T1', rows, { full_models: ['opus'] }));
+    expect([v.status, v.next]).toEqual(['OK', 'none']);
+    expect(v.digest).toEqual([`gstack sol (codex): ${TASKS[1]} failed on both releases, so the task doesn't work on openai:gpt-6.1-sol; that says nothing about gstack 1.98.0.0`]);
+    expect(decide(input('gstack', 'T1', rows)).digest).toEqual([]);
+  });
   test('particle-1 never yields REGRESSION: flags go to the digest, and WATCH only on two screens in a row', () => {
     const rows = trials('gbrain', 'T2', ['plain', 'prev', 'new'], ['opus', 'sol', 'particle'], 1, regress(BAD6, 'particle'));
     const first = decide(input('gbrain', 'T2', rows));
@@ -554,9 +577,12 @@ describe('select-tasks', () => {
     const g = JSON.parse(readFileSync(join(DIR, 'tasks-gstack.json'), 'utf8'));
     expect([g.pools.opus.qualified, g.pools.opus.after_cost_cut, g.pools.sol.qualified, g.pools.sol.after_cost_cut]).toEqual([44, 38, 42, 41]);
     expect(g.models.opus.tasks.length).toBe(30);
+    expect(g.models.astra).toEqual({ ...g.models.sol, model: 'openai:gpt-6.3-astra' });
     const b = JSON.parse(readFileSync(join(DIR, 'tasks-gbrain.json'), 'utf8'));
     expect(b.models.particle.label).toBe('no particle-1 receipts; descriptive only');
     expect(b.models.particle.tasks).toEqual(b.models.sol.tasks);
+    expect(b.models.astra).toEqual({ ...b.models.sol, model: 'openai:gpt-6.3-astra' });
+    expect(b.source.drawn_on).toEqual({ opus: 'anthropic:claude-opus-5-5', astra: 'openai:gpt-6.1-sol' });
   });
   test.skipIf(!hasFrontier)('a rebuild from the receipts gives the frozen files', () => {
     const r = spawnSync('bun', [join(ROOT, 'scripts/canary/select-tasks.ts'), '--check'], { cwd: ROOT, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });

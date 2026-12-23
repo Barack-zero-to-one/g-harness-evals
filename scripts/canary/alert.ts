@@ -42,7 +42,7 @@ function leadModel(v: Verdict): [ModelKey, ModelReport] | null {
   return key ? [key, v.models[key]!] : null;
 }
 
-const MODEL_NAME: Record<ModelKey, string> = { opus: 'Opus 5.6', sol: 'GPT-6.1 Sol', particle: 'particle-1' };
+const MODEL_NAME: Record<ModelKey, string> = { opus: 'Opus 5.6', sol: 'GPT-6.1 Sol', astra: 'GPT-6.3 Astra', particle: 'particle-1' };
 const HARNESS_NAME: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', hermes: 'Hermes' };
 
 export function renderAlert(v: Verdict): string {

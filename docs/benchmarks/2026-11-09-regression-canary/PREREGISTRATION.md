@@ -220,11 +220,26 @@ It sets the first screened release and reports, per suite and model:
 
 **Amendment 15, 2026-12-23: Opus 5.6 replaces Opus 5.5, as a new series.** Written before any counted Opus 5.6 trial. Amendments 10 to 14 changed only the nightly's own code and are not in this copy.
 
-- **What changes.** The Opus half runs `claude-opus-5-6` in the same Claude Code 2.1.312, on the same tasks. GPT-6.1 Sol and particle-1 stay, and so does every threshold, tier, attempt count and lease cap.
+- **What changes.** The Opus half runs `claude-opus-5-6` in the same Claude Code 2.1.312, on the same tasks. particle-1 stays, and so does every threshold, tier, attempt count and lease cap.
 - **The task lists were chosen on Opus 5.5.** Each list says so under `source.drawn_on`. Opus 5.6 may not pass every one of them.
 - **Same handling as Opus 5.5.** That Claude Code version predates Opus 5.6 and would give it a smaller window, a shorter output limit and no installed skill descriptions. Its own `behavesAs` setting in `harnesses/claude-code/config/settings.json` gives Opus 5.6 what Opus 5.5 gets.
 - **A new series.** `prereg-canary.json` names it `2026-12-opus-5.6`. Opus 5.5 and Opus 5.6 numbers are never put in one trend.
 - **A fresh baseline.** T0 on every arm, then T2 at 3 attempts for plain, previous and new on Opus 5.6 only: gstack 1.113.0.0 to 1.113.1.0 and gbrain 0.60.851.0 to 0.60.873.0. The rules in "The baseline" and "Verdict for the results pull request" apply to Opus 5.6 alone, so a suite has 6 same-release pairs instead of 12. A trial that a spending limit stops does not count and is rerun once.
+
+**Amendment 16, 2026-12-23: the paid GPT-6.1 Sol tests stop.** The OpenAI half should run on OpenAI's newest model, and an older model is not tested in the meantime. The free install checks in Codex go on every night.
+
+**Amendment 17, 2026-12-23: gbrain's OpenAI half comes back on GPT-6.3 Astra, after its own baseline.** Written before any counted GPT-6.3 Astra trial.
+
+- **What changes.** gbrain's OpenAI half runs `gpt-6.3-astra` in Codex 0.165.0 at effort `medium`, on the tasks Sol passed. It is a new model key, `astra`, so its numbers never join Sol's.
+- **Codex needs to be told about the model.** Codex 0.165.0 predates GPT-6.3 Astra. Left alone it uses fallback metadata, a generic system prompt and no `apply_patch` tool. The canary gives it Codex's own entry for GPT-6 Astra under the new name.
+- **The baseline.** T2 at 3 attempts for plain, previous and new, on gbrain 0.60.851.0 to 0.60.873.0, judged as in amendment 15. gbrain's nightly names `astra` only once that baseline is in.
+- **Lease caps.** gbrain's T2 cap goes from $40 to $51 and its baseline cap from $100 to $126.
+
+**Amendment 18, 2026-12-23: gstack's four short Codex tests run on GPT-6.3 Astra, with no baseline yet.** Written before any counted gstack trial on GPT-6.3 Astra.
+
+- **What changes.** gstack's T1 runs Opus 5.6 in Claude Code and GPT-6.3 Astra in Codex. The old and the new release are compared directly. gstack's full test on Astra waits for its own baseline, planned for January.
+- **A flag on Astra is reported as unconfirmed.** It names the release and the tasks and starts no bigger test. A task that fails on both releases is put down to the model, not to the release.
+- **Lease cap.** gstack's T1 cap goes from $10 to $31, because the runner sets aside the worst case of each Astra call before it sends it and settles to the real cost.
 
 ## Disclosures
 

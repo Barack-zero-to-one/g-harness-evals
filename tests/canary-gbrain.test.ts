@@ -73,6 +73,9 @@ describe('specs', () => {
     expect(t2.specs.prev!.cells.map((c) => c.id)).toEqual([cellId('prev', 'opus'), cellId('prev', 'sol'), cellId('prev', 'particle')]);
     expect(t2.specs.new!.cells.map((c) => c.id)).toEqual([cellId('new', 'sol'), cellId('new', 'particle'), cellId('new', 'opus')]);
     expect(t2.specs.new!.cells.find((c) => c.id === cellId('new', 'opus'))!.tasks).toEqual(rotateHalf(tierTasks(TASKS, 'opus', 'T2')));
+    const astra = render({ tier: 'T2', attempts: 3, models: ['astra'], tasks: { ...TASKS, models: { ...TASKS.models, astra: TASKS.models.sol } } });
+    expect(astra.specs.new!.cells).toHaveLength(1);
+    expect(astra.specs.new!.cells[0]).toMatchObject({ id: 'canary-new-codex-astra', harness: 'codex', model: 'openai:gpt-6.3-astra' });
     expect(armModels(['opus', 'sol'], 'new', 'T1')).toEqual(['opus', 'sol']);
     expect(armModels(['opus', 'sol'], 'new', 'T2')).toEqual(['opus', 'sol']);
     expect(armModels(['opus'], 'new', 'T3')).toEqual(['opus']);

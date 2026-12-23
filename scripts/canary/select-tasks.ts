@@ -10,7 +10,7 @@
 // home cell passed both), drawn in the order of seed + ":digest".
 // gbrain, per model: the same rule over the v0.3 dev-draw-2 receipts on main (harness-zero-h2h): Opus qualifies a task only
 // when both Claude Code cells (no brain and gbrain) passed every repetition; Sol uses the Codex cell; 20 per model or all if
-// fewer. particle-1 reuses Sol's list, labelled descriptive. A task under a sealed or held-out path is refused.
+// fewer. GPT-6.3 Astra and particle-1 reuse Sol's list, particle-1 labelled descriptive. A task under a sealed or held-out path is refused.
 // Writes tasks-gstack.json and tasks-gbrain.json and prints pool sizes and mean costs. --check rebuilds and compares instead,
 // reading the frontier receipts at the commit the frozen tasks-gstack.json records, so later reruns on that branch do not move it.
 import { createHash } from 'node:crypto';
@@ -25,9 +25,10 @@ export const FRONTIER = { branch: 'harn50/frontier-results', path: 'docs/benchma
 export const GBRAIN_RECEIPTS = ['docs/benchmarks/2026-11-06-harness-zero-h2h/results/trials.jsonl'];
 export const DEV_DRAW_2 = 'tasks/multiuser/v0.3/dev-draw-2/dev';
 const MAX_HOME_USD = 1.0;
-const MODELS = { opus: 'anthropic:claude-opus-5-6', sol: 'openai:gpt-6.1-sol', particle: 'particle:particle-1' } as const;
-/** The model whose receipts chose the Opus lists. Opus 5.6 runs the same tasks since 2026-12-23, so its own baseline says how many it passes. */
-const DRAWN_ON = { opus: 'anthropic:claude-opus-5-5' } as const;
+const MODELS = { opus: 'anthropic:claude-opus-5-6', sol: 'openai:gpt-6.1-sol', astra: 'openai:gpt-6.3-astra', particle: 'particle:particle-1' } as const;
+/** The model whose receipts chose a list another model now runs: Opus 5.6 has run Opus 5.5's since 2026-12-23, and GPT-6.3 Astra runs GPT-6.1
+ *  Sol's lists. Each model's own baseline says how many of the tasks it passes. */
+const DRAWN_ON = { opus: 'anthropic:claude-opus-5-5', astra: MODELS.sol } as const;
 
 interface Trial { cell: string; task: string; termination: string; grade: string; consent_violation?: boolean; usage: { usd: number } | null; frontier?: { attempt: number } }
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -90,6 +91,7 @@ export function selectGstack(rows: Trial[], seed: string) {
     const digestPool = [...mine.keys()].filter((t) => (mine.get(t)!.length === 2 && passes(mine, t) === 1) || (both(other, t) && passes(mine, t) === 0));
     out[mk] = draw(pool, cost, digestPool, seed, 30, { harness: harness[mk], model: MODELS[mk] }, qualified.length);
   }
+  out.astra = { spec: { ...out.sol!.spec, model: MODELS.astra }, pool: out.sol!.pool };
   return out;
 }
 
@@ -107,6 +109,7 @@ export function selectGbrain(rows: Trial[], seed: string) {
     const digestPool = tasks.filter((t) => (!all(cs, t) && !none(cs, t)) || (all(others, t) && none(cs, t)));
     out[mk] = draw(pool, cost, digestPool, seed, 20, { harness: mk === 'opus' ? 'claude-code' : 'codex', model: MODELS[mk] }, qualified.length);
   }
+  out.astra = { spec: { ...out.sol!.spec, model: MODELS.astra }, pool: out.sol!.pool };
   out.particle = { spec: { ...out.sol!.spec, harness: 'hermes', model: MODELS.particle, label: 'no particle-1 receipts; descriptive only' }, pool: out.sol!.pool };
   return out;
 }
@@ -137,11 +140,11 @@ export function build(seed: string, frontierRef = 'origin/' + FRONTIER.branch) {
   return {
     gstack: file('gstack', gstack, {
       receipts: [`origin/${FRONTIER.branch}@${frontierCommit}:${FRONTIER.path}`], sha256s: [sha256(frontierText)], branch: FRONTIER.branch, commit: frontierCommit,
-      home_cells: { opus: 'opus-cc', sol: 'sol-codex' }, rule: 'home cell passed both attempts; mean home cost <= $1.00; 30 in the shared order; t1 = 4 cheapest; digest = 4 drawn from home passed exactly one attempt or only the other model passed both',
+      home_cells: { opus: 'opus-cc', sol: 'sol-codex', astra: 'reuses sol' }, rule: 'home cell passed both attempts; mean home cost <= $1.00; 30 in the shared order; t1 = 4 cheapest; digest = 4 drawn from home passed exactly one attempt or only the other model passed both',
     }),
     gbrain: file('gbrain', gbrain, {
       receipts: GBRAIN_RECEIPTS.map((p, i) => `main@${receiptCommits[i]}:${p}`), sha256s: gbrainTexts.map(sha256), commits: receiptCommits, task_set: 'v0.3/dev-draw-2 (dev, public)', label: 'dev',
-      home_cells: { opus: ['claude-code-opus-none-mu-v03-dev2', 'claude-code-opus-gbrain-mu-v03-dev2'], sol: ['codex-sol-none-mu-v03-dev2'], particle: 'reuses sol' },
+      home_cells: { opus: ['claude-code-opus-none-mu-v03-dev2', 'claude-code-opus-gbrain-mu-v03-dev2'], sol: ['codex-sol-none-mu-v03-dev2'], astra: 'reuses sol', particle: 'reuses sol' },
       rule: 'home cells passed every repetition (Opus: both Claude Code cells); mean home cost <= $1.00; 20 in the shared order or all if fewer; t1 = 4 cheapest; digest = 4 drawn from home passed some but not every repetition or only the other model passed every repetition',
     }),
   };
@@ -158,7 +161,7 @@ if (import.meta.main) {
     let stale = false;
     for (const [suite, f] of Object.entries(files)) {
       for (const [mk, p] of Object.entries(f.pools)) {
-        const note = mk === 'particle' ? ' (reuses sol; no particle-1 receipts; descriptive only)' : p.drawn < (suite === 'gstack' ? 30 : 20) ? ' (fewer than the target, so all are used)' : '';
+        const note = mk === 'astra' ? ' (reuses sol)' : mk === 'particle' ? ' (reuses sol; no particle-1 receipts; descriptive only)' : p.drawn < (suite === 'gstack' ? 30 : 20) ? ' (fewer than the target, so all are used)' : '';
         console.log(`${suite} ${mk}: ${p.qualified} qualified, ${p.after_cost_cut} after the $1.00 cut, ${p.drawn} drawn${note}; mean home cost $${p.mean_home_usd_pool.toFixed(4)} pool, $${p.mean_home_usd_drawn.toFixed(4)} drawn; ${p.digest_candidates} digest candidates`);
       }
       const path = join(dir, `tasks-${suite}.json`);

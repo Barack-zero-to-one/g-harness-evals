@@ -14,8 +14,9 @@ Status: preregistered ([PREREGISTRATION.md](benchmarks/2026-11-09-regression-can
 
 Two exams, one per product, because gstack is for coding work and gbrain is for memory work:
 
-- **gstack suite:** 30 Terminal-Bench 2.1 tasks per model, Opus 5.6 in Claude Code and GPT-6.1 Sol in Codex. Tasks are ones that Opus 5.5 or Sol passed on both of #337's attempts, at $1.00 a trial or less, drawn with a fixed seed. Lists: `tasks-gstack.json`.
-- **gbrain suite:** brain tasks from the harness-zero-h2h dev-draw-2 receipts, every task the gbrain cell passed on Opus 5.5 (12) or Sol (14). particle-1 runs Sol's 14 as a labelled third model; it never raises REGRESSION. Lists: `tasks-gbrain.json`.
+- **gstack suite:** 30 Terminal-Bench 2.1 tasks, on Opus 5.6 in Claude Code. They are tasks that Opus 5.5 passed on both of #337's attempts, at $1.00 a trial or less, drawn with a fixed seed. Lists: `tasks-gstack.json`.
+- **gbrain suite:** brain tasks from the harness-zero-h2h dev-draw-2 receipts, on Opus 5.6: every task the gbrain cell passed on Opus 5.5 (12). particle-1 runs the 14 that GPT-6.1 Sol passed, as a labelled extra model; it never raises REGRESSION. Lists: `tasks-gbrain.json`.
+- **OpenAI's side.** The paid GPT-6.1 Sol tests stopped on 2026-12-23 (amendment 16). GPT-6.3 Astra in Codex takes over in steps. gstack's four short tests run on it now, with no baseline: a flag there is reported as unconfirmed and starts no bigger test, and a task that fails on both releases is put down to the model (amendment 18). gstack's full test on Astra waits for its baseline, planned for January. gbrain's tests on Astra start once their baseline is in, planned for December (amendment 17). T0 still installs both products in Codex every night and checks the first request.
 - **Three arms in the same window:** plain (no gstack, no gbrain), the previous stable release and the new one. The plain arm is the headroom reading. It never changes a verdict.
 - **Codex arms start answered:** both gstack arms' Codex installs come with gstack's one-time first-run questions already answered (telemetry off, no update check, no routing section), because from gstack 1.102 a skill under `codex exec` stops at a question nobody answers (amendment 9; scripts/canary/gstack/README.md, "First-run answers").
 - **Releases:** gstack's `stable` branch head with its VERSION file; gbrain's `stable` tag, peeled to its commit, with its `stable-v*` tag. Every arm is pinned by commit sha (`scripts/canary/releases.ts`).
@@ -60,7 +61,7 @@ Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is 
 | Series | Models | Since |
 |---|---|---|
 | none named | Opus 5.5, GPT-6.1 Sol, particle-1 | 2026-11-15 |
-| `2026-12-opus-5.6` | Opus 5.6, GPT-6.1 Sol, particle-1 | the night of 2026-12-24 |
+| `2026-12-opus-5.6` | Opus 5.6 and particle-1, plus GPT-6.3 Astra where it has started (gstack's short tests) | the night of 2026-12-24 |
 
 - **Every verdict stays inside one night.** The previous and the new release run on the same model that night, so a model change never reads as a release change.
 - **The task lists are the ones Opus 5.5 passed.** Opus 5.6 runs the same tasks, and each list says so under `source.drawn_on`.
@@ -121,7 +122,7 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 
 - **Monthly lease:** `canary-YYYY-MM`, $1,000. Every tier reserves its estimate from it and settles to the metered spend.
 - **T1 reserve:** $200 of each month is kept for T0 and T1. When the rest is used up, T2, T3 and bisect wait, the verdict says so, and the pending tier runs when the lease renews next month.
-- **Per run leases** (prereg `leases`, priced from the source receipts and the two T1 smokes): T1 $10 gstack, $20 gbrain (amendment 2); T2 $105 gstack, $40 gbrain; T3 $70 (gstack) or $25 (gbrain) per flagged model; baseline $450 gstack (amendment 4), $100 gbrain, under the ledger named in `leases.baseline_ledger`. Each lease is an upper bound that also leaves room for one worst-case call, which the metering proxy reserves before it forwards the call; spend settles to the metered cost.
+- **Per run leases** (prereg `leases`, priced from the source receipts and the two T1 smokes): T1 $31 gstack (amendment 18), $20 gbrain (amendment 2); T2 $105 gstack, $51 gbrain (amendment 17); T3 $70 (gstack) or $25 (gbrain) per flagged model; baseline $450 gstack (amendment 4), $126 gbrain (amendment 17), under the ledger named in `leases.baseline_ledger`. Each lease is an upper bound that also leaves room for one worst-case call, which the metering proxy reserves before it forwards the call; spend settles to the metered cost.
 - **What drives the spend:** how often stable moves, because every move runs T1, plus one T2 per product a month. Each flag adds a screen and a confirm on one model. An earlier version of this page estimated the monthly cost too low, so read the ledger, not an estimate. A night with no move costs only the automation's wake-up.
 
 ## Pausing it
@@ -148,6 +149,6 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 
 "The alert" now says that `run.sh` prints a second alert when the discovery job after a nightly run fails, also on an OK night. Why: the job's problems were only in its night file and a local log, so nobody was told. Tested in `tests/canary-core-run.test.ts`.
 
-### 2026-12-23: Opus 5.6 replaces Opus 5.5 as a new series (amendment 15)
+### 2026-12-23: Opus 5.6 as a new series, and GPT-6.3 Astra in Codex (amendments 15 to 18)
 
-"Series" is new: it names the two sets of models and says their numbers are never compared. "What it checks" names Opus 5.6, and "Cost" no longer gives a monthly estimate, because the old one was too low. Tested in `tests/canary-core.test.ts` and `tests/canary-core-run.test.ts`.
+"Series" is new: it names the two sets of models and says their numbers are never compared. "What it checks" names Opus 5.6 and says which tests run on GPT-6.3 Astra. "Cost" no longer gives a monthly estimate, because the old one was too low. Tested in `tests/canary-core.test.ts` and `tests/canary-core-run.test.ts`.

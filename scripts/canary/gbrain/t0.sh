@@ -78,8 +78,8 @@ done
 
 # 2. A probe spec per arm: one dev-draw-2 task for each model, so plan and preflight see the canary's own cells.
 task=$(ls tasks/multiuser/v0.3/dev-draw-2/dev | head -1)
-jq -n --arg t "$task" '{suite: "gbrain", models: ({opus: null, sol: null, particle: null} | map_values({tasks: [$t], t1: [$t], digest: []})), source: {note: "t0 probe: one task per model, plan and preflight only"}}' > "$out/t0-tasks.json"
-render() { "${canary[@]}" render --tasks "$out/t0-tasks.json" --tier T1 --attempts 1 --arms plain,prev,new --models opus,sol,particle --run-id "canary-gbrain-t0" --lease-usd 1 --out "$out/specs" --prev "$out/prev/release.json" --new "$out/new/release.json" "$@" > "$out/render.log" 2>&1 || infra "rendering the probe specs failed: $(tail -1 "$out/render.log")"; }
+jq -n --arg t "$task" '{suite: "gbrain", models: ({opus: null, astra: null, particle: null} | map_values({tasks: [$t], t1: [$t], digest: []})), source: {note: "t0 probe: one task per model, plan and preflight only"}}' > "$out/t0-tasks.json"
+render() { "${canary[@]}" render --tasks "$out/t0-tasks.json" --tier T1 --attempts 1 --arms plain,prev,new --models opus,astra,particle --run-id "canary-gbrain-t0" --lease-usd 1 --out "$out/specs" --prev "$out/prev/release.json" --new "$out/new/release.json" "$@" > "$out/render.log" 2>&1 || infra "rendering the probe specs failed: $(tail -1 "$out/render.log")"; }
 render
 while IFS= read -r row; do check plain "$(jq -r .harness <<<"$row")" "$(jq -r .name <<<"$row")" "$([ "$(jq -r .ok <<<"$row")" = true ] && echo 1 || echo 0)" "$(jq -r .detail <<<"$row")"; done < <("${canary[@]}" plain-checks --spec "$out/specs/plain.prereg.json" | jq -c '.[]')
 harnesses="claude-code codex hermes"
