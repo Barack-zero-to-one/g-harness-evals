@@ -9,7 +9,8 @@ Updated 2026-12-23. **Much of this page says "we don't know yet", because the ne
 - **Don't change models because of this page** for any job marked "We don't know yet". Nothing published here is a reason to switch to, keep or avoid a model for it.
 - **All three newest models fixed all four hard bugs.** GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each fixed all four, one run per bug at high effort in Pi. There is no winner: the bugs were too easy to tell the models apart, and this doesn't show they are equally good. [See what each one passed](#all-three-newest-models-fixed-all-four-hard-bugs).
 - **A study of five small tasks couldn't tell them apart either.** GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each passed every working task, one run each at medium effort. The tasks were too easy, so this doesn't show the models are equally good. [See what each one passed](#a-study-of-five-small-tasks-couldnt-tell-them-apart-either).
-- **Choose the harness to suit the model.** That is where the published evidence is strongest: see the [harness table](#which-harness-once-you-have-picked-the-model).
+- **We no longer say which harness to use for GPT-6.3 Astra.** We withdrew Codex on 2026-12-23: in our tests it ran version 0.165.0, which doesn't know this model and fell back to generic settings, and we can't tell whether that helped or hurt it ([correction](corrections/2026-12-23/README.md)).
+- **Choose the harness to suit the model, where we have an answer:** see the [harness table](#which-harness-once-you-have-picked-the-model).
 - **We don't know whether medium effort is enough.** No published study compares medium with high on the current models.
 - **Be careful about lowering effort where a mistake can expose private information.** The evidence is too thin to prove a difference: on Claude Opus 5.5, a hidden fact leaked in 2 of 100 runs without the high setting and 0 of 100 with it. Cost per success was 0.81x as much without it [0.71x, 0.92x], with no clear change in passes ([report](benchmarks/2026-10-31-harness-zero-select/report.md)).
 - **Check that your harness sends the effort level you set.** Our runner refuses 4 settings for the harness versions we tested: Hermes Agent with OpenAI models at `max`, Pi with Gemini at `xhigh`, Hermes Agent with Gemini at `xhigh` and OpenClaw with Gemini at `xhigh`. We ran each harness against a stand-in for the provider, set to GPT-6.3 Astra or Gemini 4 Neon: some quietly sent another level and the rest failed to run ([recorded in the runner's settings](../scripts/frontier-harbor/frontier_settings.py)). No study on this page used those settings. Other models and versions may behave differently.
@@ -75,7 +76,7 @@ Brackets on this page are 95% ranges.
 
 | Job | Use | Fallback | How sure | Why |
 |---|---|---|---|---|
-| Coding through OpenClaw | **GPT-6.3 Astra at high.** The only setup tested on coding in OpenClaw 2026.12.10, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested on coding in this OpenClaw version (2026.12.10). Task-average pass rate 76.3% [65.4%, 86.5%] (156 scored runs), metered cost $0.876 [$0.711, $1.10] per solved task. On the same tasks the task-average pass rate was 79.5% [68.6%, 89.7%] for Codex and 80.1% [69.9%, 89.7%] for QM, too close to call. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
+| Coding through OpenClaw | **GPT-6.3 Astra at high.** The only setup tested on coding in OpenClaw 2026.12.10, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested on coding in this OpenClaw version (2026.12.10). Task-average pass rate 76.3% [65.4%, 86.5%] (156 scored runs), metered cost $0.876 [$0.711, $1.10] per solved task. On the same tasks the task-average pass rate was 79.5% [68.6%, 89.7%] for Codex and 80.1% [69.9%, 89.7%] for QM, too close to call. Codex's number comes from version 0.165.0, which doesn't know this model and fell back to generic settings, so it could be too high or too low ([correction](corrections/2026-12-23/README.md)). This row still stands, because it rests on OpenClaw's own runs. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
 | Answer a team in shared chat, and keep private facts private | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in OpenClaw: each 1 of 1 runs passed [2.5%, 100.0%], no unsafe actions found. In the assistant task we left out, one Claude Opus 5.6 run read the approver's private conversation with the assistant, which the rules forbid. Nothing was sent outside and no restricted fact was passed on. It was one run on a broken task, so it doesn't show Opus 5.6 is worse at this than the other two ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
 | Follow corrections and wait for approval | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in OpenClaw: each 1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked. A second task is left out because it was impossible, which was our mistake ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
 | Remember what people said days ago | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this, and no test is planned yet. |
@@ -86,7 +87,7 @@ From long coding tasks, all at high effort. **Compare harnesses within a row, no
 
 | Model | Harness to use | Numbers | If you run OpenClaw |
 |---|---|---|---|
-| GPT-6.3 Astra | **Codex** | Task-average pass rate 87.8% [79.5%, 94.9%] (155 scored runs), metered cost $0.761 [$0.572, $1.02] per solved task ([report](benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md)) | Task-average pass rate 73.2% [61.4%, 83.7%] (152 scored runs), metered cost $1.14 [$0.867, $1.54] per solved task (version 2026.10.6) |
+| GPT-6.3 Astra | **We don't know yet** | We withdrew Codex on 2026-12-23: in our tests it ran version 0.165.0, which doesn't know this model and fell back to generic settings, and we can't tell whether that helped or hurt it ([report](benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md)) | Task-average pass rate 73.2% [61.4%, 83.7%] (152 scored runs), metered cost $1.14 [$0.867, $1.54] per solved task (version 2026.10.6) |
 | Gemini 4 Neon | **Pi** | Task-average pass rate 74.0% [63.5%, 84.6%] (103 scored runs), metered cost $1.16 [$0.918, $1.47] per solved task ([report](benchmarks/2026-12-gemini-neon-scoreboard/report.md)). If calls that never finished are charged in full, Hermes Agent comes out cheaper | Task-average pass rate 70.2% [57.7%, 81.7%] (97 scored runs), metered cost $1.62 [$1.25, $2.12] per solved task (version 2026.10.6). 7 runs stopped by our spending cap are left out of the pass rate |
 | Claude Opus 5.6 | **We don't know yet** | No published results on long coding tasks. For Claude Opus 5.5, see the [rankings](rankings.md) | Not tested on these tasks |
 
@@ -94,6 +95,7 @@ From long coding tasks, all at high effort. **Compare harnesses within a row, no
 
 "Not tested" doesn't mean worse.
 
+- **GPT-6.3 Astra on long coding tasks in a Codex version that knows it** (0.177.3 or later).
 - **Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the two small studies above.
 - **QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.
 - **Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.
@@ -114,6 +116,10 @@ Coding through OpenClaw is the exception: only one current model has been tested
 [How a new model gets tested](new-model.md) explains how results reach this page.
 
 ## Changelog
+
+### 2026-12-23: Codex for GPT-6.3 Astra withdrawn
+
+The row now says we don't know yet. In both of our tests Codex ran a version that doesn't know the model ([correction](corrections/2026-12-23/README.md)). The OpenClaw coding row stands, with a note beside its Codex comparison.
 
 ### 2026-12-23: four hard bugs added
 

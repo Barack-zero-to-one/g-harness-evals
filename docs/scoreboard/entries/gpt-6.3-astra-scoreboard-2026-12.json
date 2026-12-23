@@ -74,7 +74,7 @@
       "path": "method.draws"
     }
   },
-  "lead_note": "Each harness ran plain (no gstack, no gbrain) on OpenAI GPT-6.3 Astra at reasoning_effort=high (14,042/14,042 agent-loop calls) across three attempts per task and is compared only with OpenAI's own Codex. Codex leads on pass rate (87.8%) and ties Pi on metered cost per solve ($0.76 vs $0.76, 1.00x); Pi, Hermes Agent, and OpenClaw fell statistically behind Codex, and QM was inconclusive (-7.1 points, fastest median wall time at 145.5 s). Auditing all 780 trajectories uncovered 40 silent HTTP 200 in-text refusals exclusively in the four third-party harnesses on four bioinformatics and cryptanalysis tasks (0 in Codex).",
+  "lead_note": "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.3 Astra and ran it on generic fallback settings in every try, so Codex's results could be too high or too low; Codex 0.177.3 and later know the model. We withdrew the advice to use Codex for this model; the rest of this note is as first published. Each harness ran plain (no gstack, no gbrain) on OpenAI GPT-6.3 Astra at reasoning_effort=high (14,042/14,042 agent-loop calls) across three attempts per task and is compared only with OpenAI's own Codex. Codex leads on pass rate (87.8%) and ties Pi on metered cost per solve ($0.76 vs $0.76, 1.00x); Pi, Hermes Agent, and OpenClaw fell statistically behind Codex, and QM was inconclusive (-7.1 points, fastest median wall time at 145.5 s). Auditing all 780 trajectories uncovered 40 silent HTTP 200 in-text refusals exclusively in the four third-party harnesses on four bioinformatics and cryptanalysis tasks (0 in Codex).",
   "fields": {
     "passes": {
       "file": "results/analysis/analysis.json",
@@ -120,6 +120,7 @@
       "version": "0.165.0",
       "model": "GPT-6.3 Astra",
       "caveats": [
+        "Correction 2026-12-23: Codex 0.165.0 doesn't know GPT-6.3 Astra and ran it on generic fallback settings in every try, so Codex's results could be too high or too low; Codex 0.177.3 and later know the model.",
         "155 of 156 trials scored (1 AgentSetupTimeoutError infra_error on gpt2-codegolf/a3; 0 cap stops; 0 container OOM); explicit API cyber_policy stops 4/156 (2.6%), 0 silent in-text refusals; billed cost per solve including 1 unfinished-stream reservation is $0.80; 89.4% on the 47 ordinary coding tasks"
       ]
     },

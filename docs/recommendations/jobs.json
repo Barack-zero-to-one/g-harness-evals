@@ -50,16 +50,17 @@
     {"id": "build", "environment": "software", "job": "Build a feature, or make a change across several files", "note": "The current models were never compared with each other on this. No study of larger builds is planned yet. For now, choose the harness from the table below."},
     {"id": "handoff", "environment": "software", "job": "Take over stalled or half-finished work", "note": "No published test compares the current models on this."},
     {"id": "design", "environment": "software", "job": "Design a system or choose an architecture", "note": "No task here tests it, and none is planned yet."},
-    {"id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "scoreboard": {"benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high"}},
+    {"id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "scoreboard": {"benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high", "comparison_note": "Codex's number comes from version 0.165.0, which doesn't know this model and fell back to generic settings, so it could be too high or too low ([correction](corrections/2026-12-23/README.md)). This row still stands, because it rests on OpenClaw's own runs"}},
     {"id": "openclaw-team", "environment": "openclaw", "job": "Answer a team in shared chat, and keep private facts private", "note": "Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md))."},
     {"id": "openclaw-corrections", "environment": "openclaw", "job": "Follow corrections and wait for approval", "note": "No current model has been tested in OpenClaw on this."},
     {"id": "openclaw-memory", "environment": "openclaw", "job": "Remember what people said days ago", "note": "No current model has been tested in OpenClaw on this, and no test is planned yet."}
   ],
   "harness_tables": [
-    {"model": "openai:gpt-6.3-astra", "benchmark": "gpt-6.3-astra-scoreboard-2026-12"},
+    {"model": "openai:gpt-6.3-astra", "benchmark": "gpt-6.3-astra-scoreboard-2026-12", "withdrawn": "We withdrew Codex on 2026-12-23: in our tests it ran version 0.165.0, which doesn't know this model and fell back to generic settings, and we can't tell whether that helped or hurt it"},
     {"model": "google:gemini-4-neon", "benchmark": "gemini-neon-scoreboard-2026-12", "note": "If calls that never finished are charged in full, Hermes Agent comes out cheaper"}
   ],
   "not_tested": [
+    "**GPT-6.3 Astra on long coding tasks in a Codex version that knows it** (0.177.3 or later).",
     "**Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the two small studies above.",
     "**QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.",
     "**Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.",

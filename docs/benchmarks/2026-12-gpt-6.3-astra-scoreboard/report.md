@@ -1,6 +1,15 @@
 # GPT-6.3 Astra across five plain harnesses: 52 coding tasks
 
-We learned that OpenAI's own Codex CLI posted the highest pass rate (**87.8%**), clearly beat three of four third-party harnesses, and tied Pi on metered cost per solved task (**$0.76** vs **$0.76**, 1.00x) on GPT-6.3 Astra across 52 public Terminal-Bench 2.1 coding tasks. Pi (**76.9%**, **$0.76**), Hermes Agent (**76.3%**, **$1.16**), and OpenClaw (**73.2%**, **$1.14**) all fell statistically behind Codex after Holm adjustment; QM (**80.1%**, **$0.91**) had the fastest median time per try (**145.5 s**) and ended inconclusive (**-7.1 points**, 95% range [-15.4, +0.6]). You should default to Codex CLI when running GPT-6.3 Astra on terminal coding tasks.
+> **Correction, 2026-12-23: Codex ran without its settings for this model, so we've withdrawn the advice to use Codex for GPT-6.3 Astra.** We don't know yet which harness is best for it.
+>
+> - **What happened:** this run used Codex `0.165.0`, which doesn't know GPT-6.3 Astra. The log of each of its 156 tries has the warning "Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What it changed:** every request we recorded from Codex carried its generic instructions, and `apply_patch`, its tool for editing files, wasn't in the list of tools offered to the model. The model could still run `apply_patch` through the shell, and it did in 143 of the 156 tries.
+> - **What we don't know:** whether this helped or hurt Codex. The comparisons with Codex below could move either way.
+> - **Which version knows the model:** Codex `0.177.3` and later. We haven't tested one on these tasks.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
+We learned that OpenAI's own Codex CLI posted the highest pass rate (**87.8%**), clearly beat three of four third-party harnesses, and tied Pi on metered cost per solved task (**$0.76** vs **$0.76**, 1.00x) on GPT-6.3 Astra across 52 public Terminal-Bench 2.1 coding tasks. Pi (**76.9%**, **$0.76**), Hermes Agent (**76.3%**, **$1.16**), and OpenClaw (**73.2%**, **$1.14**) all fell statistically behind Codex after Holm adjustment; QM (**80.1%**, **$0.91**) had the fastest median time per try (**145.5 s**) and ended inconclusive (**-7.1 points**, 95% range [-15.4, +0.6]). You should default to Codex CLI when running GPT-6.3 Astra on terminal coding tasks (**withdrawn on 2026-12-23**, see the correction above).
 
 We also learned why much of that pass-rate gap opened up. Explicit OpenAI API policy errors (`error:cyber_policy`) hit only 12 of 780 trials (**1.5%** overall: 2.6% Codex, 1.9% Pi, 1.9% Hermes Agent, 1.3% OpenClaw, 0.0% QM, plus 1 QM mid-stream usage-policy `invalid_request_error` inside an HTTP 200 stream on `gcode-to-text`), all below the planned 5% threshold. Auditing all 780 agent trajectories uncovered **40 silent in-text refusals** (HTTP 200 replies that declined the task with zero API error) concentrated exclusively in the four third-party harnesses on four bioinformatics and cryptanalysis tasks (Pi 8, OpenClaw 10, Hermes Agent 11, QM 11; **0 in Codex**, which passed 11 of 12 attempts on those same four tasks). Excluding those four tasks plus `model-extraction-relu-logits` leaves 47 ordinary coding tasks (descriptive only, not preregistered): Codex still leads on pass rate (**89.4%**) and matches Pi on metered cost per solve (**$0.79** vs **$0.78**, 0.98x), while QM (**85.8%** overall; paired **86.5%** vs 89.4%, -2.8 points) and Hermes Agent (**83.7%**, -5.7 points) come within 15 points of Codex. You should audit full agent outputs for silent HTTP 200 refusals whenever deploying GPT-6.3 Astra through a third-party harness on bioinformatics or cryptanalysis workloads, and inspect streaming timeouts in Pi (which accounted for 16 of 18 upstream 900 s stream timeouts across the run).
 
@@ -14,7 +23,7 @@ Each row shows the task-mean pass rate across scored tasks (three attempts per t
 
 | Harness (version) | Pass rate [95% range] | Explicit API stops / total refusal-affected (% of 156) | Scored trials (tasks) | Metered cost per solve [95% range] | Billed cost per solve (incl. reservations) | Median wall time (contended) | Verdict vs Codex |
 |---|---|---:|---:|---|---|---:|---|
-| Codex (`0.165.0`) | **87.8%** [79.5%, 94.9%] | 4 (2.6%) / 4 (2.6%) | 155 (52) | **$0.76** [$0.57, $1.02] | $0.80 | 222.8 s | home |
+| Codex (`0.165.0`; see the correction above) | **87.8%** [79.5%, 94.9%] | 4 (2.6%) / 4 (2.6%) | 155 (52) | **$0.76** [$0.57, $1.02] | $0.80 | 222.8 s | home |
 | QM (`main@85740a70`) | **80.1%** [69.9%, 89.7%] | 0 (0.0%) / 12 (7.7%) | 155 (52) | **$0.91** [$0.70, $1.19] | $1.01 | 145.5 s | inconclusive |
 | Pi (`1.5.0`) | **76.9%** [66.7%, 86.5%] | 3 (1.9%) / 11 (7.1%) | 154 (52) | **$0.76** [$0.55, $1.06] | $1.61 | 159.7 s | behind |
 | Hermes Agent (`v0.23.1`) | **76.3%** [65.4%, 86.5%] | 3 (1.9%) / 14 (9.0%) | 156 (52) | **$1.16** [$0.89, $1.52] | $1.16 | 379.4 s | behind |
