@@ -5670,9 +5670,9 @@
       },
       "torch-tensor-parallelism": {
         "usd": 3.029624,
-        "solves": 3,
+        "solves": 2,
         "scored": 3,
-        "outcomes": "111"
+        "outcomes": "011"
       },
       "filter-js-from-html": {
         "usd": 9.192498,
@@ -5862,9 +5862,9 @@
       },
       "headless-terminal": {
         "usd": 2.45087,
-        "solves": 2,
+        "solves": 1,
         "scored": 3,
-        "outcomes": "011"
+        "outcomes": "010"
       },
       "mailman": {
         "usd": 9.381839999999999,
@@ -5984,9 +5984,9 @@
       },
       "torch-tensor-parallelism": {
         "usd": 3.3717579999999994,
-        "solves": 3,
+        "solves": 2,
         "scored": 3,
-        "outcomes": "111"
+        "outcomes": "011"
       },
       "filter-js-from-html": {
         "usd": 6.414154,
@@ -6086,9 +6086,9 @@
       },
       "mteb-retrieve": {
         "usd": 2.6309139999999998,
-        "solves": 3,
+        "solves": 2,
         "scored": 3,
-        "outcomes": "111"
+        "outcomes": "101"
       },
       "regex-chess": {
         "usd": 15.47949,
@@ -6110,9 +6110,9 @@
       },
       "torch-pipeline-parallelism": {
         "usd": 4.836542,
-        "solves": 2,
+        "solves": 1,
         "scored": 3,
-        "outcomes": "110"
+        "outcomes": "010"
       },
       "path-tracing": {
         "usd": 9.179127999999999,
@@ -6206,9 +6206,9 @@
       },
       "raman-fitting": {
         "usd": 4.182092000000001,
-        "solves": 1,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "001"
+        "outcomes": "000"
       },
       "code-from-image": {
         "usd": 4.07659,
@@ -8502,9 +8502,9 @@
       },
       "filter-js-from-html": {
         "usd": 0.28464602399999994,
-        "solves": 1,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "001"
+        "outcomes": "000"
       },
       "cobol-modernization": {
         "usd": 0.24218618399999997,
@@ -8622,9 +8622,9 @@
       },
       "torch-pipeline-parallelism": {
         "usd": 0.19602069599999997,
-        "solves": 1,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "001"
+        "outcomes": "000"
       },
       "path-tracing": {
         "usd": 0.9280339439999999,
@@ -8810,15 +8810,15 @@
       },
       "torch-tensor-parallelism": {
         "usd": 0.081135372,
-        "solves": 3,
-        "scored": 3,
-        "outcomes": "111"
-      },
-      "filter-js-from-html": {
-        "usd": 0.31315183199999996,
         "solves": 2,
         "scored": 3,
         "outcomes": "101"
+      },
+      "filter-js-from-html": {
+        "usd": 0.31315183199999996,
+        "solves": 0,
+        "scored": 3,
+        "outcomes": "000"
       },
       "cobol-modernization": {
         "usd": 0.511809696,
@@ -8912,9 +8912,9 @@
       },
       "mteb-retrieve": {
         "usd": 0.112778088,
-        "solves": 3,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "111"
+        "outcomes": "000"
       },
       "regex-chess": {
         "usd": 0.359404044,
@@ -8936,9 +8936,9 @@
       },
       "torch-pipeline-parallelism": {
         "usd": 0.16024224,
-        "solves": 3,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "111"
+        "outcomes": "000"
       },
       "path-tracing": {
         "usd": 0.148708476,
@@ -9032,9 +9032,9 @@
       },
       "raman-fitting": {
         "usd": 0.29423662799999994,
-        "solves": 2,
+        "solves": 1,
         "scored": 3,
-        "outcomes": "110"
+        "outcomes": "010"
       },
       "code-from-image": {
         "usd": 0.07983284400000001,
@@ -9854,9 +9854,9 @@
       },
       "mteb-retrieve": {
         "usd": 0.43016335999999994,
-        "solves": 1,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "100"
+        "outcomes": "000"
       },
       "regex-chess": {
         "usd": 0.025737360000000375,
@@ -10210,9 +10210,9 @@
       },
       "video-processing": {
         "usd": 4.728935520000001,
-        "solves": 1,
+        "solves": 0,
         "scored": 3,
-        "outcomes": "001"
+        "outcomes": "000"
       },
       "dna-assembly": {
         "usd": 2.04780952,

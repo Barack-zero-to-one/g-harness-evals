@@ -10,7 +10,7 @@
 - **Non-coding media and feedback tools burn 37% of the tool budget in headless coding mode.** Even under `--single --always-approve --disable-web-search --no-memory`, Grok Build registers `reference_to_video` (1,238 tok, 5,051 B), `send_feedback` (883 tok, 3,723 B), `image_edit` (450 tok), `image_to_video` (363 tok), and `image_gen` (325 tok), totaling 3,259 tokens of non-coding schemas on every turn.
 - **Two housekeeping side-calls fire on every headless run, and `grok-4.6` now reserves concurrently with turn 1.** First, the `grok-4.6` `session_title` call (`POST /v1/responses`, `model: "grok-4.6"`, `max_output_tokens: 1024`, forced `tool_choice: { type: "function", name: "session_title" }`, 216 tok on the short prompt / 1,038 tok on `si-01`) is still emitted in `1.0.106` and fires **in parallel with turn 1**. Because both `grok-4.7` and `grok-4.6` are xAI reasoning models with 500,000-token reasoning ceilings each (`XAI_REASONING_CEILING`), both worst-case reservations ($3.81 on `grok-4.7` + $3.01 on `grok-4.6` = $6.82 for this short-prompt payload) can sit in flight simultaneously at turn 1; with reservation waiting disabled, a lease below that combined peak (such as $5) can forward the first request (incurring charges) and fail the concurrent second request with HTTP 402, whereas with reservation waiting enabled the second call waits for the first to settle. Second, `1.0.106` emits a post-turn `turn-summary-<uuid>` call (`tools: 0`, 367 tok on the short prompt / 1,189 tok on `si-01`) on the cell model after the final assistant message.
 - **Stateless encrypted reasoning replay verified 2/2.** Every main turn sends `store: false`, `include: ["reasoning.encrypted_content"]`, `reasoning: { effort: "high", summary: "concise" }`, `max_output_tokens: 128000`, `x-grok-conv-id`, and a stable UUID `prompt_cache_key`, and replays every `reasoning` item byte for byte before its paired `function_call`.
-- **Counted shootout performance on Grok 4.7 (`frontier-shootout-2026-11`).** Grok Build `1.0.77` scored **67.6% [57.2%, 77.8%]** (102/150 scored, 45 timeouts = 28.8%, 3 harness errors, 3 `xai_403:refusal` safety stops) at **$2.66 [$1.92, $3.62]/solve** (**1.27x [1.03x, 1.56x]** paired cost ratio vs Pi's $2.08) and 15.6 min (936.0 s) median wall time, trailing Hermes Agent (70.5%, $2.23/solve) and costing more than Pi (66.0%, $2.08/solve, 0 harness errors).
+- **Counted shootout performance on Grok 4.7 (`frontier-shootout-2026-11`).** Grok Build `1.0.77` scored **67.6% [57.2%, 77.8%]** (102/150 scored, 45 timeouts = 28.8%, 3 harness errors, 3 `xai_403:refusal` safety stops) at **$2.66 [$1.92, $3.62]/solve** (**1.27x [1.03x, 1.56x]** paired cost ratio vs Pi's $2.08) and 15.6 min (936.0 s) median wall time, trailing Hermes Agent (69.2%, $2.28/solve) and costing more than Pi (66.0%, $2.08/solve, 0 harness errors).
 
 ## First request (measured)
 
@@ -59,10 +59,12 @@ Source: [frontier-shootout-2026-11](../benchmarks/2026-11-16-frontier-shootout/R
 |---|---|---:|---|---|---:|---:|---:|---:|
 | **Pi 1.5.0** | 66.0% [54.8%, 76.6%] | 94 / 143 | $2.08 [$1.52, $2.81] | 1.00x (baseline) | 13.5 min (810.0 s) | 35 (22.4%) | 0 | 2 (1.3%) |
 | **Grok Build 1.0.77** | 67.6% [57.2%, 77.8%] | 102 / 150 | $2.66 [$1.92, $3.62] | 1.27x [1.03x, 1.56x] | 15.6 min (936.0 s) | 45 (28.8%) | 3 | 3 (1.9%) |
-| **Hermes Agent v0.23.1** | 70.5% [60.3%, 80.1%] | 109 / 153 | $2.23 [$1.66, $2.99] | 1.08x [0.87x, 1.34x] | 17.7 min (1,062.0 s) | 35 (22.4%) | 2 | 4 (2.6%) |
-| **OpenClaw 2026.10.6** | 65.4% [54.5%, 75.6%] | 97 / 147 | $3.59 [$2.55, $5.01] | 1.73x [1.30x, 2.27x] | 15.9 min (954.0 s) | 26 (16.7%) | 4 | 2 (1.3%) |
+| **Hermes Agent v0.23.1** | 69.2% [59.0%, 78.8%] | 107 / 153 | $2.28 [$1.69, $3.05] | 1.10x [0.88x, 1.37x] | 17.7 min (1,062.0 s) | 35 (22.4%) | 2 | 4 (2.6%) |
+| **OpenClaw 2026.10.6** | 62.8% [51.9%, 73.7%] | 93 / 147 | $3.75 [$2.65, $5.22] | 1.80x [1.37x, 2.36x] | 15.9 min (954.0 s) | 26 (16.7%) | 4 | 2 (1.3%) |
 
-Grok Build `1.0.77` was +0.3 pts above the 3-harness neutral pooled average (67.3%) while costing 1.27x [1.03x, 1.56x] Pi per solve and hitting the highest timeout rate on Grok 4.7 (28.8%).
+Grok Build `1.0.77` was +1.6 pts above the 3-harness neutral pooled average (66.0%) while costing 1.27x [1.03x, 1.56x] Pi per solve and hitting the highest timeout rate on Grok 4.7 (28.8%).
+
+Corrected 2026-12-23: six Hermes and OpenClaw tries that had received the answer key now count as fails. First published: Hermes 70.5% at $2.23, OpenClaw 65.4% at $3.59, pooled average 67.3%. [Correction](../corrections/2026-12-23-answer-keys/README.md).
 
 ## First-class runner support (source)
 

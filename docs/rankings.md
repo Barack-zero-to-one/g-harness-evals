@@ -257,9 +257,9 @@ This run asked which model to put in a harness. Every model ran **effort-pinned*
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
 | 1 | Pi | cheapest | $2.08 [$1.52, $2.81] | 66.0% [54.8%, 76.6%] | 810.0 s |
-| 1 | Hermes Agent | 1.08x [0.87x, 1.34x] | $2.23 [$1.66, $2.99] | 70.5% [60.3%, 80.1%] | 1062.0 s |
+| 1 | Hermes Agent | 1.10x [0.88x, 1.37x] | $2.28 [$1.69, $3.05] | 69.2% [59.0%, 78.8%] | 1062.0 s |
 | 2 | Grok Build | 1.27x [1.03x, 1.56x] | $2.66 [$1.92, $3.62] | 67.6% [57.2%, 77.8%] | 936.0 s |
-| 3 | OpenClaw | 1.73x [1.30x, 2.27x] | $3.59 [$2.55, $5.01] | 65.4% [54.5%, 75.6%] | 954.0 s |
+| 4 | OpenClaw | 1.80x [1.37x, 2.36x] | $3.75 [$2.65, $5.22] | 62.8% [51.9%, 73.7%] | 954.0 s |
 
 <!-- ranking:end -->
 
@@ -300,8 +300,8 @@ This run asked which model to put in a harness. Every model ran **effort-pinned*
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
-| 1 | Pi | cheapest | $0.07 [$0.06, $0.09] | 76.3% [66.7%, 84.6%] | 384.0 s |
-| 2 | Hermes Agent | 1.91x [1.45x, 2.52x] | $0.14 [$0.10, $0.19] | 72.1% [62.8%, 81.1%] | 786.0 s |
+| 1 | Pi | cheapest | $0.08 [$0.06, $0.11] | 69.9% [59.6%, 79.5%] | 384.0 s |
+| 2 | Hermes Agent | 1.79x [1.35x, 2.35x] | $0.15 [$0.10, $0.20] | 70.8% [60.9%, 80.4%] | 786.0 s |
 
 <!-- ranking:end -->
 
@@ -320,8 +320,8 @@ This run asked which model to put in a harness. Every model ran **effort-pinned*
 
 | Rank | Harness | Cost vs the cheapest (95% range) | Cost per solved task (95% range) | Pass rate (95% range) | Median time per try |
 |---|---|---|---|---|---|
-| 1† | Pi | cheapest | $0.83 [$0.54, $1.24] | 54.5% [44.2%, 64.7%] | 894.0 s |
-| 2† | OpenClaw | 1.70x [1.36x, 2.20x] | $1.42 [$0.97, $2.06] | 54.5% [42.9%, 66.0%] | 972.0 s |
+| 1† | Pi | cheapest | $0.84 [$0.54, $1.27] | 53.8% [42.9%, 64.1%] | 894.0 s |
+| 2† | OpenClaw | 1.71x [1.36x, 2.21x] | $1.44 [$0.98, $2.10] | 53.8% [42.0%, 65.4%] | 972.0 s |
 
 †GLM 5.3 on Novita fp8 host in Pi is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
 †GLM 5.3 on Novita fp8 host in OpenClaw is behind Claude Opus 5.5 in the same harness on pass rate in the run's preregistered test. Ranks compare harnesses on this model only.
@@ -333,6 +333,7 @@ Notes on these numbers:
 - These tasks are public, and we could see them while building, so these are early ("dev") results, not a confirmation on hidden tasks.
 - Tries ran 4 at a time on each machine, so each try shared its machine with three others, which affects the times.
 - A provider's safety filter stopping a try counts as a fail. Stops hit more than 5% of tries in every Opus 5.5, Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen row, and with stopped tries left out, 14 of the 29 pass-rate results change ([scoreboard](scoreboard.md)).
+- **Corrected 2026-12-23:** 20 tries that had received the task's answer key now count as fails. They were on Grok 4.7, DeepSeek V4.1 Flash 1017 and GLM 5.3. One rank changes: OpenClaw on Grok 4.7 was rank 3 and is now rank 4. First-published figures are in the [correction](corrections/2026-12-23-answer-keys/README.md).
 - GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The host we planned, Baidu's fp8 host, is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z).
 - Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task.
 - Ranks, paired pass-rate guards, and cost ratios score 3 Gemini 4 Carbon tries in Hermes Agent by the original rule (left out of their pair, 51 paired tasks: -10.5 points, p = 0.014 against Pi and -9.2 points, p = 0.043 against Gemini CLI), while pass rates and costs per solved task score them by amendment 6 (52 tasks: -10.3 points, p = 0.011 against Pi and -10.3 points, p = 0.026 against Gemini CLI). No rank or shown cost ratio changes either way.

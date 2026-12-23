@@ -56,7 +56,7 @@ Three behavioral surprises emerged across these runs:
 
 - **Fable 5.2 vs Fable 5.1 null:** Neither TB2.1 run proved Fable 5.2 beat Fable 5.1 (+2.0 pp `[-10.8, +14.7]` in `2.1.312`; +3.8 pp `[-9.6, +17.3]` in `2.1.322`).
 - **Go slice reversal in `fable-diagnosis`:** Unlike Python (+20.0 pp), Fable 5.2 solved slightly fewer Go issues than Opus 5.5 (-7.1 pp `[-14.3, +0.0]`, 21 tasks) at 3.08x cost.
-- **Near-frontier shootout nulls:** DeepSeek V4.1 Flash 1017 (-6.9 pp at 0.17x cost), Kimi K3.1 Pro (-3.2 pp at 0.76x), Claude Sonnet 5.5 (-1.6 pp at 0.36x), and Gemini 4 Hydrogen (-4.5 pp at 1.08x) all read "can't tell" pooled against Opus 5.5.
+- **Near-frontier shootout nulls:** DeepSeek V4.1 Flash 1017 (-10.7 pp at 0.18x cost; first published as -6.9 pp at 0.17x, [corrected 2026-12-23](../corrections/2026-12-23-answer-keys/README.md)), Kimi K3.1 Pro (-3.2 pp at 0.76x), Claude Sonnet 5.5 (-1.6 pp at 0.36x), and Gemini 4 Hydrogen (-4.5 pp at 1.08x) all read "can't tell" pooled against Opus 5.5.
 
 ## 8. Pinned evidence & reproduction
 

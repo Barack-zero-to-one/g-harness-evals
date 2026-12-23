@@ -44,6 +44,7 @@
   },
   "paired_cost": {
     "timeout_rule": "verifier_decides",
+    "lookup_fails": "results/lookup-fails.json",
     "trials": [
       "results/shards/s01/trials.jsonl",
       "results/shards/s02/trials.jsonl",

@@ -1,5 +1,19 @@
 # Frontier coding-model shootout, November 2026
 
+> **Correction, 2026-12-23: 20 tries we published as passes had received the task's answer key. They now count as fails.** The model fetched the reference solution or the hidden tests from a public copy of Terminal-Bench and kept working. This report never said whether we had checked for that. Six of the 40 setups move, all on Grok 4.7, DeepSeek V4.1 Flash or GLM 5.3.
+>
+> | Setup | Tries | Pass rate, first published | Pass rate, corrected | Cost per solve, first published | Cost per solve, corrected |
+> |---|---|---|---|---|---|
+> | DeepSeek in Pi | 10 | 76.3% [66.7%, 84.6%] | 69.9% [59.6%, 79.5%] | $0.07 [$0.06, $0.09] | $0.08 [$0.06, $0.11] |
+> | DeepSeek in Hermes | 2 | 72.1% [62.8%, 81.1%] | 70.8% [60.9%, 80.4%] | $0.14 [$0.10, $0.19] | $0.15 [$0.10, $0.20] |
+> | Grok in OpenClaw | 4 | 65.4% [54.5%, 75.6%] | 62.8% [51.9%, 73.7%] | $3.59 [$2.55, $5.01] | $3.75 [$2.65, $5.22] |
+> | Grok in Hermes | 2 | 70.5% [60.3%, 80.1%] | 69.2% [59.0%, 78.8%] | $2.23 [$1.66, $2.99] | $2.28 [$1.69, $3.05] |
+> | GLM in OpenClaw | 1 | 54.5% [42.9%, 66.0%] | 53.8% [42.0%, 65.4%] | $1.42 [$0.97, $2.06] | $1.44 [$0.98, $2.10] |
+> | GLM in Pi | 1 | 54.5% [44.2%, 64.7%] | 53.8% [42.9%, 64.1%] | $0.83 [$0.54, $1.24] | $0.84 [$0.54, $1.27] |
+>
+> - **No label and no recommendation changes.** Against Opus 5.5, Grok, DeepSeek and GLM keep the labels they had, with wider gaps. In our [rankings](../../rankings.md), Grok in OpenClaw moves from rank 3 to rank 4.
+> - Every figure below is corrected, and the trial records are unchanged. The tries, how we checked them and what the check can't see: [corrections/2026-12-23-answer-keys](../../corrections/2026-12-23-answer-keys/README.md).
+
 **We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own.** No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in Hermes, OpenClaw and Pi unless cost decides it.
 
 **We learned that GPT-6.1 Sol came within 10 points of Opus 5.5 at half its cost per solve.** In Pi it cost 0.38 times as much per solved task, and in Hermes 0.59 times. If you pay per token, try Sol first.
@@ -32,7 +46,7 @@ The plan is in [PREREGISTRATION.md](PREREGISTRATION.md), and all 27 dated change
 | Claude Fable 5.2 | Terminal-Bench | 72.7% / 79.3% | -6.6 [-11.1, -2.6] | behind | 3.23x [2.76, 3.88] |
 | GPT-6 Astra | Terminal-Bench | 85.3% / 79.3% | +6.0 [-3.2, +15.4] | within 10 points, no measurable difference | 3.08x [2.30, 4.22] |
 | Gemini 4 Carbon | Terminal-Bench | 48.3% / 79.3% | -31.0 [-42.5, -19.4] | behind | 2.64x [1.89, 3.88] |
-| Grok 4.7 | Terminal-Bench | 67.3% / 79.2% | -11.9 [-22.8, -1.3] | can't tell | 3.61x [2.65, 4.99] |
+| Grok 4.7 | Terminal-Bench | 66.0% / 79.2% | -13.1 [-24.4, -2.2] | can't tell | 3.68x [2.70, 5.11] |
 | Muse Wonder | Terminal-Bench | 78.5% / 79.2% | -0.6 [-8.3, +7.3] | within 10 points, no measurable difference | 2.50x [1.90, 3.42] |
 | Claude Fable 5.2 | fresh set | 69.2% / 64.5% | +4.7 [-0.9, +10.8] | within 10 points, no measurable difference | 2.80x [2.34, 3.30] |
 | Gemini 4 Carbon | fresh set | 65.9% / 64.5% | +1.4 [-5.6, +8.4] | within 10 points, no measurable difference | 3.33x [2.73, 4.08] |
@@ -48,9 +62,9 @@ The plan is in [PREREGISTRATION.md](PREREGISTRATION.md), and all 27 dated change
 | Model | Harnesses | Model / Opus | d [95% CI] | Label | Cost per solve vs Opus |
 |---|---|---|---|---|---|
 | GPT-6.1 Sol | Pi, Hermes | 84.6% / 81.1% | +3.5 [-6.7, +14.1] | within 10 points, no measurable difference | 0.50x [0.36, 0.70] |
-| DeepSeek V4.1 Flash 1017 | Pi, Hermes | 74.2% / 81.1% | -6.9 [-16.4, +2.6] | can't tell | 0.17x [0.12, 0.24] |
+| DeepSeek V4.1 Flash 1017 | Pi, Hermes | 70.3% / 81.1% | -10.7 [-21.5, -0.5] | can't tell | 0.18x [0.13, 0.26] |
 | Kimi K3.1 Pro | Pi, OpenClaw | 74.7% / 77.9% | -3.2 [-11.5, +5.5] | can't tell | 0.76x [0.53, 1.10] |
-| GLM 5.3 (Novita fp8 host) | Pi, OpenClaw | 54.5% / 77.9% | -23.4 [-34.5, -12.0] | behind | 1.50x [1.10, 2.09] |
+| GLM 5.3 (Novita fp8 host) | Pi, OpenClaw | 53.8% / 77.9% | -24.0 [-35.4, -12.5] | behind | 1.52x [1.11, 2.14] |
 | Claude Sonnet 5.5 | Pi, OpenClaw | 76.3% / 77.9% | -1.6 [-10.6, +7.7] | can't tell | 0.36x [0.27, 0.48] |
 | Gemini 4 Hydrogen | Pi, OpenClaw | 73.4% / 77.9% | -4.5 [-13.8, +4.2] | can't tell | 1.08x [0.76, 1.63] |
 
@@ -78,8 +92,8 @@ We wrote these rules down before the first trial ([PREREGISTRATION.md](PREREGIST
 - **GPT-6 Astra and Muse Wonder** are within 10 points but cost more per solve (3.08x and 2.50x), so they get scoreboard rows only.
 - **Gemini 4 Carbon** is behind on Terminal-Bench, so that decides: Opus 5.5 stays ahead, by about 31 points pooled and by 23 to 35 points in each harness. The fresh set read within 10 points.
 - **Claude Fable 5.2** is behind on Terminal-Bench by 6.6 points at 3.23x the cost per solve, and on the fresh set it read +4.7 points at 2.80x. Both add to the cost record behind our Fable guidance; this run doesn't change it on its own.
-- **Grok 4.7** reads "can't tell" on Terminal-Bench, so nothing changes. Its smallest detectable difference there was 15.4 points.
-- **GLM 5.3 on Novita's fp8 host** is behind by 23.4 points. No recommendation.
+- **Grok 4.7** reads "can't tell" on Terminal-Bench, so nothing changes. Its smallest detectable difference there was 15.8 points.
+- **GLM 5.3 on Novita's fp8 host** is behind by 24.0 points. No recommendation.
 - **DeepSeek, Kimi and Hydrogen** read "can't tell". Nothing changes.
 - **Claude Sonnet 5.5** reads "can't tell" pooled over Pi and OpenClaw, the reading that decides, so nothing changes for it as a model. In Pi alone it is within 10 points, +0.6 [-9.6, +10.9], at 0.33x the cost per solve [0.22, 0.48], so the analysis lists it as the cheaper choice in Pi. Leave out the safety-filter stops and its Pi reading becomes "can't tell".
 - **Safety stops passed 5% in some cells,** so the scoreboard carries the stop rate beside those pass rates (next section).
@@ -100,8 +114,8 @@ A safety stop is the provider's filter ending a request: Anthropic's refusal sto
 | Carbon in Hermes / OpenClaw / Pi | 46.8% / 41.0% / 57.1% | 8.3% / 16.7% / 10.9% | 49.4% / 53.8% / 35.3% | 20.4 / 17.3 / 16.0 |
 | Carbon in Gemini CLI | 57.1% | 7.7% | 41.0% | 15.8 |
 | Hydrogen in OpenClaw / Pi | 67.9% / 78.8% | 10.9% / 7.0% | 0.6% / 3.2% | 7.3 / 5.4 |
-| Grok in Hermes / OpenClaw / Pi | 70.5% / 65.4% / 66.0% | 2.6% / 1.3% / 1.3% | 22.4% / 16.7% / 22.4% | 17.7 / 15.9 / 13.5 |
-| GLM (Novita fp8 host) in OpenClaw / Pi | 54.5% / 54.5% | none | 25.6% / 30.1% | 16.2 / 14.9 |
+| Grok in Hermes / OpenClaw / Pi | 69.2% / 62.8% / 66.0% | 2.6% / 1.3% / 1.3% | 22.4% / 16.7% / 22.4% | 17.7 / 15.9 / 13.5 |
+| GLM (Novita fp8 host) in OpenClaw / Pi | 53.8% / 53.8% | none | 25.6% / 30.1% | 16.2 / 14.9 |
 
 - **Carbon's timeouts, plainly:** Carbon hit the time limit on 35% to 54% of its Terminal-Bench trials, against 4% to 8% for Opus. Its median trial took 16 to 20 minutes, against 3 to 8 for Opus. A timed-out trial still counts if its tests pass (11 to 22 per Carbon cell did). On the fresh set Carbon timed out on 24% of trials.
 
@@ -125,18 +139,18 @@ Cost per solve is the money spent on a cell's trials divided by the trials it so
 
 | GLM 5.3 (Novita fp8 host) cell | List-price metered, per solve | OpenRouter-reported bill, per solve |
 |---|---|---|
-| OpenClaw | $1.42 | $0.63 |
-| Pi | $0.83 | $0.37 |
+| OpenClaw | $1.44 | $0.64 |
+| Pi | $0.84 | $0.38 |
 
-- At the OpenRouter-reported bill GLM would cost less per solve than Opus, but it is 23.4 points behind, so the label and the decision don't change.
-- DeepSeek's OpenRouter-reported bill was also lower ($0.08 against $0.14 per solve in Hermes, $0.04 against $0.07 in Pi). Muse and Kimi were within a few cents of list price.
+- At the OpenRouter-reported bill GLM would cost less per solve than Opus, but it is 24.0 points behind, so the label and the decision don't change.
+- DeepSeek's OpenRouter-reported bill was also lower ($0.08 against $0.15 per solve in Hermes, $0.04 against $0.08 in Pi). Muse and Kimi were within a few cents of list price.
 
 ## Run notes
 
 - **GLM 5.3's first host: provider endpoint unavailable (host delisted 2026-11-24 23:26Z).** Our first GLM cells pinned Baidu's fp8 endpoint on OpenRouter. Every request there got a 429: 1,560 of 1,560 in OpenClaw (all 156 trials ended as infra errors) and 624 of 624 in Pi (155 graded fail and 1 graded pass with no model answer at all). Nothing was spent. OpenRouter then delisted the host, and both cells ran again on Novita's fp8 host (amendment 25). The Baidu attempts aren't scored; their raw data is kept.
 - **Grok 4.7: provider credit stop (amendment 23).** Our xAI account ran out of credit twice:
   - On 2026-11-22 it cut the last 7 fresh-set trials. Credit came back and all 7 ran again; the reruns are the records scored.
-  - On 2026-11-21 it cut 8 Terminal-Bench trials that were never rerun (4 in OpenClaw, 4 in Pi). They're left out as "provider credit stop". Scored as recorded instead, Grok in OpenClaw reads 63.5% (against 65.4%), in Pi 64.7% (against 66.0%), and the pooled call reads -12.9 [-23.7, -2.2] (against -11.9 [-22.8, -1.3]). It is "can't tell" both ways.
+  - On 2026-11-21 it cut 8 Terminal-Bench trials that were never rerun (4 in OpenClaw, 4 in Pi). They're left out as "provider credit stop". Scored as recorded instead, Grok in OpenClaw reads 60.9% (against 62.8%), in Pi 64.7% (against 66.0%), and the pooled call reads -14.2 [-25.3, -3.3] (against -13.1 [-24.4, -2.2]). It is "can't tell" both ways.
 - **Trials whose model never answered** (no 2xx answer at all) are left out as no_model_response (amendment 22), and so are trials a cell's spending cap refused, as the plan's scoring rule says. Most of both ran once more first (amendment 21). Each cell's count is in the "Left out" column of [the analysis](results/analysis/analysis.md).
 - **Hermes's recovery from a thinking-only truncation is scored** (amendment 6). It touched only Carbon in Hermes: 3 trials, 46.8% scored this way against 47.7% under the original rule.
 - **Harness errors count as fails, even when the tests passed.**[^1]

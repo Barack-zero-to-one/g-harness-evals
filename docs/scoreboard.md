@@ -149,8 +149,8 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 | Hermes Agent | v0.23.1 | GPT-6.1 Sol | 84.0% [75.0%, 91.7%] | 131 / 156 | $0.41 [$0.31, $0.53] | $0.343 | 594.0 s | within 10 points of Claude Opus 5.5 |
 | Pi | 1.5.0 | GPT-6.1 Sol | 85.3% [76.9%, 92.3%] | 133 / 156 | $0.21 [$0.16, $0.27] | $0.176 | 210.0 s | within 10 points of Claude Opus 5.5 |
 | Grok Build | 1.0.77 | Grok 4.7 | 67.6% [57.2%, 77.8%] | 102 / 150 | $2.66 [$1.92, $3.62] | $1.741 | 936.0 s | not compared |
-| Hermes Agent | v0.23.1 | Grok 4.7 | 70.5% [60.3%, 80.1%] | 109 / 153 | $2.23 [$1.66, $2.99] | $1.561 | 1062.0 s | can't tell apart from Claude Opus 5.5 |
-| OpenClaw | 2026.10.6 | Grok 4.7 | 65.4% [54.5%, 75.6%] | 97 / 147 | $3.59 [$2.55, $5.01] | $2.234 | 954.0 s | can't tell apart from Claude Opus 5.5 |
+| Hermes Agent | v0.23.1 | Grok 4.7 | 69.2% [59.0%, 78.8%] | 107 / 153 | $2.28 [$1.69, $3.05] | $1.561 | 1062.0 s | can't tell apart from Claude Opus 5.5 |
+| OpenClaw | 2026.10.6 | Grok 4.7 | 62.8% [51.9%, 73.7%] | 93 / 147 | $3.75 [$2.65, $5.22] | $2.234 | 954.0 s | can't tell apart from Claude Opus 5.5 |
 | Pi | 1.5.0 | Grok 4.7 | 66.0% [54.8%, 76.6%] | 94 / 143 | $2.08 [$1.52, $2.81] | $1.251 | 810.0 s | can't tell apart from Claude Opus 5.5 |
 | Muse Code | 1.4.20-R8619.1 | Muse Wonder | 85.3% [76.9%, 92.3%] | 126 / 146 | $1.95 [$1.55, $2.46] | $1.576 | 390.0 s | not compared |
 | Hermes Agent | v0.23.1 | Muse Wonder | 84.0% [75.0%, 91.7%] | 128 / 153 | $1.59 [$1.18, $2.17] | $1.302 | 606.0 s | within 10 points of Claude Opus 5.5 |
@@ -158,12 +158,12 @@ Grouped by use case (codegen, personal brain, company brain), then one section p
 | Pi | 1.5.0 | Muse Wonder | 84.3% [76.0%, 91.7%] | 125 / 148 | $1.51 [$1.16, $1.95] | $1.207 | 438.0 s | within 10 points of Claude Opus 5.5 |
 | OpenClaw | 2026.10.6 | Gemini 4 Hydrogen | 67.9% [55.8%, 79.5%] | 106 / 156 | $0.95 [$0.66, $1.35] | $0.642 | 438.0 s | can't tell apart from Claude Opus 5.5 |
 | Pi | 1.5.0 | Gemini 4 Hydrogen | 78.8% [68.6%, 88.5%] | 123 / 156 | $0.57 [$0.44, $0.75] | $0.452 | 324.0 s | can't tell apart from Claude Opus 5.5 |
-| Hermes Agent | v0.23.1 | DeepSeek V4.1 Flash 1017 | 72.1% [62.8%, 81.1%] | 108 / 151 | $0.14 [$0.10, $0.19] | $0.099 | 786.0 s | can't tell apart from Claude Opus 5.5 |
-| Pi | 1.5.0 | DeepSeek V4.1 Flash 1017 | 76.3% [66.7%, 84.6%] | 119 / 156 | $0.07 [$0.06, $0.09] | $0.057 | 384.0 s | can't tell apart from Claude Opus 5.5 |
+| Hermes Agent | v0.23.1 | DeepSeek V4.1 Flash 1017 | 70.8% [60.9%, 80.4%] | 106 / 151 | $0.15 [$0.10, $0.20] | $0.099 | 786.0 s | can't tell apart from Claude Opus 5.5 |
+| Pi | 1.5.0 | DeepSeek V4.1 Flash 1017 | 69.9% [59.6%, 79.5%] | 109 / 156 | $0.08 [$0.06, $0.11] | $0.057 | 384.0 s | can't tell apart from Claude Opus 5.5 |
 | OpenClaw | 2026.10.6 | Kimi K3.1 Pro | 71.8% [61.5%, 81.4%] | 112 / 156 | $0.76 [$0.54, $1.07] | $0.547 | 588.0 s | can't tell apart from Claude Opus 5.5 |
 | Pi | 1.5.0 | Kimi K3.1 Pro | 77.6% [67.9%, 86.5%] | 121 / 156 | $0.30 [$0.22, $0.41] | $0.235 | 402.0 s | can't tell apart from Claude Opus 5.5 |
-| OpenClaw | 2026.10.6 | GLM 5.3 on Novita fp8 host | 54.5% [42.9%, 66.0%] | 72 / 136 | $1.42 [$0.97, $2.06] | $0.655 | 972.0 s | behind Claude Opus 5.5 |
-| Pi | 1.5.0 | GLM 5.3 on Novita fp8 host | 54.5% [44.2%, 64.7%] | 85 / 156 | $0.83 [$0.54, $1.24] | $0.454 | 894.0 s | behind Claude Opus 5.5 |
+| OpenClaw | 2026.10.6 | GLM 5.3 on Novita fp8 host | 53.8% [42.0%, 65.4%] | 71 / 136 | $1.44 [$0.98, $2.10] | $0.655 | 972.0 s | behind Claude Opus 5.5 |
+| Pi | 1.5.0 | GLM 5.3 on Novita fp8 host | 53.8% [42.9%, 64.1%] | 84 / 156 | $0.84 [$0.54, $1.27] | $0.454 | 894.0 s | behind Claude Opus 5.5 |
 
 **Caveats:**
 

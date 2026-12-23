@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { analyzeShootout, cellStats, labelOf, loadShootout, pairCells, stopSignals, withUnrecorded, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
+import { analyzeShootout, cellStats, labelOf, loadShootout, markLookups, pairCells, stopSignals, withUnrecorded, type ShootoutSpec } from '../scripts/frontier-harbor/shootout.ts';
 import { creditStop, reclassify } from '../scripts/frontier-harbor/shootout-merge.ts';
 import { unrecordedLine } from '../scripts/frontier-harbor/usage-digest.ts';
 
@@ -54,6 +54,18 @@ describe('shootout.ts calls', () => {
     expect(out.primary.with_stops[0]).toMatchObject({ tasks_paired: 16, delta: 0.5, label: 'better' });
     expect(out.decisions[0]).toMatchObject({ model: 'm', deciding_label: 'better' });
     expect(out.cells.find((c) => c.id === 'm-pi')).toMatchObject({ recorded: 32, scored: 32, passes: 32 });
+  });
+  test('a pass that received the answer key counts as a fail in its cell and its pair, and its cost still counts', () => {
+    const records = ['pi', 'hermes'].flatMap((h) => tasks.flatMap((t, i) => [1, 2].flatMap((a) => [rec('m-' + h, t, a, true), rec('o-' + h, t, a, i % 2 === 0)])));
+    const facts = new Map((records as { trial_id: string }[]).map((r) => [r.trial_id, { stops: [], openrouter_usd: 0 }]));
+    const before = analyzeShootout(records, facts, spec).cells.find((c) => c.id === 'm-pi')!;
+    markLookups(facts, ['run/m-pi/t0/a1', 'run/m-pi/t0/a2']);
+    const out = analyzeShootout(records, facts, spec), after = out.cells.find((c) => c.id === 'm-pi')!;
+    expect(before).not.toHaveProperty('lookup_fails');
+    expect(after).toMatchObject({ passes: 30, scored: 32, lookup_fails: ['run/m-pi/t0/a1', 'run/m-pi/t0/a2'], safety_stops: { trials: 0 } });
+    expect(after.cost.usd).toBe(before.cost.usd);
+    expect(out.per_harness['tb/m']!.with_stops[0]!.delta).toBeCloseTo(0.4375, 6);
+    expect(() => markLookups(facts, ['run/m-pi/none/a1'])).toThrow('no record: run/m-pi/none/a1');
   });
   test('identical results leave the bootstrap empty, so the call is not tested and reads "can\'t tell"', () => {
     const records = ['pi', 'hermes'].flatMap((h) => tasks.flatMap((t, i) => [1, 2].flatMap((a) => [rec('m-' + h, t, a, i % 2 === 0), rec('o-' + h, t, a, i % 2 === 0)])));
