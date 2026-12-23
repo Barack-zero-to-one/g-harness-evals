@@ -2,7 +2,7 @@
 // score inputs, and the output-limit probe's reading.
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { BudgetRun, closeLedgers, readLedger } from '../../runner/ledger/budget-ledger.ts';
@@ -33,6 +33,7 @@ import {
   parsePasses,
   perSessionUsd,
   PILOT_ARMS,
+  removeWorkspaces,
   scoreRow,
   selectHalf,
   shouldCheckToldStop,
@@ -542,6 +543,19 @@ describe('Items 5, 6, 7: told-stop disabled in counted mode; rig_budget_stop & r
   });
 });
 
+
+test('removeWorkspaces deletes both workspaces and leaves only the session files', () => {
+  const out = join(tmp, 'finished-session');
+  for (const dir of ['task', 'trial']) {
+    mkdirSync(join(out, dir, 'workspace'), { recursive: true });
+    writeFileSync(join(out, dir, 'workspace', 'a.txt'), 'made up');
+    writeFileSync(join(out, dir, 'kept.json'), '{}');
+  }
+  removeWorkspaces(out);
+  expect(readdirSync(join(out, 'task'))).toEqual(['kept.json']);
+  expect(readdirSync(join(out, 'trial'))).toEqual(['kept.json']);
+  removeWorkspaces(join(tmp, 'never-ran'));
+});
 
 describe('--resume after a crash: the lease cap, the one rerun and half 2', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'rpb-resume-'));

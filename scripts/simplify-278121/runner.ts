@@ -40,6 +40,7 @@ import {
   type Attestation,
 } from '../../runner/prereg/prereg.ts';
 import {
+  KEY_ENV,
   ProxyControl,
   startLeaseProxy,
   type MeteringProxy,
@@ -749,6 +750,22 @@ function summarizeUsageForKey(lines: readonly UsageLine[], key: string): {
   };
 }
 
+/** Docker unless asked otherwise. `local` is only for stage0 runs with no provider key set. */
+export function resolveSandboxMode(
+  mode: 'stage0' | 'counted',
+  requested: string = 'docker',
+  env: Record<string, string | undefined> = process.env,
+): SandboxMode {
+  if (requested !== 'local' && requested !== 'docker') {
+    throw new Error(`Invalid --sandbox value '${requested}': must be 'docker' or 'local'.`);
+  }
+  const keys = Object.values(KEY_ENV).filter((name) => env[name]);
+  if (mode === 'stage0' && requested === 'local' && keys.length > 0) {
+    throw new Error(`--sandbox local runs without provider keys only (set: ${keys.join(', ')}); use --sandbox docker, the default.`);
+  }
+  return requested;
+}
+
 export async function runStage0(options: {
   outDir: string;
   runId: string;
@@ -794,10 +811,7 @@ export async function runStage0(options: {
 }> {
   const outDir = resolve(options.outDir);
   const mode = options.mode ?? 'stage0';
-  const effectiveSandbox = (options.sandboxMode ?? (mode === 'counted' ? 'docker' : 'local')) as string;
-  if (effectiveSandbox !== 'local' && effectiveSandbox !== 'docker') {
-    throw new Error(`Invalid --sandbox value '${effectiveSandbox}': must be 'docker' or 'local'.`);
-  }
+  const effectiveSandbox = resolveSandboxMode(mode, options.sandboxMode);
   if (mode === 'counted' && (effectiveSandbox !== 'docker' || options.allowLocalSandbox)) {
     throw new Error(
       'Counted mode strictly requires --sandbox docker (network-disabled container isolation per R149; local sandbox is permitted only in --stage0).',
@@ -956,7 +970,7 @@ export async function runStage0(options: {
       runId: options.runId,
       pinnedCommit: headCommit,
       preregCommit: attestation?.preregistration_commit ?? null,
-      sandboxMode: effectiveSandbox as SandboxMode,
+      sandboxMode: effectiveSandbox,
       calibrationReceiptSha256,
     },
     Boolean(options.resume),
@@ -1844,7 +1858,7 @@ if (import.meta.main) {
     const taskIds = val('--tasks')?.split(',').map((s) => s.trim()).filter(Boolean);
     const rawAttemptsVal = val('--attempts');
     const attempts = rawAttemptsVal !== undefined ? rawAttemptsVal.split(',').map((s) => Number(s.trim())) : undefined;
-    const sandboxMode = (val('--sandbox') as SandboxMode | undefined) ?? (mode === 'counted' ? 'docker' : 'local');
+    const sandboxMode = val('--sandbox') as SandboxMode | undefined;
     const leaseUsd = val('--lease-usd') ? Number(val('--lease-usd')) : mode === 'counted' ? 180.0 : 250.0;
     const concurrency = Number(val('--concurrency') ?? 3);
     const cooldownSec = Number(val('--cooldown-sec') ?? 310);
@@ -1880,6 +1894,6 @@ if (import.meta.main) {
     }
   }
 
-  console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 | --counted [--out dir] [--models ...] [--arms ...] [--tasks ...] [--attempts 1,2,3] [--sandbox local|docker] [--concurrency 3] [--resume]');
+  console.error('Usage: bun scripts/simplify-278121/runner.ts --selftest | --preflight [--out dir] | --stage0 | --counted [--out dir] [--models ...] [--arms ...] [--tasks ...] [--attempts 1,2,3] [--sandbox docker|local (docker is the default; local only without provider keys)] [--concurrency 3] [--resume]');
   process.exit(2);
 }

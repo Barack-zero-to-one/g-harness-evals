@@ -318,6 +318,7 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
           '/workspace',
           ctx.dockerImage,
           'bun',
+          '--no-env-file',
           '--config=/dev/null',
           '-e',
           wrappedCode,
@@ -338,7 +339,7 @@ export function runBunSnippet(workspaceDir: string, code: string): { ok: boolean
       Bun.spawnSync(['docker', 'rm', '-f', cname], { timeout: 10_000 });
     }
   }
-  const proc = Bun.spawnSync(['bun', '--config=/dev/null', '-e', wrappedCode], {
+  const proc = Bun.spawnSync(['bun', '--no-env-file', '--config=/dev/null', '-e', wrappedCode], {
     cwd: workspaceDir,
     stdin: nonceBytes,
     env: {
