@@ -1,0 +1,2 @@
+- A counted run needs its plan committed and pushed before its first trial, not merged. The plan is merged before the results, in an earlier pull request. Runs that open a sealed held-out set still need a merged plan.
+- `scripts/model-release/cli.ts`: the full rerun starts once the quick run is recorded, without waiting for the quick results to be checked and released. Publishing still needs the independent check, and the early numbers are released first.

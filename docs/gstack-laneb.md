@@ -72,7 +72,7 @@ Claude Code (trial container)
    HE_LANEB_HARBOR_READY=1 bash scripts/gstack-laneb/smoke.sh --laneb-root ~/.capy/work/gstack-laneb --network public
    ```
    It passes when there are two trial records, both pass, Lane B logged zero `count_failed` events, and the invoked placebo session loaded a skill body. `--network public` is for Capy machines, whose kernel cannot run Harbor's egress sidecar; a Ubicloud VM uses `allowlist`.
-3. **Preregister** in its own pull request, merged before the first counted trial (crew rule). Then print the leases:
+3. **Preregister** in its own pull request: committed and pushed before the first counted trial, and merged before the results. Then print the leases:
    ```
    bun scripts/gstack-laneb/plan.ts lease --prereg docs/benchmarks/<run>/prereg.json
    ```
@@ -143,6 +143,10 @@ So the counted gstack arm is a **pack-equivalent rebuild**, recorded in `pin.jso
 gstack is Garry Tan's own project.
 
 ## Changelog
+
+### 2026-12-23: a run no longer waits for its plan to merge
+
+Step 3 of the run steps now asks for a pushed plan before the first counted trial, and a merged one before the results.
 
 ### 2026-11-08: the Terminal-Bench 2 fetch checks its digest before use and records fetch.json last (internal-task)
 
