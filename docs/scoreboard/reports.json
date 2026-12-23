@@ -1220,10 +1220,10 @@
       "note": "No second round. Each model fixed all four bugs, one run each at high effort in Pi, so the bugs can't tell them apart on correctness. Older strong models had failed them in 28 of 56 tries, but two of the texts were clarified since and the fixes are public. Cost and time are shown for every run and rank nothing.",
       "reproduce": "reproduce.md",
       "date": "2026-12-23",
-      "report_standard": "r170-pending",
+      "report_standard": "r170",
       "replication_tier": "offline / live / private",
-      "permalink_commit": "8b1fd38be95f9385ce2bb6bf338187d61e0229b6",
-      "public_pr": null
+      "permalink_commit": "3b0b3c834852b544eeae8a33bb85d0f23afef727",
+      "public_pr": "#141"
     }
   ],
   "findings": [
