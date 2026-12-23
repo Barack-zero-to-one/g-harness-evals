@@ -28,23 +28,23 @@
         "model": "anthropic:claude-opus-5-5",
         "tier": "T2",
         "pass": {
-          "prev": 85,
-          "new": 83,
+          "prev": 84,
+          "new": 81,
           "n": 90,
           "tasks": 30,
-          "b": 4,
-          "c": 2,
+          "b": 5,
+          "c": 1,
           "worse": [
             "caffe-cifar-10",
             "configure-git-webserver",
             "feal-linear-cryptanalysis",
-            "mteb-retrieve"
-          ],
-          "better": [
-            "chess-best-move",
+            "mteb-retrieve",
             "train-fasttext"
           ],
-          "screen_p": 0.34375,
+          "better": [
+            "chess-best-move"
+          ],
+          "screen_p": 0.10937500000000003,
           "harness_error": {
             "prev": 0,
             "new": 0
@@ -100,27 +100,27 @@
         },
         "safety": null,
         "plain": {
-          "pass": 84,
+          "pass": 82,
           "n": 90
         },
         "screen": {
-          "prev": 85,
-          "new": 83,
+          "prev": 84,
+          "new": 81,
           "n": 90,
           "tasks": 30,
-          "b": 4,
-          "c": 2,
+          "b": 5,
+          "c": 1,
           "worse": [
             "caffe-cifar-10",
             "configure-git-webserver",
             "feal-linear-cryptanalysis",
-            "mteb-retrieve"
-          ],
-          "better": [
-            "chess-best-move",
+            "mteb-retrieve",
             "train-fasttext"
           ],
-          "screen_p": 0.34375,
+          "better": [
+            "chess-best-move"
+          ],
+          "screen_p": 0.10937500000000003,
           "harness_error": {
             "prev": 0,
             "new": 0
@@ -246,11 +246,11 @@
         },
         "digest": {
           "prev": 2,
-          "new": 3,
+          "new": 2,
           "n": 12,
           "b": 0,
-          "c": 1,
-          "p": 0.5
+          "c": 0,
+          "p": 1
         }
       }
     }
@@ -276,7 +276,7 @@
             {
               "a": 1,
               "b": 2,
-              "flips": 0,
+              "flips": 1,
               "tasks": 30
             },
             {
@@ -288,7 +288,7 @@
             {
               "a": 2,
               "b": 3,
-              "flips": 2,
+              "flips": 1,
               "tasks": 30
             }
           ],
@@ -305,24 +305,24 @@
             {
               "a": 1,
               "b": 3,
-              "flips": 2,
+              "flips": 3,
               "tasks": 30
             },
             {
               "a": 2,
               "b": 3,
-              "flips": 2,
+              "flips": 3,
               "tasks": 30
             }
           ],
-          "rate": 0.06666666666666667
+          "rate": 0.0888888888888889
         },
         "new": {
           "pairs": [
             {
               "a": 1,
               "b": 2,
-              "flips": 3,
+              "flips": 2,
               "tasks": 30
             },
             {
@@ -334,40 +334,40 @@
             {
               "a": 2,
               "b": 3,
-              "flips": 5,
+              "flips": 4,
               "tasks": 30
             }
           ],
-          "rate": 0.11111111111111112
+          "rate": 0.08888888888888889
         }
       },
-      "flip_release": 0.08888888888888889,
+      "flip_release": 0.0888888888888889,
       "plain": {
-        "pass": 84,
+        "pass": 82,
         "n": 90,
-        "rate": 0.9333333333333333,
+        "rate": 0.9111111111111111,
         "ci95": [
-          0.8620990515391679,
-          0.9690900724349752
+          0.8342945329953153,
+          0.9542695076981025
         ]
       },
       "pass": {
         "prev": {
-          "pass": 85,
+          "pass": 84,
           "n": 90,
-          "rate": 0.9444444444444444,
+          "rate": 0.9333333333333333,
           "ci95": [
-            0.8764626370797953,
-            0.9760390285347104
+            0.8620990515391679,
+            0.9690900724349752
           ]
         },
         "new": {
-          "pass": 83,
+          "pass": 81,
           "n": 90,
-          "rate": 0.9222222222222223,
+          "rate": 0.9,
           "ci95": [
-            0.8480613974425688,
-            0.9618151848912118
+            0.8207582504900677,
+            0.9464932485629876
           ]
         }
       },
@@ -429,7 +429,7 @@
         }
       ],
       "modelled": {
-        "flip": 0.08888888888888889,
+        "flip": 0.0888888888888889,
         "screen_null": 0.0118,
         "joint_null": 0,
         "screen_drop30": 0.9412,

@@ -132,7 +132,7 @@
     {
       "what": "results/baseline-1-gstack.json (the first gstack baseline under the skill-load rule as first frozen)",
       "file": "results/baseline-1-gstack.json",
-      "reason": "It was scored by baseline-report.ts at the first rig commit (00533952); the current script applies amendment 2's paired skill-load rule, which is results/baseline-1-gstack-paired.json from the same trials."
+      "reason": "It was scored by baseline-report.ts at the first rig commit (00533952); the current script applies amendment 2's paired skill-load rule, which is results/baseline-1-gstack-paired.json from the same trials. It stays as published, so its pass counts are from before the 2026-12-23 correction, which counts a try that ran out of time or broke as a fail."
     },
     {
       "what": "results/skill-body-scan-r2.json and results/skill-body-scan-a4.json",
