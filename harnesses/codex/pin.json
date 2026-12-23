@@ -23,7 +23,10 @@
   "codex_config": {
     "model_reasoning_effort": "medium",
     "request_max_retries": 1,
-    "stream_max_retries": 1
+    "stream_max_retries": 1,
+    "behaves_as": {
+      "gpt-6.3-astra": "gpt-6-astra"
+    }
   },
   "config_keys_confirmed": {
     "method": "each key in config/config.toml was loaded by codex 0.165.0 with --strict-config (unknown keys fail with `unknown configuration field`, checked with a bogus key at top level and inside every table used); every turn runs with --strict-config, so a key the binary does not know fails the turn",

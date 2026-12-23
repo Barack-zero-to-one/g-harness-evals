@@ -15,6 +15,7 @@ At serve start the adapter appends `[mcp_servers.world]` (Streamable HTTP, `bear
 `config/config.toml` is a template. The adapter fills in the cell model, the proxy URL and `codex_config` from `pin.json`, and writes it to `$CODEX_HOME/config.toml` (`/harness-state/codex`):
 
 - **One provider, the proxy.** `model_provider = "he-proxy"` with `base_url = HE_MODEL_BASE_URL/v1`, `env_key = "HE_MODEL_API_KEY"` and `wire_api = "responses"`. Codex sends only `POST /v1/responses`.
+- **A model newer than this Codex.** Codex `0.165.0` doesn't know GPT-6.3 Astra. It would run the model on fallback settings, with a generic prompt and no `apply_patch` tool. `behaves_as` in `pin.json` names an older model whose settings the adapter copies for it, through `model_catalog_json`. If Codex still says it doesn't know a model, the turn exits 2 with HE-ADAPTER-009.
 - **One model.** `model`, `review_model`, the subagent default, the memory models and the realtime model are all the cell model. Reasoning effort is `medium`.
 - **No prompts, no sandbox.** `approval_policy = "never"` and `sandbox_mode = "danger-full-access"`. Codex's bubblewrap sandbox cannot create a namespace in our unprivileged containers, so the container is the sandbox.
 - **No side traffic.** Web search, analytics, feedback, OTEL, update checks and plugins are off. Retries are 1 and 1, and endless connection retries are off.

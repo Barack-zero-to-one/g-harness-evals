@@ -627,6 +627,7 @@ class FrontierClaudeCode(_Frontier, ClaudeCode):
 class FrontierCodex(_VendoredNvm, _Frontier, Codex):
     HARNESS = "codex"
     LAUNCH = "codex exec "
+    _frontier_catalog: str | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         if type(self) is FrontierCodex and (kwargs.get("week") is not None or kwargs.get("version") is not None):
@@ -637,7 +638,9 @@ class FrontierCodex(_VendoredNvm, _Frontier, Codex):
             self._REMOTE_CODEX_HOME = PurePosixPath(wk.CODEX_HOME)
 
     async def _frontier_after_install(self, environment: BaseEnvironment) -> None:
-        """A week ticket's Codex: the native binary under the npm launcher must be the pinned release's."""
+        """The installed Codex must know the cell's model (HE-FRONTIER-019). In a week ticket the native binary under the npm
+        launcher must also be the pinned release's."""
+        await self._frontier_model_settings(environment)
         if self._frontier_week is None:
             return
         want = fs.harness_pin(self.HARNESS, self._frontier_version).get("native_binary_sha256")
@@ -648,8 +651,30 @@ class FrontierCodex(_VendoredNvm, _Frontier, Codex):
         if got != want:
             raise RuntimeError(f"HE-FRONTIER-002 the installed codex binary is {got}, not the pinned {want}")
 
+    async def _frontier_model_settings(self, environment: BaseEnvironment) -> None:
+        """A model missing from Codex's built-in list runs on fallback settings: a generic prompt and no apply_patch tool. One
+        that harnesses/codex/pin.json's behaves_as names gets a copy of the older model's entry, through model_catalog_json;
+        any other stops the trial before a model call."""
+        model = fs.model_spec(self._frontier_model)["name"]
+        path = (self._REMOTE_CODEX_HOME / "model-catalog.json").as_posix()
+        res = await self.exec_as_agent(environment, command=fs.codex_model_command(model, path))
+        line = next((l for l in (res.stdout or "").splitlines() if l.startswith("CODEX_MODEL ")), "CODEX_MODEL unread")
+        state = line.split(" ")[1]
+        self._frontier_checks["codex_model_settings"] = {"built-in": "built in", "copied": f"a copy of {fs.codex_behaves_as(model)}"}.get(state, state)
+        if state not in ("built-in", "copied"):
+            raise RuntimeError(f"HE-FRONTIER-019 the installed Codex doesn't know {model} ({state}); it would run on fallback settings, so the trial stops before the agent starts (docs/errors.md)")
+        self._frontier_catalog = path if state == "copied" else None
+
+    async def run(self, instruction: str, environment: BaseEnvironment, context: AgentContext) -> None:
+        await super().run(instruction, environment, context)
+        res = await environment.exec(command=f"grep -m1 -o '{fs.CODEX_UNKNOWN_MODEL}' {self.environment_logs_dir / self._OUTPUT_FILENAME}")
+        if (res.stdout or "").strip():
+            raise RuntimeError(f"HE-FRONTIER-019 Codex said it doesn't know {self._frontier_model} and ran it on fallback settings, so this trial doesn't count (docs/errors.md)")
+
     def _build_effective_config(self, openai_base_url: str | None = None) -> dict[str, Any]:
         cfg = fs.codex_config(self._frontier_model, self._frontier_url, self._frontier_context)
+        if self._frontier_catalog is not None:
+            cfg["model_catalog_json"] = self._frontier_catalog
         for key, tables in self._frontier_week_codex.items():
             cfg[key] = {**cfg.get(key, {}), **tables}
         return cfg

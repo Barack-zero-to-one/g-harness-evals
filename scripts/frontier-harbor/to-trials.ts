@@ -65,6 +65,8 @@
 //   infra_class        null, or the first that applies: unfinished, lease_refused (a 402 from the lease), served_elsewhere
 //                      (an OpenRouter answer the proxy marked served_elsewhere, HE-PROXY-009: another provider than the
 //                      pinned endpoint answered, so the cell's model did not run where it was preregistered),
+//                      unknown_model (Codex didn't know the cell's model and would run, or ran, on fallback settings,
+//                      HE-FRONTIER-019),
 //                      openrouter_limit (OpenRouter refused a request for a spend limit, HE-PROXY-014: no model ran),
 //                      gstack_install_failed (a gstack arm's setup-time check did not pass: agents.py recorded
 //                      install_checks.gstack with no files_checked, or on the none arm with no found list, or Harbor's
@@ -165,7 +167,7 @@ const readRegularJson = <T>(path: string, limit = AGENT_FILE_LIMIT): T | null =>
   try { return JSON.parse(raw) as T; } catch { return null; }
 };
 
-export const INFRA_CLASSES = ['unfinished', 'lease_refused', 'container_oom', 'agent_timeout', 'rate_limited', 'setup_failed', 'no_model_response', 'effort_mismatch', 'verifier_unavailable', 'served_elsewhere', 'openrouter_limit', 'model_mismatch', 'gstack_exposure_mismatch', 'gstack_install_failed', 'gstack_contaminated', 'workspace_git', 'web_tool_offered'] as const;
+export const INFRA_CLASSES = ['unfinished', 'lease_refused', 'container_oom', 'unknown_model', 'agent_timeout', 'rate_limited', 'setup_failed', 'no_model_response', 'effort_mismatch', 'verifier_unavailable', 'served_elsewhere', 'openrouter_limit', 'model_mismatch', 'gstack_exposure_mismatch', 'gstack_install_failed', 'gstack_contaminated', 'workspace_git', 'web_tool_offered'] as const;
 export type InfraClass = (typeof INFRA_CLASSES)[number];
 
 export interface HarborTrial { name: string; dir: string; task: string; cell: string | null; attempt: number | null; model: string; started_at: string | null; finished_at: string | null; finished: boolean; reward: number | null; exception: string | null; exception_text?: string; verifier_unavailable?: boolean }
@@ -462,11 +464,15 @@ export function buildHarborScoring(input: {
   return { reward_channels, eval_axes };
 }
 
+/** agents.py stopped the trial, or marked it afterwards, because the harness didn't know the cell's model. */
+const UNKNOWN_MODEL = /HE-FRONTIER-019\b/;
+
 export function infraClass(h: HarborTrial, bound: boolean, lines: UsageLine[], effort: AgentLoopEfforts | null = null, gstack: GstackTrial | null = null, installFailed = false, contaminated = false,
   delivery: { modelMismatch?: boolean; workspaceGit?: boolean; webTools?: readonly string[] | null; probeFailed?: boolean; containerOom?: boolean; cellModel?: string } = {}): InfraClass | null {
   if (!h.finished) return 'unfinished';
   if (lines.some((l) => l.outcome === 'refused' && l.status === 402)) return 'lease_refused';
   if (delivery.containerOom) return 'container_oom';
+  if (codeLine(UNKNOWN_MODEL, h.exception_text ?? '')) return 'unknown_model';
   if (lines.some((l) => l.served_elsewhere === true)) return 'served_elsewhere';
   if (lines.some((l) => typeof l.openrouter_limit_source === 'string')) return 'openrouter_limit';
   if (delivery.modelMismatch) return 'model_mismatch';
@@ -699,6 +705,7 @@ function recordOf(s: ShardTrials, trial: PlannedTrial, h: HarborTrial, leaseRunI
   if (infra === 'unfinished') { termination = 'infra_error'; error = CODE + ' Harbor started this trial and never finished it (no result.json); its spend so far is kept'; }
   else if (capStop) { termination = 'model_error'; error = 'HE-BUDGET-001 the shard lease refused a request of this trial; recorded as model_error with cap_stop'; }
   else if (infra === 'container_oom') { termination = 'infra_error'; error = 'HE-INFRA-OOM container OOMKilled=true (classified as infra_error, never model_failure)'; }
+  else if (infra === 'unknown_model') { termination = 'infra_error'; error = codeLine(UNKNOWN_MODEL, h.exception_text!)!; }
   else if (infra === 'served_elsewhere') {
     const elsewhere = lines.filter((l) => l.served_elsewhere === true);
     termination = 'infra_error';
