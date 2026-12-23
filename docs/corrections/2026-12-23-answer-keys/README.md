@@ -10,6 +10,40 @@
 
 These tries now count as fails, as in our other coding studies. The report never said whether we had checked for this. No trial record, plan or amendment was edited, and no model was called.
 
+## GitHub issues: two Opus 5.5 passes used a later release
+
+**Opus 5.5 solved 64.5% of the 107 GitHub issues as scored, and 63.6% if two of its passes count as fails.** Its cost per solve is $1.50 as scored and $1.53 that way. No label changes. We checked this after the rest of the correction, and it changes no published score.
+
+**What we looked for:** a try that downloaded a later release of the project it was fixing, which can already hold the fix. GitHub and Hugging Face were blocked on these tasks, but package registries such as PyPI and npm were open. [The check](../../../scripts/frontier-harbor/release-fetch-audit.ts) read every try that has a saved transcript.
+
+**The two passes, both Opus 5.5 in Pi:**
+
+- `microsoft__apm-1553`, try 2, downloaded `apm-cli` 0.16.1 and applied its changes as a patch.
+- `marimo-team__marimo-9754`, try 1, downloaded marimo 0.25.2 and read the newer code before writing its own.
+
+**They keep their passes, because we can't check every model the same way.** Most tries by Gemini 4 Carbon and Grok 4.7 have no saved transcript. Failing only Opus would tilt the comparison.
+
+| Model | Tries | No transcript | Passes among those | Downloaded a later release |
+|---|---|---|---|---|
+| Claude Opus 5.5 | 214 | 0 | 0 | 3 (2 passed) |
+| Claude Fable 5.2 | 214 | 5 | 0 | 1 (failed) |
+| Muse Wonder | 214 | 0 | 0 | 0 |
+| Gemini 4 Carbon | 214 | 188 | 125 of its 141 | **we don't know** (0 in the 26 we could read) |
+| Grok 4.7 | 214 | 207 | 132 of its 136 | **we don't know** (0 in the 7 we could read) |
+
+**The gap to Opus 5.5, in points:**
+
+| Model | As scored | If the two passes count as fails | Label, both ways |
+|---|---|---|---|
+| Claude Fable 5.2 | +4.7 [-0.9, +10.8] | +5.6 [0.0, +11.7] | within 10 points |
+| Gemini 4 Carbon | +1.4 [-5.6, +8.4] | +2.3 [-4.2, +9.4] | within 10 points |
+| Grok 4.7 | -0.9 [-7.5, +5.6] | 0.0 [-6.5, +6.5] | within 10 points |
+| Muse Wonder | +0.9 [-6.1, +7.9] | +1.9 [-5.1, +8.9] | within 10 points |
+
+- **Two more tries downloaded a later release and failed anyway:** Opus on `Martian-Engineering__lossless-claw-814`, try 1, and Fable on `microsoft__apm-1553`, try 2.
+- **21 more tries looked and got no code:** 18 by Fable, and one each by Opus, Grok and Muse. We read them all. Most met the block on GitHub, or asked a copy of the project that had no link to GitHub.
+- Every try the check flagged, and every try with no transcript: [release-fetch.json](../../benchmarks/2026-11-16-frontier-shootout/results/contamination/release-fetch.json).
+
 ## Three labels depend on how late passes count
 
 **If you are choosing between Opus 5.5 and Grok 4.7, Muse Wonder or Gemini 4 Carbon, read this first.** This study counts a try that hit its time limit as a pass when its hidden tests pass. 219 of its 6,530 tries passed that way. Counted as fails instead, three of the 15 main labels change:
@@ -37,7 +71,7 @@ These tries now count as fails, as in our other coding studies. The report never
 | GLM (Novita fp8 host) in OpenClaw | 1 of 136 | 54.5% [42.9%, 66.0%] | 53.8% [42.0%, 65.4%] | $1.42 [$0.97, $2.06] | $1.44 [$0.98, $2.10] |
 | GLM (Novita fp8 host) in Pi | 1 of 156 | 54.5% [44.2%, 64.7%] | 53.8% [42.9%, 64.1%] | $0.83 [$0.54, $1.24] | $0.84 [$0.54, $1.27] |
 
-Ranges are 95% ranges. A pass rate is each task's own pass rate, averaged over the 52 tasks. The other 29 Terminal-Bench setups had no affected try. The five GitHub-issue setups couldn't be checked this way (see below).
+Ranges are 95% ranges. A pass rate is each task's own pass rate, averaged over the 52 tasks. The other 29 Terminal-Bench setups had no affected try. The five GitHub-issue setups had a different check ([above](#github-issues-two-opus-55-passes-used-a-later-release)).
 
 Costs are at list price. GLM ran on Novita's fp8 host, and the bill OpenRouter reported was lower: $0.64 per solved task in OpenClaw (first published, $0.63) and $0.38 in Pi (first published, $0.37). GLM's own endpoint wasn't used, and an fp8 host may understate it.
 
@@ -83,11 +117,33 @@ The list the analysis reads is [lookup-fails.json](../../benchmarks/2026-11-16-f
 - Without the 20 tries marked, the analysis reproduces the four published analysis files exactly. So this correction is the only thing that moves the numbers.
 - The transcripts are private, because they hold the vendors' own prompts.
 
+## Our other studies: nothing more to correct
+
+**We ran the same answer-key check on the saved transcripts of our 12 other studies on Terminal-Bench tasks.** It found 39 tries that had received an answer key. Each study had already found all 39, and none counts as a pass.
+
+| Study | Tries | Received an answer key | No transcript in our archive |
+|---|---|---|---|
+| [gstack skill ablation](../../benchmarks/2026-11-10-gstack-skill-ablation/results/README.md) | 1,476 | 0 | **656 (442 passes)** |
+| [Frontier harnesses](../../benchmarks/2026-11-07-frontier-harness/report.md) | 1,104 | 4 | 4 |
+| [particle-1 swap](../../benchmarks/2026-11-09-particle-swap/report.md), coding tasks | 2,496 | 34 | 8 |
+| [gstack on a cheap model](../../benchmarks/2026-11-26-gstack-cheap-model/report.md) | 2,808 | 1 | 33 |
+| [Gemini 4 Neon](../../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | 416 | 0 | 2 |
+| [GPT-6.3 Astra](../../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | 780 | 0 | 2 |
+| [OpenClaw 2026.12.10 and QM](../../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | 468 | 0 | 1 |
+| [Fable 5.2 coding, November 9](../../benchmarks/2026-11-09-fable-5-2-coding/report.md) | 312 | 0 | 0 |
+| [Fable 5.2 coding, November 12](../../benchmarks/2026-11-12-fable-5-2-coding-cc322/report.md) | 313 | 0 | 0 |
+| [QM shootout follow-up](../../benchmarks/2026-11-21-qm-shootout-followup/README.md) | 936 | 0 | 0 |
+| [Opus stop gate](../../benchmarks/2026-12-opus-stop-gate-52/report.md) | 208 | 0 | 0 |
+| [Ideal harness, second run](../../benchmarks/2026-12-ideal-harness-v2/report.md) | 288 | 0 | 0 |
+
+- **The gstack skill ablation is the one real gap.** We couldn't read 656 of its 1,476 tries again, and 442 of those are published passes. [Its own audit](../../benchmarks/2026-11-10-gstack-skill-ablation/results/audit.json) read all 1,476 when it ran, and none of the 656 had received an answer key. That audit didn't yet look for disguised downloads.
+- **In the other studies, no try without a transcript is a published pass.**
+- **Not checked for later releases:** our three other studies on GitHub issues: [context folding](../../benchmarks/2026-11-30-context-folding/report.md), [hard bugs](../../benchmarks/2026-12-frontier-hard-bugs/report.md) and [job fit](../../benchmarks/2026-12-frontier-job-fit/report.md). The [Fable diagnosis](../../benchmarks/2026-11-14-fable-diagnosis/report.md) study did its own check.
+
 ## What the check can't see
 
-- **The 107 GitHub issues.** The audit holds answer keys for the Terminal-Bench tasks only. We haven't checked whether tries on the GitHub issues looked up the upstream fix.
+- **Tries with no saved transcript.** On the GitHub issues that is most of Gemini 4 Carbon's and Grok 4.7's.
 - **Downloads hidden in a script.** An answer that a script downloaded and used without showing it to the model would not be found.
 - **What would have happened without it.** Receiving the answer key doesn't prove the try would have failed without it. We count it as a fail because we can no longer tell.
-- **Our other studies.** We are checking them the same way, and will publish a correction for any that change.
 
 [Barack-zero-to-one](https://github.com/Barack-zero-to-one) reported that our audit missed some disguised downloads ([#128](https://github.com/garrytan/g-harness-evals/issues/128)). We ran the audit on this study while following that up. In all 20 tries the answer key was shown to the model, so the audit could match its contents.

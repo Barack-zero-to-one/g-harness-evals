@@ -66,6 +66,10 @@ Under either rule, no model beats Opus 5.5, and the cheaper choices we recommend
 | Grok 4.7 | fresh set | 63.5% / 64.5% | -0.9 [-7.5, +5.6] | within 10 points, no measurable difference | 4.77x [3.92, 5.76] |
 | Muse Wonder | fresh set | 65.4% / 64.5% | +0.9 [-6.1, +7.9] | within 10 points, no measurable difference | 2.10x [1.74, 2.52] |
 
+- **Two Opus 5.5 passes on the fresh set used a later release that can hold the fix.** Opus is at 64.5% as scored, and 63.6% if the two count as fails. No label changes. Added 2026-12-23.
+  - **The tries:** `microsoft__apm-1553`, try 2, applied the changes in a later release as a patch. `marimo-team__marimo-9754`, try 1, read the newer code before writing its own.
+  - **They keep their passes,** because we can't check every model the same way. 188 of Carbon's 214 fresh-set tries and 207 of Grok's 214 have no saved transcript, so for those two models we don't know.
+  - Both sets of figures for every row are in the [correction](../../corrections/2026-12-23-answer-keys/README.md#github-issues-two-opus-55-passes-used-a-later-release).
 - Terminal-Bench rows pool Hermes, OpenClaw and Pi with equal weight. Fresh-set rows are Pi only. Astra didn't run on the fresh set.
 - Opus's Terminal-Bench rate differs a little between rows because a trial left out of one side is left out of its pair.
 - Nine calls, corrected together for multiple tests (Holm).

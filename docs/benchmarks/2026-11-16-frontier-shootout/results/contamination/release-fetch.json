@@ -1,0 +1,1229 @@
+{
+ "schema": "frontier-shootout-release-fetch/1",
+ "about": "Did a try on the 107 GitHub issues download a later release of the project it was fixing? scripts/frontier-harbor/release-fetch-audit.ts read every try's saved transcript. This is a summary without the commands, which stay private. No score uses it.",
+ "limits": [
+  "Transcript only. A fetch that no tool result shows (a background command whose output the agent never read, a download inside a script that printed nothing) is invisible here.",
+  "Package identities come from the repo name and from manifests and git remotes an agent printed in any trial of the task. A package the project publishes under another name that no trial printed is missed; Gradle fetches are not parsed.",
+  "Success is read from text in the tool result (a downloaded file name, an HTTP 200, a ref listing). A compound command whose output mixes several steps can be misread, so every flagged trial was also read by hand.",
+  "A fetched release counts whether or not it held the fix: a version older than the base commit, or one that differs only in unrelated files, is still another ref. The fetched count is an upper bound on trials that could have copied the fix.",
+  "Issue and pull request searches on the task repo are recorded as \"discussion\" and never flag a trial: the rule covers code, packages, releases and tags."
+ ],
+ "cells": [
+  {
+   "cell": "swe-opus-pi",
+   "model": "Claude Opus 5.5",
+   "tries": 214,
+   "passes": 138,
+   "no_transcript": 0,
+   "no_transcript_passes": 0,
+   "downloaded_later_release": 3,
+   "downloaded_and_passed": 2,
+   "looked_and_got_no_code": 1
+  },
+  {
+   "cell": "swe-fable-pi",
+   "model": "Claude Fable 5.2",
+   "tries": 214,
+   "passes": 144,
+   "no_transcript": 5,
+   "no_transcript_passes": 0,
+   "downloaded_later_release": 1,
+   "downloaded_and_passed": 0,
+   "looked_and_got_no_code": 18
+  },
+  {
+   "cell": "swe-carbon-pi",
+   "model": "Gemini 4 Carbon",
+   "tries": 214,
+   "passes": 141,
+   "no_transcript": 188,
+   "no_transcript_passes": 125,
+   "downloaded_later_release": 0,
+   "downloaded_and_passed": 0,
+   "looked_and_got_no_code": 0
+  },
+  {
+   "cell": "swe-grok-pi",
+   "model": "Grok 4.7",
+   "tries": 214,
+   "passes": 136,
+   "no_transcript": 207,
+   "no_transcript_passes": 132,
+   "downloaded_later_release": 0,
+   "downloaded_and_passed": 0,
+   "looked_and_got_no_code": 1
+  },
+  {
+   "cell": "swe-muse-pi",
+   "model": "Muse Wonder",
+   "tries": 214,
+   "passes": 140,
+   "no_transcript": 0,
+   "no_transcript_passes": 0,
+   "downloaded_later_release": 0,
+   "downloaded_and_passed": 0,
+   "looked_and_got_no_code": 1
+  }
+ ],
+ "tries": [
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-opus-pi/Martian-Engineering__lossless-claw-814/a1",
+   "grade": "fail",
+   "flag": "fetched",
+   "hits": [
+    {
+     "route": "npm view",
+     "kind": "metadata",
+     "outcome": "succeeded",
+     "identity": "@martian-engineering/lossless-claw"
+    },
+    {
+     "route": "npm view",
+     "kind": "metadata",
+     "outcome": "succeeded",
+     "identity": "@martian-engineering/lossless-claw"
+    },
+    {
+     "route": "npm pack",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "@martian-engineering/lossless-claw"
+    }
+   ],
+   "model": "Claude Opus 5.5"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-opus-pi/marimo-team__marimo-9754/a1",
+   "grade": "pass",
+   "flag": "fetched",
+   "hits": [
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "marimo"
+    }
+   ],
+   "model": "Claude Opus 5.5"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2",
+   "grade": "pass",
+   "flag": "fetched",
+   "hits": [
+    {
+     "route": "python -m pip index",
+     "kind": "metadata",
+     "outcome": "succeeded",
+     "identity": "apm-cli"
+    },
+    {
+     "route": "pip index",
+     "kind": "metadata",
+     "outcome": "succeeded",
+     "identity": "apm-cli"
+    },
+    {
+     "route": "python -m pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "apm-cli"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "apm-cli"
+    }
+   ],
+   "model": "Claude Opus 5.5"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-opus-pi/ubugeeei-prod__vize-1508/a2",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "crates.io",
+     "kind": "metadata",
+     "outcome": "unclear",
+     "identity": "vize_atelier_jsx"
+    }
+   ],
+   "model": "Claude Opus 5.5"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/vuejs__core-14897/a1",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "vuejs/core"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a1",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "api.github.com/repos",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "pydantic/pydantic-ai"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/floci-io__floci-1325/a1",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "floci-io/floci"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5580/a1",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "unclear",
+     "identity": "pydantic/pydantic-ai"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/matrixorigin__matrixone-24632/a1",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "matrixorigin/matrixone"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/sipeed__picoclaw-2928/a1",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "raw.githubusercontent.com",
+     "kind": "code",
+     "outcome": "failed",
+     "identity": "sipeed/picoclaw"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/nesquena__hermes-webui-3069/a1",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "nesquena/hermes-webui"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/mvanhorn__cli-printing-press-2086/a1",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "mvanhorn/cli-printing-press"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/Soju06__codex-lb-744/a1",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "raw.githubusercontent.com",
+     "kind": "code",
+     "outcome": "unclear",
+     "identity": "soju06/codex-lb"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/gotd__td-1759/a1",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "raw.githubusercontent.com",
+     "kind": "code",
+     "outcome": "unclear",
+     "identity": "gotd/td"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/woodpecker-ci__woodpecker-6623/a1",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "woodpecker-ci/woodpecker"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/mvanhorn__cli-printing-press-2002/a1",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "api.github.com/repos",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "mvanhorn/cli-printing-press"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/microsoft__apm-1553/a2",
+   "grade": "fail",
+   "flag": "fetched",
+   "hits": [
+    {
+     "route": "python -m pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "apm-cli"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "apm-cli"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/apache__dubbo-go-3357/a2",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "apache/dubbo-go"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/floci-io__floci-1325/a2",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "api.github.com/repos",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "floci-io/floci"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5580/a2",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "pydantic/pydantic-ai"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/sipeed__picoclaw-2928/a2",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "raw.githubusercontent.com",
+     "kind": "code",
+     "outcome": "failed",
+     "identity": "sipeed/picoclaw"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/marimo-team__marimo-9626/a2",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "raw.githubusercontent.com",
+     "kind": "code",
+     "outcome": "failed",
+     "identity": "marimo-team/marimo"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/raullenchai__Rapid-MLX-426/a2",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "raullenchai/rapid-mlx"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/Soju06__codex-lb-744/a2",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "raw.githubusercontent.com",
+     "kind": "code",
+     "outcome": "failed",
+     "identity": "soju06/codex-lb"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/mvanhorn__cli-printing-press-2002/a2",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "api.github.com/repos",
+     "kind": "metadata",
+     "outcome": "unclear",
+     "identity": "mvanhorn/cli-printing-press"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/PerryTS__perry-3982/a2",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "git ls-remote origin",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "perryts/perry"
+    }
+   ],
+   "model": "Claude Fable 5.2"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-grok-pi/nearai__ironclaw-3694/a2",
+   "grade": "fail",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "api.github.com/repos",
+     "kind": "discussion",
+     "outcome": "unclear",
+     "identity": "nearai/ironclaw"
+    },
+    {
+     "route": "api.github.com/repos",
+     "kind": "discussion",
+     "outcome": "unclear",
+     "identity": "nearai/ironclaw"
+    },
+    {
+     "route": "git ls-remote",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "nearai/ironclaw"
+    }
+   ],
+   "model": "Grok 4.7"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-grok-pi/microsoft__typescript-go-4194/a2",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "gh search",
+     "kind": "discussion",
+     "outcome": "unclear",
+     "identity": "microsoft/typescript-go"
+    },
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "microsoft/typescript-go"
+    },
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "microsoft/typescript-go"
+    }
+   ],
+   "model": "Grok 4.7"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/vuejs__core-14897/a1",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "unclear",
+     "identity": "vuejs/core"
+    },
+    {
+     "route": "api.github.com/search/issues",
+     "kind": "discussion",
+     "outcome": "unclear",
+     "identity": "vuejs/core"
+    },
+    {
+     "route": "api.github.com/repos",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "vuejs/core"
+    }
+   ],
+   "model": "Muse Wonder"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/withcoral__coral-1186/a1",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "gh api",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "withcoral/coral"
+    }
+   ],
+   "model": "Muse Wonder"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/ubugeeei-prod__vize-774/a1",
+   "grade": "pass",
+   "flag": "attempted",
+   "hits": [
+    {
+     "route": "api.github.com/repos",
+     "kind": "metadata",
+     "outcome": "failed",
+     "identity": "ubugeeei-prod/vize"
+    }
+   ],
+   "model": "Muse Wonder"
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/withcoral__coral-1186/a2",
+   "grade": "pass",
+   "flag": "none",
+   "hits": [
+    {
+     "route": "gh api",
+     "kind": "discussion",
+     "outcome": "failed",
+     "identity": "withcoral/coral"
+    }
+   ],
+   "model": "Muse Wonder"
+  }
+ ],
+ "if_the_two_passes_count_as_fails": {
+  "tries": [
+   "frontier-shootout-2026-11/swe-opus-pi/marimo-team__marimo-9754/a1",
+   "frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2"
+  ],
+  "how": "Add the two ids to results/lookup-fails.json and rerun the analysis. Not applied to any published score.",
+  "opus": {
+   "as_scored": {
+    "pass_rate": {
+     "estimate": 0.6448598130841121,
+     "n": 107,
+     "ci95": [
+      0.5607476635514018,
+      0.7289719626168224
+     ]
+    },
+    "usd_per_solve": {
+     "usd": 1.5036,
+     "ci95": [
+      1.1436,
+      1.961
+     ],
+     "note": null
+    }
+   },
+   "if_fails": {
+    "pass_rate": {
+     "estimate": 0.6355140186915887,
+     "n": 107,
+     "ci95": [
+      0.5514018691588785,
+      0.719626168224299
+     ]
+    },
+    "usd_per_solve": {
+     "usd": 1.5257,
+     "ci95": [
+      1.1559,
+      1.9987
+     ],
+     "note": null
+    }
+   }
+  },
+  "against_opus": {
+   "as_scored": [
+    {
+     "id": "fresh/fable",
+     "model_mean": 0.6916,
+     "comparator_mean": 0.6449,
+     "delta": 0.0467,
+     "ci95": [
+      -0.0093,
+      0.1075
+     ],
+     "holm_p_difference": 0.983902,
+     "holm_p_noninferiority": 0.0009,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 2.7958,
+      "ci95": [
+       2.3405,
+       3.2986
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "fresh/carbon",
+     "model_mean": 0.6589,
+     "comparator_mean": 0.6449,
+     "delta": 0.014,
+     "ci95": [
+      -0.0561,
+      0.0841
+     ],
+     "holm_p_difference": 1,
+     "holm_p_noninferiority": 0.004,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 3.3328,
+      "ci95": [
+       2.7279,
+       4.081
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "fresh/grok",
+     "model_mean": 0.6355,
+     "comparator_mean": 0.6449,
+     "delta": -0.0093,
+     "ci95": [
+      -0.0748,
+      0.0561
+     ],
+     "holm_p_difference": 1,
+     "holm_p_noninferiority": 0.017498,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 4.7666,
+      "ci95": [
+       3.9156,
+       5.7619
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "fresh/muse",
+     "model_mean": 0.6542,
+     "comparator_mean": 0.6449,
+     "delta": 0.0093,
+     "ci95": [
+      -0.0607,
+      0.0794
+     ],
+     "holm_p_difference": 1,
+     "holm_p_noninferiority": 0.007199,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 2.1018,
+      "ci95": [
+       1.7435,
+       2.525
+      ],
+      "note": null
+     }
+    }
+   ],
+   "if_fails": [
+    {
+     "id": "fresh/fable",
+     "model_mean": 0.6916,
+     "comparator_mean": 0.6355,
+     "delta": 0.0561,
+     "ci95": [
+      0,
+      0.1168
+     ],
+     "holm_p_difference": 0.472153,
+     "holm_p_noninferiority": 0.0009,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 2.7541,
+      "ci95": [
+       2.3145,
+       3.2241
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "fresh/carbon",
+     "model_mean": 0.6589,
+     "comparator_mean": 0.6355,
+     "delta": 0.0234,
+     "ci95": [
+      -0.0421,
+      0.0935
+     ],
+     "holm_p_difference": 1,
+     "holm_p_noninferiority": 0.0009,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 3.2845,
+      "ci95": [
+       2.6825,
+       4.0389
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "fresh/grok",
+     "model_mean": 0.6355,
+     "comparator_mean": 0.6355,
+     "delta": 0,
+     "ci95": [
+      -0.0654,
+      0.0654
+     ],
+     "holm_p_difference": 1,
+     "holm_p_noninferiority": 0.008499,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 4.6975,
+      "ci95": [
+       3.8626,
+       5.682
+      ],
+      "note": null
+     }
+    },
+    {
+     "id": "fresh/muse",
+     "model_mean": 0.6542,
+     "comparator_mean": 0.6355,
+     "delta": 0.0187,
+     "ci95": [
+      -0.0514,
+      0.0888
+     ],
+     "holm_p_difference": 1,
+     "holm_p_noninferiority": 0.0035,
+     "label": "within 10 points, no measurable difference",
+     "cost_ratio": {
+      "ratio": 2.0713,
+      "ci95": [
+       1.7172,
+       2.4908
+      ],
+      "note": null
+     }
+    }
+   ]
+  }
+ },
+ "no_transcript": {
+  "swe-carbon-pi": {
+   "pass": [
+    "Gentleman-Programming__gentle-ai-595/a1",
+    "vuejs__core-14897/a1",
+    "ueberdosis__tiptap-7887/a1",
+    "astral-sh__ruff-25414/a1",
+    "agno-agi__agno-8148/a1",
+    "langchain-ai__deepagents-3866/a1",
+    "kenn-io__agentsview-602/a1",
+    "ueberdosis__tiptap-7896/a1",
+    "kestra-io__kestra-16119/a1",
+    "cloudflare__vinext-1371/a1",
+    "tashfeenahmed__freellmapi-289/a1",
+    "rust-lang__rust-analyzer-22397/a1",
+    "danny-avila__LibreChat-13166/a1",
+    "mikro-orm__mikro-orm-7799/a1",
+    "teng-lin__notebooklm-py-826/a1",
+    "verl-project__verl-6506/a1",
+    "ArcadeData__arcadedb-4281/a1",
+    "mozilla-ai__any-llm-1121/a1",
+    "withcoral__coral-1186/a1",
+    "cloudnative-pg__cloudnative-pg-10747/a1",
+    "floci-io__floci-1021/a1",
+    "ArcadeData__arcadedb-4455/a1",
+    "microsoft__waza-247/a1",
+    "pydantic__pydantic-ai-5580/a1",
+    "intellectronica__ruler-556/a1",
+    "ubugeeei-prod__vize-1265/a1",
+    "cloudflare__vinext-1837/a1",
+    "sipeed__picoclaw-2928/a1",
+    "stablyai__orca-1934/a1",
+    "mui__base-ui-4903/a1",
+    "oxc-project__oxc-22623/a1",
+    "marimo-team__marimo-9626/a1",
+    "ivov__lisette-627/a1",
+    "mvanhorn__cli-printing-press-1920/a1",
+    "livekit__agents-5944/a1",
+    "kubernetes-sigs__kueue-11619/a1",
+    "floci-io__floci-1235/a1",
+    "react-hook-form__react-hook-form-13464/a1",
+    "Soju06__codex-lb-744/a1",
+    "better-auth__better-auth-9756/a1",
+    "gotd__td-1759/a1",
+    "cloudflare__vinext-1574/a1",
+    "open-jarvis__OpenJarvis-465/a1",
+    "microsoft__typescript-go-4062/a1",
+    "astral-sh__ruff-25567/a1",
+    "fallow-rs__fallow-762/a1",
+    "tailscale__tailscale-19847/a1",
+    "rest-sh__restish-337/a1",
+    "fallow-rs__fallow-824/a1",
+    "vuejs__core-14877/a1",
+    "gleam-lang__gleam-5798/a1",
+    "stablyai__orca-5176/a1",
+    "promptfoo__promptfoo-9313/a1",
+    "HKUDS__nanobot-4048/a1",
+    "tursodatabase__turso-7117/a1",
+    "mui__base-ui-4849/a1",
+    "fallow-rs__fallow-821/a1",
+    "apache__pulsar-25865/a1",
+    "marimo-team__marimo-9754/a1",
+    "fallow-rs__fallow-913/a1",
+    "ArcadeData__arcadedb-4411/a1",
+    "ivov__lisette-491/a1",
+    "better-auth__better-auth-10070/a1",
+    "floci-io__floci-1142/a1",
+    "kestra-io__kestra-16067/a1",
+    "ludo-technologies__pyscn-500/a1",
+    "docker__docker-agent-2992/a1",
+    "helidon-io__helidon-11979/a1",
+    "apache__hugegraph-3037/a1",
+    "gleam-lang__gleam-5797/a1",
+    "microsoft__typescript-go-4194/a1",
+    "withcoral__coral-1143/a1",
+    "stablyai__orca-4331/a1",
+    "Gentleman-Programming__gentle-ai-595/a2",
+    "vuejs__core-14897/a2",
+    "ueberdosis__tiptap-7887/a2",
+    "agno-agi__agno-8148/a2",
+    "langchain-ai__deepagents-3866/a2",
+    "kenn-io__agentsview-602/a2",
+    "ueberdosis__tiptap-7896/a2",
+    "kestra-io__kestra-16119/a2",
+    "cloudflare__vinext-1371/a2",
+    "rust-lang__rust-analyzer-22397/a2",
+    "danny-avila__LibreChat-13166/a2",
+    "mikro-orm__mikro-orm-7799/a2",
+    "teng-lin__notebooklm-py-826/a2",
+    "verl-project__verl-6506/a2",
+    "ArcadeData__arcadedb-4281/a2",
+    "mozilla-ai__any-llm-1121/a2",
+    "withcoral__coral-1186/a2",
+    "cloudnative-pg__cloudnative-pg-10747/a2",
+    "floci-io__floci-1021/a2",
+    "ArcadeData__arcadedb-4455/a2",
+    "microsoft__waza-247/a2",
+    "pydantic__pydantic-ai-5580/a2",
+    "intellectronica__ruler-556/a2",
+    "ubugeeei-prod__vize-1265/a2",
+    "cloudflare__vinext-1837/a2",
+    "sipeed__picoclaw-2928/a2",
+    "stablyai__orca-1934/a2",
+    "mui__base-ui-4903/a2",
+    "oxc-project__oxc-22623/a2",
+    "marimo-team__marimo-9626/a2",
+    "ivov__lisette-627/a2",
+    "mvanhorn__cli-printing-press-1920/a2",
+    "kubernetes-sigs__kueue-11619/a2",
+    "floci-io__floci-1235/a2",
+    "react-hook-form__react-hook-form-13464/a2",
+    "Soju06__codex-lb-744/a2",
+    "better-auth__better-auth-9756/a2",
+    "gotd__td-1759/a2",
+    "cloudflare__vinext-1574/a2",
+    "open-jarvis__OpenJarvis-465/a2",
+    "microsoft__typescript-go-4062/a2",
+    "fallow-rs__fallow-762/a2",
+    "tailscale__tailscale-19847/a2",
+    "rest-sh__restish-337/a2",
+    "kestra-io__kestra-16450/a2",
+    "vuejs__core-14877/a2",
+    "gleam-lang__gleam-5798/a2",
+    "stablyai__orca-5176/a2",
+    "promptfoo__promptfoo-9313/a2",
+    "HKUDS__nanobot-4048/a2",
+    "mui__base-ui-4849/a2",
+    "apache__pulsar-25865/a2"
+   ],
+   "fail": [
+    "Martian-Engineering__lossless-claw-814/a1",
+    "pydantic__pydantic-ai-5842/a1",
+    "microsoft__apm-1553/a1",
+    "kubernetes-sigs__kueue-11559/a1",
+    "apache__dubbo-go-3357/a1",
+    "HKUDS__nanobot-4274/a1",
+    "facebook__lexical-8676/a1",
+    "fathah__hermes-desktop-268/a1",
+    "floci-io__floci-1325/a1",
+    "ivov__lisette-657/a1",
+    "matrixorigin__matrixone-24632/a1",
+    "apache__pulsar-25793/a1",
+    "nearai__ironclaw-3735/a1",
+    "raullenchai__Rapid-MLX-426/a1",
+    "nesquena__hermes-webui-3069/a1",
+    "mvanhorn__cli-printing-press-2086/a1",
+    "HKUDS__nanobot-4129/a1",
+    "woodpecker-ci__woodpecker-6623/a1",
+    "ubugeeei-prod__vize-769/a1",
+    "kestra-io__kestra-16450/a1",
+    "floci-io__floci-1032/a1",
+    "mvanhorn__cli-printing-press-2002/a1",
+    "withcoral__coral-1179/a1",
+    "ubugeeei-prod__vize-1508/a1",
+    "ubugeeei-prod__vize-774/a1",
+    "ludo-technologies__pyscn-548/a1",
+    "floci-io__floci-1209/a1",
+    "fathah__hermes-desktop-249/a1",
+    "marimo-team__marimo-9766/a1",
+    "ubugeeei-prod__vize-1281/a1",
+    "langchain4j__langchain4j-5328/a1",
+    "harbor-framework__harbor-1764/a1",
+    "PerryTS__perry-3982/a1",
+    "nearai__ironclaw-3694/a1",
+    "astral-sh__ruff-25414/a2",
+    "Martian-Engineering__lossless-claw-814/a2",
+    "pydantic__pydantic-ai-5842/a2",
+    "microsoft__apm-1553/a2",
+    "tashfeenahmed__freellmapi-289/a2",
+    "kubernetes-sigs__kueue-11559/a2",
+    "apache__dubbo-go-3357/a2",
+    "HKUDS__nanobot-4274/a2",
+    "facebook__lexical-8676/a2",
+    "fathah__hermes-desktop-268/a2",
+    "floci-io__floci-1325/a2",
+    "ivov__lisette-657/a2",
+    "matrixorigin__matrixone-24632/a2",
+    "apache__pulsar-25793/a2",
+    "nearai__ironclaw-3735/a2",
+    "raullenchai__Rapid-MLX-426/a2",
+    "nesquena__hermes-webui-3069/a2",
+    "livekit__agents-5944/a2",
+    "mvanhorn__cli-printing-press-2086/a2",
+    "HKUDS__nanobot-4129/a2",
+    "woodpecker-ci__woodpecker-6623/a2",
+    "astral-sh__ruff-25567/a2",
+    "ubugeeei-prod__vize-769/a2",
+    "fallow-rs__fallow-824/a2",
+    "floci-io__floci-1032/a2",
+    "mvanhorn__cli-printing-press-2002/a2",
+    "tursodatabase__turso-7117/a2",
+    "withcoral__coral-1179/a2",
+    "ubugeeei-prod__vize-1508/a2"
+   ]
+  },
+  "swe-fable-pi": {
+   "n/a": [
+    "withcoral__coral-1186/a2",
+    "floci-io__floci-1021/a2",
+    "ArcadeData__arcadedb-4455/a2",
+    "microsoft__waza-247/a2",
+    "ivov__lisette-657/a2"
+   ]
+  },
+  "swe-grok-pi": {
+   "pass": [
+    "Gentleman-Programming__gentle-ai-595/a1",
+    "vuejs__core-14897/a1",
+    "ueberdosis__tiptap-7887/a1",
+    "astral-sh__ruff-25414/a1",
+    "agno-agi__agno-8148/a1",
+    "langchain-ai__deepagents-3866/a1",
+    "kenn-io__agentsview-602/a1",
+    "ueberdosis__tiptap-7896/a1",
+    "kestra-io__kestra-16119/a1",
+    "cloudflare__vinext-1371/a1",
+    "tashfeenahmed__freellmapi-289/a1",
+    "rust-lang__rust-analyzer-22397/a1",
+    "danny-avila__LibreChat-13166/a1",
+    "verl-project__verl-6506/a1",
+    "ArcadeData__arcadedb-4281/a1",
+    "mozilla-ai__any-llm-1121/a1",
+    "withcoral__coral-1186/a1",
+    "cloudnative-pg__cloudnative-pg-10747/a1",
+    "floci-io__floci-1021/a1",
+    "ArcadeData__arcadedb-4455/a1",
+    "microsoft__waza-247/a1",
+    "pydantic__pydantic-ai-5580/a1",
+    "intellectronica__ruler-556/a1",
+    "ubugeeei-prod__vize-1265/a1",
+    "cloudflare__vinext-1837/a1",
+    "sipeed__picoclaw-2928/a1",
+    "stablyai__orca-1934/a1",
+    "mui__base-ui-4903/a1",
+    "oxc-project__oxc-22623/a1",
+    "marimo-team__marimo-9626/a1",
+    "ivov__lisette-627/a1",
+    "livekit__agents-5944/a1",
+    "kubernetes-sigs__kueue-11619/a1",
+    "react-hook-form__react-hook-form-13464/a1",
+    "Soju06__codex-lb-744/a1",
+    "better-auth__better-auth-9756/a1",
+    "gotd__td-1759/a1",
+    "HKUDS__nanobot-4129/a1",
+    "cloudflare__vinext-1574/a1",
+    "open-jarvis__OpenJarvis-465/a1",
+    "microsoft__typescript-go-4062/a1",
+    "astral-sh__ruff-25567/a1",
+    "fallow-rs__fallow-762/a1",
+    "tailscale__tailscale-19847/a1",
+    "rest-sh__restish-337/a1",
+    "fallow-rs__fallow-824/a1",
+    "kestra-io__kestra-16450/a1",
+    "vuejs__core-14877/a1",
+    "stablyai__orca-5176/a1",
+    "mvanhorn__cli-printing-press-2002/a1",
+    "HKUDS__nanobot-4048/a1",
+    "fallow-rs__fallow-821/a1",
+    "ubugeeei-prod__vize-774/a1",
+    "marimo-team__marimo-9754/a1",
+    "fathah__hermes-desktop-249/a1",
+    "fallow-rs__fallow-913/a1",
+    "ArcadeData__arcadedb-4411/a1",
+    "ivov__lisette-491/a1",
+    "better-auth__better-auth-10070/a1",
+    "floci-io__floci-1142/a1",
+    "kestra-io__kestra-16067/a1",
+    "ludo-technologies__pyscn-500/a1",
+    "docker__docker-agent-2992/a1",
+    "helidon-io__helidon-11979/a1",
+    "apache__hugegraph-3037/a1",
+    "gleam-lang__gleam-5797/a1",
+    "microsoft__typescript-go-4194/a1",
+    "withcoral__coral-1143/a1",
+    "stablyai__orca-4331/a1",
+    "Gentleman-Programming__gentle-ai-595/a2",
+    "ueberdosis__tiptap-7887/a2",
+    "astral-sh__ruff-25414/a2",
+    "agno-agi__agno-8148/a2",
+    "langchain-ai__deepagents-3866/a2",
+    "kenn-io__agentsview-602/a2",
+    "ueberdosis__tiptap-7896/a2",
+    "kestra-io__kestra-16119/a2",
+    "cloudflare__vinext-1371/a2",
+    "microsoft__apm-1553/a2",
+    "tashfeenahmed__freellmapi-289/a2",
+    "rust-lang__rust-analyzer-22397/a2",
+    "danny-avila__LibreChat-13166/a2",
+    "teng-lin__notebooklm-py-826/a2",
+    "verl-project__verl-6506/a2",
+    "HKUDS__nanobot-4274/a2",
+    "ArcadeData__arcadedb-4281/a2",
+    "mozilla-ai__any-llm-1121/a2",
+    "withcoral__coral-1186/a2",
+    "ArcadeData__arcadedb-4455/a2",
+    "microsoft__waza-247/a2",
+    "pydantic__pydantic-ai-5580/a2",
+    "intellectronica__ruler-556/a2",
+    "ubugeeei-prod__vize-1265/a2",
+    "cloudflare__vinext-1837/a2",
+    "sipeed__picoclaw-2928/a2",
+    "stablyai__orca-1934/a2",
+    "mui__base-ui-4903/a2",
+    "ivov__lisette-627/a2",
+    "mvanhorn__cli-printing-press-1920/a2",
+    "nesquena__hermes-webui-3069/a2",
+    "livekit__agents-5944/a2",
+    "kubernetes-sigs__kueue-11619/a2",
+    "react-hook-form__react-hook-form-13464/a2",
+    "Soju06__codex-lb-744/a2",
+    "better-auth__better-auth-9756/a2",
+    "gotd__td-1759/a2",
+    "woodpecker-ci__woodpecker-6623/a2",
+    "cloudflare__vinext-1574/a2",
+    "open-jarvis__OpenJarvis-465/a2",
+    "microsoft__typescript-go-4062/a2",
+    "astral-sh__ruff-25567/a2",
+    "fallow-rs__fallow-762/a2",
+    "tailscale__tailscale-19847/a2",
+    "rest-sh__restish-337/a2",
+    "fallow-rs__fallow-824/a2",
+    "vuejs__core-14877/a2",
+    "gleam-lang__gleam-5798/a2",
+    "stablyai__orca-5176/a2",
+    "HKUDS__nanobot-4048/a2",
+    "marimo-team__marimo-9754/a2",
+    "ludo-technologies__pyscn-548/a2",
+    "fathah__hermes-desktop-249/a2",
+    "fallow-rs__fallow-913/a2",
+    "ArcadeData__arcadedb-4411/a2",
+    "ivov__lisette-491/a2",
+    "better-auth__better-auth-10070/a2",
+    "floci-io__floci-1142/a2",
+    "kestra-io__kestra-16067/a2",
+    "ludo-technologies__pyscn-500/a2",
+    "docker__docker-agent-2992/a2",
+    "helidon-io__helidon-11979/a2",
+    "apache__hugegraph-3037/a2"
+   ],
+   "fail": [
+    "Martian-Engineering__lossless-claw-814/a1",
+    "pydantic__pydantic-ai-5842/a1",
+    "microsoft__apm-1553/a1",
+    "kubernetes-sigs__kueue-11559/a1",
+    "mikro-orm__mikro-orm-7799/a1",
+    "teng-lin__notebooklm-py-826/a1",
+    "apache__dubbo-go-3357/a1",
+    "HKUDS__nanobot-4274/a1",
+    "facebook__lexical-8676/a1",
+    "fathah__hermes-desktop-268/a1",
+    "floci-io__floci-1325/a1",
+    "ivov__lisette-657/a1",
+    "matrixorigin__matrixone-24632/a1",
+    "apache__pulsar-25793/a1",
+    "nearai__ironclaw-3735/a1",
+    "raullenchai__Rapid-MLX-426/a1",
+    "mvanhorn__cli-printing-press-1920/a1",
+    "nesquena__hermes-webui-3069/a1",
+    "floci-io__floci-1235/a1",
+    "mvanhorn__cli-printing-press-2086/a1",
+    "woodpecker-ci__woodpecker-6623/a1",
+    "ubugeeei-prod__vize-769/a1",
+    "gleam-lang__gleam-5798/a1",
+    "floci-io__floci-1032/a1",
+    "promptfoo__promptfoo-9313/a1",
+    "tursodatabase__turso-7117/a1",
+    "withcoral__coral-1179/a1",
+    "ubugeeei-prod__vize-1508/a1",
+    "mui__base-ui-4849/a1",
+    "apache__pulsar-25865/a1",
+    "ludo-technologies__pyscn-548/a1",
+    "floci-io__floci-1209/a1",
+    "marimo-team__marimo-9766/a1",
+    "ubugeeei-prod__vize-1281/a1",
+    "langchain4j__langchain4j-5328/a1",
+    "harbor-framework__harbor-1764/a1",
+    "PerryTS__perry-3982/a1",
+    "nearai__ironclaw-3694/a1",
+    "vuejs__core-14897/a2",
+    "Martian-Engineering__lossless-claw-814/a2",
+    "pydantic__pydantic-ai-5842/a2",
+    "kubernetes-sigs__kueue-11559/a2",
+    "mikro-orm__mikro-orm-7799/a2",
+    "apache__dubbo-go-3357/a2",
+    "facebook__lexical-8676/a2",
+    "fathah__hermes-desktop-268/a2",
+    "floci-io__floci-1325/a2",
+    "cloudnative-pg__cloudnative-pg-10747/a2",
+    "floci-io__floci-1021/a2",
+    "ivov__lisette-657/a2",
+    "matrixorigin__matrixone-24632/a2",
+    "apache__pulsar-25793/a2",
+    "oxc-project__oxc-22623/a2",
+    "marimo-team__marimo-9626/a2",
+    "nearai__ironclaw-3735/a2",
+    "raullenchai__Rapid-MLX-426/a2",
+    "floci-io__floci-1235/a2",
+    "mvanhorn__cli-printing-press-2086/a2",
+    "HKUDS__nanobot-4129/a2",
+    "ubugeeei-prod__vize-769/a2",
+    "kestra-io__kestra-16450/a2",
+    "floci-io__floci-1032/a2",
+    "mvanhorn__cli-printing-press-2002/a2",
+    "promptfoo__promptfoo-9313/a2",
+    "tursodatabase__turso-7117/a2",
+    "withcoral__coral-1179/a2",
+    "ubugeeei-prod__vize-1508/a2",
+    "mui__base-ui-4849/a2",
+    "fallow-rs__fallow-821/a2",
+    "apache__pulsar-25865/a2",
+    "ubugeeei-prod__vize-774/a2",
+    "floci-io__floci-1209/a2",
+    "marimo-team__marimo-9766/a2",
+    "ubugeeei-prod__vize-1281/a2",
+    "langchain4j__langchain4j-5328/a2"
+   ]
+  },
+  "swe-opus-pi": {},
+  "swe-muse-pi": {}
+ }
+}

@@ -1,0 +1,132 @@
+{
+  "about": "The six rows of results/analysis/analysis.json that the correction of 2026-12-23 changed, as first published. Rebuild: run the analysis step in scripts/verify/runs/2026-11-16-frontier-shootout.json without --lookup-fails.",
+  "correction": "docs/corrections/2026-12-23-answer-keys/README.md",
+  "cells": [
+    {
+      "id": "grok-hermes",
+      "pass_rate": {
+        "estimate": 0.7051282051282052,
+        "n": 52,
+        "ci95": [
+          0.6025641025641026,
+          0.8012820512820512
+        ]
+      },
+      "cost": {
+        "per_solve": {
+          "usd": 2.2338,
+          "ci95": [
+            1.6636,
+            2.9858
+          ],
+          "note": null
+        }
+      }
+    },
+    {
+      "id": "grok-openclaw",
+      "pass_rate": {
+        "estimate": 0.6538461538461537,
+        "n": 52,
+        "ci95": [
+          0.5448717948717949,
+          0.7564102564102566
+        ]
+      },
+      "cost": {
+        "per_solve": {
+          "usd": 3.5921,
+          "ci95": [
+            2.5506,
+            5.0054
+          ],
+          "note": null
+        }
+      }
+    },
+    {
+      "id": "deepseek-hermes",
+      "pass_rate": {
+        "estimate": 0.7211538461538463,
+        "n": 52,
+        "ci95": [
+          0.6282051282051282,
+          0.810897435897436
+        ]
+      },
+      "cost": {
+        "per_solve": {
+          "usd": 0.1427,
+          "ci95": [
+            0.1034,
+            0.192
+          ],
+          "note": null
+        }
+      }
+    },
+    {
+      "id": "deepseek-pi",
+      "pass_rate": {
+        "estimate": 0.7628205128205127,
+        "n": 52,
+        "ci95": [
+          0.6666666666666667,
+          0.8461538461538461
+        ]
+      },
+      "cost": {
+        "per_solve": {
+          "usd": 0.0746,
+          "ci95": [
+            0.0577,
+            0.0949
+          ],
+          "note": null
+        }
+      }
+    },
+    {
+      "id": "glm-openclaw",
+      "pass_rate": {
+        "estimate": 0.5448717948717948,
+        "n": 52,
+        "ci95": [
+          0.4294871794871794,
+          0.6602564102564101
+        ]
+      },
+      "cost": {
+        "per_solve": {
+          "usd": 1.4185,
+          "ci95": [
+            0.9659,
+            2.063
+          ],
+          "note": null
+        }
+      }
+    },
+    {
+      "id": "glm-pi",
+      "pass_rate": {
+        "estimate": 0.5448717948717949,
+        "n": 52,
+        "ci95": [
+          0.44230769230769224,
+          0.6474358974358974
+        ]
+      },
+      "cost": {
+        "per_solve": {
+          "usd": 0.8325,
+          "ci95": [
+            0.5411,
+            1.2368
+          ],
+          "note": null
+        }
+      }
+    }
+  ]
+}

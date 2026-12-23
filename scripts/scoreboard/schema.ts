@@ -18,8 +18,8 @@ export interface EntryCell {
   version: string;
   model: string;
   caveats?: string[];
-  /** The figures first published, when a dated correction changed the run's own analysis, so the site marks the row. */
-  first_published?: { pass_rate: number; usd_per_solved: number };
+  /** Where the first-published figures are, when a dated correction changed the run's own analysis, so the site marks the row. */
+  first_published?: { pass_rate: Source; usd_per_solved: Source };
   overrides?: Partial<Record<CellField | OptionalCellField, Source>>;
 }
 
@@ -140,6 +140,7 @@ export function validateEntry(e: unknown, where: string): Entry {
   for (const f of CELL_FIELDS) if (!x?.fields?.[f]?.file || !x.fields[f].path) errors.push(`${where}: fields.${f} needs file and path`);
   if (!Array.isArray(x?.cells) || x.cells.length === 0) errors.push(`${where}: cells must be a non-empty list`);
   for (const c of Array.isArray(x?.cells) ? x.cells : []) for (const k of ['id', 'harness', 'version', 'model'] as const) if (!c || typeof c !== 'object' || typeof c[k] !== 'string' || !c[k]) errors.push(`${where}: cell ${c?.id ?? '?'} needs ${k}`);
+  for (const c of Array.isArray(x?.cells) ? x.cells : []) if (c?.first_published !== undefined) for (const k of ['pass_rate', 'usd_per_solved'] as const) if (!c.first_published?.[k]?.file || !c.first_published[k].path) errors.push(`${where}: cell ${c.id}: first_published.${k} needs file and path`);
   if (!Array.isArray(x?.caveats) || !Array.isArray(x?.disclosures)) errors.push(`${where}: caveats and disclosures must be lists`);
   if (errors.length) throw new Error(errors.join('\n'));
   return x;

@@ -131,6 +131,16 @@ describe('scoreboard site generator', () => {
     expect(carbonHermes.pass_rate).toBeCloseTo(0.4679, 4);
     expect(carbonHermes.cost_corrected).toBe(false);
 
+    // The six rows the 2026-12-23 correction changed carry the correction mark and their first-published figures
+    const marked = fsb.rows.filter((r) => typeof r.original_pass_rate === 'number' || r.cost_corrected);
+    expect(marked.map((r) => r.id).sort()).toEqual(['deepseek-hermes', 'deepseek-pi', 'glm-openclaw', 'glm-pi', 'grok-hermes', 'grok-openclaw']);
+    for (const r of marked) {
+      const published = `first published: ${(r.original_pass_rate! * 100).toFixed(1)}%, $${r.original_usd_per_solved!.toFixed(2)} per solved task`;
+      expect(r.caveats.join(' ')).toContain(published);
+      expect(r.pass_rate).toBeLessThan(r.original_pass_rate!);
+      expect(r.usd_per_solved!).toBeGreaterThan(r.original_usd_per_solved!);
+    }
+
     // Regression guard #2: matrix-mu Opus uses one consistent corrected basis with receipt seed 7
     const mm = data.benchmarks.find((b) => b.id === 'matrix-mu-2026-11')!;
     const mmOpus = mm.rows.filter((r) => r.model === 'Opus 5.5');

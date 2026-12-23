@@ -758,8 +758,8 @@
             1.6923,
             3.0452
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 2.2338,
           "usd_per_trial": 1.5608,
           "wall_median_s": 1062,
           "rank": 1,
@@ -775,6 +775,7 @@
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
+          "original_pass_rate": 0.705128,
           "caveats": [
             "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 70.5%, $2.23 per solved task)."
           ]
@@ -798,8 +799,8 @@
             2.6527,
             5.2154
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 3.5921,
           "usd_per_trial": 2.2336,
           "wall_median_s": 954,
           "rank": 4,
@@ -815,6 +816,7 @@
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
+          "original_pass_rate": 0.653846,
           "caveats": [
             "Corrected 2026-12-23: 4 tries that received the task's answer key now count as fails (first published: 65.4%, $3.59 per solved task)."
           ]
@@ -1083,8 +1085,8 @@
             0.1049,
             0.1965
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.1427,
           "usd_per_trial": 0.0988,
           "wall_median_s": 786,
           "rank": 2,
@@ -1100,6 +1102,7 @@
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
+          "original_pass_rate": 0.721154,
           "caveats": [
             "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 72.1%, $0.14 per solved task)."
           ]
@@ -1123,8 +1126,8 @@
             0.0619,
             0.1058
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.0746,
           "usd_per_trial": 0.0569,
           "wall_median_s": 384,
           "rank": 1,
@@ -1133,6 +1136,7 @@
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
+          "original_pass_rate": 0.762821,
           "caveats": [
             "Corrected 2026-12-23: 10 tries that received the task's answer key now count as fails (first published: 76.3%, $0.07 per solved task)."
           ]
@@ -1225,8 +1229,8 @@
             0.9792,
             2.1049
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 1.4185,
           "usd_per_trial": 0.6547,
           "wall_median_s": 972,
           "rank": 2,
@@ -1242,6 +1246,7 @@
           "pass_guarded": false,
           "call": "behind Claude Opus 5.5",
           "call_plain": "Clearly lower pass rate than Claude Opus 5.5",
+          "original_pass_rate": 0.544872,
           "caveats": [
             "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $1.42 per solved task)."
           ]
@@ -1265,8 +1270,8 @@
             0.5445,
             1.2666
           ],
-          "cost_corrected": false,
-          "original_usd_per_solved": null,
+          "cost_corrected": true,
+          "original_usd_per_solved": 0.8325,
           "usd_per_trial": 0.4536,
           "wall_median_s": 894,
           "rank": 1,
@@ -1275,6 +1280,7 @@
           "pass_guarded": false,
           "call": "behind Claude Opus 5.5",
           "call_plain": "Clearly lower pass rate than Claude Opus 5.5",
+          "original_pass_rate": 0.544872,
           "caveats": [
             "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $0.83 per solved task)."
           ]

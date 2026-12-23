@@ -1,5 +1,7 @@
 # Harness x model matrix (matrix-mu-2026-11): report
 
+> **Corrected 2026-11-09.** The figures below are as first published. Two defects on our side had failed some correct replies, so the four Opus 5.5 rows score higher and cost less per pass. OpenClaw moves the most, from 76.3% to 86.3% and from $0.44 to $0.40. OpenClaw on Sol costs $0.17, not $0.22. No verdict or rank changes. Corrected figures: [corrections/2026-11-09](../../corrections/2026-11-09/README.md). (Pointer added 2026-12-23.)
+
 **Answer: on the 20 public v0.3 dev tasks, we can't tell any two harnesses apart on pass rate, on Opus 5.5 or on GPT-6.1 Sol.** The matrix can't show a harness difference smaller than about 8 to 14 points, and 14 of the 20 tasks scored the same in all seven cells. What it does show is cost: OpenClaw on Opus paid about twice as much per pass as the other Opus harnesses. Every number here is dev, at these pins.
 
 - **Two cells are incomplete, both OpenClaw, both on the last task** ([Incomplete cells](#incomplete-cells)).
