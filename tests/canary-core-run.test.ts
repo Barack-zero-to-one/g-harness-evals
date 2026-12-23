@@ -31,7 +31,7 @@ function sh(cmd: string[], cwd: string, env: Record<string, string>) {
 /** A clean checkout: commit A holds the rig; main (commit B) names A as canary_rig; HEAD is A, detached. */
 const BASELINE_LEDGER = 'leases/' + JSON.parse(readFileSync(join(ROOT, PREREG), 'utf8')).leases.baseline_ledger + '.sqlite';
 
-function rig(opts: { headIsRig?: boolean; prereg?: (p: any) => void } = {}) {
+function rig(opts: { headIsRig?: boolean; prereg?: (p: any) => void; models?: 'as preregistered' } = {}) {
   const base = mkdtempSync(join(tmp, 'case-'));
   const home = join(base, 'home'), repo = join(base, 'repo'), remote = join(base, 'receipts.git');
   mkdirSync(home);
@@ -46,11 +46,11 @@ function rig(opts: { headIsRig?: boolean; prereg?: (p: any) => void } = {}) {
     copyFileSync(join(FIX, 'stub-t0.sh'), join(repo, 'scripts/canary', s, 't0.sh'));
     copyFileSync(join(FIX, 'stub-run-tier.sh'), join(repo, 'scripts/canary', s, 'run-tier.sh'));
   }
-  if (opts.prereg) {
-    const p = JSON.parse(readFileSync(join(repo, PREREG), 'utf8'));
-    opts.prereg(p);
-    writeFileSync(join(repo, PREREG), JSON.stringify(p, null, 2) + '\n');
-  }
+  const p = JSON.parse(readFileSync(join(repo, PREREG), 'utf8'));
+  // The runner is tested on every model it supports, whichever ones the preregistration names today.
+  if (!opts.models) for (const [s, t2] of [['gstack', ['opus', 'sol']], ['gbrain', ['opus', 'sol', 'particle']]] as const) Object.assign(p.suites[s].models, { T1: ['opus', 'sol'], T2: t2 });
+  opts.prereg?.(p);
+  writeFileSync(join(repo, PREREG), JSON.stringify(p, null, 2) + '\n');
   const g = (...a: string[]) => sh(['git', ...a], repo, env);
   g('init', '-q'); g('add', '-A'); g('commit', '-q', '-m', 'rig');
   const a = g('rev-parse', 'HEAD');
@@ -162,6 +162,19 @@ describe('run.sh end to end with stub suites', () => {
     expect(h.spend_usd).toBeCloseTo(trials * 0.25, 6);
   }, 300_000);
 
+  test('amendments 16 and 18: on the preregistered model lists no paid tier runs Sol, the gstack T1 runs Opus and Astra, T0 still runs, and a night ends OK', () => {
+    const r = rig({ models: 'as preregistered' });
+    const b = baseline(r);
+    expect(b.code).toBe(0);
+    expect(calls(r, 'base')).toBe('T2 opus plain,prev,new 3\nT2 opus,astra,particle plain,prev,new 3\n');
+    const n = nightly(r, 'no-sol', '2026-11-10T09:30:00Z');
+    expect(n.code).toBe(0);
+    expect(n.out).toContain('Harness Evals canary: OK in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9); tiers T0,T1');
+    expect(calls(r, 'no-sol')).toBe('T1 opus,astra prev,new 1\n');
+    const v = JSON.parse(readFileSync(join(r.base, 'drive/canary/runs/no-sol/verdict.json'), 'utf8')).products.gstack;
+    expect(Object.keys(v.models)).toEqual(['opus', 'astra']);
+  }, 300_000);
+
   test('BROKEN at T0 exits 10 with the alert block and runs no paid tier', () => {
     const r = rig();
     expect(baseline(r).code).toBe(0);
@@ -183,8 +196,8 @@ describe('run.sh end to end with stub suites', () => {
     expect(calls(r, 'regress')).toBe('T1 opus,sol prev,new 1\nT2 opus,sol plain,prev,new 1\nT3 opus prev,new 2\n');
     const alert = block(n.out)!;
     expect(alert).toStartWith('Harness Evals canary: REGRESSION in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9)\n');
-    expect(alert).toContain('- What moved: Opus 5.6 in Claude Code: pass 30/30 -> 18/30 (12 tasks got worse, 0 got better; screen p 0.0002; confirm -40.0 points [');
-    expect(alert).toContain('- Exposure: called in 60/60 -> 60/60; install route ./setup --host claude at 91009308');
+    expect(alert).toContain('- What moved: Opus 5.6 in Claude Code: pass 29/29 -> 17/29 (12 tasks got worse, 0 got better; screen p 0.0002; confirm -41.4 points [');
+    expect(alert).toContain('- Exposure: called in 58/58 -> 58/58; install route ./setup --host claude at 91009308');
     expect(alert).toContain('- Releases in range: 1.98.0.0; bisect: not run');
     const v = JSON.parse(readFileSync(join(r.base, 'drive/canary/runs/regress/verdict.json'), 'utf8'));
     expect([v.status, v.products.gstack.tiers_run]).toEqual(['REGRESSION', ['T0', 'T1', 'T2', 'T3']]);
