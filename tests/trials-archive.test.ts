@@ -91,6 +91,13 @@ describe('path and directory helpers', () => {
 });
 
 describe('safety scanning', () => {
+  test('refuses the exact value of a set key', () => {
+    const made = 'made-up.value+' + 'q'.repeat(20);
+    process.env.MADE_UP_API_KEY = made;
+    try { expect(scanTrialFile('cell/t1/r1/out.txt', new TextEncoder().encode('a ' + made))).toEqual(['token:key_value']); }
+    finally { delete process.env.MADE_UP_API_KEY; }
+  });
+
   test('refuses secrets in plain files, gzipped files, and forbidden custody/private paths', () => {
     expect(scanTrialFile('cell/t1/r1/events.jsonl', new TextEncoder().encode('ok\n'))).toEqual([]);
     expect(scanTrialFile('cell-mu-heldout/t1/r1/events.jsonl', new TextEncoder().encode('ok\n'))).toEqual([]);

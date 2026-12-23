@@ -14,28 +14,32 @@
 // Prints rule names, paths and line numbers only. Exit 0: nothing found or everything found moved; 2: refused; 64: usage.
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, cpSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { setKeyValues, type KeyValue } from '../../key-values.ts';
 
 /** The key shapes scripts/ubicloud/run-shard.sh scans for, by provider, with a name each. The patterns are assembled from
  *  pieces so this file does not match itself. */
 export const KEY_RULES: ReadonlyArray<{ rule: string; re: RegExp }> = [
-  { rule: 'anthropic-key', re: new RegExp('sk-' + 'ant-(?:api|admin|oat)[0-9]{2}-[A-Za-z0-9_-]{16,}') },
+  { rule: 'anthropic-key', re: new RegExp('sk-' + 'ant-(?:(?:api|admin|oat)[0-9]{2}-[A-Za-z0-9_-]{16,}|[A-Za-z0-9_-]{40,})') },
   { rule: 'openai-key', re: new RegExp('sk-' + '(?:proj|svcacct|admin)-[A-Za-z0-9_-]{16,}') },
   { rule: 'openrouter-key', re: new RegExp('sk-' + 'or-v1-[0-9a-f]{64}') },
   { rule: 'xai-key', re: new RegExp('xai' + '-[A-Za-z0-9]{20,}') },
-  { rule: 'google-api-key', re: new RegExp('AI' + 'za[0-9A-Za-z_-]{35}') },
+  { rule: 'google-api-key', re: new RegExp('AI' + 'za[0-9A-Za-z_-]{35}|(?<![0-9A-Za-z_-])A' + 'Q\\.[0-9A-Za-z_-]{40,}') },
 ];
 
 export interface KeyHit { path: string; rule: string; line: number }
 
-/** Every (rule, line) a text matches. */
-export function scanText(text: string): Array<{ rule: string; line: number }> {
+/** Every (rule, line) a text matches: the key shapes, and the exact values of the keys set on this machine, by name. */
+export function scanText(text: string, values: readonly KeyValue[] = setKeyValues()): Array<{ rule: string; line: number }> {
   const out: Array<{ rule: string; line: number }> = [];
   text.split('\n').forEach((l, i) => { for (const r of KEY_RULES) if (r.re.test(l)) out.push({ rule: r.rule, line: i + 1 }); });
+  for (const [name, value] of values) {
+    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) out.push({ rule: 'value-of-' + name, line: text.slice(0, at).split('\n').length });
+  }
   return out;
 }
 
 /** Hits under root, by path relative to root. Binary files (a NUL in the first 8 KB, as grep -I) and symlinks are skipped. */
-export function scanTree(root: string): KeyHit[] {
+export function scanTree(root: string, values: readonly KeyValue[] = setKeyValues()): KeyHit[] {
   const hits: KeyHit[] = [];
   const walk = (dir: string) => {
     for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
@@ -44,7 +48,7 @@ export function scanTree(root: string): KeyHit[] {
       if (!e.isFile()) continue;
       const buf = readFileSync(p);
       if (buf.subarray(0, 8192).includes(0)) continue;
-      for (const h of scanText(buf.toString('utf8'))) hits.push({ path: relative(root, p), ...h });
+      for (const h of scanText(buf.toString('utf8'), values)) hits.push({ path: relative(root, p), ...h });
     }
   };
   walk(root);

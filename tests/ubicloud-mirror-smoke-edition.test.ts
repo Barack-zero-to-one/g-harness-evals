@@ -96,6 +96,16 @@ function attachWithSmoke(smokeFiles: Record<string, string>, workload = 'qm-driv
   return { code: r.status, err: r.stderr, first, dir, dest, mirror, replica: raw, laneLog };
 }
 
+test('run-shard.sh keeps the mirror from being written when a file holds the exact value of a set key or a newer key format', () => {
+  const made = 'made-up.value+' + 'q'.repeat(20);
+  for (const text of [made, 'A' + 'Q.' + 'd'.repeat(48), 'sk-' + 'ant-' + 'e'.repeat(60)]) {
+    const r = attachWithSmoke({ 'smoke/results/run.stdout.log': 'log ' + text + '\n' }, 'qm-driver', [], [], { mv: { MADE_UP_API_KEY: made } });
+    expect(r.laneLog).toContain('WARNING: replicate: key-shaped text in smoke/results/run.stdout.log');
+    expect(r.laneLog + r.err).not.toContain(text);
+    expect(existsSync(join(r.mirror, 'results'))).toBe(false);
+  }
+}, 120_000);
+
 describe('run-shard.sh mirrors a qm-driver shard without its smoke\'s gstack checkout', () => {
   test('key-shaped test text in smoke/work/gstack-edition no longer stops the final mirror, and the checkout is not mirrored', () => {
     const r = attachWithSmoke({
