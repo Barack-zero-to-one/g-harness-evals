@@ -86,7 +86,7 @@ bun scripts/gbrain-check.ts --gbrain <ref>
 ```
 
 - summarize-run.ts can rewrite receipts in the folder it reads. Put them back with `git checkout -- <results folder>`. `bun run verify` never writes there.
-- A counted run needs its preregistration merged before its first trial; `bun runner/prereg/prereg.ts` checks that against main's history in the private repository, and the export's preregistration check verifies it before every public push.
+- A counted run needs its preregistration committed and pushed before its first trial, and merged before its results are. Merge it in an earlier pull request than the results, with a merge commit, so the commit the run names stays in main's history. `bun runner/prereg/prereg.ts` checks that order in the private repository, and the export's preregistration check verifies it before every public push. A run that opens a sealed held-out set still needs its plan merged first ([docs/sealed-custody.md](docs/sealed-custody.md)).
 
 ## Find your way around
 

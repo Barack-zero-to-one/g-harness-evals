@@ -26,7 +26,7 @@ Report each as **works**, **broken** or **not tested**, with the harness version
 
 ## Question 2: does it help here?
 
-This needs real model calls, so it needs a plan merged before the first counted run and an approved cap ([methodology](methodology.md), items 11 and 16).
+This needs real model calls, so it needs an approved cap and a plan committed and pushed before the first counted run. The plan is merged before the results are ([methodology](methodology.md), items 11 and 16).
 
 1. Pick tasks where the plain setup sometimes fails. If it always passes or always fails, no layer can show a difference ([why headroom matters](methodology.md)).
 2. Run each task with and without the layer in the harness people use now. Then repeat both on the new model or harness. That gives four groups: old with, old without, new with, new without.
@@ -49,6 +49,10 @@ A layer that no longer helps on a new model is reported the same way. The guidan
 - A result holds for the versions, tasks and effort level named beside it. It does not carry over to the next model.
 
 ## Changelog
+
+### 2026-12-23: a run no longer waits for its plan to merge
+
+The model comparison needs a pushed plan before the first counted run, and a merged one before its results.
 
 ### 2026-12-22: page added
 
