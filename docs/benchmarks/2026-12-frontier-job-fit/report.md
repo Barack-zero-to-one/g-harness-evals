@@ -1,12 +1,12 @@
 ---
 study_id: "frontier-job-fit-2026-12"
 repo: "garrytan/g-harness-evals"
-status: "pending-non-author-verification"
+status: "published"
 preregistration: "docs/benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md (3310b3a8f8b4e89c4eebbad84f432eb529409795)"
 frozen_evidence_ref: "3310b3a8f8b4e89c4eebbad84f432eb529409795"
 prose_writer_model: "anthropic/claude-opus-5-6"
-non_author_verifier: "pending"
-reproduction_check: "pending"
+non_author_verifier: "Independent non-author verifier (openai/gpt-6.3-astra, high)"
+reproduction_check: "offline-verified"
 date: "2026-12-23"
 ---
 
@@ -142,7 +142,7 @@ All three models looked for the contracts, said they could not see them and did 
 | `disposition` | No change to any model, harness or effort recommendation |
 | `acceptance_test` | A new study with its own plan that meets one of the rules in [PREREGISTRATION.md](PREREGISTRATION.md#how-a-recommendation-is-made) |
 | `rollback_trigger` | Not applicable: nothing is rolled out |
-| `independent_verifier` | Pending, see Section 8 |
+| `independent_verifier` | `openai/gpt-6.3-astra`, see Section 8 |
 
 ## Next time
 
@@ -152,7 +152,15 @@ All three models looked for the contracts, said they could not see them and did 
 
 ## 8. Non-author reproduction check
 
-**PENDING.** The blind reading and the recount are done. A non-author still has to run the public offline command on the final commit and check the numbers and links.
+**Verdict: PASS.** Every published number checked matches the committed records.
+
+- **Who and when:** `openai/gpt-6.3-astra` at high effort, on 2026-12-23, at commit `65d5791cfc8d456325afef4b33e6e23dc9b2abc5`. It did not write the tasks or this report. It is one of the three models tested, as is the author.
+- **Commands:** `bun run verify --run 2026-12-frontier-job-fit` rebuilt four files and all matched. `python3 scripts/check-links.py` found no problems. Bun 1.4.3, $0.
+- **Numbers:** all 18 run rows and all six model summaries match, with their intervals, mean costs and time ranges. `fj-04` is in neither summary.
+- **Citations:** both papers' links, titles and authors match, checked at an earlier commit (`ae749cb31503`). That text has not changed.
+- **Found and fixed first:** the report said too much was public, and the new test could pass on a task nobody can solve.
+- **Not checked:** the paid runs were not repeated or graded again, and the private archive was not opened.
+- **Changed since that commit:** this section and the lines that say the check is done, one more case in the new test, and the report's index entries.
 
 ## Disclosures
 

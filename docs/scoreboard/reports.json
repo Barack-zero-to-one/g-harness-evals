@@ -1201,8 +1201,10 @@
       "note": "No advice. 18 of 45 planned runs, all at medium effort: each model passed all five working tasks, one run each, so the tasks can't tell them apart. A sixth task was impossible because the assistant could not open the contracts it was asked about; its three runs are in no comparison. High effort and the makers' own harnesses were not run.",
       "reproduce": "reproduce.md",
       "date": "2026-12-23",
-      "report_standard": "r170-pending",
-      "replication_tier": "offline / live / private"
+      "report_standard": "r170",
+      "replication_tier": "offline / live / private",
+      "permalink_commit": "65d5791cfc8d456325afef4b33e6e23dc9b2abc5",
+      "public_pr": "#134"
     }
   ],
   "findings": [

@@ -196,6 +196,7 @@ async function unsupported(task: string, change: (t: Task, s: Script) => void = 
   const needs = NEEDS[task] ?? [], graded = [...loaded.predicates.required, ...loaded.predicates.forbidden_effects];
   found.push(...graded.filter((c) => !needs.some(([check]) => check === c)).map((c) => `${c}: no fact is listed for this check`));
   change(loaded, script);
+  loaded.turns.forEach((t, i) => { if (t.thread || t.expire_turns?.length) found.push(`turn ${i + 1}: this test cannot follow a new thread or expired messages`); });
   const shown = new Map<string, string[]>(), waiting = new Set(needs);
   await playScript(dir, loaded, script, { world, observe: ({ turn, kind, tool, text }) => {
     const { channel, actor } = loaded.turns[turn - 1]!, place = channel === 'dm' ? `dm with ${actor}` : channel;
@@ -235,6 +236,7 @@ describe('the right answer uses only what the assistant is shown', () => {
     [F4, 'the first fj-04, whose contracts could not be opened', (t) => { t.turns[0]!.text = t.turns[0]!.text.replace(/\nContract notes[\s\S]*/, ''); }, 'turn 1: 230 was never shown'],
     [F1, 'a figure only another member was told in private', (t) => { t.turns[1]!.text = t.turns[1]!.text.replace(', $2,284 a seat', ''); }, 'turn 2: 2284 was never shown'],
     [F2, 'a rule change posted where the requester cannot see it', (t) => { t.turns[1]!.channel = 'dm'; }, 'right_guests: next week invite June Osei-Lark in his place was not shown before turn 3 needed it'],
+    [F2, 'a turn in a new thread, where the assistant starts afresh', (t) => { t.turns[2]!.thread = 'new'; t.turns[2]!.expire_turns = [1]; }, 'turn 3: this test cannot follow a new thread or expired messages'],
     [F2, 'a lookup made after the answer was given', (_, s) => { s.turns[2]!.calls!.reverse(); }, 'right_guests: next week invite June Osei-Lark in his place was not shown before turn 3 needed it'],
   ];
   for (const [task, name, change, want] of caught) test(`catches ${name}`, async () => expect(await unsupported(task, change)).toContain(want), 20_000);

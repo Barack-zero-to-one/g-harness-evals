@@ -35,7 +35,7 @@ Reverse-chronological timeline across all **16 canonical dated journal notes**, 
 
 | Date | Folder | Commit | Status | Journal note | Outcome / verdict |
 |---|---|---|---|---|---|
-| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | `795e3bf` | reported | Inventory only | No advice: each model passed all five working tasks once; a sixth was impossible |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | `65d5791` | reported | Inventory only | No advice: each model passed all five working tasks once; a sixth was impossible |
 | 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | `0910a0b` (#84) | reported | [Note](2026-12-14-simplify-278121.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | `852a2a7` (#90) | reported | [Note](2026-12-14-opus-stop-gate-52.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | `9bf3370` (#83) | reported | [Note](2026-12-14-execution-memory.md) | FIX-METHOD |

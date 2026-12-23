@@ -59,7 +59,7 @@ This table reconciles **100% of the repository's 92 benchmark folders** (`docs/b
 
 | Folder | Date | Commit | Indexed | Status | Journal note | Explicit gaps / notes |
 |---|---|---|---|---|---|---|
-| [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | 2026-12-23 | `795e3bf` | yes | reported | Inventory only | 8-part standard, non-author check pending |
+| [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | 2026-12-23 | `65d5791` | yes | reported | Inventory only | 8-part standard |
 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | 2026-12-14 | `0910a0b` (#84) | yes | reported | [Note](2026-12-14-simplify-278121.md) | None (8-part standard, pinned, verified) |
 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | 2026-12-14 | `852a2a7` (#90) | yes | reported | [Note](2026-12-14-opus-stop-gate-52.md) | None (8-part standard, pinned, verified) |
 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | 2026-12-14 | `9bf3370` (#83) | yes | reported | [Note](2026-12-14-execution-memory.md) | legacy format (pre-8-part) |
