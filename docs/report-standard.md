@@ -81,7 +81,7 @@ Normal automated and human code and documentation reviews remain in force. These
 ## Repository evidence rules and machine-checked invariants
 
 - **Subjects and controls.** Base recommendations only on current frontier models. Older Sonnet and Haiku studies are archival appendix material, not verdicts. Include a plain, zero-add-on baseline and an automated leak audit for every harness or add-on evaluation.
-- **Order and immutability.** Merge `PREREGISTRATION.md` to `main` before the first counted trial. Check with `bun runner/prereg/prereg.ts --public`. Never edit frozen `PREREGISTRATION.md`, `results/trials.jsonl`, `results/analysis.json`, `results/calibration-receipt.json`, `results/interim-gate.json`, `results/provenance.json` or `stage0-receipt.json`. Date and commit amendments before the trials they affect.
+- **Order and immutability.** Commit and push `PREREGISTRATION.md` before the first counted trial; the run doesn't wait for it to merge. Merge it before the results, in an earlier pull request and with a merge commit, so the commit the run names stays in `main`'s history. A run that opens a sealed held-out set still needs its plan merged first ([sealed-custody.md](sealed-custody.md)). Check with `bun runner/prereg/prereg.ts --public`. Never edit frozen `PREREGISTRATION.md`, `results/trials.jsonl`, `results/analysis.json`, `results/calibration-receipt.json`, `results/interim-gate.json`, `results/provenance.json` or `stage0-receipt.json`. Date and commit amendments before the trials they affect.
 - **Grading.** Grade world state and evaluator-owned event logs, not the agent's reply. Report any reply rubric separately. Keep termination, grade and effects distinct. Where a rubric requires a model, use a cross-family judge, swap presentation order and calibrate against a 3-family model panel before counted trials. Disclose shortfalls.
 - **Statistical evidence.** Show exact denominators, task-clustered bootstrap intervals, Holm family size and separating-task headroom (`runner/stats/headroom.ts`). A ceiling or floor is not a tie. Do not combine metrics into a composite or order overlapping estimates as ranks. Only the generator writes ranking tables, inside the markers in [rankings.md](rankings.md).
 - **Metering and privacy.** Route every model call through the metering proxy and ledger at committed list prices (`runner/pricing/`). Publish unit prices, formulas and costs per trial or solve, distinguishing deployment from evaluation-inclusive USD/solve. Keep run totals, `spend-internal.md` and `## Spend (internal)` sections out of the public repository (`scripts/public-safety/check.ts`). Never publish secrets, personal data, sealed task contents or unredacted traces.
@@ -109,6 +109,10 @@ Complete this checklist in the PR description for each new study or report conve
 - [ ] An independent non-author completed Section 8 before merge, including commands, observed results, numbers, citations, caveats and deviations.
 
 ## Changelog
+
+### 2026-12-23: a run no longer waits for its plan to merge
+
+The plan has to be committed and pushed before the first counted trial, and merged before the results. Waiting for the merge delayed runs without making the plan any more fixed. Sealed held-out sets keep the old rule, because opening one can't be undone.
 
 ### 2026-12-22: a missing `Settled` line or Next time section only warns
 

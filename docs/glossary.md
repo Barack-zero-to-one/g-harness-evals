@@ -49,7 +49,7 @@ A Sonnet-, Haiku- or luna-only result carries no verdict (R54).
 | **Dev** | Tasks we could see while building. A dev result can be tuned to; it is a lead, not a confirmation. |
 | **Held-out** / **sealed** | Tasks kept encrypted until a counted run opens them (procedural custody). A held-out result is the confirmation. |
 | **Opening** | The one counted run allowed to unseal a held-out set. |
-| **Preregistration** | The plan, merged before the first counted trial: tasks, arms, metrics, tests and stop rules. Changes after that are dated amendments. |
+| **Preregistration** | The plan, committed and pushed before the first counted trial and merged before the results: tasks, arms, metrics, tests and stop rules. Changes after that are dated amendments. |
 | **Arm** / **cell** | One setup we score: a harness, a model and any add-on. |
 | **Told** / **live** / **scoped** | Names of gbrain setups. Each report defines them in its What ran section, and the meaning has changed between runs, so read that run's definition. Scoped always means the brain returns only what the asker may see. |
 | **Rung** | One step of an install or setup ladder, each adding one thing. |

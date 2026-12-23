@@ -436,11 +436,15 @@ Error codes raised by `scripts/model-release/` ([new-model.md](new-model.md)).
 | HE-RELEASE-002 | the plan can't be frozen: a missing field, a repeated or unknown task or setup, a high estimate above the cap, a model with no price, or an effort level the model or harness does not support | fix what the message names; to keep an unsupported setup in the plan without running it, pass `--record-unsupported` | scripts/model-release/release.ts |
 | HE-RELEASE-003 | there is no frozen plan, it changed after it was frozen, it is not committed, or runs already started under it | restore or commit the frozen plan; a new question needs its own study | scripts/model-release/release.ts |
 | HE-RELEASE-004 | no cap is approved for this exact plan, the cap is above the plan's, it is spent, or a run's cost is unknown | get the cap approved; for an unknown cost, read the total from the ledger and approve again with `--spent-usd`; nothing paid starts before then | scripts/model-release/release.ts |
-| HE-RELEASE-005 | a stage can't be run or recorded: it already was, the early release has not happened, or the results hold a second row for one run, a run the plan does not have or a row that can't be read | never run a stage again; fix the runner's output and use `record` | scripts/model-release/release.ts |
+| HE-RELEASE-005 | a stage can't be run or recorded: it already was, the quick run is not recorded yet, or the results hold a second row for one run, a run the plan does not have or a row that can't be read | never run a stage again; fix the runner's output and use `record` | scripts/model-release/release.ts |
 | HE-RELEASE-006 | the check was refused: by the plan's author, by a model from the same company as the one tested, or with no name or note | have someone else check it | scripts/model-release/release.ts |
-| HE-RELEASE-007 | the results are unchecked, failed their last check or have no release | get the exact results checked, then release them | scripts/model-release/release.ts |
+| HE-RELEASE-007 | the results are unchecked, failed their last check or have no release, or the early release has not happened yet | get the exact results checked, then release them, the quick stage first | scripts/model-release/release.ts |
 
 ## Changelog
+
+### 2026-12-23: a full rerun waits only for the quick run
+
+`HE-RELEASE-005` now refuses a full rerun only until the quick run is recorded. `HE-RELEASE-007` refuses to publish the full results before the early release.
 
 ### 2026-12-22: HE-RELEASE family added
 

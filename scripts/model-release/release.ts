@@ -209,7 +209,7 @@ export function capLeft(release: Release, s = release.read()): number {
 
 function startStage(s: ReleaseState, stage: StageName, replayOf: string | null, at: string): void {
   if (s.stages[stage]) refuse('HE-RELEASE-005', `the ${stage} stage of ${s.model} already ran; it is not run again, so a poor result can't be replaced by a better one`);
-  if (stage === 'full' && !s.releases.some((r) => r.stage === 'quick')) refuse('HE-RELEASE-005', 'the full rerun comes after the early release; check and release the quick stage first');
+  if (stage === 'full' && !s.stages.quick?.results_sha256) refuse('HE-RELEASE-005', 'the full rerun comes after the quick run; run and record the quick stage first');
   s.stages[stage] = { started_at: at, replay_of: replayOf, results_sha256: null, recorded_at: null, runner_exit: null };
 }
 
@@ -332,6 +332,7 @@ export function publish(release: Release, stage: StageName, at: string): { versi
   const results = s.stages[stage]!.results_sha256!;
   const c = standingCheck(s, stage, results);
   if (c?.verdict !== 'pass') return refuse('HE-RELEASE-007', `the ${stage} results of ${s.model} ${c ? 'failed their last check' : 'have not been checked'}, so they can't be released`);
+  if (stage === 'full' && !s.releases.some((r) => r.stage === 'quick')) refuse('HE-RELEASE-007', 'the early release comes first, so its numbers stay on the page; check and release the quick stage');
   if (!s.releases.some((r) => r.stage === stage)) {
     s.releases.push({ version: s.releases.length + 1, stage, results_sha256: results, at });
     release.write(s);
@@ -457,7 +458,7 @@ export function nextStep(release: Release): string {
     if (!st) return s.approval?.plan_sha256 === s.plan_sha256 ? `commit the plan, then ${cmd} run ${s.model} --stage ${stage}` : `get a cap approved, then ${cmd} approve ${s.model} --cap-usd <n> --by <name>`;
     if (!st.results_sha256) return `the ${stage} stage started and was not recorded; ${cmd} record ${s.model} --stage ${stage} --from <results.jsonl>`;
     const c = standingCheck(s, stage, st.results_sha256);
-    if (!c) return `someone who didn't write the plan checks the results: ${cmd} check ${s.model} --stage ${stage} --by <name> --by-model <provider:model|human> --verdict pass|fail --note <what they checked>`;
+    if (!c) return `someone who didn't write the plan checks the results: ${cmd} check ${s.model} --stage ${stage} --by <name> --by-model <provider:model|human> --verdict pass|fail --note <what they checked>${stage === 'quick' && !s.stages.full && s.approval?.plan_sha256 === s.plan_sha256 ? `. The full rerun doesn't wait for it: ${cmd} run ${s.model} --stage full` : ''}`;
     if (c.verdict === 'fail') return `the ${stage} results failed their check: ${c.note}`;
     if (!s.releases.some((r) => r.stage === stage)) return `${cmd} release ${s.model} --stage ${stage}`;
   }
