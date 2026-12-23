@@ -49,10 +49,10 @@ Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is 
 - **OK:** nothing above.
 - **Improvements** (the digest tasks) go into a weekly digest line, never an alert.
 
-**How big a drop it catches** (from `power.md`, 10,000 seeded draws per row):
+**How big a drop it catches** (simulated, 10,000 seeded draws each):
 
-- gstack, 28 tasks on Opus: a 30-point drop is confirmed about 85% of the time, a 20-point drop about half the time. A single screen flags a release with no change about 3% of the time; with T3 the false alarm rate is under 0.1%.
-- gbrain, 10 tasks on Opus and 14 on Astra: a 30-point drop is confirmed 20% of the time on Opus and 48% on Astra, at the flip rate its baseline measured. Small lists only catch big drops.
+- gstack, 28 tasks on Opus: a 30-point drop is confirmed about 85% of the time, a 20-point drop about half the time. That uses the tasks' pass rates from before the baseline (`power.md`). At the flip rate the baseline measured, a 30-point drop is confirmed 94% of the time. A single screen flags a release with no change about 3% of the time; with T3 the false alarm rate is under 0.1%.
+- gbrain, 10 tasks on Opus and 14 on Astra: a 30-point drop is confirmed 20% of the time on Opus and 48% on Astra, at the flip rate each baseline measured. Small lists only catch big drops.
 - Small pass-rate regressions get through. Install, exposure, cost and safety carry most of the sensitivity.
 
 ## Series

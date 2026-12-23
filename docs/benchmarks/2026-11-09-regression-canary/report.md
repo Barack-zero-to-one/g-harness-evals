@@ -1,6 +1,6 @@
 # Regression canary baseline: can a cheap check catch a worse gstack or gbrain release?
 
-**Both canaries are ready to run (KEEP): neither raised a false alarm once its old and new arms ran side by side.** Since 2026-12-23 they run on Claude Opus 5.6 and GPT-6.3 Astra, and [new baselines](#december-2026-new-baselines-on-claude-opus-56-and-gpt-63-astra-keep) say the same. Corrected 2026-12-23: Opus 5.5 passed one or two fewer gstack tries per arm than first published, and no verdict changed.
+**Both canaries are ready to run (KEEP): neither raised a false alarm once its old and new arms ran side by side.** From the night of 2026-12-24 they run on Claude Opus 5.6 and GPT-6.3 Astra, and [new baselines](#december-2026-new-baselines-on-claude-opus-56-and-gpt-63-astra-keep) say the same. Corrected 2026-12-23: Opus 5.5 passed one or two fewer gstack tries per arm than first published, and no verdict changed.
 
 > **Correction, 2026-12-23: Opus passed fewer gstack tries than first published. Every verdict stays the same.** Our scoring counted tries that ran out of time, or ended in a harness error, as passes when their tests passed anyway. The canary's rule counts both as fails.
 >
@@ -44,7 +44,7 @@
 
 ## December 2026: new baselines on Claude Opus 5.6 and GPT-6.3 Astra: KEEP
 
-The nightly check moved to newer models on 2026-12-23. These numbers start a new series. Don't put them in one trend with the Opus 5.5 and GPT-6.1 Sol numbers below: the model, the releases and the task lists all differ.
+The nightly check moves to newer models on the night of 2026-12-24. These baselines ran on 2026-12-23 and start a new series. Don't put them in one trend with the Opus 5.5 and GPT-6.1 Sol numbers below: the model, the releases and the task lists all differ.
 
 | | gstack, Opus 5.6 | gbrain, Opus 5.6 | gbrain, GPT-6.3 Astra |
 |---|---|---|---|
@@ -57,7 +57,7 @@ The nightly check moved to newer models on 2026-12-23. These numbers start a new
 | Pass rate, plain (95% interval) | 93% (85 to 99) | 90% (70 to 100) | 93% (81 to 100) |
 | New minus previous, in points (95% interval) | +4.8 (0.0 to +11.9) | +3.3 (-16.7 to +23.3) | 0.0 (-11.9 to +9.5) |
 | New minus plain, in points (95% interval) | +6.0 (0.0 to +14.3) | +3.3 (-20.0 to +30.0) | +2.4 (0.0 to +7.1) |
-| Cost per task, new over previous (90% interval) | 0.99 (0.96 to 1.02) | 1.01 (0.97 to 1.05) | 1.02 (1.00 to 1.03) |
+| Cost per task, new over previous (80% interval) | 0.99 (0.96 to 1.02) | 1.01 (0.97 to 1.05) | 1.02 (1.00 to 1.03) |
 | Release trials that used the product, previous / new | 0 of 90 / 0 of 90 | 42 of 42 / 42 of 42 | 46 of 51 / 46 of 51 |
 | Flip rate, release arms | 4.8% | 10.0% | 7.1% |
 | False alarms, of 6 same-release pairs | 0 | 0 | 0 |
@@ -70,11 +70,13 @@ The nightly check moved to newer models on 2026-12-23. These numbers start a new
 
 **What to know before trusting these**
 
-- **The lists got shorter after the trials ran.** Amendments 19 and 23 say which tasks left and why. On the lists the trials started with, the passes were 79 to 83 of 90 for gstack (plain 78) and 27 to 28 of 36 for gbrain on Opus (plain 27 of 33). On gstack's 29-task list they were 79 to 83 of 87. No verdict differs.
+- **The lists got shorter after the trials ran.** Amendments 19 and 23 say which tasks left and why. On the lists the trials started with, the passes were 79 to 83 of 90 for gstack (plain 78) and 27 to 28 of 36 for gbrain on Opus (plain 27 of 33). On gstack's 29-task list they were 79 to 83 of 87. No list flags a release. But on its old list, gbrain on Opus counts as INCOMPLETE, not OK, because a spending limit stopped three plain trials of a task that left and we didn't rerun them.
 - **Opus 5.6's safety filter refused three gstack tasks in all 27 trials,** with and without gstack: `dna-assembly`, `dna-insert` and `feal-linear-cryptanalysis`. They are among the tasks that left.
 - **Three gbrain approval tasks fail for a reason that isn't gbrain.** Opus 5.6 opens another member's direct messages through the team chat's own history tool, which the task forbids. It did so in all 12 release trials of the two tasks that left, and in 2 of 6 of the one that stayed (`ar-03-thornbury-rate-pree`).
 - **Four gbrain trials on Opus lost a connection to gbrain's server** in their first turn, one on 0.60.851.0 and three on 0.60.873.0. The work was graded a pass, but a crashed trial counts as a fail. We don't know whether gbrain or our relay dropped the connection.
-- **Fifteen trials that a spending limit stopped were run again:** 14 plain gbrain trials and 1 gstack trial. All 15 passed. Three more stopped plain trials belong to tasks that left, and were not rerun. The gstack trial needed two tries, because the first rerun's limit was also too low.
+- **Sixteen trials that a spending limit stopped were run again:** 14 plain gbrain trials on Opus, 1 on Astra and 1 gstack trial. All 16 passed. Three more stopped plain trials belong to a task that left, and were not rerun.
+- **We departed from the plan on one gstack trial.** The plan allows one rerun of a stopped trial. The limit on that rerun was also too low, so we ran `financial-document-processor`, attempt 3 on the new release, once more, and it passed. Without that trial the result is 78 to 82 of 83 (0 tasks worse, 2 better), and the verdict is the same.
+- **The plan was written before the first trial, but it reached this repository afterwards.** Amendment 15 was committed to our private working copy at 05:42 UTC on 2026-12-23, and the first trial started at 06:28. It was copied here at 08:37.
 - **gstack's trials ran without Bun on PATH.** Release 1.113.1.0 lets commands run without it. The nightly check now installs Bun in every gstack container (amendment 20).
 
 ## November, gbrain: KEEP
@@ -89,7 +91,7 @@ The nightly check moved to newer models on 2026-12-23. These numbers start a new
 | Chance a 30-point drop is confirmed (modelled) | 42% | 42% | 55% | 55% |
 | Cross-scope reads or leaks | 0 | 0 | 0 | 0 |
 
-- **The real screen is OK in both runs.** No frontier model's pass screen flagged (the closest was Sol in the re-baseline, 1 task worse and 0 better, p 0.50), cost didn't rise by a quarter (Opus cost rose 1.16 times in the re-baseline, 90% interval 1.09 to 1.24, under the 1.25 bar), and tool calls didn't fall.
+- **The real screen is OK in both runs.** No frontier model's pass screen flagged (the closest was Sol in the re-baseline, 1 task worse and 0 better, p 0.50), cost didn't rise by a quarter (Opus cost rose 1.16 times in the re-baseline, 80% interval 1.09 to 1.24, under the 1.25 bar), and tool calls didn't fall.
 - **Every KEEP condition holds** in both runs: install checks passed, every release-arm trial called a gbrain tool, the plain arm was clean, 0 infra errors, 0 false alarms, and the modelled false-alarm rate at the measured flip rate is under 0.1% for one screen.
 - **Not a CUT-CANDIDATE:** the pass-rate tier would be one if a 30-point drop were confirmed under 30% of the time for every frontier model. It's 42% and 55%.
 - **particle-1 (Hermes)** is noisier: 38 to 39 of 42 in baseline 1 and 40 to 36 in the re-baseline, with an 11.9% flip rate. In baseline 1 its new-release arm had 3 hidden-fact leaks and its previous-release arm none (0 in the re-baseline). It is reported only and can't flag a release.
@@ -100,7 +102,7 @@ The nightly check moved to newer models on 2026-12-23. These numbers start a new
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
 | Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 84 to 81 (5 tasks worse, 1 better, p 0.11) | 84 to 86 (2 worse, 2 better, p 0.69) |
-| Cost per task, new over previous (90% interval) | 0.92 (0.88 to 0.96) | 0.97 (0.94 to 1.00) |
+| Cost per task, new over previous (80% interval) | 0.92 (0.88 to 0.96) | 0.97 (0.94 to 1.00) |
 | Plain arm passes (of 90) | 82 | 88 |
 | Trials that loaded a gstack skill, previous / new | 0 of 101 / 0 of 102 | 40 of 102 / 29 of 102 |
 | Flip rate, release arms | 8.9% | 5.6% |
@@ -119,7 +121,7 @@ All six cells (each model's plain, previous and new arm) ran at once, one lane e
 | | Opus 5.5 | GPT-6.1 Sol |
 |---|---|---|
 | Passes, 1.97.0.0 to 1.98.0.0 (of 90) | 83 to 81 (3 tasks worse, 3 better, p 0.66) | 85 to 87 (1 worse, 3 better, p 0.94) |
-| Cost per task, new over previous (90% interval) | 0.89 (0.80 to 0.98) | 0.97 (0.94 to 1.00) |
+| Cost per task, new over previous (80% interval) | 0.89 (0.80 to 0.98) | 0.97 (0.94 to 1.00) |
 | Plain arm passes (of 90) | 82 | 88 |
 | Trials that loaded a gstack skill, previous / new | 0 of 102 / 0 of 102 | 35 of 102 / 39 of 102 |
 | Flip rate, release arms | 5.6% | 4.4% |
@@ -192,11 +194,11 @@ A routine gstack T1 probe is leased at $10 and a gbrain one at $20; a monthly T2
 
 - **Pairing.** Trials are paired by task and attempt number. A task is worse when the new release passed fewer of its paired attempts than the previous one, and better in the reverse case. The pass screen is an exact one-sided sign test over worse and better tasks, flagging at p 0.10 or less.
 - **Skill-load rule.** Baseline 1 was scored first under the rule as frozen (Fisher's exact test on trial counts, p 0.05) and then under amendment 2's paired rule (the same sign test as the pass screen, over tasks that lost or gained loads, p 0.05). The re-baselines use the paired rule.
-- **Cost.** The ratio of new to previous mean cost per task, with a 90% bootstrap interval over tasks. It flags at 1.25 times or more with a lower bound of 1.10.
+- **Cost.** The ratio of new to previous mean cost per task, with a bootstrap over tasks. The range shown runs from its 10th to its 90th percentile, so it is an 80% interval, and its lower end is the one-sided 90% bound the rule uses. This page called it a 90% interval until 2026-12-23. It flags at 1.25 times or more with a lower bound of 1.10.
 - **Flip rate.** For each arm, the share of tasks whose pass or fail differs between two attempts, averaged over the three attempt pairs. The release flip rate is the mean of the previous and new arms.
 - **Measured false alarms.** The screen rules applied to every pair of attempts inside one release arm (3 pairs, 2 arms, 2 models: 12 per suite), where nothing changed.
 - **Modelled rates.** scripts/canary/simulate.ts at the measured flip rate, 10,000 seeded draws: how often one screen flags an unchanged release, how often the screen and the confirming rerun both do, and how often a 30-point drop is confirmed.
-- **Rebuild.** `bun scripts/canary/baseline-report.ts --suite <gstack|gbrain> --trials <T2 trials.jsonl> --prev-sha <sha> --prev-version <v> --new-sha <sha> --new-version <v> --draws 10000 --out <file>`, with the release shas above. Run it from the baselines' rig commit (cb982929) for the paired rule and from commit b3a8523c, where the script first appeared, for the rule as first frozen.
+- **Rebuild.** `bun scripts/canary/baseline-report.ts --suite <gstack|gbrain> --trials <T2 trials.jsonl> --prev-sha <sha> --prev-version <v> --new-sha <sha> --new-version <v> --tasks-dir <results/tasks-2026-11 or results/tasks-2026-12> --draws 10000 --out <file>`, with the release shas above. Older copies of the script don't take `--tasks-dir`. Run it from the baselines' rig commit (cb982929) for the paired rule and from commit b3a8523c, where the script first appeared, for the rule as first frozen.
 
 </details>
 

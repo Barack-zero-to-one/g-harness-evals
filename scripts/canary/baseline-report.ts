@@ -149,6 +149,7 @@ if (import.meta.main) {
   const suite = need('--suite') as Suite;
   if (suite !== 'gstack' && suite !== 'gbrain') { console.error('baseline-report: bad --suite'); process.exit(2); }
   const prereg = JSON.parse(readFileSync(flag('--prereg') ?? join(DIR, 'prereg-canary.json'), 'utf8')) as { thresholds: Thresholds };
+  if (argv.includes('--tasks')) { console.error('baseline-report: --tasks is gone; pass --tasks-dir <the folder that holds tasks-gstack.json and tasks-gbrain.json>'); process.exit(2); }
   const tasksDir = flag('--tasks-dir') ?? DIR;
   const tasks = JSON.parse(readFileSync(join(tasksDir, `tasks-${suite}.json`), 'utf8')) as TasksFile;
   const trialsPath = need('--trials');

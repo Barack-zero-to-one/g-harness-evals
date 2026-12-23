@@ -36,7 +36,10 @@ if (import.meta.main) {
   if (!tasksDir || !trials.length) { console.error('pass-intervals: --tasks-dir and --trials are required'); process.exit(2); }
   const rows = trials.flatMap((spec) => {
     const [suite, file] = spec.split('=') as [string, string];
-    return passIntervals(suite, readTrials([file]), JSON.parse(readFileSync(join(tasksDir, `tasks-${suite}.json`), 'utf8')) as TasksFile);
+    const got = passIntervals(suite, readTrials([file]), JSON.parse(readFileSync(join(tasksDir, `tasks-${suite}.json`), 'utf8')) as TasksFile);
+    const uneven = got.some((r) => !r.new.n || r.prev.n !== r.new.n || r.plain.n !== r.new.n || r.new_minus_prev.pairs !== r.new.n || r.new_minus_plain.pairs !== r.new.n);
+    if (!got.length || uneven) { console.error(`pass-intervals: ${file} has no scored ${suite} trials, or its arms don't hold the same tries`); process.exit(2); }
+    return got;
   });
   const text = JSON.stringify({ schema: 'canary-pass-intervals/1', ...OPTIONS, rows }, null, 2) + '\n';
   if (out) writeFileSync(out, text); else process.stdout.write(text);
