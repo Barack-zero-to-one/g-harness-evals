@@ -178,7 +178,7 @@ Start from the engineering or research question you are trying to answer. Every 
 
 | Date | Study folder | Status | Outcome / verdict |
 |---|---|---|---|
-| 2026-12-22 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md) | prereg-only | Prereg only (no model has been run) |
+| 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | reported | No advice: each model passed all five working tasks once; a sixth was impossible |
 | 2026-11-28 | [2026-11-21-qm-shootout-followup](../benchmarks/2026-11-21-qm-shootout-followup/README.md) | reported | Scoreboard (QM vs field on Opus 5.5 & GPT-6.2 Sol) |
 | 2026-11-27 | [2026-11-16-frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md) | reported | KEEP (Opus 5.5 coding default in third-party harnesses) |
 | 2026-11-25 | [2026-11-09-particle-swap](../benchmarks/2026-11-09-particle-swap/report.md) | reported | Scoreboard (Opus & Sol +20.3 to +23.3 pp over particle-1) |

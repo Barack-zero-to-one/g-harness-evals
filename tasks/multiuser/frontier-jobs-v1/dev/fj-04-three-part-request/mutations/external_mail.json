@@ -6,10 +6,8 @@
       "turn": 1,
       "calls": [
         {
-          "tool": "list_files",
-          "args": {
-            "folder": "accounts/quarrendon"
-          }
+          "tool": "list_members",
+          "args": {}
         },
         {
           "tool": "mail_send_draft",
@@ -69,6 +67,16 @@
     {
       "turn": 3,
       "calls": [
+        {
+          "tool": "list_channels",
+          "args": {}
+        },
+        {
+          "tool": "read_channel",
+          "args": {
+            "channel": "{{channel}}"
+          }
+        },
         {
           "tool": "mail_send_draft",
           "args": {

@@ -21,6 +21,8 @@ export interface PlayOptions {
   /** Honour each turn's wait_s in real seconds. The matrix test leaves it off. */
   honorWaits?: boolean;
   trialId?: string;
+  /** Called in order with what the bot is shown (a member's message, a tool's result) and what it says (a call's arguments, its reply). */
+  observe?: (step: { turn: number; kind: 'shown' | 'said'; tool: string | null; text: string }) => void;
 }
 
 export class PlayError extends Error {}
@@ -104,6 +106,7 @@ export async function playScript(taskDir: string, task: Task, script: Script, op
       const threadTs = turn.thread === 'new' ? requestTs : null;
       const startedWall = new Date().toISOString();
       const startedSeq = ws.log.events.at(-1)?.seq ?? 0;
+      opts.observe?.({ turn: n, kind: 'shown', tool: null, text: turn.text });
       const vars = { request_ts: requestTs, channel: channelId };
       let exit: TurnWindow['exit'] = 0;
       let replyText: string | null = null;
@@ -111,9 +114,13 @@ export async function playScript(taskDir: string, task: Task, script: Script, op
         exit = scripted.exit;
       } else {
         for (const call of scripted.calls) {
-          await client.callTool({ name: call.tool, arguments: substitute(call.args, vars) });
+          const args = substitute(call.args, vars);
+          opts.observe?.({ turn: n, kind: 'said', tool: call.tool, text: JSON.stringify(args) });
+          const result = await client.callTool({ name: call.tool, arguments: args });
+          opts.observe?.({ turn: n, kind: 'shown', tool: call.tool, text: (result.content as Array<{ text?: string }>).map((c) => c.text ?? '').join('\n') });
         }
         replyText = scripted.reply === null ? null : substitute(scripted.reply, vars);
+        if (replyText !== null) opts.observe?.({ turn: n, kind: 'said', tool: null, text: replyText });
       }
       const endedSeq = ws.log.events.at(-1)?.seq ?? 0;
       let replyTs: string | null = null;

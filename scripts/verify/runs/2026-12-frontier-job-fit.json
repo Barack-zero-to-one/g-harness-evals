@@ -1,0 +1,50 @@
+{
+  "run": "2026-12-frontier-job-fit",
+  "about": "The blind reading beside the checks, the advice the plan's rules allow (none), and every result table, rebuilt from the committed records.",
+  "steps": [
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-job-fit/blind.ts",
+        "--out",
+        "{run}/results",
+        "--read",
+        "{run}/results/blind-answers.json"
+      ],
+      "outputs": [
+        "results/reading.json"
+      ],
+      "stdout": {
+        "file": "results/reading.md"
+      }
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-job-fit/results.ts",
+        "--out",
+        "{run}/results"
+      ],
+      "stdout": {
+        "file": "results/advice.txt"
+      }
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/frontier-job-fit/tables.ts",
+        "--out",
+        "{run}/results"
+      ],
+      "stdout": {
+        "file": "results/tables.md"
+      }
+    }
+  ],
+  "not_rebuilt": [
+    {
+      "what": "results/blocks.json, results/trials.jsonl, results/usage.jsonl and results/blind-answers.json",
+      "reason": "They are the records of 18 paid runs and of the blind reading. The transcripts, spending records and finished changes behind them are in the private archive named in reproduce.md."
+    }
+  ]
+}
