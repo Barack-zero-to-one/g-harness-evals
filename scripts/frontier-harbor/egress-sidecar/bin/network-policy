@@ -48,6 +48,10 @@ nft_dns_rules() {
 
 setup_nftables() {
   port="$1"
+  # Ping leaves only in public mode; an allowlist or a closed network drops it with everything else that isn't TCP.
+  icmp=""
+  [ "$port" != "$BLOCK_PORT" ] || icmp="    ip protocol icmp accept
+    ip6 nexthdr icmpv6 accept"
   nft --file - <<EOF
 add table inet $NFTABLES_RULESET_NAME
 flush table inet $NFTABLES_RULESET_NAME
@@ -68,8 +72,7 @@ $(nft_dns_rules return)
     meta mark $GOST_MARK accept
     fib daddr type local accept
 $(nft_dns_rules accept)
-    ip protocol icmp accept
-    ip6 nexthdr icmpv6 accept
+$icmp
     meta l4proto != tcp reject
   }
 }

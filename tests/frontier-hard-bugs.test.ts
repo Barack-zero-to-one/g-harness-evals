@@ -285,3 +285,20 @@ print(json.dumps([closed({':8790': '200'}), closed({':8790': '503'}), closed({})
   expect(r.stderr.toString()).toBe('');
   expect(JSON.parse(r.stdout.toString())).toEqual([true, false, false, false, false]);
 });
+
+test('ping leaves the container only in public mode', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'policy-'));
+  const policy = readFileSync(join(REPO, 'scripts/frontier-harbor/egress-sidecar/bin/network-policy'), 'utf8').replaceAll('/opt/egress-sidecar', dir).replace('RELOAD_WAIT=2', 'RELOAD_WAIT=0');
+  writeFileSync(join(dir, 'policy'), policy);
+  writeFileSync(join(dir, 'nft'), `#!/bin/sh\n[ "$1" != --file ] || cat > ${dir}/rules\n`, { mode: 0o755 });
+  const rules = (...args: string[]) => {
+    expect(Bun.spawnSync(['sh', join(dir, 'policy'), ...args], { env: { ...process.env, PATH: dir + ':' + process.env.PATH } }).exitCode).toBe(0);
+    return readFileSync(join(dir, 'rules'), 'utf8');
+  };
+  for (const args of [['deny-all'], ['allow', '172.17.0.1']]) {
+    expect(rules(...args)).not.toContain('icmp');
+    expect(rules(...args)).toContain('meta l4proto != tcp reject');
+  }
+  expect(rules('allow-all')).toMatch(/ip protocol icmp accept\n\s+ip6 nexthdr icmpv6 accept\n\s+meta l4proto != tcp reject/);
+  rmSync(dir, { recursive: true });
+});
