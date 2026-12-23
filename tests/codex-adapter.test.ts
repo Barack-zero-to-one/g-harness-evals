@@ -32,6 +32,7 @@ const STUB = String.raw`#!/usr/bin/env bash
 # A stand-in for codex 0.165.0: --version, and "exec" / "exec resume <id>" printing the JSONL events the real CLI
 # prints (thread.started, turn.started, item.completed, turn.completed or turn.failed), scripted by markers in the prompt.
 if [ "$1" = --version ]; then if [ -n "$STUB_CODEX_VERSION" ]; then echo "codex-cli $STUB_CODEX_VERSION"; else echo "codex-cli 0.165.0"; fi; exit 0; fi
+if [ "$1" = debug ]; then printf '%s\n' "$STUB_CODEX_CATALOG"; exit 0; fi
 printf '%s\n' "$*" >> "$STUB_LOG"
 { if [ -n "$HE_MODEL_API_KEY" ]; then echo key=set; fi; echo "codex_home=$CODEX_HOME"; echo "cwd=$PWD"; } >> "$STUB_LOG.env"
 prompt=$(cat)
@@ -47,6 +48,9 @@ case "$prompt" in
   *'[stub:400]'*)
     ev '{"type":"turn.failed","error":{"message":"{\"error\":{\"kind\":\"invalid_request\",\"type\":\"invalid_request\",\"message\":\"metering proxy: gpt-x is not on this cell'"'"'s model allowlist\"}}"}}'
     exit 1 ;;
+  *'[stub:unknown-model]'*)
+    ev '{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Model metadata for '"\u0060"'gpt-x'"\u0060"' not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}'
+    ;;
   *'[stub:500]'*)
     ev '{"type":"error","message":"Reconnecting... 1/1 (We’re currently experiencing high demand, which may cause temporary errors.)"}'
     ev '{"type":"turn.failed","error":{"message":"We’re currently experiencing high demand, which may cause temporary errors."}}'
@@ -215,6 +219,7 @@ describe('codex adapter, process level (stub codex)', () => {
     ['[stub:conn]', 3, 'model error (the model endpoint is unreachable: Connection failed'],
     ['[stub:mcp]', 2, 'MCP transport error'],
     ['[stub:crash]', 2, 'harness error (codex exit 101)'],
+    ['[stub:unknown-model]', 2, "HE-ADAPTER-009 codex-cli 0.165.0 doesn't know gpt-6-luna and ran it on fallback settings"],
   ])('run maps %s to exit %d', (marker, code, detail) => {
     const t = trial(`hello ${marker}`);
     const r = run(t);
@@ -237,6 +242,27 @@ describe('codex adapter, process level (stub codex)', () => {
     expect(r.status, r.stderr).toBe(0);
     expect(readFileSync(t.stubLog + '.banked', 'utf8')).toBe('banked\n');
     expect(survivors()).toBe('');
+  });
+
+  test('a model newer than this Codex runs on a copy of the older model pin.json names, and any other model gets no list of its own', () => {
+    const old = { slug: 'gpt-6-astra', display_name: 'GPT-6-Astra', apply_patch_tool_type: 'freeform' };
+    expect(PIN.codex_config.behaves_as).toEqual({ 'gpt-6.3-astra': 'gpt-6-astra' });
+    const t = trial('Say hello.');
+    const r = run(t, { HE_MODEL_NAME: 'gpt-6.3-astra', STUB_CODEX_CATALOG: JSON.stringify({ models: [old, { slug: MODEL }] }) });
+    expect(r.status, r.stderr).toBe(0);
+    const path = join(t.state, 'codex/model-catalog.json');
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ models: [old, { slug: MODEL }, { ...old, slug: 'gpt-6.3-astra', display_name: 'gpt-6.3-astra' }] });
+    expect(readFileSync(join(t.state, 'codex/config.toml'), 'utf8')).toContain(`\nmodel_catalog_json = "${path}"\nmodel = "gpt-6.3-astra"\n`);
+    for (const models of [[{ slug: MODEL }], [old, { slug: 'gpt-6.3-astra' }]]) {
+      const bad = trial('Say hello.');
+      expect(run(bad, { HE_MODEL_NAME: 'gpt-6.3-astra', STUB_CODEX_CATALOG: JSON.stringify({ models }) }).status).toBe(2);
+      expect(readFileSync(join(bad.logs, 'adapter.log'), 'utf8')).toContain('HE-ADAPTER-009');
+      expect(stubCalls(bad)).toEqual([]);
+    }
+    const plain = trial('Say hello.');
+    expect(run(plain).status).toBe(0);
+    expect(existsSync(join(plain.state, 'codex/model-catalog.json'))).toBe(false);
+    expect(readFileSync(join(plain.state, 'codex/config.toml'), 'utf8')).not.toContain('model_catalog_json');
   });
 
   test('a codex-cli version other than pin.json is exit 2 before any turn', () => {

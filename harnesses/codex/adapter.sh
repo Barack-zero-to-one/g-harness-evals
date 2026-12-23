@@ -23,7 +23,7 @@
 #        sending request", the proxy unreachable after the retries), as Claude Code and Hermes
 #        map it; the interim "Reconnecting..." error events are ignored
 #   2    anything else: an rmcp transport error (a failed mcp_tool_call item or rmcp on
-#        stderr), a CLI version other than pin.json's, a crash, HE_MODEL_BASE_URL not ending
+#        stderr), a model this Codex doesn't know (HE-ADAPTER-009), a CLI version other than pin.json's, a crash, HE_MODEL_BASE_URL not ending
 #        in /openai
 set -euo pipefail
 
@@ -210,13 +210,31 @@ case "${HE_HARNESS_CONFIG:-default}" in
     ;;
 esac
 
+# A model newer than this Codex is missing from its built-in list of models, and Codex then runs it on fallback settings, which
+# change its system prompt and its tool settings. For a model named in pin.json codex_config.behaves_as, the adapter writes
+# Codex's own list plus a copy of the older model's entry under the new name, and points model_catalog_json at it.
+model_catalog=''
+behaves_as=$(jq -r --arg m "$HE_MODEL_NAME" '.codex_config.behaves_as[$m] // empty' "$harness_dir/pin.json")
+if [ -n "$behaves_as" ]; then
+  model_catalog="$CODEX_HOME/model-catalog.json"
+  if ! codex debug models --bundled 2>/dev/null | jq -ce --arg m "$HE_MODEL_NAME" --arg as "$behaves_as" '
+      (.models | map(select(.slug == $as))) as $old
+      | if ($old | length) != 1 or any(.models[]; .slug == $m) then error("catalog") else .models += [$old[0] + {slug: $m, display_name: $m}] end
+    ' > "$model_catalog"; then
+    log "HE-ADAPTER-009 codex-cli $version has no single $behaves_as entry to copy for $HE_MODEL_NAME, or already knows $HE_MODEL_NAME (pin.json codex_config.behaves_as)"
+    exit 2
+  fi
+  log "codex-cli $version doesn't know $HE_MODEL_NAME, so it runs on a copy of the $behaves_as settings ($model_catalog)"
+fi
+
 # config.toml from the template and pin.json codex_config: the cell model in every model key Codex reads, the proxy as the
 # only provider (base URL HE_MODEL_BASE_URL/v1, the per-trial token from HE_MODEL_API_KEY), low retry counts.
-jq -Rjs --slurpfile pin "$harness_dir/pin.json" --arg model "$HE_MODEL_NAME" --arg base "${HE_MODEL_BASE_URL%/}/v1" --arg mi "$model_instructions_file" '
+jq -Rjs --slurpfile pin "$harness_dir/pin.json" --arg model "$HE_MODEL_NAME" --arg base "${HE_MODEL_BASE_URL%/}/v1" --arg mi "$model_instructions_file" --arg mc "$model_catalog" '
   $pin[0].codex_config as $c
   | gsub("@MODEL@"; $model | tojson) | gsub("@BASE_URL@"; $base | tojson) | gsub("@EFFORT@"; $c.model_reasoning_effort | tojson)
   | gsub("@REQUEST_RETRIES@"; $c.request_max_retries | tostring) | gsub("@STREAM_RETRIES@"; $c.stream_max_retries | tostring)
   | if $mi == "" then . else sub("\nmodel = "; "\nmodel_instructions_file = " + ($mi | tojson) + "\nmodel = ") end
+  | if $mc == "" then . else sub("\nmodel = "; "\nmodel_catalog_json = " + ($mc | tojson) + "\nmodel = ") end
 ' "$harness_dir/config/config.toml" > "$CODEX_HOME/config.toml.tmp"
 # Install mode: the template without its web and plugin disables, plus the shell policy that keeps the token out of every shell.
 if [ "$install_mode" = 1 ]; then
@@ -889,7 +907,8 @@ JS
        failed: ($ev | map(select(.type == "turn.failed") | .error.message // "") | last),
        reply: ($items | map(select(.type == "agent_message") | .text) | last),
        mcp_transport_errors: ($items | map(select(.type == "mcp_tool_call" and ((.error.message // "") | test("Transport (send )?error|rmcp::transport")))) | length),
-       usage: ($ev | map(select(.type == "turn.completed") | .usage) | last)}' "$events")
+       usage: ($ev | map(select(.type == "turn.completed") | .usage) | last)}
+      + ($items | map(select(.type == "error") | .message // "" | select(startswith("Model metadata for "))) | if length > 0 then {unknown_model: first} else {} end)' "$events")
   if [ -n "$hook_heartbeat" ]; then
     hook_ran=$(( $(hook_runs) - hook_before ))
     status=$(printf '%s' "$status" | jq -c --argjson n "$hook_ran" '. + {gbrain_turn_hook_runs: $n}')
@@ -902,7 +921,9 @@ JS
     if [ -n "$thread" ]; then record_thread "$key" "$thread"; log "session $key -> thread $thread"; fi
   fi
   failed=$(printf '%s' "$status" | jq -r '.failed // empty')
-  if [ "$timed_out" -eq 1 ]; then turn_code=124; turn_detail="wall clock exceeded (${budget}s)"
+  unknown_model=$(printf '%s' "$status" | jq -r '.unknown_model // empty')
+  if [ -n "$unknown_model" ]; then turn_code=2; turn_detail="HE-ADAPTER-009 codex-cli $version doesn't know $HE_MODEL_NAME and ran it on fallback settings: $unknown_model"
+  elif [ "$timed_out" -eq 1 ]; then turn_code=124; turn_detail="wall clock exceeded (${budget}s)"
   elif [ "$stopped" -eq 1 ]; then turn_code=143; turn_detail="stopped by SIGTERM during the turn"
   elif [ "$(printf '%s' "$status" | jq -r '.mcp_transport_errors')" -gt 0 ] || grep -Eq 'rmcp::transport|Transport \[codex_rmcp_client' "$err"; then
     turn_code=2; turn_detail="MCP transport error"

@@ -48,6 +48,8 @@ class FakeEnv:
             return Res(agents.fs.PIN["harnesses"]["hermes"]["commit"])
         if "import anthropic" in command:
             return Res(agents.fs.PIN["harnesses"]["hermes"]["anthropic"]["version"])
+        if "CODEX_MODEL" in command:
+            return Res("CODEX_MODEL built-in")
         if "claude --version" in command:
             return Res(agents.fs.PIN["harnesses"]["claude-code"]["native_binary_sha256"] + " 2.1.312 (Claude Code)")
         if command == dl.WORK_HASH:

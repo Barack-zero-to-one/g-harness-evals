@@ -64,6 +64,63 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     expect((pi as any).harbor_kwargs).toMatchObject({ thinking: 'high', model_api: 'openai-responses' });
   });
 
+  // The commands run for real, against a stand-in codex that lists the models it is told to know.
+  test('Codex runs GPT-6.3 Astra on a copy of the GPT-6 Astra settings, and a trial stops when Codex does not know its model', () => {
+    const dir = join(tmp, 'codex-' + ++seq), bin = join(dir, 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'codex'), '#!/bin/sh\nif [ "$1" = debug ]; then cat "$CATALOG"; else cat "$OUTPUT"; fi\n');
+    chmodSync(join(bin, 'codex'), 0o755);
+    const old = { slug: 'gpt-6-astra', display_name: 'GPT-6-Astra', apply_patch_tool_type: 'freeform' };
+    writeFileSync(join(dir, 'old.json'), JSON.stringify({ models: [old] }));
+    writeFileSync(join(dir, 'new.json'), JSON.stringify({ models: [old, { slug: 'gpt-6.3-astra' }] }));
+    writeFileSync(join(dir, 'fine.txt'), '{"type":"turn.completed"}\n');
+    writeFileSync(join(dir, 'warned.txt'), '{"type":"item.completed","item":{"type":"error","message":"Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."}}\n');
+    const py = `
+import asyncio, json, os, subprocess, sys
+from pathlib import Path, PurePosixPath
+sys.path[:0] = ["tests/fixtures/frontier-delivery/stub", "scripts/frontier-harbor"]
+import agents
+d = Path(sys.argv[1])
+class Env:
+    def __init__(self, known, output): self.env = {"PATH": f"{d}/bin:" + os.environ["PATH"], "HOME": str(d), "CATALOG": f"{d}/{known}", "OUTPUT": f"{d}/{output}"}
+    async def exec(self, command, user=None, env=None, cwd=None, timeout_sec=None):
+        r = subprocess.run(["bash", "-c", command], env={**self.env, **(env or {})}, capture_output=True, text=True)
+        r.return_code = r.returncode
+        return r
+async def case(name, model, known, output):
+    a = agents.FrontierCodex(logs_dir=str(d / name / "agent"), model_name=model, broker_url="http://b", cell="c", attempt=1)
+    a._frontier_url, a._REMOTE_CODEX_HOME, a.environment_logs_dir = "http://p/s/openai", PurePosixPath(d / name / "home"), PurePosixPath(d)
+    a.LAUNCH_COMMAND = f"codex exec {{!r}} > {d}/codex.txt"
+    out = {"launched": False}
+    try:
+        await a._frontier_after_install(Env(known, output))
+        cfg = a._build_effective_config()
+        out.update(launched=True, settings=a._frontier_checks["codex_model_settings"], catalog=cfg.get("model_catalog_json"))
+        if out["catalog"]: out["models"] = json.loads(Path(out["catalog"]).read_text())["models"]
+        await a.run("hi", Env(known, output), None)
+        out["error"] = None
+    except RuntimeError as e:
+        out["error"] = str(e)
+    return out
+async def main():
+    print(json.dumps({
+        "copied": await case("copied", "openai/gpt-6.3-astra", "old.json", "fine.txt"),
+        "known": await case("known", "openai/gpt-6.3-astra", "new.json", "fine.txt"),
+        "warned": await case("warned", "openai/gpt-6.3-astra", "new.json", "warned.txt"),
+        "unknown": await case("unknown", "openai/gpt-6.2-sol", "old.json", "fine.txt"),
+    }))
+asyncio.run(main())
+`;
+    const r = spawnSync('python3', ['-c', py, dir], { cwd: ROOT, env: { PATH }, encoding: 'utf8' });
+    expect(r.stderr).toBe('');
+    const out = JSON.parse(r.stdout);
+    expect(out.copied).toMatchObject({ launched: true, error: null, settings: 'a copy of gpt-6-astra', models: [old, { ...old, slug: 'gpt-6.3-astra', display_name: 'gpt-6.3-astra' }] });
+    expect(out.known).toEqual({ launched: true, error: null, settings: 'built in', catalog: null });
+    expect(out.warned.error).toStartWith("HE-FRONTIER-019 Codex said it doesn't know openai:gpt-6.3-astra");
+    expect(out.unknown.launched).toBe(false);
+    expect(out.unknown.error).toStartWith("HE-FRONTIER-019 the installed Codex doesn't know gpt-6.2-sol (unknown)");
+  });
+
   test('refusals.ts detects OpenAI cyber_policy, content_filter, and refusal markers from proxy-usage.ndjson', () => {
     const root = join(tmp, 'refusals-' + ++seq);
     mkdirSync(join(root, 'trials', 'astra-codex', 'task-a', 'a1'), { recursive: true });
@@ -330,6 +387,8 @@ describe('openai:gpt-6.3-astra on the frontier Harbor path', () => {
     const qmOnly = readHostContainerInfra(qmOnlyDir, { requireQmCore: true });
     expect(qmOnly.oom_killed).toBeNull();
     expect(qmOnly.inspect_error).toContain('container-infra.json missing');
+    const warned = { ...h, cell: 'astra-codex', exception: 'RuntimeError', exception_text: "HE-FRONTIER-019 Codex said it doesn't know openai:gpt-6.3-astra\n  at run" };
+    expect(infraClass(warned, true, [{ ...housekeeping200, model: 'gpt-6.3-astra' }])).toBe('unknown_model');
   });
 
   test('egress.py _capture_container_infra writes host_cpus and inspect_error when compose discovery raises', () => {
