@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Labels set L for the skills-at-scale eval (internal-task plan, "Labels"; review F2 and F3), by running
-// scripts/skill-resolver/label-set.ts with two judges, GPT-6.3 Astra and Opus 5.5, over the 1,500-skill catalog.
+// scripts/skill-resolver/label-set.ts with two judges, GPT-6.3 Astra and Opus 5.6, over the 1,500-skill catalog.
 //
 //   bun scripts/skills-at-scale/label-l.ts --catalog <1,500-skill catalog dir> --set <setl-dev.jsonl> [--set <setl-test.jsonl>]
 //       --out <dir> [--lease-usd 120] [--run-id label-l-1] [--batch <dir>]
@@ -28,8 +28,7 @@ import { label } from '../skill-resolver/label-set.ts';
 import { batchCli } from './batch.ts';
 
 export const JUDGES = ['astra', 'opus'] as const;
-/** R160: GPT-6.3 Astra for new runs, where label-set.ts keeps #449's frozen GPT-6 Astra. */
-export const JUDGE_MODELS = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-5' } as const;
+export const JUDGE_MODELS = { astra: 'openai:gpt-6.3-astra', opus: 'anthropic:claude-opus-5-6' } as const;
 const ROOT = resolve(import.meta.dir, '..', '..');
 type Core = { no_skill_needed: boolean; acceptable: string[]; candidates: string[] };
 type SetRow = { id: string; kind: 'skill' | 'none'; target: string | null; request: string; half: string };

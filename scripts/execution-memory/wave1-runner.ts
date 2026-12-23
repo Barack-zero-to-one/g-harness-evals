@@ -8,7 +8,7 @@
  *   - Strict engineering-event/v1 parity (0 redactions, <=512 dictionary, main|check streams).
  *   - Pinned garrytan/gbrain#11746 commit 7da23de9c1c32cedbf4ab703bb055b8975416d87 /
  *     tree 31a1aedb90b93ede91770cd41220aa81c30d4703 verified via git rev-parse.
- *   - Multi-model support: anthropic:claude-opus-5-5, google:gemini-4-neon (24K cap +
+ *   - Multi-model support: anthropic:claude-opus-5-6, google:gemini-4-neon (24K cap +
  *     thoughtSignature echo), particle:particle-1, all metered through SQLite BudgetRun
  *     with 3-way $0.000000 billing reconciliation.
  *   - Timestamp-verified >=310s Anthropic cache cooldown between arms.
@@ -919,7 +919,7 @@ export async function runWave1Cli(argv: string[]): Promise<void> {
   const reps = (args.reps ?? '1')
     .split(',')
     .map((s) => Number(s.trim()));
-  const modelSpecs: ModelSpec[] = (args.models ?? 'anthropic:claude-opus-5-5')
+  const modelSpecs: ModelSpec[] = (args.models ?? 'anthropic:claude-opus-5-6')
     .split(',')
     .map((s) => parseModelSpec(s.trim()));
   const budgetUsd = Number(args['budget-usd'] ?? (mode === 'stage0-dev-v2' ? '24' : '150'));

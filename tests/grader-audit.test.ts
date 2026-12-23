@@ -7,7 +7,7 @@ import type { TrialRecord } from '../runner/contracts.ts';
 import type { Transport, WireRequest } from '../scripts/failure-mining/llm.ts';
 import { packTrialsDir } from '../scripts/archive/trials.ts';
 import {
-  assertPublic, ASTRA_63_FROM, auditPaths, AuditError, checkAudit, checkAuditDetailed, drawSample, isRecordedReaderAllowed, LeaseSpent, readerFor, ReaderFailed, renderMarkdown, requiredAuditProblems,
+  assertPublic, ASTRA_63_FROM, OPUS_56_FROM, auditPaths, AuditError, checkAudit, checkAuditDetailed, drawSample, isRecordedReaderAllowed, LeaseSpent, readerFor, ReaderFailed, renderMarkdown, requiredAuditProblems,
   runAudit, tally, workspaceText, type Audit, type AuditTrial,
 } from '../scripts/grader-audit.ts';
 
@@ -87,7 +87,7 @@ describe('sampling', () => {
 describe('readers', () => {
   test('a different family reads each run', () => {
     expect(readerFor('anthropic:claude-opus-5-5')).toBe('openai:gpt-6.3-astra');
-    expect(readerFor('openai:gpt-6.1-sol')).toBe('anthropic:claude-opus-5-5');
+    expect(readerFor('openai:gpt-6.1-sol')).toBe('anthropic:claude-opus-5-6');
     expect(readerFor('particle:particle-1')).toBe('openai:gpt-6.3-astra');
   });
   test('new runs (>= 2026-12-11 or undated) strictly require gpt-6.3-astra; pre-2026-12-11 committed runs allow earlier Astra revisions', () => {
@@ -100,6 +100,14 @@ describe('readers', () => {
     expect(isRecordedReaderAllowed('undated-run', 'anthropic:claude-opus-5-5', 'openai:gpt-6.2-astra')).toBe(false);
     expect(isRecordedReaderAllowed('2026-11-14-v02-gstack-frontier', 'openai:gpt-6.2-sol', 'openai:gpt-6-astra')).toBe(false);
     expect(isRecordedReaderAllowed('2026-11-14-v02-gstack-frontier', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-5')).toBe(true);
+  });
+  test('runs dated from 2026-12-23 (or undated) need Claude Opus 5.6 for GPT trials; earlier committed audits keep Claude Opus 5.5', () => {
+    expect(OPUS_56_FROM).toBe('2026-12-23');
+    expect(isRecordedReaderAllowed('2026-12-22-old-run', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-5')).toBe(true);
+    expect(isRecordedReaderAllowed('2026-12-23-new-run', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-5')).toBe(false);
+    expect(isRecordedReaderAllowed('undated-run', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-5')).toBe(false);
+    expect(isRecordedReaderAllowed('2026-12-23-new-run', 'openai:gpt-6.2-sol', 'anthropic:claude-opus-5-6')).toBe(true);
+    expect(isRecordedReaderAllowed('2026-12-22-old-run', 'anthropic:claude-opus-5-6', 'anthropic:claude-opus-5-5')).toBe(false);
   });
   test('a trial with no model is refused', () => {
     expect(() => readerFor(null)).toThrow(AuditError);
@@ -162,7 +170,7 @@ describe('the audit', () => {
     for (const t of audit.trials) {
       const w = byTrial.get(t.trial_id)!;
       expect(w.provider).toBe(t.trial_id.includes('-sol-') ? 'anthropic' : 'openai');
-      expect((w.body as any).model).toBe(t.trial_id.includes('-sol-') ? 'claude-opus-5-5' : 'gpt-6.3-astra');
+      expect((w.body as any).model).toBe(t.trial_id.includes('-sol-') ? 'claude-opus-5-6' : 'gpt-6.3-astra');
       const p = packetOf(w);
       expect(p.layer1).toBeUndefined();
       expect(p.packet_sha256).toBeUndefined();

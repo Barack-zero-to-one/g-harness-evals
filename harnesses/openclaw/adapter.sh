@@ -68,7 +68,7 @@ he_turn_wait() {
 : "${HE_MODEL_BASE_URL:?HE_MODEL_BASE_URL must be set}"
 # Install mode (below) reads the token from HE_MODEL_API_KEY_FILE instead, so it does not need this variable.
 [ "${HE_INSTALL_MODE:-}" = 1 ] || : "${HE_MODEL_API_KEY:?HE_MODEL_API_KEY must be set}"
-: "${HE_MODEL_NAME:=claude-sonnet-5-5}"
+: "${HE_MODEL_NAME:=claude-sonnet-5-6}"
 export HE_MODEL_NAME
 : "${HE_TIME_BUDGET_S:=300}"
 : "${HE_TRIAL_ID:=unknown}"

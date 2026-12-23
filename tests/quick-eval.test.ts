@@ -352,7 +352,7 @@ HTTP_CODE="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "\${ANTHROPIC_BASE_
   -H "content-type: application/json" \\
   -H "x-api-key: \${ANTHROPIC_API_KEY}" \\
   -H "anthropic-version: 2023-06-01" \\
-  -d '{"model":"claude-opus-5-5","max_tokens":256,"messages":[{"role":"user","content":"Turn 1 custom adapter"}]}')"
+  -d '{"model":"claude-opus-5-6","max_tokens":256,"messages":[{"role":"user","content":"Turn 1 custom adapter"}]}')"
 
 if [ "$HTTP_CODE" != "200" ]; then
   echo "proxy returned HTTP $HTTP_CODE" >&2

@@ -16,6 +16,13 @@
       "source_url": "https://platform.claude.com/docs/en/build-with-claude/effort",
       "source_date": "2026-12-22"
     },
+    "anthropic:claude-sonnet-5-6": {
+      "levels": ["low", "medium", "high", "xhigh", "max"],
+      "default": "medium",
+      "field": "output_config.effort, with thinking adaptive (always on)",
+      "source_url": "https://platform.claude.com/docs/en/build-with-claude/effort",
+      "source_date": "2026-12-23"
+    },
     "anthropic:claude-fable-5-2": {
       "levels": ["low", "medium", "high", "xhigh", "max"],
       "default": "high",

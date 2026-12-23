@@ -4,7 +4,7 @@
  *
  * Supports the R54 frontier roster through runner/ledger/budget-ledger.ts with
  * exact priceRequest() + usageCost() 3-way $0.000000 reconciliation:
- *   - anthropic:claude-opus-5-5 (Messages API + ephemeral prompt caching)
+ *   - anthropic:claude-opus-5-6 and anthropic:claude-opus-5-5 (Messages API + ephemeral prompt caching)
  *   - google:gemini-4-neon (GenerateContent API + explicit 24K maxOutputTokens cap + thoughtSignature echo)
  *   - particle:particle-1 (OpenAI-compatible Chat Completions API)
  */
@@ -25,13 +25,14 @@ import type { ApiCallReceipt } from './live-runner.ts';
 export type SupportedProvider = 'anthropic' | 'google' | 'particle';
 
 export interface ModelSpec {
-  id: string; // e.g. "anthropic:claude-opus-5-5"
+  id: string; // e.g. "anthropic:claude-opus-5-6"
   provider: SupportedProvider;
   model: string;
   maxOutputTokensCap: number;
 }
 
 export const WAVE1_R54_MODELS: readonly ModelSpec[] = [
+  { id: 'anthropic:claude-opus-5-6', provider: 'anthropic', model: 'claude-opus-5-6', maxOutputTokensCap: 16_384 },
   { id: 'anthropic:claude-opus-5-5', provider: 'anthropic', model: 'claude-opus-5-5', maxOutputTokensCap: 16_384 },
   { id: 'google:gemini-4-neon', provider: 'google', model: 'gemini-4-neon', maxOutputTokensCap: 24_576 },
   { id: 'particle:particle-1', provider: 'particle', model: 'particle-1', maxOutputTokensCap: 8192 },

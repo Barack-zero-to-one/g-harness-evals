@@ -28,7 +28,7 @@ import {
 } from '../../runner/proxy/metering-proxy.ts';
 import { isCapRefusal } from '../../runner/trial/proxy.ts';
 
-export const DEFAULT_QUICK_EVAL_MODEL = 'anthropic:claude-opus-5-5';
+export const DEFAULT_QUICK_EVAL_MODEL = 'anthropic:claude-opus-5-6';
 export const DEFAULT_LIVE_MAX_OUTPUT_TOKENS = 128_000;
 export const DEFAULT_MOCK_MAX_OUTPUT_TOKENS = 4096;
 export const DEFAULT_MAX_OUTPUT_TOKENS = DEFAULT_LIVE_MAX_OUTPUT_TOKENS;
@@ -330,7 +330,7 @@ export function validateCanonicalModel(canonicalModel: string): { ok: boolean; e
   if (!prov) {
     return {
       ok: false,
-      error: `model "${canonicalModel}" must use a supported quick-eval provider prefix (${SUPPORTED_PROVIDERS.join(', ')}; for example anthropic:claude-opus-5-5, openai:gpt-6.2-sol, google:gemini-4-neon, xai:grok-4.7, or openrouter:meta/muse-spark-1.3)`,
+      error: `model "${canonicalModel}" must use a supported quick-eval provider prefix (${SUPPORTED_PROVIDERS.join(', ')}; for example anthropic:claude-opus-5-6, openai:gpt-6.2-sol, google:gemini-4-neon, xai:grok-4.7, or openrouter:meta/muse-spark-1.3)`,
     };
   }
   const priced = canonicalLookup(canonicalModel);

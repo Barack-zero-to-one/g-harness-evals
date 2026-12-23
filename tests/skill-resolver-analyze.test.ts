@@ -119,6 +119,13 @@ describe('skill-resolver analysis on synthetic results', () => {
     expect(g.primary.n_pairs).toBe(49);
     expect(g.primary.excluded.no_skill_needed).toBe(30);
     expect(g.panel_labels!.n_pairs).toBe(59);
+
+    const named = (file: string, seat: string, model: (i: number) => string) => { const out = file.replace('.jsonl', '-named.jsonl'); writeFileSync(out, readFileSync(file, 'utf8').trim().split('\n').map((l, i) => JSON.stringify({ ...JSON.parse(l), judge_models: { [seat]: model(i) } })).join('\n') + '\n'); return out; };
+    const N = loadLabels([['P', named(labels, 'opus', () => 'anthropic:claude-opus-5-6')]], [['P', f.requests]], [], [['P', named(astra, 'astra', () => 'openai:gpt-6.3-astra')]]);
+    const n = analyze({ trials: loadTrials(f.dir), labels: N, reachable: JSON.parse(readFileSync(f.reachable, 'utf8')), setT: f.setT, judgeCheck: null });
+    expect(n.judge.label_source).toEqual({ 'anthropic cells': 'openai:gpt-6.3-astra', 'openai cells': 'anthropic:claude-opus-5-6' });
+    const mixed = named(astra, 'astra', (i) => (i ? 'openai:gpt-6.3-astra' : 'openai:gpt-6-astra'));
+    expect(() => loadLabels([['P', labels]], [['P', f.requests]], [], [['P', mixed]])).toThrow('HE-SKILLS-006');
   });
 
   test('R78: the claim is met only on cross-family labels with their own judge check; panel labels and a panel check cannot stand in', () => {

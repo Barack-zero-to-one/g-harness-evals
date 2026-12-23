@@ -412,6 +412,8 @@ describe('gskills-eval 4-bucket / 4-axis suite', () => {
     expect(gModels.maxTokens).toBe(24576);
     const a = buildPiModelsConfig('anthropic:claude-opus-5-5', 'http://127.0.0.1:9000/s0', 24576);
     expect((a.json.providers as any).anthropic.modelOverrides['claude-opus-5-5'].maxTokens).toBe(10240);
+    const b = buildPiModelsConfig('anthropic:claude-opus-5-6', 'http://127.0.0.1:9000/s0', 24576);
+    expect((b.json.providers as any).anthropic.models).toEqual([expect.objectContaining({ id: 'claude-opus-5-6', maxTokens: 10240 })]);
   });
 
   test('pi-extension registers before_agent_start handler cleanly', async () => {

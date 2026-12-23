@@ -6,8 +6,8 @@
 // third-model-label.ts's (not exported there).
 //
 // Request settings (pinned):
-// - Claude Opus 5.5: no temperature or thinking field, output_config.effort low, tool_choice auto, the submit tool
-//   strict, max_tokens 8000, cache breakpoints on each prompt block (CREW.md "Opus 5.5 judge settings", internal-task).
+// - Claude Opus 5.6: no temperature or thinking field, output_config.effort low, tool_choice auto, the submit tool
+//   strict, max_tokens 8000, cache breakpoints on each prompt block (CREW.md, Opus judge settings, internal-task).
 // - GPT-6.3 Astra: Responses, store false, encrypted reasoning carried, reasoning effort low, strict function tools,
 //   tool_choice auto, max_output_tokens 8000, a prompt_cache_key per fixed prefix.
 // - Grok 4.7 (xAI, 4th panel family under R131/R138 HA217 B1): Responses, store false, encrypted reasoning carried,
@@ -38,11 +38,11 @@ export function parseModel(id: string): Model {
 export const family = (id: string) => (id.startsWith('particle') || id.includes('particle-1') ? 'particle' : id.split(':')[0]!);
 
 export const ASTRA = 'openai:gpt-6.3-astra';
-export const OPUS = 'anthropic:claude-opus-5-5';
+export const OPUS = 'anthropic:claude-opus-5-6';
 export const NEON = 'google:gemini-4-neon';
 export const CARBON = 'google:gemini-4-carbon';
 export const GROK = 'xai:grok-4.7';
-/** The other frontier family for a model under test: Opus 5.5 for GPT cells, Astra for the rest. The clean-PR
+/** The other frontier family for a model under test: Opus 5.6 for GPT cells, Astra for the rest. The clean-PR
  *  adjudicator uses it, and the pilot's matching judge did. */
 export const crossFamilyFor = (modelUnderTest: string) => (family(modelUnderTest) === 'openai' ? OPUS : ASTRA);
 /** The counted matching judge: Gemini 4 Neon for every cell. Told arms call gstack /review's second-model reader (Codex

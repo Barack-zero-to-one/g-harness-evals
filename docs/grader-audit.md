@@ -17,7 +17,7 @@ bun scripts/grader-audit.ts --run docs/benchmarks/<run> --lease-usd 30
 ## How it decides
 
 - **Which trials.** A failed trial is one the report counts as failed: scored (not a model, infrastructure or exam error) and not a clean pass. Failed trials with no event log or no failed check, such as a harness crash, are counted in the table but not read. Up to 10 of the rest are drawn per arm, ordered by a hash of the run folder's name and the trial id, so anyone gets the same draw. You can raise the count with `--per-arm`, never lower it.
-- **Who reads.** Trials run on a Claude model are read by GPT-6.3 Astra (committed runs dated before 2026-12-11 used earlier Astra revisions). Trials run on a GPT model are read by Claude Opus 5.5. Any other family is read by GPT-6.3 Astra. The reader never grades its own family.
+- **Who reads.** Trials run on a Claude model are read by GPT-6.3 Astra (committed runs dated before 2026-12-11 used earlier Astra revisions). Trials run on a GPT model are read by Claude Opus 5.6 (committed runs dated before 2026-12-23 used Claude Opus 5.5). Any other family is read by GPT-6.3 Astra. The reader never grades its own family.
 - **What it sees.** The prompt the bot was given on turn 1 (its standing rules and the first request), every request and reply, every world event (with the messages the test runner posted for the bot marked), each failed check with the grader's evidence and the task file's definition, and the run's workspace: every member, every channel with its members, and every file with who can read it, from the dev and shared part of the world that the audited trials ran on. It must quote the trial to back its answer; an answer whose quote isn't in the trial is sent back once.
 - **When an arm fails.** At least 3 sampled trials flagged as grader mistakes or broken tasks, and more than 20% of the arm's sample. Any sampled trial that got no valid answer also fails the arm. You can lower the 20% with `--max-share`, never raise it.
 - **Flagged more than once.** A task and check flagged in two or more trials anywhere in the run is listed at the top for a person to read. A broken check usually fails every arm that meets it.
@@ -56,4 +56,5 @@ Every run folder dated 2026-11-12 or later, once it has `results/trials.jsonl` a
 
 ## Changelog
 
+- 2026-12-23: Updated the reader of GPT trials for new runs (`2026-12-23` and later) from Claude Opus 5.5 to Claude Opus 5.6 (`anthropic:claude-opus-5-6`). Committed audits of earlier runs stay valid with their recorded reader.
 - 2026-12-11: Updated the OpenAI reader for new runs (`2026-12-11` and later) from GPT-6 Astra to GPT-6.3 Astra (`openai:gpt-6.3-astra`). Committed pre-`2026-12-11` audits remain valid under earlier Astra revisions and retain their committed answers on override-only reruns.

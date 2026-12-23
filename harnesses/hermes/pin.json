@@ -11,10 +11,10 @@
   },
   "install": "git clone --branch v2026.9.24 <repo> /opt/harness/src && uv venv /opt/harness/venv && uv pip install '/opt/harness/src[anthropic,mcp]'",
   "entry": "/opt/harness/adapter.sh run | serve",
-  "turn_command": "hermes chat --query-file /workspace/instruction.md --oneshot --provider anthropic --model claude-sonnet-5-5",
+  "turn_command": "hermes chat --query-file /workspace/instruction.md --oneshot --provider anthropic --model claude-sonnet-5-6",
   "model": {
     "provider": "anthropic",
-    "model": "claude-sonnet-5-5",
+    "model": "claude-sonnet-5-6",
     "api": "anthropic-messages",
     "base_url_env": "ANTHROPIC_BASE_URL (set from HE_MODEL_BASE_URL)",
     "api_key_env": "ANTHROPIC_API_KEY (set from HE_MODEL_API_KEY)",
@@ -108,7 +108,7 @@
   "topology": "in-container",
   "terminal_backend": "local",
   "multi_user_mode": "CLI with one named session per conversation (dm:<member>, channel:<id>) in one HERMES_HOME; the gateway and its per-user sessions are not used",
-  "serve_turn_command": "hermes chat --query-file <log>/turns/turn-NNNN.prompt.md --continue <key> --create-if-missing --oneshot --quiet --format stream-json --provider anthropic --model claude-sonnet-5-5 --run-budget <budget>",
+  "serve_turn_command": "hermes chat --query-file <log>/turns/turn-NNNN.prompt.md --continue <key> --create-if-missing --oneshot --quiet --format stream-json --provider anthropic --model claude-sonnet-5-6 --run-budget <budget>",
   "serve": {
     "session_key": "dm:<member> | channel:<id> (session title; hermes chat -c <title> --create-if-missing); :t<thread_ts> appended when TurnRequest.thread_ts is set (a task turn with thread = \"new\" opens a new session in the same conversation)",
     "session_store": "/harness-state/hermes/state.db and sessions/",

@@ -19,13 +19,13 @@
   "model_cursor": {
     "transport": "cursor-backend: every model call goes from the CLI to Cursor's backend with CURSOR_API_KEY (agent --help, --api-key: 'can also use CURSOR_API_KEY env var'); the CLI's default endpoint is https://api2.cursor.sh (agent --help, -e/--endpoint). There is no metering-proxy route, no proxy slot and no ledger reservation for a Cursor cell (an approved exception to methodology item 3; cost comes from Cursor's usage export, harnesses/cursor/README.md)",
     "proxy_routes": [],
-    "cell_model": "anthropic:claude-opus-5-5",
-    "model_id": "claude-opus-5-5",
-    "model_id_source": "https://cursor.com/docs/models-and-pricing, row Claude Opus 5.5, whose fast variant is named claude-opus-5-5-fast; the CLI's own model list (agent models, --list-models) needs the key and was not read",
-    "turn_model": "claude-opus-5-5[effort=high,fast=false]",
+    "cell_model": "anthropic:claude-opus-5-6",
+    "model_id": "claude-opus-5-6",
+    "model_id_source": "https://cursor.com/docs/models/claude-opus-5-6, read 2026-12-23, whose fast variant is named claude-opus-5-6-fast; the CLI's own model list (agent models, --list-models) needs the key and was not read",
+    "turn_model": "claude-opus-5-6[effort=high,fast=false]",
     "turn_model_note": "the bracket override syntax and its effort and fast keys are agent --help's own example ('claude-opus-4-8[context=1m,effort=high,fast=false]'): effort high as the brief for new harnesses asks, fast mode off so the priced model is the standard one; not run against the backend",
-    "init_model_name": "Claude Opus 5.5",
-    "init_model_name_source": "the stream-json system init record's model field is the model's display name (https://cursor.com/docs/cli/reference/output-format, \"model\": \"<model display name>\"); Claude Opus 5.5 is the display name on https://cursor.com/docs/models-and-pricing. The adapter requires an exact, case-insensitive match, so a different display name fails the turn (exit 2) until a dated amendment records the one the first keyed smoke printed",
+    "init_model_name": "Claude Opus 5.6",
+    "init_model_name_source": "the stream-json system init record's model field is the model's display name (https://cursor.com/docs/cli/reference/output-format, \"model\": \"<model display name>\"); Claude Opus 5.6 is the display name on https://cursor.com/docs/models/claude-opus-5-6 (read 2026-12-23). The adapter requires an exact, case-insensitive match, so a different display name fails the turn (exit 2) until a dated amendment records the one the first keyed smoke printed",
     "key_env": "CURSOR_API_KEY",
     "egress_hosts": [
       "api2.cursor.sh",
@@ -38,9 +38,9 @@
       "agentn.global.api5.cursor.sh"
     ],
     "egress_hosts_source": "api2.cursor.sh: the CLI's default endpoint (agent --help) and 'used for most API requests'; api5.cursor.sh and its six agent subdomains: 'used for Cursor's agent requests' and the network access layer (https://cursor.com/docs/enterprise/network-configuration). Every other host is denied and logged, including the hosts that page lists for Tab (api3, api4, *.gcpp.cursor.sh), codebase search (repo42.cursor.sh) and client updates (downloads.cursor.com). Which allowed hosts the CLI uses is first observed in the keyed smoke's egress.ndjson",
-    "other_routes": "none: anthropic:<other model>, openai:*, particle:* and openrouter:* cells are refused (HE-CURSOR-001); the harness is evaluated on Opus 5.5 only"
+    "other_routes": "none: anthropic:<other model>, openai:*, particle:* and openrouter:* cells are refused (HE-CURSOR-001); the harness is evaluated on Opus 5.6 only"
   },
-  "turn_command": "agent -p --output-format stream-json --force --trust --approve-mcps --workspace /workspace --model 'claude-opus-5-5[effort=high,fast=false]' --disable-auto-update [--resume <chat id>] -- <prompt>",
+  "turn_command": "agent -p --output-format stream-json --force --trust --approve-mcps --workspace /workspace --model 'claude-opus-5-6[effort=high,fast=false]' --disable-auto-update [--resume <chat id>] -- <prompt>",
   "turn_command_sources": "-p, --output-format stream-json, --force, --trust, --approve-mcps, --workspace, --model, --resume: agent --help (harnesses/cursor/cli-help.txt) and https://cursor.com/docs/cli/reference/parameters. --disable-auto-update is not in agent --help at this version; it is documented in the CLI changelog (https://cursor.com/docs/cli/changelog, January 2026: '--disable-auto-update turns background updates off'), and the keyless install check shows this build accepts it (the CLI runs to its first connection instead of refusing the option)",
   "serve_turn_command": "the turn_command with --resume <chat id> once the conversation has one, under setsid with the adapter's own wall clock (budget, then SIGTERM to the session and SIGKILL 5 s later); stdout and stderr go through redact.cjs (the literal CURSOR_API_KEY value replaced) into <log>/turns/turn-NNNN.cursor.jsonl and .stderr.log",
   "state_paths": "/harness-state is HOME and holds everything the CLI writes. Seen in the keyless run: .cursor/cli-config.json (harnesses/cursor/cli-config.observed.json) and .cache/cursor-compile-cache/. The adapter adds .cursor/mcp.json, .cursor/hooks.json, cursor-chats.json and tmp/",

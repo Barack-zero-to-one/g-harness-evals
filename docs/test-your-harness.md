@@ -62,7 +62,7 @@ Every task in [scripts/quick-eval/pack.ts](../scripts/quick-eval/pack.ts) comes 
 | `QUICK_EVAL_PROMPT_FILE` | Path to `prompt.md` with the task instructions |
 | `QUICK_EVAL_TASK_FILE` | Path to `task.json` with task metadata (`id`, `category`, `gradingMode`) |
 | `QUICK_EVAL_OUTPUT_FILE` | Path where review adapters write structured findings JSON (`{ "findings": [...] }`) |
-| `QUICK_EVAL_MODEL` / `QUICK_EVAL_MODEL_ID` | Canonical model ID (default: `anthropic:claude-opus-5-5`) and provider-stripped ID (`claude-opus-5-5`, also exported as `ANTHROPIC_MODEL` / `OPENAI_MODEL` / `GEMINI_MODEL`) |
+| `QUICK_EVAL_MODEL` / `QUICK_EVAL_MODEL_ID` | Canonical model ID (default: `anthropic:claude-opus-5-6`) and provider-stripped ID (`claude-opus-5-6`, also exported as `ANTHROPIC_MODEL` / `OPENAI_MODEL` / `GEMINI_MODEL`) |
 | `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, `GEMINI_BASE_URL` | Per-task local metering proxy endpoints |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` | Random per-task slot token (never your real provider key) |
 | `TZ` | Pinned to `UTC` |

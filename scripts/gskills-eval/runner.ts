@@ -55,11 +55,12 @@ import {
   materializeTaskWorkspace,
   runSeparateVerifier,
 } from './verifier.ts';
+import { piAnthropicModel } from '../ideal-harness/pi-models.ts';
 
 export const REPO_ROOT = resolve(import.meta.dir, '../..');
 export const DEFAULT_PI_IMAGE = 'harness-eval/pi:dev';
 export const DEFAULT_CAP_USD = 15.0;
-export const DEFAULT_MODELS = ['anthropic:claude-opus-5-5', 'google:gemini-4-neon'] as const;
+export const DEFAULT_MODELS = ['anthropic:claude-opus-5-6', 'google:gemini-4-neon'] as const;
 export const DEFAULT_ARMS = ['plain', 'gskills'] as const;
 const VALID_ARMS = new Set<string>(DEFAULT_ARMS);
 
@@ -149,12 +150,7 @@ export function buildPiModelsConfig(
           anthropic: {
             baseUrl: proxyBaseUrl + '/anthropic',
             apiKey: '$HE_MODEL_API_KEY',
-            modelOverrides: {
-              [model]: {
-                maxTokens: Math.min(maxTokens, 10_240),
-                compat: { supportsMidConvoEffort: false },
-              },
-            },
+            ...piAnthropicModel(model, Math.min(maxTokens, 10_240)),
           },
         },
       },

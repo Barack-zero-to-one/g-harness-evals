@@ -11,7 +11,7 @@
   "cells": [
     {
       "id": "cursor-opus",
-      "model": "anthropic:claude-opus-5-5",
+      "model": "anthropic:claude-opus-5-6",
       "harness": "cursor",
       "attempts": 1,
       "tasks": {

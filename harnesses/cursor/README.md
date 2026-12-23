@@ -1,12 +1,12 @@
 # Cursor CLI harness
 
-**The Cursor Agent CLI (`agent`) `2026.11.05-86047df`, on Claude Opus 5.5 only, with no metering proxy.** Cursor has no bring-your-own-key for the CLI: every model call goes to Cursor's backend with `CURSOR_API_KEY`. So this harness is an approved exception to methodology item 3. Its cost comes from Cursor's usage export, not from our ledger.
+**The Cursor Agent CLI (`agent`) `2026.11.05-86047df`, on Claude Opus 5.6 only, with no metering proxy.** Cursor has no bring-your-own-key for the CLI: every model call goes to Cursor's backend with `CURSOR_API_KEY`. So this harness is an approved exception to methodology item 3. Its cost comes from Cursor's usage export, not from our ledger.
 
 **Every Cursor-specific detail here comes from public sources only** (see [Clean-room rebuild](#clean-room-rebuild-2026-11-09) below). Nothing comes from the CLI's JavaScript.
 
 - **Install.** The linux-x64 package from `downloads.cursor.com`, pinned by sha256 in [pin.json](pin.json) and the [Dockerfile](Dockerfile), unpacked under `/opt/harness` on `node:24-bookworm-slim`. The install script at `cursor.com/install` changes per release, so its steps are reproduced at the pinned URL instead of piping it into bash. The build checks the package and launcher sha256 and `agent --version`.
 - **Plan tier.** Premium: the plan that adds third-party models at API list price ([Models & Pricing](https://cursor.com/docs/models-and-pricing)).
-- **Model.** Cells must be `anthropic:claude-opus-5-5`. The CLI gets `--model 'claude-opus-5-5[effort=high,fast=false]'`. Any other model is refused at plan, preflight, run and in the adapter (HE-CURSOR-001).
+- **Model.** Cells must be `anthropic:claude-opus-5-6`. The CLI gets `--model 'claude-opus-5-6[effort=high,fast=false]'`. Any other model is refused at plan, preflight, run and in the adapter (HE-CURSOR-001).
 - **Effort: high.** Set through the bracket override that `agent --help` documents, as the brief for new harnesses asks. Other harnesses here run medium, so compare across harnesses with that in mind. Fast mode is off, so the priced model is the standard one.
 
 ## How a turn runs
@@ -14,7 +14,7 @@
 - **`run`** is one turn: `agent -p --output-format stream-json --force --trust --approve-mcps --workspace /workspace --model <turn model> --disable-auto-update -- <prompt>`.
 - **`serve`** runs the same command per `TurnRequest`. The first turn of a conversation (`dm:<member>`, `channel:<id>`, plus `:t<thread_ts>`) starts a chat; later turns pass `--resume <chat id>` from `/harness-state/cursor-chats.json`.
 - **The reply** is the `result` field of the stream's success `result` record.
-- **Exit mapping.** 0: a success result and an init record whose model is `Claude Opus 5.5` (the display name, exact match). 124: over the turn budget. 3: no result and "Failed to reach the Cursor API" on stderr. 2: anything else, any other backend error included.
+- **Exit mapping.** 0: a success result and an init record whose model is `Claude Opus 5.6` (the display name, exact match). 124: over the turn budget. 3: no result and "Failed to reach the Cursor API" on stderr. 2: anything else, any other backend error included.
 - **Logs.** Each turn's stream-json goes to `turns/turn-NNNN.cursor.jsonl` and its stderr to `.stderr.log`. `.status.json` counts tool calls. **Tokens: unavailable.** The documented stream-json records carry no token counts, so `usage` is null.
 - **MCP.** `world` (and `gbrain` when set) go into `$HOME/.cursor/mcp.json` (mode 0600) with the bot token as a bearer. The adapter checks `tools/list` before ready.
 - **Config.** [config/cli-config.json](config/cli-config.json) goes to `$HOME/.cursor/cli-config.json`. The adapter unsets `CURSOR_CONFIG_DIR` and `XDG_CONFIG_HOME`, which would move it.
@@ -79,8 +79,8 @@ The list goes to `instruction-files.json` and `ready`. Any hit is exit 2 (HE-CUR
 Cursor's terms (1.5 (vii)) allow publishing benchmark results of the Service only with "all necessary information for others to replicate the tests". Every published Cursor result ships with:
 
 - **CLI version:** `2026.11.05-86047df` (package and launcher sha256 in [pin.json](pin.json));
-- **flags:** `-p --output-format stream-json --force --trust --approve-mcps --workspace /workspace --model 'claude-opus-5-5[effort=high,fast=false]' --disable-auto-update [--resume <chat id>]`;
-- **plan:** Premium; **model id:** `claude-opus-5-5`, effort high, fast off;
+- **flags:** `-p --output-format stream-json --force --trust --approve-mcps --workspace /workspace --model 'claude-opus-5-6[effort=high,fast=false]' --disable-auto-update [--resume <chat id>]`;
+- **plan:** Premium; **model id:** `claude-opus-5-6`, effort high, fast off;
 - **adapter source:** this directory ([adapter.sh](adapter.sh), [config/cli-config.json](config/cli-config.json), [tool-audit-hook.cjs](tool-audit-hook.cjs)) at the run's commit;
 - the preregistration, the task set and the commands above.
 
@@ -90,8 +90,8 @@ Cursor's terms (1.5 (vii)) allow publishing benchmark results of the Service onl
 
 - **Class:** `FrontierCursor` in [scripts/frontier-harbor/agents.py](../../scripts/frontier-harbor/agents.py), on Harbor's `BaseInstalledAgent`. Harbor 0.24.0 also ships a Cursor class (`cursor_cli.py`); it isn't used or subclassed, because it installs from the moving `curl cursor.com/install`, reads `CURSOR_API_KEY` from Harbor's own environment and parses stream records our rebuild removed.
 - **CLI version:** `2026.11.05-86047df`, installed in the task container as root from the pinned package URL, both sha256 values checked, `agent --version` checked.
-- **Flags:** `-p --output-format stream-json --force --trust --workspace <task working directory> --model 'claude-opus-5-5[effort=high,fast=false]' --disable-auto-update`. No `--approve-mcps` (no MCP server) and no `--resume` (one turn).
-- **Plan:** Premium; **model id:** `claude-opus-5-5`, effort high, fast off; the stream's init record must name Claude Opus 5.5 (else HE-CURSOR-001, the trial excluded pairwise).
+- **Flags:** `-p --output-format stream-json --force --trust --workspace <task working directory> --model 'claude-opus-5-6[effort=high,fast=false]' --disable-auto-update`. No `--approve-mcps` (no MCP server) and no `--resume` (one turn).
+- **Plan:** Premium; **model id:** `claude-opus-5-6`, effort high, fast off; the stream's init record must name Claude Opus 5.6 (else HE-CURSOR-001, the trial excluded pairwise).
 - **Config:** [config/cli-config.json](config/cli-config.json) at `$HOME/.cursor/cli-config.json`, and `hooks.json` with `postToolUse` and `postToolUseFailure` running [cursor-tool-hook.sh](../../scripts/frontier-harbor/cursor-tool-hook.sh), a POSIX sh port of [tool-audit-hook.cjs](tool-audit-hook.cjs) (a task image may have no node).
 - **Key:** `CURSOR_API_KEY` reaches only the Cursor task container, as a 0600 file the turn reads and deletes before the CLI starts. Output is redacted line by line, and `--out` is scanned for the value after the run (HE-CURSOR-003).
 - **Egress:** Harbor's blocklist sidecar with the Cursor profile (`scripts/frontier-harbor/pin.json` `egress.cursor_cells`): Cursor's API hosts and `downloads.cursor.com` reachable, its Tab and codebase-search hosts refused. Every other cell is refused `cursor.sh` and `downloads.cursor.com`.
@@ -131,7 +131,8 @@ Our own repository parts stay as they were: key forwarding, `KEY_NAMES`, the lit
 | https://cursor.com/docs/mcp | `~/.cursor/mcp.json`, `mcpServers` with `url` and `headers` |
 | https://cursor.com/docs/hooks | `~/.cursor/hooks.json`, `postToolUse`, `postToolUseFailure`, `tool_name`, matcher values |
 | https://cursor.com/docs/enterprise/network-configuration | `api2` (most API), `api5` and agent subdomains (agent), `api3`/`api4`/`gcpp` (Tab), `repo42` (codebase search), `downloads.cursor.com` (updates) |
-| https://cursor.com/docs/models-and-pricing | Claude Opus 5.5 row and `claude-opus-5-5-fast`; Premium plan |
+| https://cursor.com/docs/models-and-pricing | Premium plan |
+| https://cursor.com/docs/models/claude-opus-5-6 | Claude Opus 5.6 and `claude-opus-5-6-fast` (read 2026-12-23) |
 
 Also read that day and not cited: cli/overview, cli/shell-mode, cli/github-actions, cli/mcp, cli/reference/authentication, cli/reference/slash-commands, cli/reference/terminal-setup, agent/overview, agent/security/run-modes, agent/tools/terminal, agent/tools/search, account/teams/dashboard, account/teams/analytics, account/teams/admin-api, enterprise/privacy-and-data-governance, enterprise/endpoint-security, plugins, reference/ignore-file, reference/sandbox, agent-sdk pages. No docs.cursor.com page was needed.
 

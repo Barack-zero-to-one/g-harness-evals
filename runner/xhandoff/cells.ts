@@ -20,9 +20,9 @@ export type XhandoffSlice = 'gate0-fake' | 'gate1-4cell' | 'gate2-16cell';
 export const PRIMARY_HARNESSES: readonly PrimaryHarness[] = ['claude-code', 'codex', 'openclaw', 'hermes'];
 
 export const DEFAULT_MODEL_FOR_HARNESS: Readonly<Record<PrimaryHarness, ModelId>> = {
-  'claude-code': 'anthropic:claude-opus-5-5',
+  'claude-code': 'anthropic:claude-opus-5-6',
   codex: 'openai:gpt-6.3-astra',
-  openclaw: 'anthropic:claude-opus-5-5',
+  openclaw: 'anthropic:claude-opus-5-6',
   hermes: 'openrouter:meta/muse-spark-1.3',
 };
 
@@ -83,9 +83,9 @@ function makeCell(
 
 /**
  * Exact 3-way converged Gate 1 minimal 4-cell live synthetic slice:
- *   C1: claude-code (Opus 5.5) -> claude-code (Opus 5.5)
- *   C2: openclaw (Opus 5.5) -> openclaw (Opus 5.5)
- *   S1: openclaw (Opus 5.5) -> claude-code (Opus 5.5)
+ *   C1: claude-code (Opus 5.6) -> claude-code (Opus 5.6)
+ *   C2: openclaw (Opus 5.6) -> openclaw (Opus 5.6)
+ *   S1: openclaw (Opus 5.6) -> claude-code (Opus 5.6)
  *   S2: hermes (Muse Spark 1.3) -> codex (GPT-6.3 Astra)
  */
 export function buildGate1Slice(): XhandoffMatrixCell[] {

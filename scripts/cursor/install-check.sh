@@ -92,7 +92,7 @@ out, run_id, task = sys.argv[1:]
 tasks = sorted(d for d in os.listdir('tasks/multiuser/dev') if os.path.isdir(os.path.join('tasks/multiuser/dev', d)))
 task = task or tasks[0]
 if task not in tasks: sys.exit(f'--task {task} is not a v0.1 dev task')
-cell = {'id': 'cursor-opus-offline', 'harness': 'cursor', 'model': 'anthropic:claude-opus-5-5', 'slice': 'multiuser', 'split': 'dev', 'tasks': [task], 'repetitions': 1, 'ceiling': {'input_tokens': 80000, 'output_tokens': 6000}, 'network': 'internal'}
+cell = {'id': 'cursor-opus-offline', 'harness': 'cursor', 'model': 'anthropic:claude-opus-5-6', 'slice': 'multiuser', 'split': 'dev', 'tasks': [task], 'repetitions': 1, 'ceiling': {'input_tokens': 80000, 'output_tokens': 6000}, 'network': 'internal'}
 json.dump({'schema_version': 1, 'run_id': run_id, 'question': 'UNCOUNTED keyless install check of the Cursor harness: one offline trial with a canary key and no egress host. Never cited as a result.',
            'tasks': {}, 'cells': [cell], 'wall_clock_s': {'multiuser': 900}, 'spend_cap_usd': 0.01, 'drop_order': [], 'minimum_v01': []}, open(out, 'w'), indent=1)
 PY
