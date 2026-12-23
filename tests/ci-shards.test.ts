@@ -166,8 +166,8 @@ describe('concurrency groups', () => {
     expect(group({ EVENT: 'push', PR: '', HEAD_SHA: '' }, '1 anything')).toBe('ci-run-77');
   });
   test('a run whose commit a newer one replaced stops with a failure; a stale read, a rewritten branch, a failed read and a re-run go on in a group of their own', () => {
-    const old = (order: string | null, env: Record<string, string> = {}) => { const r = planned({ EVENT: 'pull_request', ...env }, '1 Fix the scorer', 'b'.repeat(40), order); return [r.status, r.out.group]; };
-    expect(old('ahead')).toEqual([1, undefined]);
+    const old = (order: string | null, env: Record<string, string> = {}) => { const r = planned({ EVENT: 'pull_request', ...env }, '1 Fix the scorer', 'b'.repeat(40), order); return [r.status, r.out.group ?? null]; };
+    expect(old('ahead')).toEqual([1, null]);
     for (const order of ['behind', 'diverged', null]) expect(old(order)).toEqual([0, 'ci-run-77']);
     expect(old('ahead', { RUN_ATTEMPT: '2' })).toEqual([0, 'ci-run-77']);
   });
