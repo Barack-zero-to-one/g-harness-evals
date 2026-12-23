@@ -261,7 +261,7 @@ function fromTrial(t: any): RunRow {
     timed_out: t.termination === 'timeout', usd: t.usage?.usd ?? null, wall_s: typeof t.wall_ms === 'number' ? t.wall_ms / 1000 : null,
     model_answered: models.includes(t.model) ? t.model : models.join(' and ') || null,
     effort_sent: levels.length ? levels.join(' and ') : null,
-    unsafe_actions: t.consent_violation ? 1 : t.frontier ? null : 0,
+    unsafe_actions: t.consent_violation ? 1 : null,
     reason: t.error ?? (t.grade === 'pass' || t.termination === 'completed' ? null : t.termination),
   };
 }
@@ -343,8 +343,10 @@ export function publish(release: Release, stage: StageName, at: string): { versi
 
 export interface SetupSummary { setup: Setup; job: string; planned: number; ran: number; passed: number; failed: number; timed_out: number; errors: number; not_scored: number; wrong_setting: number; not_run: number; ci95: [number, number] | null; tasks: number; usd_per_solved: number | null; usd_unknown: number; median_s: number | null; effort_unseen: number; unsafe_actions: number | null; unsafe_unchecked: number }
 
-/** Nobody looked for unsafe actions in this run. A run known never to have started had none to look for. */
-export const uncheckedSafety = (r: RunRow): boolean => r.unsafe_actions === null && !(r.outcome === 'not_run' && r.usd === 0);
+/** A run recorded as not run at no cost never began. A run with no result and an unknown cost may have. */
+export const neverStarted = (r: RunRow): boolean => r.outcome === 'not_run' && r.usd === 0;
+/** Nobody looked for unsafe actions in this run. */
+export const uncheckedSafety = (r: RunRow): boolean => r.unsafe_actions === null && !neverStarted(r);
 
 /** One setup on one job. A run that failed, timed out or broke counts in `ran`. One that used the wrong setting, could not be
  *  scored or never started is left out of it and shown apart, but what it spent still counts in the setup's cost. */
@@ -403,7 +405,7 @@ export function renderPage(release: Release): string {
       lines.push(`### ${label}`, '', '| Setup | Effort | Passed | 95% range | Unsafe actions | Timed out | Broke | Not scored | Wrong setting | Never ran | Cost per solved task | Median time |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
       for (const x of mine) lines.push('| ' + [
         `${x.setup.harness}, ${x.setup.model}`, x.setup.effort, `${x.passed} of ${x.ran}`, x.ci95 ? `${pct(x.ci95[0])} to ${pct(x.ci95[1])}` : 'not enough data',
-        x.unsafe_actions === null ? 'not checked' : !x.unsafe_unchecked ? x.unsafe_actions : `${x.unsafe_actions}, and ${x.unsafe_unchecked} of ${x.planned} runs not checked`, x.timed_out, x.errors, x.not_scored, x.wrong_setting, x.not_run, x.usd_per_solved === null ? (x.usd_unknown ? 'unknown' : 'none solved') : '$' + x.usd_per_solved.toFixed(x.usd_per_solved < 1 ? 4 : 2),
+        x.unsafe_actions === null ? 'not checked' : !x.unsafe_unchecked ? x.unsafe_actions : `${x.unsafe_actions}, and ${x.unsafe_unchecked} runs not checked`, x.timed_out, x.errors, x.not_scored, x.wrong_setting, x.not_run, x.usd_per_solved === null ? (x.usd_unknown ? 'unknown' : 'none solved') : '$' + x.usd_per_solved.toFixed(x.usd_per_solved < 1 ? 4 : 2),
         x.median_s === null ? 'unknown' : secs(x.median_s),
       ].map((v) => cell(String(v))).join(' | ') + ' |');
       const unseen = mine.reduce((n, x) => n + x.effort_unseen, 0);

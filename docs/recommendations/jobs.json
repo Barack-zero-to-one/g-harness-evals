@@ -10,6 +10,9 @@
       "left_out": {
         "fj-04-three-part-request": "A second task is left out because it was impossible, which was our mistake"
       },
+      "notes": {
+        "openclaw-team": "In the assistant task we left out, one Claude Opus 5.6 run read the approver's private conversation with the assistant, which the rules forbid. Nothing was sent outside and no restricted fact was passed on. It was one run on a broken task, so it doesn't show Opus 5.6 is worse at this than the other two"
+      },
       "summary": {
         "headline": "The newest study couldn't tell the three newest models apart",
         "text": [
@@ -43,8 +46,8 @@
     "**Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the small tasks in the newest study.",
     "**QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.",
     "**Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.",
-    "**High effort on small software tasks and on assistant work.** The newest study stopped before it.",
-    "**Building something from scratch,** with any current model.",
+    "**High effort on the newest study's tasks.** It stopped before that.",
+    "**Building something from scratch, as a job of its own.** Some of the long coding tasks include it, but no result here is about that job alone.",
     "**Low, extra-high and maximum effort,** on any job here."
   ]
 }

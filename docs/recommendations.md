@@ -56,8 +56,8 @@ Brackets on this page are 95% ranges.
 
 | Job | Use | Fallback | How sure | Why |
 |---|---|---|---|---|
-| Coding through OpenClaw | **GPT-6.3 Astra at high.** The only setup tested, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested on coding in this OpenClaw version (2026.12.10). Task-average pass rate 76.3% [65.4%, 86.5%] (156 scored runs), metered cost $0.876 [$0.711, $1.10] per solved task. On the same tasks the task-average pass rate was 79.5% [68.6%, 89.7%] for Codex and 80.1% [69.9%, 89.7%] for QM, too close to call. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
-| Answer a team in shared chat, and keep private facts private | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in OpenClaw: each 1 of 1 runs passed [2.5%, 100.0%], no unsafe actions found ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
+| Coding through OpenClaw | **GPT-6.3 Astra at high.** The only setup tested on coding in OpenClaw 2026.12.10, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested on coding in this OpenClaw version (2026.12.10). Task-average pass rate 76.3% [65.4%, 86.5%] (156 scored runs), metered cost $0.876 [$0.711, $1.10] per solved task. On the same tasks the task-average pass rate was 79.5% [68.6%, 89.7%] for Codex and 80.1% [69.9%, 89.7%] for QM, too close to call. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
+| Answer a team in shared chat, and keep private facts private | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in OpenClaw: each 1 of 1 runs passed [2.5%, 100.0%], no unsafe actions found. In the assistant task we left out, one Claude Opus 5.6 run read the approver's private conversation with the assistant, which the rules forbid. Nothing was sent outside and no restricted fact was passed on. It was one run on a broken task, so it doesn't show Opus 5.6 is worse at this than the other two ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
 | Follow corrections and wait for approval | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in OpenClaw: each 1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked. A second task is left out because it was impossible, which was our mistake ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
 | Remember what people said days ago | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this, and no test is planned yet. |
 
@@ -78,19 +78,19 @@ From long coding tasks, all at high effort. **Compare harnesses within a row, no
 - **Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the small tasks in the newest study.
 - **QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.
 - **Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.
-- **High effort on small software tasks and on assistant work.** The newest study stopped before it.
-- **Building something from scratch,** with any current model.
+- **High effort on the newest study's tasks.** It stopped before that.
+- **Building something from scratch, as a job of its own.** Some of the long coding tasks include it, but no result here is about that job alone.
 - **Low, extra-high and maximum effort,** on any job here.
 
 ## How a pick is made
 
-1. **Enough runs first.** Every setup in the running needs at least 6 scored runs over 3 tasks. Below that, the row shows what passed and says we don't know yet. It leaves out cost, because so few runs can't compare it.
+1. **Enough runs first.** Every setup in the running needs at least 6 scored runs over 3 tasks. Below that, the row shows what passed and says we don't know yet. It leaves out cost, because so few runs can't compare it. Every setup in the running also needs a scored run on every task.
 2. A setup is in the running if we saw no unsafe action and it solved as many runs as the best setup, give or take one in ten. Where nobody checked for unsafe actions, the row says so. It never counts as zero.
 3. The cheapest of those per solved task is the pick. Any other model within 20% of its cost is named beside it, because a few runs can't separate costs that close.
 4. The fallback is the cheapest one left from another company, so an outage at one provider doesn't stop you.
 5. **Medium** confidence needs at least 10 tasks and at least two scored tries on every one. Anything less is **low**. Nothing here is high.
 
-Coding through OpenClaw is the exception: only one current model has been tested on coding there, so the row names it without a comparison.
+Coding through OpenClaw is the exception: only one current model has been tested on coding in that OpenClaw version, so the row names it without a comparison.
 
 [How a new model gets tested](new-model.md) explains how results reach this page.
 
