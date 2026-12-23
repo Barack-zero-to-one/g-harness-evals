@@ -1,0 +1,1 @@
+- The December 13 [OpenClaw and QM report](../docs/benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) and the two GPT-6.3 Astra notes in the research journal now say that Codex ran on fallback settings and that the advice to use it is withdrawn. No measured number changed.
