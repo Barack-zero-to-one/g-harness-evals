@@ -4408,6 +4408,24 @@
       "indexed": true
     },
     {
+      "folder": "2026-12-frontier-hard-bugs",
+      "date": "2026-12",
+      "title": "Which frontier model fixes hard bugs: all three fixed all four (frontier-hard-bugs-2026-12)",
+      "question": "Do GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 differ enough at fixing hard, real bugs that a larger round is worth its cost?",
+      "category": "coding",
+      "grade": "frontier",
+      "status": "reported",
+      "verdict": null,
+      "verdict_quote": null,
+      "summary": "No second round. Each model fixed all four bugs, one run each at high effort in Pi, so the bugs can't tell them apart on correctness. Older strong models had failed them in 28 of 56 tries, but two of the texts were clarified since and the fixes are public. Cost and time are shown for every run and rank nothing.",
+      "summary_plain": "No second round. Each model fixed all four bugs, one run each at high effort in Pi, so the bugs can't tell them apart on correctness. Older strong models had failed them in 28 of 56 tries, but two of the texts were clarified since and the fixes are public. Cost and time are shown for every run and rank nothing.",
+      "superseded_by": null,
+      "report": "docs/benchmarks/2026-12-frontier-hard-bugs/report.md",
+      "also": [],
+      "reproduce": "docs/benchmarks/2026-12-frontier-hard-bugs/reproduce.md",
+      "indexed": true
+    },
+    {
       "folder": "2026-12-frontier-job-fit",
       "date": "2026-12",
       "title": "Which frontier model for which job: five tasks were too easy to tell (frontier-job-fit-2026-12)",
@@ -6351,8 +6369,8 @@
     "benchmark_count": 12,
     "setup_count": 99,
     "distinct_setup_count": 95,
-    "published_studies_count": 79,
-    "frontier_studies_count": 32,
+    "published_studies_count": 80,
+    "frontier_studies_count": 33,
     "recipe_count": 4
   }
 }
