@@ -28,6 +28,7 @@ set -euo pipefail
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 LC_ALL=C
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_CEILING_DIRECTORIES
 root=$(cd "$(dirname "$0")/../.." && pwd)
+. "$root/scripts/ubicloud/provider-keys.sh"
 die() { echo "work-git: $*" >&2; exit 1; }
 g() { git --attr-source=4b825dc642cb6eb9a060e54bf8d69288fbee4904 -c core.hooksPath=/dev/null -c core.attributesFile=/dev/null -c core.fsmonitor=false -c gc.auto=0 -c maintenance.auto=false "$@"; }
 gitdir() { if [ "$1" = remote.git ]; then echo "$2"; else echo "$2/.git"; fi; }
@@ -98,12 +99,12 @@ pack() {
     objs=$(g -C "$d" rev-list --objects --all ${not[@]+"${not[@]}"} | cut -d' ' -f1) || die "cannot walk the history of $w"
     if [ -n "$objs" ]; then
       g -C "$d" bundle create -q "$tmp/pack/$w.bundle" --all ${not[@]+"${not[@]}"} 2>/dev/null || die "cannot bundle $w"
-      if [ -n "$scan" ] && grep -qaE -- "$scan" < <(g -C "$d" cat-file --batch <<< "$objs"); then
+      if [ -n "$scan" ] && grep -qaE -f <(key_patterns "$scan") < <(g -C "$d" cat-file --batch <<< "$objs"); then
         echo "work-git: key-shaped text in a commit of $w" >&2; exit 3
       fi
     fi
     [ ! -d "$(gitdir "$w" "$d")/logs" ] || cp -a "$(gitdir "$w" "$d")/logs" "$tmp/pack/$w.logs"
-    if [ -n "$scan" ] && [ -d "$tmp/pack/$w.logs" ] && grep -rqaE -- "$scan" "$tmp/pack/$w.logs"; then
+    if [ -n "$scan" ] && [ -d "$tmp/pack/$w.logs" ] && grep -rqaE -f <(key_patterns "$scan") "$tmp/pack/$w.logs"; then
       echo "work-git: key-shaped text in a reflog of $w" >&2; exit 3
     fi
     [ "$w" = repo ] || continue

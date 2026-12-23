@@ -25,6 +25,15 @@ function session(root: string) {
   return s;
 }
 
+test('newer key formats match, and the exact value of a set key is reported by its name', () => {
+  const made = 'made-up.value+' + 'q'.repeat(20);
+  const values = [['MADE_UP_API_KEY', made]] as const;
+  expect(scanText('sk-' + 'ant-' + 'e'.repeat(60), [])).toEqual([{ rule: 'anthropic-key', line: 1 }]);
+  expect(scanText('A' + 'Q.' + 'd'.repeat(48), [])).toEqual([{ rule: 'google-api-key', line: 1 }]);
+  expect(scanText('a\nb ' + made, values)).toEqual([{ rule: 'value-of-MADE_UP_API_KEY', line: 2 }]);
+  expect(scanText('a\nb ' + made, [])).toEqual([]);
+});
+
 describe('per-file key scan', () => {
   const s = session(tmp);
   const results = join(tmp, 'results');
