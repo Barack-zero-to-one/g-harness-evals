@@ -217,6 +217,25 @@
       "outputs": [
         "results/baseline-2026-12-gstack-opus56.json"
       ]
+    },
+    {
+      "cmd": [
+        "bun",
+        "scripts/canary/pass-intervals.ts",
+        "--tasks-dir",
+        "{run}/results/tasks-2026-12",
+        "--trials",
+        "gstack={run}/results/trials/baseline-2026-12-23-gstack-opus56.jsonl",
+        "--trials",
+        "gbrain={run}/results/trials/baseline-2026-12-23-gbrain-opus56.jsonl",
+        "--trials",
+        "gbrain={run}/results/trials/baseline-2026-12-23-gbrain-astra63.jsonl",
+        "--out",
+        "{run}/results/pass-intervals-2026-12.json"
+      ],
+      "outputs": [
+        "results/pass-intervals-2026-12.json"
+      ]
     }
   ],
   "not_rebuilt": [

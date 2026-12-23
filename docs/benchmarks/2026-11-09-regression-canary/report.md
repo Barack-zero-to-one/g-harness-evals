@@ -52,6 +52,11 @@ The nightly check moved to newer models on 2026-12-23. These numbers start a new
 | Tasks scored | 28 | 10 | 14 |
 | Passes, previous to new | 79 to 83 of 84 (0 tasks worse, 2 better, p 1.00) | 27 to 28 of 30 (1 worse, 2 better, p 0.88) | 40 to 40 of 42 (1 worse, 2 better, p 0.88) |
 | Plain arm passes | 78 of 84 | 27 of 30 | 39 of 42 |
+| Pass rate, previous (95% interval) | 94% (87 to 100) | 90% (73 to 100) | 95% (88 to 100) |
+| Pass rate, new (95% interval) | 99% (96 to 100) | 93% (80 to 100) | 95% (86 to 100) |
+| Pass rate, plain (95% interval) | 93% (85 to 99) | 90% (70 to 100) | 93% (81 to 100) |
+| New minus previous, in points (95% interval) | +4.8 (0.0 to +11.9) | +3.3 (-16.7 to +23.3) | 0.0 (-11.9 to +9.5) |
+| New minus plain, in points (95% interval) | +6.0 (0.0 to +14.3) | +3.3 (-20.0 to +30.0) | +2.4 (0.0 to +7.1) |
 | Cost per task, new over previous (90% interval) | 0.99 (0.96 to 1.02) | 1.01 (0.97 to 1.05) | 1.02 (1.00 to 1.03) |
 | Release trials that used the product, previous / new | 0 of 90 / 0 of 90 | 42 of 42 / 42 of 42 | 46 of 51 / 46 of 51 |
 | Flip rate, release arms | 4.8% | 10.0% | 7.1% |
@@ -59,6 +64,7 @@ The nightly check moved to newer models on 2026-12-23. These numbers start a new
 | Chance a 30-point drop is confirmed (modelled) | 94% | 20% | 48% |
 
 - **Both checks stay (KEEP).** No release was flagged, there were 0 false alarms in 18 same-release pairs, every release trial listed the product, and no plain trial did. gstack has no Astra baseline yet, so its nightly Astra check is a short free-standing one that can only raise an unconfirmed flag.
+- **The intervals resample whole tasks,** and are in `results/pass-intervals-2026-12.json`. gbrain's on Opus reaches down to -17 points, so "no release flagged" does not rule out a drop that size.
 - **gbrain's Opus check is weak on pass rate.** It confirms a 30-point drop 1 time in 5. Astra's 48% keeps the pass-rate tier. The install, tool-use, cost and leak checks do most of the work.
 - **Opus 5.6 never loaded a gstack skill either.** So on Opus this measures what listing gstack costs, not what using it does.
 

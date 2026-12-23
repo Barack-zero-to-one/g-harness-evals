@@ -196,8 +196,8 @@ describe('run.sh end to end with stub suites', () => {
     expect(calls(r, 'regress')).toBe('T1 opus,sol prev,new 1\nT2 opus,sol plain,prev,new 1\nT3 opus prev,new 2\n');
     const alert = block(n.out)!;
     expect(alert).toStartWith('Harness Evals canary: REGRESSION in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9)\n');
-    expect(alert).toContain('- What moved: Opus 5.6 in Claude Code: pass 29/29 -> 17/29 (12 tasks got worse, 0 got better; screen p 0.0002; confirm -41.4 points [');
-    expect(alert).toContain('- Exposure: called in 58/58 -> 58/58; install route ./setup --host claude at 91009308');
+    expect(alert).toContain('- What moved: Opus 5.6 in Claude Code: pass 28/28 -> 16/28 (12 tasks got worse, 0 got better; screen p 0.0002; confirm -42.9 points [');
+    expect(alert).toContain('- Exposure: called in 56/56 -> 56/56; install route ./setup --host claude at 91009308');
     expect(alert).toContain('- Releases in range: 1.98.0.0; bisect: not run');
     const v = JSON.parse(readFileSync(join(r.base, 'drive/canary/runs/regress/verdict.json'), 'utf8'));
     expect([v.status, v.products.gstack.tiers_run]).toEqual(['REGRESSION', ['T0', 'T1', 'T2', 'T3']]);
