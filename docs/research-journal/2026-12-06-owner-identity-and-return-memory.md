@@ -6,6 +6,8 @@
 - **Harnesses & add-on versions:** Claude Code `2.1.312` and `2.1.322`, Codex `0.165.0` and `0.172.0`, Gemini CLI `0.68.0`, QM `main@d700336b` / `77024e79` / `bb78521e`; `gbrain` `v0.60.763.0` through `v0.60.832.0`; `gstack` `v1.105.3.0` through `v1.109.3.0`
 - **Status / verdict:** `KEEP` plain project notes and the 9-line owner card; `CUT-CANDIDATE` for `gbrain v0.60.809.0` vs notes on owner attribution; `FIX-METHOD` on standalone importer, returning `gbrain v0.60.791.0`, and stacked `gstack + gbrain`
 
+> **Correction, 2026-12-23:** the Codex results for returning to a project, owner identity, standing rules and first sessions here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 ## 1. Question
 
 When an agent returns to a coding project or imports multi-channel messages over days, do lightweight text instructions (plain project notes and a 9-line owner identity card) outperform or trail full `gbrain` and stacked `gstack + gbrain` integrations on factual recall, attribution accuracy, and cost per solved task?

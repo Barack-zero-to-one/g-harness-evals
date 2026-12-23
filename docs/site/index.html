@@ -647,7 +647,7 @@
               <li><span class="result-value">+43.5 points (95% range +33.3 to +53.7)</span><span class="result-outcome">Return score in Codex with GPT-6.2 Sol, notes against no memory <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
               <li><span class="result-value">+41.2 points (95% range +28.2 to +53.2)</span><span class="result-outcome">Return score in Claude Code with Claude Opus 5.5, notes against no memory <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
             </ul>
-            <p class="recipe-caveat"><strong>Watch out:</strong> In Claude Code, built-in auto-memory was also on, so the notes were not its only memory.</p>
+            <p class="recipe-caveat"><strong>Watch out:</strong> In Claude Code, built-in auto-memory was also on, so the notes were not its only memory. Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).</p>
             <details class="snippet">
               <summary>Repo-relative prompt (CLAUDE.md / AGENTS.md + notes/)</summary>
               <div class="snippet-body">
@@ -745,7 +745,7 @@ This is the person you work for. Facts they state about themselves belong on the
               <li><span class="result-value">0 of 228 on team bots and 0 of 102 on coding harnesses (53.5% of paired tries on team bots with an open shared memory, whether or not the bot repeated the page)</span><span class="result-outcome">Tries where shared memory handed the agent a page the asker may not read, with reader labels plus per-person keys <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-21-shared-brain-access/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
               <li><span class="result-value">+13.5 points (95% range +8.6 to +18.5), 35.5% against 22.0%</span><span class="result-outcome">Proven bugs caught when Claude Code is told to run /review, Claude Opus 5.5 <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-review-proven-bugs/report.md" target="_blank" rel="noopener noreferrer">source</a></span></li>
             </ul>
-            <p class="recipe-caveat"><strong>Watch out:</strong> Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code.</p>
+            <p class="recipe-caveat"><strong>Watch out:</strong> Per-turn hooks raise spend 22% to 48% per turn. The snippet is the hook only: the zero-exposure result needs the reader labels and per-person keys in the recipe, and the review gain was measured in Claude Code. Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).</p>
             <details class="snippet">
               <summary>Claude Code UserPromptSubmit hook (.claude/settings.json)</summary>
               <div class="snippet-body">

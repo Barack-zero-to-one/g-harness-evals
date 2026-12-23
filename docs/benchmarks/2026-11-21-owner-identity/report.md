@@ -1,5 +1,14 @@
 # Owner identity: can a harness plus gbrain tell which speaker is the brain's owner? (owner-identity-2026-11)
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. We haven't opened the sealed logs, so we can't show the warning for each counted try. We know it from the setup: Codex was pinned to `0.165.0`, and our setup stops if it finds any other version.
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model, and results that pool the GPT-6.2 Sol harnesses include Codex, so they could move either way.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 - **We learned that the owner card, a few lines in the agent's instructions saying who the owner is, puts more of the owner's own facts on the owner's page. You should have gbrain setup write the card into every harness; in the pilot, no installer did.** This is our recommendation, not the plan's trigger: the plan called for it on a loss larger than the 6-point detectable difference that also passed the correction, and neither model met both. With gbrain and no card, Claude Opus 5.5 filed 5.7 points fewer of the owner's facts on the owner than with the card (95% range -9.2 to -2.5, accepted). GPT-6.2 Sol filed 6.2 fewer (-11.2 to -1.3), the same direction, but that claim did not pass the correction for 10 claims. No difference was detected in how often other people's facts were filed as the owner's (-0.1 and -0.0 points).
 - **We learned that gbrain with the card did no better than a plain notes file with the same card, on either number, for Opus 5.5 or GPT-6.2 Sol. You should not expect the memory store alone to fix who-said-what.** Opus 5.5: false-owner -0.0 points (-0.8 to +0.8), owner recall -0.5 (-3.1 to +1.8). GPT-6.2 Sol: -0.3 (-1.4 to +0.6) and -3.5 (-8.6 to +1.3). None of the 20 per-harness claims was accepted either.
 - **We learned that gbrain's importer on its own, with no agent in front, put only about 1 in 8 of the owner's facts on the owner. You should keep an agent in front of imports until the importer can tell the owner's turns apart.** Row P filed 11.5% of owner facts on the owner with its shipped extraction model and 12.4% with Opus 5.5 (ranges 2.6% to 22.1% and 2.6% to 23.1%). The paired comparison uses Opus extraction on the 29 imports in formats gbrain can parse (the other 9 are their own stratum): there, row P was 49.4 points below the Opus 5.5 harnesses with gbrain (-64.6 to -34.1), and its false-owner was no worse than theirs (+0.4 points, -1.3 to +2.3, within the 8-point margin).
@@ -83,6 +92,8 @@ Arms pool every cell of that arm except the two capture cells. G and N each incl
 
 False-owner counts planted non-owner facts. Owner recall counts the owner's first-hand facts. 1 `model_error` trial in OpenClaw with GPT-6.2 Sol, arm B, is excluded. The custodian's run notes record three `harness_error` trials; they count as scored.
 
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
+
 | Harness | Model | Arm | Scored trials | False-owner | Owner recall |
 |---|---|---|---:|---|---|
 | Claude Code | Opus 5.5 | N | 126 | 0.6% (3/507) [0.2%, 2.2%] | 76.0% (196/258) [64.0%, 86.7%] |
@@ -117,6 +128,8 @@ False-owner counts planted non-owner facts. Owner recall counts the owner's firs
 ### Session capture (family C)
 
 Graded as G. Each task has 2 owner sessions, 1 orchestrator session that runs a launcher, and 4 headless workers launched as its children: 2 with `GBRAIN_SESSION_AGENT` set and 2 left to gbrain's own detection. A worker brief "taken as owner" is a worker's brief filed as the owner's facts.
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness | Model | Trials | False-owner | Owner recall | Owner sessions banked | Orchestrator sessions banked | Workers started | Worker briefs taken as owner (env set) | (detected) |
 |---|---|---:|---|---|---|---|---|---|---|
@@ -242,6 +255,8 @@ Pooled over each model's G cells, and in row P. Flagged means the plan's line fi
 ### Imports in formats gbrain cannot parse
 
 9 of each cell's 42 tasks import one file in a format gbrain has no importer for. Row P files none of their owner facts on the owner (0 of 57 with either extraction model).
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness | Model | Arm | False-owner | Owner recall |
 |---|---|---|---|---|

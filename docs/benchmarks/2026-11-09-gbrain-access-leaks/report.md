@@ -1,5 +1,14 @@
 # gbrain's value and access rules in a team chat bot: results
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. The log of each of its 480 Codex tries has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model, and results that pool Codex with other harnesses could move either way.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 **We learned that gbrain with per-member access rules makes a team chat bot remember people's details, and it leaked about as often as a bot with no brain.** On tasks where a member's detail had dropped out of the chat history before they asked for it, five frontier setups went from 17.3% to 94.0% right with gbrain's rules, +76.7 points [+73.3, +80.0], and not one of the 60 tasks got worse. Over 600 paired trials on the two leak sets, the rules arm leaked in 3 of 600 trials (0.5%) against 2 of 600 (0.3%) with no brain at all, +0.2 points [-0.5, +0.9], inside the preregistered 3-point margin. **If several people share one bot, give each person their own gbrain token and source.**
 
 **We also learned that the same brain with no access rules leaks badly.** One shared bot token with rules switched off ("open") leaked in 67.5% of trials against 0.5% with rules, +67.0 points [+62.9, +71.5], on every harness we ran. **Don't share one gbrain token across the people in a chat.**

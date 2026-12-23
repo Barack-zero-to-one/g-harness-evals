@@ -1,5 +1,7 @@
 # A shared brain needs reader labels and per-person keys, or gbrain's refusal
 
+> **Correction, 2026-12-23:** the Codex numbers measured on GPT-6.2 Sol here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../../docs/corrections/2026-12-23/README.md).
+
 - **We learned that one unbound connection hands agents other people's records, and that gbrain's two fixes stop it.** On gbrain v0.60.761.0, a team bot or coding agent on gbrain's open default returned a page the asker may not read in 40% to 73% of tries per harness and model. With gbrain's refusal on, or with each page's readers labelled and a key per person, that was 0. **You should turn on the refusal, and write reader labels before you hand out per-person keys, before one brain serves several people.**
 - **We learned that the fixes didn't cost answers.** The refusal raised answers 11.8 points for team bots (+5.3 to +18.9). Labels and keys were within a point of open for the bots and 5.9 points above it for Claude Code and Codex (+0.0 to +13.7). They did cost against the refusal: the bots answered 11.0 points fewer right with labels and keys than with the refusal (-18.0 to -4.8).
 - **What didn't work:** per-person keys on a brain without labels exposed about as much as the open default (59.4% against 60.4%).

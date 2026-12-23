@@ -33,4 +33,26 @@ The list of models built into Codex has GPT-6.3 Astra in `0.177.3` and later, an
 
 ## How we checked
 
-We read the raw logs of every Codex try, not only the version number: Codex's own output, and the requests it sent, as recorded by our proxy. The logs are private because they hold full transcripts and vendor prompts. The version is public in each report's results. We're now checking our other studies for the same problem, and will correct each one it affects.
+We read the raw logs of every Codex try, not only the version number: Codex's own output, and the requests it sent, as recorded by our proxy. The logs are private because they hold full transcripts and vendor prompts. The version is public in each report's results. The section below covers our other studies.
+
+## Nine studies on GPT-6.2 Sol
+
+**The same Codex version doesn't know GPT-6.2 Sol either, and nine of our studies ran it that way.** Codex `0.170.0` and later know this model. We don't know which way it moved the results, so the Codex numbers in these studies could be too high or too low.
+
+| Study | What the logs show |
+|---|---|
+| [gbrain access rules](../../benchmarks/2026-11-09-gbrain-access-leaks/report.md) | the warning in 480 of 480 Codex tries |
+| [Rule placement rerun](../../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) | the warning in 90 of 90 counted Codex tries |
+| [Shared brain access](../../benchmarks/2026-11-21-shared-brain-access/report.md) | the warning in 306 of 306 Codex tries |
+| [gbrain first sessions](../../benchmarks/2026-11-24-gbrain-first-wow/report.md) | the warning in 470 of 470 Codex tries |
+| [Skills at scale](../../benchmarks/2026-11-skills-at-scale/report.md) | the warning in all 201 Codex tries we kept logs for; the rest used the same pinned version |
+| [Standing rules](../../benchmarks/2026-12-c2-standing-rules/report.md) | the warning in the Codex session of all 420 correction tries, and in all 30 Codex coding tries |
+| [Returning to a project](../../benchmarks/2026-12-return-to-project/report.md) | counted logs are sealed and we didn't open them; the version was pinned to `0.165.0`, and every Codex log we checked from the practice runs has the warning |
+| [Owner identity, bank 1](../../benchmarks/2026-11-21-owner-identity/report.md) | counted logs are sealed and we didn't open them; the version was pinned to `0.165.0` |
+| [Owner identity, bank 2](../../benchmarks/2026-12-06-owner-identity-b2/report.md) | counted logs are sealed and we didn't open them; the version was pinned to `0.165.0` |
+
+- **What still holds:** within each study, every Codex setup ran the same way, so comparisons between them, such as notes against no memory, were like for like. The gaps could still be larger or smaller on a Codex that knows the model.
+- **What could move either way:** Codex's own pass rates and costs, any comparison between Codex and another harness, and any result that pools Codex with other harnesses.
+- **What isn't affected:** the other harnesses' own results.
+
+**These studies ran Codex on GPT-6.2 Sol without the problem,** because their Codex was new enough: [rules at scale](../../benchmarks/2026-11-19-rules-at-scale/report.md) (`0.171.0`), [MCP tools at scale](../../benchmarks/2026-11-mcp-at-scale/report.md) (`0.170.0`), [always-on engineer](../../benchmarks/2026-12-always-on-engineer/report.md) and [review of proven bugs](../../benchmarks/2026-12-review-proven-bugs/report.md) (both `0.172.0`). Their logs don't have the warning. Our older studies ran Codex on GPT-6.1 Sol, GPT-6 Astra or GPT-6 Luna, which `0.165.0` knows.

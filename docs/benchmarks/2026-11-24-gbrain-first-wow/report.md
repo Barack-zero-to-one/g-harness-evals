@@ -1,5 +1,14 @@
 # gbrain time to first wow: setup's history import and first-session suggestion, per harness (gbrain-first-wow-2026-12)
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. The log of each of its 470 Codex tries has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 - **We learned that gbrain's history import gets a new user a correct, cited answer from their own past sessions in their first session, in both Claude Code and Codex. You should turn the import on by default in both.** Claude Opus 5.5 in Claude Code: 81 of 100 trials with the full setup against 21 of 100 with today's defaults (+60 points, 95% range +48 to +72; the preregistered half-way look stopped it there with the candidate ahead). GPT-6.2 Sol in Codex: 100 of 100 against 78 of 100 (+22, +14 to +30; 22 wins, 0 losses). Both clear the preregistered rule for turning a harness's defaults on (rule 1).
 - **We learned that the first-session suggestion added nothing measurable on top of the import. You should credit the import, not the suggestion, and treat the suggestion as a cut candidate as an answer aid in Claude Code.** Full minus import alone: +3 points in Claude Code (-8 to +14; 17 wins, 14 losses) and 0 in Codex (both 100 of 100, so Codex could not show a gain).
 - **We learned that QM with gbrain as its memory answered faster in every model, but did not clear the plan's 20-point bar for starting a QM install path.** Opus 5.5 +14 (+4 to +24), GPT-6.2 Sol +4 (+1 to +8, against a 96% ceiling), particle-1 +7 (-4 to +18). Question sessions were 12 to 13 seconds shorter with gbrain in all three.
@@ -34,6 +43,8 @@ Primary analysis, as preregistered: [results/analysis/final.md](results/analysis
 
 ### Decisions, per harness
 
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
+
 | Harness and model | Primary contrast | Pairs | Rate | Difference | 95% range | Wins / losses | Decision (rule) |
 |---|---|---:|---|---:|---|---|---|
 | Claude Code, Opus 5.5 | full minus defaults | 100 | 21% to 81% | +60 | +48 to +72 | 66 / 6 | defaults turn on (1); the half-way look stopped it at 50 pairs (22% to 82%, +60, +42 to +76, 33 / 3, p 2.3e-7) |
@@ -45,6 +56,8 @@ Primary analysis, as preregistered: [results/analysis/final.md](results/analysis
 Claude Code's rows after its half-way look are description only, as the plan says: their p values are not a test.
 
 ### Which part gets the credit
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness | Contrast | Rate | Difference | 95% range | Wins / losses | Question time (s) | Commands |
 |---|---|---|---:|---|---|---|---|
@@ -62,6 +75,8 @@ The plain agent did not match gbrain in either harness (rule 4): in Codex the fu
 ### Per arm
 
 Finish line over 100 question trials; questions passed over 300; metered cost per trial at list price over all 110 of the arm's trials (question and no-history).
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Arm | Finish line | Strict (gbrain page cited) | Questions passed | History-rich / messy (of 50 each) | Question time, mean (s) | Commands, mean | Cost per trial |
 |---|---:|---:|---:|---|---:|---:|---:|

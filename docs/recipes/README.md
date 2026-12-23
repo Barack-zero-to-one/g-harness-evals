@@ -1,5 +1,7 @@
 # Copy-Paste Recipes for AI Agent Harnesses
 
+> **Correction, 2026-12-23:** the Codex numbers for project notes, rule placement and shared memory below come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 **Four patterns that produced measurable, replicated gains in our frontier evaluations, ready to drop into your agent setup today.** Every number below comes from a merged public report in this repository, with 95% clustered bootstrap intervals (by task or repository per study) and honest limits.
 
 ## Quick index

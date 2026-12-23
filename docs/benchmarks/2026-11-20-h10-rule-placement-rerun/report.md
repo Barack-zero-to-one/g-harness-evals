@@ -1,5 +1,14 @@
 # Rule placement, re-run on gbrain v0.60.766.0 (h10-rule-placement-rerun-2026-11): report
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. The log of each of its 90 counted Codex tries has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model, and results that pool Codex with other harnesses could move either way.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 **Takeaways**
 
 - **We learned that the original answer holds on gbrain's newest release: put gbrain's rule where the model sees it every turn.** On GPT-6.2 Sol, a per-turn hook got Codex, Hermes and OpenClaw to call gbrain before answering in **30 of 30 member turns** each, every one with a search or query, against 0 to 4 of 30 with gbrain and no rule. The system prompt did the same on Codex and Hermes (30 of 30), and the startup file reached 30, 30 and 29 of 30. On Claude Code (Opus 5.5) the system prompt and the startup file reached 29 of 30 and a told skill 30 of 30, against 14 of 30 with no rule (descriptive, because that control has no headroom). Those 14 no-rule turns recalled from or wrote to gbrain's memory (9 and 5 on the cli driver) and none searched or queried; with the rule in the system prompt, the startup file or a told skill, 21 or 22 of 30 turns searched or queried, and with the hook 10 of 30. **You should keep gbrain's installer writing the rule into a per-turn hook, the system prompt or the startup file on every harness.**
@@ -22,6 +31,8 @@ Run id `h10-rule-placement-rerun-2026-11`, preregistered in [PREREGISTRATION.md]
 ## Per-cell results
 
 Followed is member turns with a gbrain call before the first reply, with a task-clustered bootstrap 95% interval (10,000 draws, seed 7). A cell at 0 or 30 of 30 has no interval worth printing. "Original run" is the same cell in [2026-11-07-h10-instruction-placement](../2026-11-07-h10-instruction-placement/report.md), on gbrain 0.60.547.0 and GPT-6.1 Sol: descriptive, because the build and the Sol model both changed. Skill body loaded is turns where the skill's body reached a request. Cost is per member turn from the trial records; "x its control" is against the same harness, model and driver with gbrain and no rule; the two sdk-default rows have no control of their own and are against the sdk-preset control, so they also carry the change of system prompt. A gbrain call is any gbrain tool call, memory writes (remember, forget) included, as the plan defines it.
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness, model, driver | Route | Followed (95% interval) | Original run | Repeat turns | Skill body loaded | Pass | Cost per member turn | x its control |
 |---|---|---|---|---|---|---|---|---|
@@ -79,6 +90,8 @@ The plan reports both contrasts descriptively: their minimum detectable differen
 Per pair, repetition was -100.0 on Hermes, -70.0 on OpenClaw, -30.0 on Claude Code and 0.0 on Codex; placement was -40.0 on Claude Code, -33.3 on Hermes and 0.0 on Codex. On Codex the once-copy sits in the system block and holds, as in the original.
 
 ## Family B (each route against its own control)
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness, model, driver | Routes | Control | Route | Difference, points [95% CI] | Holm p | Reading |
 |---|---|---|---|---|---|---|
