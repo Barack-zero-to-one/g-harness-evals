@@ -1,0 +1,3 @@
+- **Plan and tools for a first look at how GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 fix hard bugs** (`docs/benchmarks/2026-12-frontier-hard-bugs/`): four real bugs that older models often failed, 12 runs, a $55 limit. No model has been run.
+- Frontier Harbor plans: optional `agent_network: "proxy-only"`. While a model works, its container reaches only our metering proxy, so it can't download a project's fixed release. Each run proves that first, or stops with HE-FRONTIER-018. Without the option nothing changes.
+- `scripts/frontier-job-fit/run.ts` can run another study with its own limits, and can keep results hidden until the last run has ended. The finished study's behaviour is unchanged.

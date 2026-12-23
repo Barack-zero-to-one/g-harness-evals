@@ -1,0 +1,391 @@
+diff --git a/marimo/_code_mode/_context.py b/marimo/_code_mode/_context.py
+index 52853eadc..7e39395d5 100644
+--- a/marimo/_code_mode/_context.py
++++ b/marimo/_code_mode/_context.py
+@@ -1605,9 +1605,19 @@ class AsyncCodeModeContext:
+                 # do not register code, so their pre-existing
+                 # definitions should still appear in the error details.
+                 registered_ids = set(registered)
++                conflicting_by_name: dict[str, set[CellId_t]] = {}
++                for (
++                    conflict_name,
++                    conflict_cells,
++                ) in graph.definition_registry.get_multiply_defined():
++                    conflicting_by_name.setdefault(
++                        conflict_name, set()
++                    ).update(conflict_cells)
+                 details: list[str] = []
+                 for name in sorted(new_multiply_defined):
+-                    existing = graph.get_defining_cells(name) - registered_ids
++                    existing = (
++                        conflicting_by_name.get(name, set()) - registered_ids
++                    )
+                     if existing:
+                         labels = ", ".join(
+                             self._cell_label(cid) for cid in sorted(existing)
+diff --git a/marimo/_lint/validate_graph.py b/marimo/_lint/validate_graph.py
+index a0d894aba..1e6f120c1 100644
+--- a/marimo/_lint/validate_graph.py
++++ b/marimo/_lint/validate_graph.py
+@@ -51,18 +51,28 @@ def check_for_multiple_definitions(
+     graph: DirectedGraph,
+ ) -> dict[CellId_t, list[MultipleDefinitionError]]:
+     """Check whether multiple cells define the same global name."""
+-    errors = defaultdict(list)
+-    defs = sorted(set().union(*(cell.defs for cell in graph.cells.values())))
+-    for name in defs:
+-        defining_cells = graph.definitions[name]
+-        if len(defining_cells) > 1:
+-            for cid in defining_cells:
+-                errors[cid].append(
+-                    MultipleDefinitionError(
+-                        name=str(name),
+-                        cells=tuple(sorted(defining_cells - {cid})),
+-                    )
+-                )
++    errors: dict[CellId_t, list[MultipleDefinitionError]] = defaultdict(list)
++    cell_name_conflicts: dict[tuple[CellId_t, str], set[CellId_t]] = (
++        defaultdict(set)
++    )
++    for (
++        name,
++        defining_cells,
++    ) in graph.definition_registry.get_multiply_defined():
++        for cid in defining_cells:
++            cell_name_conflicts[(cid, str(name))].update(
++                defining_cells - {cid}
++            )
++
++    for (cid, name), other_cells in sorted(
++        cell_name_conflicts.items(), key=lambda item: (item[0][1], item[0][0])
++    ):
++        errors[cid].append(
++            MultipleDefinitionError(
++                name=name,
++                cells=tuple(sorted(other_cells)),
++            )
++        )
+     return errors
+ 
+ 
+diff --git a/marimo/_runtime/dataflow/definitions.py b/marimo/_runtime/dataflow/definitions.py
+index 0fb622c57..c86af60d7 100644
+--- a/marimo/_runtime/dataflow/definitions.py
++++ b/marimo/_runtime/dataflow/definitions.py
+@@ -36,6 +36,12 @@ class DefinitionRegistry:
+     # e.g. "my_table" -> {"table", "view"}
+     definition_types: dict[Name, set[str]] = field(default_factory=dict)
+ 
++    # Conflict-aware definitions grouped by leaf name and qualified identity:
++    # e.g. "my_table" -> {"schema1.my_table": {cell_id_1}}
++    qualified_definitions: dict[Name, dict[str, set[CellId_t]]] = field(
++        default_factory=dict
++    )
++
+     def register_definition(
+         self,
+         cell_id: CellId_t,
+@@ -50,27 +56,27 @@ class DefinitionRegistry:
+             variable_data: List of metadata about the variable (from cell.variable_data[name])
+ 
+         Returns:
+-            Set of sibling cell IDs (cells that also define this variable)
++            Set of sibling cell IDs (cells that conflict on this variable)
+         """
+         variable = variable_data[-1]  # Only the last definition matters
+         typed_def = (name, variable.kind)
+ 
+-        # Check if this is a duplicate definition
+-        if (
+-            name in self.definitions
+-            and typed_def not in self.typed_definitions
+-        ):
+-            # Duplicate if the qualified name is no different
+-            if variable.qualified_name == name or variable.language != "sql":
+-                self.definitions[name].add(cell_id)
+-        else:
+-            self.definitions.setdefault(name, set()).add(cell_id)
+-
++        self.definitions.setdefault(name, set()).add(cell_id)
+         self.typed_definitions.setdefault(typed_def, set()).add(cell_id)
+         self.definition_types.setdefault(name, set()).add(variable.kind)
+ 
+-        # Return siblings (other cells that define this name)
+-        siblings = self.definitions[name] - {cell_id}
++        siblings: set[CellId_t] = set()
++        qualified_groups = self.qualified_definitions.setdefault(name, {})
++        for datum in variable_data:
++            qualified_key = (
++                datum.qualified_name.lower()
++                if datum.language == "sql" and datum.qualified_name is not None
++                else (datum.qualified_name or name)
++            )
++            definers = qualified_groups.setdefault(qualified_key, set())
++            definers.add(cell_id)
++            siblings.update(definers - {cell_id})
++
+         return siblings
+ 
+     def unregister_definitions(
+@@ -90,14 +96,37 @@ class DefinitionRegistry:
+ 
+             name_defs = self.definitions[name]
+             name_defs.discard(cell_id)
+-
+             if not name_defs:
+-                # No more cells define this name, so we remove it
+                 del self.definitions[name]
+-                # Clean up all typed definitions
+-                for typed_def in self.definition_types.get(name, set()):
+-                    self.typed_definitions.pop((name, typed_def), None)
+-                self.definition_types.pop(name, None)
++
++            if name in self.qualified_definitions:
++                qualified_groups = self.qualified_definitions[name]
++                empty_keys: list[str] = []
++                for qualified_key, definers in qualified_groups.items():
++                    definers.discard(cell_id)
++                    if not definers:
++                        empty_keys.append(qualified_key)
++                for qualified_key in empty_keys:
++                    del qualified_groups[qualified_key]
++                if not qualified_groups:
++                    del self.qualified_definitions[name]
++
++            if name in self.definition_types:
++                empty_kinds: list[str] = []
++                for kind in self.definition_types[name]:
++                    typed_key = (name, kind)
++                    typed_definers = self.typed_definitions.get(typed_key)
++                    if typed_definers is not None:
++                        typed_definers.discard(cell_id)
++                        if not typed_definers:
++                            del self.typed_definitions[typed_key]
++                            empty_kinds.append(kind)
++                    else:
++                        empty_kinds.append(kind)
++                for kind in empty_kinds:
++                    self.definition_types[name].discard(kind)
++                if not self.definition_types[name]:
++                    del self.definition_types[name]
+ 
+     def get_defining_cells(self, name: Name) -> set[CellId_t]:
+         """Get all cells that define a variable name.
+@@ -144,10 +173,16 @@ class DefinitionRegistry:
+ 
+         return matching_cell_ids_list
+ 
+-    def get_multiply_defined(self) -> list[Name]:
+-        """Return a list of names that are defined in multiple cells."""
+-        names: list[Name] = []
+-        for name, definers in self.definitions.items():
+-            if len(definers) > 1:
+-                names.append(name)
+-        return names
++    def get_multiply_defined(self) -> list[tuple[Name, set[CellId_t]]]:
++        """Return `(name, cell_ids)` tuples for names defined in multiple cells.
++
++        Uses conflict-aware grouping so that qualified SQL names (e.g.,
++        `schema.table`) with the same leaf name are not considered multiply
++        defined unless they share the exact same qualified name.
++        """
++        multiply_defined: list[tuple[Name, set[CellId_t]]] = []
++        for name, qualified_groups in self.qualified_definitions.items():
++            for definers in qualified_groups.values():
++                if len(definers) > 1:
++                    multiply_defined.append((name, set(definers)))
++        return multiply_defined
+diff --git a/marimo/_runtime/dataflow/edges.py b/marimo/_runtime/dataflow/edges.py
+index 1f210c110..411a97400 100644
+--- a/marimo/_runtime/dataflow/edges.py
++++ b/marimo/_runtime/dataflow/edges.py
+@@ -10,7 +10,7 @@ from marimo import _loggers
+ if TYPE_CHECKING:
+     from marimo._ast.cell import CellImpl
+     from marimo._ast.sql_visitor import SQLRef
+-    from marimo._ast.visitor import Name
++    from marimo._ast.visitor import Name, VariableData
+     from marimo._runtime.dataflow.definitions import DefinitionRegistry
+     from marimo._runtime.dataflow.topology import GraphTopology
+     from marimo._types.ids import CellId_t
+@@ -115,6 +115,29 @@ def _resolve_variable_name(
+     return name
+ 
+ 
++def _sql_cell_references_variable(
++    ref_cell: CellImpl,
++    name: Name,
++    variable: VariableData,
++) -> bool:
++    """Check whether `ref_cell` has a SQL reference matching `variable`."""
++    for ref in ref_cell.refs:
++        sql_ref = ref_cell.sql_refs.get(ref)
++        if sql_ref is None:
++            if ref == name:
++                return True
++        elif (
++            ref == name
++            or sql_ref.contains_hierarchical_ref(name, variable.kind)
++        ) and sql_ref.matches_hierarchical_ref(
++            name,
++            variable.qualified_name or ref,
++            kind=cast(SQLTypes, variable.kind),
++        ):
++            return True
++    return False
++
++
+ def compute_edges_for_cell(
+     cell_id: CellId_t,
+     cell: CellImpl,
+@@ -153,6 +176,16 @@ def compute_edges_for_cell(
+             topology=topology,
+         ) - {cell_id}
+ 
++        if variable.language == "sql":
++            referring_cells = {
++                ref_cid
++                for ref_cid in referring_cells
++                if ref_cid in topology.cells
++                and _sql_cell_references_variable(
++                    topology.cells[ref_cid], name, variable
++                )
++            }
++
+         children.update(referring_cells)
+ 
+     # Next, process the cells references. The cell becomes a child
+@@ -167,18 +200,17 @@ def compute_edges_for_cell(
+             name, set()
+         ) - {cell_id}
+ 
+-        variable_name: Name = name
+-
+         # Handle SQL matching for hierarchical references
+         sql_matches: list[tuple[set[CellId_t], Name]] = []
+         sql_ref = cell.sql_refs.get(name)
+         if sql_ref:
+             sql_matches = definitions.find_sql_hierarchical_matches(sql_ref)
+             for matching_cell_ids, _ in sql_matches:
+-                if cell_id in matching_cell_ids:
++                other_matching_ids = matching_cell_ids - {cell_id}
++                if not other_matching_ids:
+                     LOGGER.debug("Cell %s is referencing itself", cell_id)
+                     continue
+-                other_ids_defining_name.update(matching_cell_ids)
++                other_ids_defining_name.update(other_matching_ids)
+ 
+         # If other_ids_defining_name is empty, the user will get a
+         # NameError at runtime (unless the symbol is a builtin).
+@@ -186,12 +218,12 @@ def compute_edges_for_cell(
+             if other_id == cell_id:
+                 LOGGER.error("Cell %s is referencing itself", cell_id)
+                 continue
+-            if not _is_valid_cell_reference(other_id, variable_name, topology):
++            if not _is_valid_cell_reference(other_id, name, topology):
+                 continue
+             other_cell = topology.cells[other_id]
+ 
+             variable_name = _resolve_variable_name(
+-                variable_name, other_cell, sql_ref, sql_matches
++                name, other_cell, sql_ref, sql_matches
+             )
+ 
+             # If we don't have a matching variable name, skip
+diff --git a/marimo/_runtime/dataflow/graph.py b/marimo/_runtime/dataflow/graph.py
+index f974c3d34..5d66a5947 100644
+--- a/marimo/_runtime/dataflow/graph.py
++++ b/marimo/_runtime/dataflow/graph.py
+@@ -265,7 +265,12 @@ class DirectedGraph(GraphTopology):
+ 
+     def get_multiply_defined(self) -> list[Name]:
+         """Return a list of names that are defined in multiple cells."""
+-        return self.definition_registry.get_multiply_defined()
++        return list(
++            dict.fromkeys(
++                name
++                for name, _ in self.definition_registry.get_multiply_defined()
++            )
++        )
+ 
+     def get_deleted_nonlocal_ref(self) -> list[Name]:
+         """Get names that are deleted but defined elsewhere."""
+diff --git a/marimo/_runtime/runtime.py b/marimo/_runtime/runtime.py
+index f0623356d..f1faf4194 100644
+--- a/marimo/_runtime/runtime.py
++++ b/marimo/_runtime/runtime.py
+@@ -926,6 +926,39 @@ class Kernel:
+         children = self.graph.children.get(cell_id, set())
+         return previous_children - children, error
+ 
++    @staticmethod
++    def _in_memory_duckdb_relation(
++        name: Name, qualified_name: str | None
++    ) -> str | None:
++        """Resolve a SQL table/view to its `memory.*` DuckDB target, or `None` if external."""
++        from marimo._sql.sql_quoting import quote_qualified_name
++
++        lowered_name = name.lower()
++        if qualified_name is None or qualified_name == lowered_name:
++            return quote_qualified_name(
++                "memory", "main", name, dialect="duckdb"
++            )
++
++        if qualified_name.endswith(f".{lowered_name}"):
++            prefix = qualified_name[: -(len(lowered_name) + 1)]
++            parts = prefix.split(".") if prefix else []
++            leaf = name
++        else:
++            all_parts = qualified_name.split(".")
++            parts = all_parts[:-1]
++            leaf = all_parts[-1]
++
++        if len(parts) == 1:
++            schema = "main" if parts[0] == "memory" else parts[0]
++            return quote_qualified_name(
++                "memory", schema, leaf, dialect="duckdb"
++            )
++        if len(parts) == 2 and parts[0] == "memory":
++            return quote_qualified_name(
++                "memory", parts[1], leaf, dialect="duckdb"
++            )
++        return None
++
+     def _delete_variables(
+         self,
+         variables: dict[Name, list[VariableData]],
+@@ -943,18 +976,26 @@ class Kernel:
+ 
+                 # We only drop in-memory tables: we don't want to drop tables
+                 # on databases!
+-                try:
+-                    duckdb.execute(f"DROP TABLE IF EXISTS memory.main.{name}")
+-                except Exception as e:
+-                    LOGGER.warning("Failed to drop table %s: %s", name, str(e))
++                target = self._in_memory_duckdb_relation(
++                    name, variable.qualified_name
++                )
++                if target is not None:
++                    try:
++                        duckdb.execute(f"DROP TABLE IF EXISTS {target}")
++                    except Exception as e:
++                        LOGGER.warning("Failed to drop table %s: %s", name, e)
+             elif variable.kind == "view" and DependencyManager.duckdb.has():
+                 import duckdb
+ 
+                 # We only drop in-memory views for the same reason.
+-                try:
+-                    duckdb.execute(f"DROP VIEW IF EXISTS memory.main.{name}")
+-                except Exception as e:
+-                    LOGGER.warning("Failed to drop view %s: %s", name, str(e))
++                target = self._in_memory_duckdb_relation(
++                    name, variable.qualified_name
++                )
++                if target is not None:
++                    try:
++                        duckdb.execute(f"DROP VIEW IF EXISTS {target}")
++                    except Exception as e:
++                        LOGGER.warning("Failed to drop view %s: %s", name, e)
+             elif variable.kind == "catalog" and DependencyManager.duckdb.has():
+                 import duckdb
+ 

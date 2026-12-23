@@ -1,0 +1,202 @@
+[
+  {
+    "task": "fallow-rs__fallow-821",
+    "case": "no-change",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "fallow-rs__fallow-821",
+    "case": "reference",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "fallow-rs__fallow-821",
+    "case": "right-1",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "fallow-rs__fallow-821",
+    "case": "wrong-1",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "fallow-rs__fallow-821",
+    "case": "wrong-2",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "fallow-rs__fallow-821",
+    "case": "wrong-3",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "gleam-lang__gleam-5798",
+    "case": "no-change",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "gleam-lang__gleam-5798",
+    "case": "reference",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "gleam-lang__gleam-5798",
+    "case": "right-1",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "gleam-lang__gleam-5798",
+    "case": "wrong-1",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "gleam-lang__gleam-5798",
+    "case": "wrong-2",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "gleam-lang__gleam-5798",
+    "case": "wrong-3",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "microsoft__apm-1553",
+    "case": "no-change",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "microsoft__apm-1553",
+    "case": "reference",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "microsoft__apm-1553",
+    "case": "right-1",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "microsoft__apm-1553",
+    "case": "wrong-1",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "microsoft__apm-1553",
+    "case": "wrong-2",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "microsoft__apm-1553",
+    "case": "wrong-3",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "no-change",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "reference",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "right-1",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "right-2",
+    "expected": 1,
+    "reward": 1,
+    "task_tests": 1,
+    "extra_tests": 1
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "wrong-1",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "wrong-2",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 0,
+    "extra_tests": 0
+  },
+  {
+    "task": "marimo-team__marimo-9754",
+    "case": "wrong-3",
+    "expected": 0,
+    "reward": 0,
+    "task_tests": 1,
+    "extra_tests": 0
+  }
+]

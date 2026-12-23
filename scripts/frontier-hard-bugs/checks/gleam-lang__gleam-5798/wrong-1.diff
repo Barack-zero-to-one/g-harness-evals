@@ -1,0 +1,80 @@
+diff --git a/language-server/src/code_action.rs b/language-server/src/code_action.rs
+index 874fbfe11..1f78ae386 100644
+--- a/language-server/src/code_action.rs
++++ b/language-server/src/code_action.rs
+@@ -11252,6 +11252,31 @@ impl<'a> ExtractFunction<'a> {
+                     && position_within(selected_range.end, last_step)
+             }
+ 
++            // The body of a use callback has no delimiters of its own: it
++            // spans all the statements following the `use` up to the end of
++            // the enclosing block. So if the selection starts somewhere in the
++            // middle of it, the user wants to extract just some of those
++            // statements and not the entire callback body:
++            //
++            // ```gleam
++            // use a <- result.try(x)
++            // let b = a + 1
++            // let c = b + 1
++            // // ^ Selecting from here
++            // Ok(c)
++            // //  ^ Until here
++            // ```
++            //
++            // In that case we only extract it if the selection includes the
++            // start of the callback's body.
++            TypedExpr::Fn {
++                kind: FunctionLiteralKind::Use { .. },
++                ..
++            } => {
++                position_within(expression_range.start, selected_range)
++                    && !completely_within(selected_range, expression_range)
++            }
++
+             TypedExpr::Int { .. }
+             | TypedExpr::Float { .. }
+             | TypedExpr::String { .. }
+@@ -11316,8 +11341,18 @@ impl<'a> ExtractFunction<'a> {
+             //
+             // If the selected range is completely within the expression, we don't
+             // want to extract it.
+-            ast::Statement::Use(_) | ast::Statement::Assert(_) => {
+-                !completely_within(selected_range, statement_range)
++            ast::Statement::Assert(_) => !completely_within(selected_range, statement_range),
++
++            // The location of a use statement also includes all the following
++            // statements that make up its callback body. So we can only
++            // extract the whole use if the selection actually touches the
++            // `use ... <- ...` line itself. If the selection only covers some
++            // of the statements after it, we don't want to extract the entire
++            // use, but only the selected statements in its body.
++            ast::Statement::Use(use_) => {
++                let use_line_range = self.edits.src_span_to_lsp_range(use_.location);
++                overlaps(use_line_range, selected_range)
++                    && !completely_within(selected_range, statement_range)
+             }
+ 
+             // We can only extract a whole let statement if the assignment
+@@ -11388,6 +11423,22 @@ impl<'ast> ast::visit::Visit<'ast> for ExtractFunction<'ast> {
+         self.last_statement_location = last_statement_location;
+     }
+ 
++    fn visit_typed_use(&mut self, use_: &'ast TypedUse) {
++        // Whether a use can be extracted as a whole has already been decided
++        // when visiting it as a statement. The call it desugars to spans the
++        // exact same code, so we don't want to consider it for extraction on
++        // its own: we only visit its function and arguments.
++        match use_.call.as_ref() {
++            TypedExpr::Call { fun, arguments, .. } => {
++                self.visit_typed_expr(fun);
++                for argument in arguments {
++                    self.visit_typed_call_arg(argument);
++                }
++            }
++            call => self.visit_typed_expr(call),
++        }
++    }
++
+     fn visit_typed_statement(&mut self, statement: &'ast TypedStatement) {
+         let statement_location = statement.location();
+ 

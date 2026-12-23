@@ -4,7 +4,7 @@
 // own order).
 //
 //   bun scripts/frontier-harbor/materialize.ts tb21 --src <terminal-bench-2-1 checkout> --out <run root> [--ids a,b]
-//   bun scripts/frontier-harbor/materialize.ts swerebench --src <dataset dir> --out <run root> [--ids a,b] [--checks <dir>]
+//   bun scripts/frontier-harbor/materialize.ts swerebench --src <dataset dir> --out <run root> [--ids a,b] [--checks <dir>] [--proxy-only <address>]
 //   bun scripts/frontier-harbor/materialize.ts repo --src <dir of a repo task split> --out <run root> [--ids a,b] [--split dev]
 //   bun scripts/frontier-harbor/materialize.ts digests --src <terminal-bench-2-1 checkout>
 //   bun scripts/frontier-harbor/materialize.ts order
@@ -401,7 +401,19 @@ export function addChecks(dest: string, checks: string, id: string) {
   }
 }
 
-export function materializeSwerebench(o: { src: string; out: string; ids?: string[]; pin?: SourcePin; checks?: string }) {
+/** task.toml that lets the task's container reach only the metering proxy's address while the agent works, and nothing while it is graded. */
+export function proxyOnly(toml: string, address: string, id: string): string {
+  if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(address)) fail('--proxy-only needs the proxy\'s IPv4 address, not ' + JSON.stringify(address));
+  const tables = toml.split(/^(?=\[)/m), rule = { agent: `network_mode = "allowlist"\nallowed_hosts = [${JSON.stringify(address)}]`, verifier: 'network_mode = "no-network"' };
+  for (const [name, lines] of Object.entries(rule)) {
+    const at = tables.flatMap((t, i) => (new RegExp(`^\\[${name}\\]\\s*$`, 'm').test(t.split('\n')[0]!) ? [i] : []));
+    if (at.length !== 1 || /^\s*(network_mode|allowed_hosts)\s*=/m.test(tables[at[0]!]!)) fail('task ' + id + ': task.toml needs one [' + name + '] table with no network rule of its own');
+    tables[at[0]!] = tables[at[0]!]!.replace('\n', '\n' + lines + '\n');
+  }
+  return tables.join('');
+}
+
+export function materializeSwerebench(o: { src: string; out: string; ids?: string[]; pin?: SourcePin; checks?: string; proxyOnly?: string }) {
   const pin = o.pin ?? loadSourcePin();
   const nested = join(o.src, pin.source.dataset.split('/').at(-1)!);
   const root = existsSync(nested) ? nested : o.src;
@@ -425,7 +437,7 @@ export function materializeSwerebench(o: { src: string; out: string; ids?: strin
     if (existsSync(dest)) rmSync(dest, { recursive: true });
     cpSync(src, dest, { recursive: true });
     writeFileSync(join(dest, 'environment', 'Dockerfile'), dockerfile);
-    writeFileSync(join(dest, 'task.toml'), toml);
+    writeFileSync(join(dest, 'task.toml'), o.proxyOnly === undefined ? toml : proxyOnly(toml, o.proxyOnly, id));
     if (o.checks) addChecks(dest, o.checks, id);
     entries[id] = { source_digest: source, digest: treeDigest(dest), image: pinned[id]!.image.replace(/:[^/:]+$/, '') + '@' + pinned[id]!.image_digest };
   }
@@ -565,7 +577,7 @@ if (import.meta.main) {
       console.log('materialized ' + r.ids.length + ' repo task(s) into ' + out + '/tasks, tree ' + r.tree);
     } else if (cmd === 'swerebench') {
       const out = resolve(need('--out'));
-      const r = materializeSwerebench({ src: resolve(need('--src')), out, ids: flag('--ids')?.split(',').filter(Boolean), checks: flag('--checks') });
+      const r = materializeSwerebench({ src: resolve(need('--src')), out, ids: flag('--ids')?.split(',').filter(Boolean), checks: flag('--checks'), proxyOnly: flag('--proxy-only') });
       console.log('materialized ' + r.ids.length + ' SWE-rebench July 2026 task(s) into ' + out + '/tasks, tree ' + r.tree);
     } else if (cmd === 'digests') {
       const ids = (flag('--ids') ?? '').split(',').filter(Boolean);

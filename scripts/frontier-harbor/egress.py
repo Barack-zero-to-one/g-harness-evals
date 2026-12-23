@@ -524,6 +524,41 @@ class SourceBlocklistDockerEnvironment(BlocklistDockerEnvironment):
         )
 
 
+class ProxyOnlyDockerEnvironment(SourceBlocklistDockerEnvironment):
+    """A second task source where the agent reaches our metering proxy and nothing else (plan.ts agent_network). Setup still runs
+    under the source's blocklist, because the harness is installed then and no model has started. task.toml's [agent] rule closes
+    everything but the proxy's address when the agent starts; this class then proves it from inside the task container, and
+    stops the trial (HE-FRONTIER-018) when the proxy does not answer or a public address does. Once closed it never opens
+    again: Harbor puts the setup's rule back after each phase, so something the agent left running would otherwise get out."""
+
+    PROXY_PORT = 8790
+    OTHER_PORT = 8792  # vm-run.sh answers here for the machine itself; its containers must not get through
+    CLOSED_TO = ("https://pypi.org/", "https://registry.npmjs.org/", "https://index.crates.io/config.json", "https://repo.maven.apache.org/maven2/", "https://github.com/", "https://cdn.jsdelivr.net/", "http://1.1.1.1/")
+
+    _closed = False
+
+    async def _apply_network_policy(self, network_policy: NetworkPolicy) -> None:
+        from harbor.models.task.config import NetworkMode
+
+        if network_policy.network_mode == NetworkMode.PUBLIC and self._closed:
+            network_policy = NetworkPolicy(network_mode=NetworkMode.NO_NETWORK)
+        await super()._apply_network_policy(network_policy)
+        if network_policy.network_mode == NetworkMode.ALLOWLIST:
+            self._closed = True
+            await self._prove_closed(network_policy.allowed_hosts)
+
+    async def _prove_closed(self, hosts: Sequence[str]) -> None:
+        script = "for a in \"$@\"; do printf '%s %s\\n' \"$(curl -ks -m 8 -o /dev/null -w '%{http_code}' \"$a\")\" \"$a\"; done"
+        targets = [f"http://{host}:{self.PROXY_PORT}/__proxy/status" for host in hosts] + [f"http://{host}:{self.OTHER_PORT}/" for host in hosts] + list(self.CLOSED_TO)
+        res = await self.exec(command=" ".join(shlex.quote(a) for a in ("bash", "-c", script, "probe", *targets)), user="root", timeout_sec=120)
+        seen = [line.split(" ", 1) for line in (res.stdout or "").splitlines() if " " in line]
+        answered = [a for code, a in seen if code != "000"]
+        ok = [a for _, a in seen] == targets and answered == targets[: len(hosts)] and all(code == "200" for code, _ in seen[: len(hosts)])
+        _write_json_nofollow(Path(self.trial_paths.trial_dir) / "agent-network.json", {"allowed": list(hosts), "seen": seen, "ok": ok})
+        if not ok:
+            raise RuntimeError(f"HE-FRONTIER-018 while the agent works only {', '.join(targets[: len(hosts)])} may answer; these did: {', '.join(f'{a} ({code})' for code, a in seen if code != '000') or 'none'}")
+
+
 class WeekDockerEnvironment(SourceBlocklistDockerEnvironment):
     def __init__(self, *args: Any, week: dict[str, Any], **kwargs: Any) -> None:
         for key in ("repo", "base_commit", "install"):

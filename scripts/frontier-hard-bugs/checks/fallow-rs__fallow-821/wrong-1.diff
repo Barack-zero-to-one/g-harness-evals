@@ -1,0 +1,332 @@
+diff --git a/crates/core/src/plugins/mod.rs b/crates/core/src/plugins/mod.rs
+index c491d3a5..bf4aca4f 100644
+--- a/crates/core/src/plugins/mod.rs
++++ b/crates/core/src/plugins/mod.rs
+@@ -1228,6 +1228,7 @@ mod typescript;
+ mod unocss;
+ mod varlock;
+ mod velite;
++mod vercel;
+ mod vite;
+ mod vitepress;
+ mod vitest;
+diff --git a/crates/core/src/plugins/registry/builtin.rs b/crates/core/src/plugins/registry/builtin.rs
+index 8f688aed..7b2d474c 100644
+--- a/crates/core/src/plugins/registry/builtin.rs
++++ b/crates/core/src/plugins/registry/builtin.rs
+@@ -34,9 +34,10 @@ use super::super::{
+     tailwind::TailwindPlugin, tanstack_router::TanstackRouterPlugin, tap::TapPlugin,
+     tsd::TsdPlugin, tsdown::TsdownPlugin, tsup::TsupPlugin, turborepo::TurborepoPlugin,
+     typedoc::TypedocPlugin, typeorm::TypeormPlugin, typescript::TypeScriptPlugin,
+-    unocss::UnoCssPlugin, varlock::VarlockPlugin, velite::VelitePlugin, vite::VitePlugin,
+-    vitepress::VitePressPlugin, vitest::VitestPlugin, webdriverio::WebdriverioPlugin,
+-    webpack::WebpackPlugin, wrangler::WranglerPlugin, wuchale::WuchalePlugin, wxt::WxtPlugin,
++    unocss::UnoCssPlugin, varlock::VarlockPlugin, velite::VelitePlugin, vercel::VercelPlugin,
++    vite::VitePlugin, vitepress::VitePressPlugin, vitest::VitestPlugin,
++    webdriverio::WebdriverioPlugin, webpack::WebpackPlugin, wrangler::WranglerPlugin,
++    wuchale::WuchalePlugin, wxt::WxtPlugin,
+ };
+ 
+ /// Create all built-in plugin instances, categorized by domain.
+@@ -146,6 +147,7 @@ pub fn create_builtin_plugins() -> Vec<Box<dyn Plugin>> {
+         Box::new(HardhatPlugin),
+         // Deployment
+         Box::new(WranglerPlugin),
++        Box::new(VercelPlugin),
+         Box::new(OpenNextCloudflarePlugin),
+         Box::new(SentryPlugin),
+         // Git hooks
+diff --git a/crates/core/src/plugins/registry/tests.rs b/crates/core/src/plugins/registry/tests.rs
+index 4a0c5a56..c0dc04e9 100644
+--- a/crates/core/src/plugins/registry/tests.rs
++++ b/crates/core/src/plugins/registry/tests.rs
+@@ -2843,6 +2843,19 @@ fn deployment_plugins_have_correct_enablers() {
+     let result = registry.run(&wrangler_pkg, Path::new("/project"), &[]);
+     assert!(result.active_plugins.contains(&"wrangler".to_string()));
+ 
++    let vercel_pkg = make_pkg(&["vercel"]);
++    let result = registry.run(&vercel_pkg, Path::new("/project"), &[]);
++    assert!(result.active_plugins.contains(&"vercel".to_string()));
++
++    let vercel_config_pkg = make_pkg(&["@vercel/config"]);
++    let result = registry.run(&vercel_config_pkg, Path::new("/project"), &[]);
++    assert!(result.active_plugins.contains(&"vercel".to_string()));
++
++    // Other `@vercel/*` runtime packages do not imply a programmatic config.
++    let vercel_analytics_pkg = make_pkg(&["@vercel/analytics"]);
++    let result = registry.run(&vercel_analytics_pkg, Path::new("/project"), &[]);
++    assert!(!result.active_plugins.contains(&"vercel".to_string()));
++
+     let sentry_pkg = make_pkg(&["@sentry/node"]);
+     let result = registry.run(&sentry_pkg, Path::new("/project"), &[]);
+     assert!(result.active_plugins.contains(&"sentry".to_string()));
+diff --git a/crates/core/src/plugins/vercel.rs b/crates/core/src/plugins/vercel.rs
+new file mode 100644
+index 00000000..4c92a2b1
+--- /dev/null
++++ b/crates/core/src/plugins/vercel.rs
+@@ -0,0 +1,264 @@
++//! Vercel plugin.
++//!
++//! Vercel discovers a programmatic project config (`vercel.ts` and its
++//! `js` / `mjs` / `cjs` / `mts` siblings) at the project root by convention and
++//! executes it at build time (`vercel build`, `vercel dev`, `vercel deploy`).
++//! Application code never imports it, so active Vercel projects need the file
++//! treated as used.
++//!
++//! Vercel projects are frequently deployed through the Git integration or a
++//! globally installed CLI without `vercel` ever being declared in package.json,
++//! so the dependency enabler alone is not enough. The plugin also activates
++//! when a package script invokes the `vercel` CLI or when a programmatic config
++//! file sits directly in the project (or workspace) root.
++
++use std::path::{Path, PathBuf};
++
++use super::{Plugin, PluginResult, config_parser};
++
++const ENABLERS: &[&str] = &["vercel", "@vercel/config"];
++
++const SCRIPT_ENABLERS: &[&str] = &["vercel"];
++
++/// Vercel resolves the programmatic config from the project root only, so the
++/// patterns are intentionally not `**/`-prefixed: an ordinary source module
++/// that happens to be called `src/lib/vercel.ts` stays reportable.
++const CONFIG_PATTERNS: &[&str] = &["vercel.{ts,mts,js,mjs,cjs}"];
++
++const ALWAYS_USED: &[&str] = &["vercel.{ts,mts,js,mjs,cjs}"];
++
++const TOOLING_DEPENDENCIES: &[&str] = &["vercel"];
++
++/// Exact programmatic config filenames Vercel looks for. Kept symmetric with
++/// `ALWAYS_USED` so any file that activates the plugin is also credited.
++const VERCEL_CONFIG_NAMES: &[&str] = &[
++    "vercel.ts",
++    "vercel.mts",
++    "vercel.js",
++    "vercel.mjs",
++    "vercel.cjs",
++];
++
++pub struct VercelPlugin;
++
++impl Plugin for VercelPlugin {
++    fn name(&self) -> &'static str {
++        "vercel"
++    }
++
++    fn enablers(&self) -> &'static [&'static str] {
++        ENABLERS
++    }
++
++    fn is_enabled_with_files(
++        &self,
++        deps: &[String],
++        root: &Path,
++        discovered_files: &[PathBuf],
++    ) -> bool {
++        self.is_enabled_with_deps(deps, root)
++            || discovered_files
++                .iter()
++                .any(|path| is_root_vercel_config(path, root))
++    }
++
++    fn script_enablers(&self) -> &'static [&'static str] {
++        SCRIPT_ENABLERS
++    }
++
++    fn config_patterns(&self) -> &'static [&'static str] {
++        CONFIG_PATTERNS
++    }
++
++    fn always_used(&self) -> &'static [&'static str] {
++        ALWAYS_USED
++    }
++
++    fn tooling_dependencies(&self) -> &'static [&'static str] {
++        TOOLING_DEPENDENCIES
++    }
++
++    fn resolve_config(&self, config_path: &Path, source: &str, _root: &Path) -> PluginResult {
++        let mut result = PluginResult::default();
++        let imports = config_parser::extract_imports(source, config_path);
++        for imp in &imports {
++            result
++                .referenced_dependencies
++                .push(crate::resolve::extract_package_name(imp));
++        }
++        result
++    }
++}
++
++/// True when `path` is a Vercel programmatic config sitting directly in `root`.
++fn is_root_vercel_config(path: &Path, root: &Path) -> bool {
++    path.parent() == Some(root)
++        && path
++            .file_name()
++            .and_then(|name| name.to_str())
++            .is_some_and(|name| VERCEL_CONFIG_NAMES.contains(&name))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use fallow_config::EntryPointRole;
++    use rustc_hash::FxHashSet;
++
++    fn compile(pattern: &str) -> globset::GlobMatcher {
++        globset::Glob::new(pattern)
++            .expect("valid glob")
++            .compile_matcher()
++    }
++
++    #[test]
++    fn always_used_covers_every_documented_config_name() {
++        let plugin = VercelPlugin;
++        let matchers: Vec<_> = plugin.always_used().iter().map(|p| compile(p)).collect();
++
++        for name in VERCEL_CONFIG_NAMES {
++            assert!(
++                matchers.iter().any(|m| m.is_match(name)),
++                "{name} should be always-used"
++            );
++        }
++    }
++
++    #[test]
++    fn config_patterns_cover_every_documented_config_name() {
++        let plugin = VercelPlugin;
++        let matchers: Vec<_> = plugin
++            .config_patterns()
++            .iter()
++            .map(|p| compile(p))
++            .collect();
++
++        for name in VERCEL_CONFIG_NAMES {
++            assert!(
++                matchers.iter().any(|m| m.is_match(name)),
++                "{name} should be parsed as a Vercel config"
++            );
++        }
++    }
++
++    #[test]
++    fn always_used_does_not_cover_unrelated_files() {
++        let plugin = VercelPlugin;
++        let matchers: Vec<_> = plugin.always_used().iter().map(|p| compile(p)).collect();
++
++        for name in [
++            "vercel.json",
++            "vercel.tsx",
++            "vercel.config.ts",
++            "vercels.ts",
++        ] {
++            assert!(
++                !matchers.iter().any(|m| m.is_match(name)),
++                "{name} should not be always-used"
++            );
++        }
++    }
++
++    #[test]
++    fn tooling_dependencies_include_vercel_cli() {
++        let plugin = VercelPlugin;
++        assert!(plugin.tooling_dependencies().contains(&"vercel"));
++    }
++
++    #[test]
++    fn activates_from_vercel_cli_dependency() {
++        let plugin = VercelPlugin;
++        let deps = vec!["vercel".to_string()];
++
++        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
++        assert!(plugin.is_enabled_with_files(&deps, Path::new("/project"), &[]));
++    }
++
++    #[test]
++    fn activates_from_vercel_config_dependency() {
++        let plugin = VercelPlugin;
++        let deps = vec!["@vercel/config".to_string()];
++
++        assert!(plugin.is_enabled_with_deps(&deps, Path::new("/project")));
++    }
++
++    #[test]
++    fn does_not_activate_from_other_vercel_scoped_packages() {
++        let plugin = VercelPlugin;
++        let deps = vec!["@vercel/analytics".to_string(), "@vercel/og".to_string()];
++
++        assert!(!plugin.is_enabled_with_files(&deps, Path::new("/project"), &[]));
++    }
++
++    #[test]
++    fn activates_from_vercel_cli_script() {
++        let plugin = VercelPlugin;
++        let script_packages = FxHashSet::from_iter(["vercel".to_string()]);
++
++        assert!(plugin.is_enabled_with_scripts(&script_packages, Path::new("/project")));
++    }
++
++    #[test]
++    fn activates_from_discovered_root_config() {
++        let plugin = VercelPlugin;
++
++        for name in VERCEL_CONFIG_NAMES {
++            let files = vec![PathBuf::from("/project").join(name)];
++            assert!(
++                plugin.is_enabled_with_files(&[], Path::new("/project"), &files),
++                "{name} at the project root should activate the plugin"
++            );
++        }
++    }
++
++    #[test]
++    fn activates_from_discovered_workspace_root_config() {
++        let plugin = VercelPlugin;
++        let files = vec![PathBuf::from("/project/apps/web/vercel.ts")];
++
++        assert!(plugin.is_enabled_with_files(&[], Path::new("/project/apps/web"), &files));
++    }
++
++    #[test]
++    fn does_not_activate_from_nested_or_similar_filenames() {
++        let plugin = VercelPlugin;
++        let files = vec![
++            PathBuf::from("/project/src/lib/vercel.ts"),
++            PathBuf::from("/project/apps/web/vercel.ts"),
++            PathBuf::from("/project/vercel.json"),
++            PathBuf::from("/project/vercel.config.ts"),
++            PathBuf::from("/project/vercels.ts"),
++        ];
++
++        assert!(!plugin.is_enabled_with_files(&[], Path::new("/project"), &files));
++    }
++
++    #[test]
++    fn resolve_config_credits_imported_packages() {
++        let plugin = VercelPlugin;
++        let result = plugin.resolve_config(
++            Path::new("/project/vercel.ts"),
++            r"
++                import type { VercelConfig } from '@vercel/config/v1';
++                import { routes } from '@vercel/config/v1';
++
++                export const config = {
++                    rewrites: [routes.rewrite('/api/(.*)', 'https://example.com/$1')],
++                } satisfies VercelConfig;
++            ",
++            Path::new("/project"),
++        );
++
++        assert!(
++            result
++                .referenced_dependencies
++                .contains(&"@vercel/config".to_string())
++        );
++    }
++
++    #[test]
++    fn entry_point_role_is_support() {
++        let plugin = VercelPlugin;
++        assert_eq!(plugin.entry_point_role(), EntryPointRole::Support);
++    }
++}

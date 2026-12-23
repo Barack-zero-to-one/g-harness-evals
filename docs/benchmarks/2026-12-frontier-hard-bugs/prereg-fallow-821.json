@@ -1,0 +1,72 @@
+{
+ "schema": "frontier-harbor/1",
+ "run_id": "frontier-hard-bugs-2026-12-fallow-821",
+ "task_list": {
+  "file": "scripts/frontier-harbor/pin-swe-rebench-07-2026.json"
+ },
+ "extra_checks": "scripts/frontier-hard-bugs/checks",
+ "agent_network": "proxy-only",
+ "shared_order_seed": "frontier-hard-bugs-2026-12-23",
+ "cap_usd": 55,
+ "reserve_usd": 1,
+ "concurrency": 1,
+ "parallel_cells": true,
+ "limits": {
+  "max_output_tokens": 32000,
+  "first_request_tokens": 30000,
+  "one_budget": true,
+  "charge_refusals": true
+ },
+ "cells": [
+  {
+   "id": "fallow-rs__fallow-821-shared-high-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-hard-bugs/swe-tasks.json",
+    "key": "fallow-rs__fallow-821"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "fallow-rs__fallow-821-shared-high-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-hard-bugs/swe-tasks.json",
+    "key": "fallow-rs__fallow-821"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "fallow-rs__fallow-821-shared-high-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-hard-bugs/swe-tasks.json",
+    "key": "fallow-rs__fallow-821"
+   },
+   "stage": "core",
+   "priority": 1
+  }
+ ],
+ "shards": [
+  {
+   "name": "fallow-rs__fallow-821-shared-high",
+   "cells": [
+    "fallow-rs__fallow-821-shared-high-astra",
+    "fallow-rs__fallow-821-shared-high-neon",
+    "fallow-rs__fallow-821-shared-high-opus"
+   ],
+   "lease_usd": 54
+  }
+ ]
+}

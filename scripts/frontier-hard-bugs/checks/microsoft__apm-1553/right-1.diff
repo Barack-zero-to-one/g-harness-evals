@@ -1,0 +1,332 @@
+diff --git a/src/apm_cli/deps/download_strategies.py b/src/apm_cli/deps/download_strategies.py
+index 8b4310bc..1e246704 100644
+--- a/src/apm_cli/deps/download_strategies.py
++++ b/src/apm_cli/deps/download_strategies.py
+@@ -8,6 +8,7 @@ operations to it (Facade/Delegate pattern).
+ """
+ 
+ import base64
++import contextlib
+ import json
+ import os
+ import random
+@@ -45,6 +46,61 @@ def _debug(message: str) -> None:
+         print(f"[DEBUG] {message}", file=sys.stderr)
+ 
+ 
++# ---------------------------------------------------------------------------
++# Azure DevOps sign-in page detection
++# ---------------------------------------------------------------------------
++
++
++class _AdoAuthRejectedError(Exception):
++    """Azure DevOps rejected (or ignored) the credentials on a REST call."""
++
++
++# URL fragments of the interactive sign-in flow ADO redirects anonymous
++# callers to.
++_ADO_SIGNIN_URL_MARKERS = ("/_signin", "login.microsoftonline.com", "vssps.visualstudio.com")
++# Body fragments of the sign-in page itself (matched case-insensitively).
++_ADO_SIGNIN_BODY_MARKERS = (
++    b"/_signin",
++    b"azure devops services | sign in",
++    b"login.microsoftonline.com",
++    b"vssps.visualstudio.com",
++)
++
++
++def _is_ado_signin_response(response) -> bool:
++    """Return True when *response* is ADO's sign-in page, not API content.
++
++    Azure DevOps does not answer a REST call that carries missing, expired
++    or malformed credentials with 401. It replies ``203 Non-Authoritative
++    Information`` (or redirects to the sign-in flow and ends on ``200``)
++    with an HTML sign-in page as the body, so ``raise_for_status()`` passes.
++
++    HTML alone is not treated as a sign-in page -- a repository may
++    legitimately contain HTML files -- so an HTML body must also carry a
++    sign-in marker in its final URL or its content.
++    """
++    if getattr(response, "status_code", None) == 203:
++        return True
++
++    headers = getattr(response, "headers", None)
++    try:
++        content_type = headers.get("Content-Type", "") if headers is not None else ""
++    except Exception:
++        content_type = ""
++    if not isinstance(content_type, str) or "text/html" not in content_type.lower():
++        return False
++
++    url = getattr(response, "url", "")
++    if isinstance(url, str) and any(marker in url.lower() for marker in _ADO_SIGNIN_URL_MARKERS):
++        return True
++
++    body = getattr(response, "content", b"")
++    if not isinstance(body, (bytes, bytearray)):
++        return False
++    head = bytes(body[:16384]).lower()
++    return any(marker in head for marker in _ADO_SIGNIN_BODY_MARKERS)
++
++
+ # ---------------------------------------------------------------------------
+ # DownloadDelegate
+ # ---------------------------------------------------------------------------
+@@ -486,6 +542,18 @@ class DownloadDelegate:
+     ) -> bytes:
+         """Download a file from Azure DevOps repository.
+ 
++        Authentication mirrors the ADO git paths (clone / ls-remote):
++        ``ADO_APM_PAT`` (Basic) first, AAD bearer from ``az`` when no PAT
++        is configured, and a bearer retry when the PAT is rejected.
++
++        Azure DevOps answers an unauthenticated (or badly authenticated)
++        REST call with an HTML sign-in page and a *success* status rather
++        than 401. That response is never returned as file content: it is
++        treated as an authentication failure. Persisting it would deploy a
++        sign-in page as a primitive and -- because the page differs on
++        every request -- make every later install fail the lockfile
++        content-hash check.
++
+         Args:
+             dep_ref: Parsed dependency reference with ADO-specific fields
+             file_path: Path to file within the repository
+@@ -494,8 +562,6 @@ class DownloadDelegate:
+         Returns:
+             bytes: File content
+         """
+-        import base64
+-
+         # Validate required ADO fields before proceeding
+         if not all([dep_ref.ado_organization, dep_ref.ado_project, dep_ref.ado_repo]):
+             raise ValueError(
+@@ -506,6 +572,106 @@ class DownloadDelegate:
+             )
+ 
+         host = dep_ref.host or "dev.azure.com"
++        headers, scheme = self._ado_api_auth_headers(dep_ref)
++
++        try:
++            return self._ado_fetch_file(dep_ref, file_path, ref, host, headers)
++        except _AdoAuthRejectedError as rejected:
++            # PAT rejected: retry once with an AAD bearer, like the git paths.
++            if scheme == "basic":
++                bearer = self._ado_bearer_fallback_token()
++                if bearer:
++                    try:
++                        content = self._ado_fetch_file(
++                            dep_ref,
++                            file_path,
++                            ref,
++                            host,
++                            {"Authorization": f"Bearer {bearer}"},
++                        )
++                    except (_AdoAuthRejectedError, RuntimeError):
++                        # Bearer failed too: report the original PAT failure.
++                        pass
++                    else:
++                        with contextlib.suppress(Exception):  # diagnostic is best-effort
++                            self._host.auth_resolver.emit_stale_pat_diagnostic(host)
++                        return content
++
++            error_msg = f"Authentication failed for Azure DevOps {dep_ref.repo_url}. "
++            if not self._host.ado_token:
++                error_msg += self._host.auth_resolver.build_error_context(
++                    host,
++                    "download",
++                    org=dep_ref.ado_organization if dep_ref else None,
++                    port=dep_ref.port if dep_ref else None,
++                    dep_url=dep_ref.repo_url if dep_ref else None,
++                )
++            else:
++                error_msg += "Please check your Azure DevOps PAT permissions."
++            raise RuntimeError(error_msg) from (rejected.__cause__ or rejected)
++
++    def _ado_api_auth_headers(self, dep_ref: DependencyReference) -> tuple[dict[str, str], str]:
++        """Return ``(headers, scheme)`` for an ADO REST request.
++
++        ``scheme`` is ``"basic"`` (PAT), ``"bearer"`` (AAD token from the
++        AuthResolver, i.e. ``az`` CLI) or ``"none"``.
++        """
++        pat = self._host.ado_token
++        if pat:
++            # ADO uses Basic auth: username can be empty, password is the PAT
++            auth = base64.b64encode(f":{pat}".encode()).decode()
++            return {"Authorization": f"Basic {auth}"}, "basic"
++
++        # No PAT: use the bearer the AuthResolver already resolved for git.
++        try:
++            ctx = self._host.auth_resolver.resolve_for_dep(dep_ref)
++        except Exception:
++            ctx = None
++        token = getattr(ctx, "token", None)
++        if getattr(ctx, "auth_scheme", None) == "bearer" and isinstance(token, str) and token:
++            return {"Authorization": f"Bearer {token}"}, "bearer"
++        return {}, "none"
++
++    @staticmethod
++    def _ado_bearer_fallback_token() -> str | None:
++        """Return an AAD bearer from ``az`` for the PAT-rejected retry, or None."""
++        try:
++            from ..core.azure_cli import AzureCliBearerError, get_bearer_provider
++
++            provider = get_bearer_provider()
++            if not provider.is_available():
++                return None
++            try:
++                token = provider.get_bearer_token()
++            except AzureCliBearerError:
++                return None
++        except Exception:
++            return None
++        return token if isinstance(token, str) and token else None
++
++    def _ado_get(self, url: str, headers: dict[str, str]) -> requests.Response:
++        """GET an ADO REST URL; raise on HTTP errors and on sign-in pages."""
++        response = self._host._resilient_get(url, headers=headers, timeout=30)
++        if _is_ado_signin_response(response):
++            raise _AdoAuthRejectedError(
++                f"Azure DevOps returned a sign-in page (HTTP {response.status_code})"
++            )
++        response.raise_for_status()
++        return response
++
++    def _ado_fetch_file(
++        self,
++        dep_ref: DependencyReference,
++        file_path: str,
++        ref: str,
++        host: str,
++        headers: dict[str, str],
++    ) -> bytes:
++        """Fetch *file_path* at *ref* with the given auth headers.
++
++        Raises ``_AdoAuthRejectedError`` when ADO rejects the credentials
++        (401/403 or a sign-in page) and ``RuntimeError`` for everything else.
++        """
+         api_url = build_ado_api_url(
+             dep_ref.ado_organization,
+             dep_ref.ado_project,
+@@ -515,17 +681,8 @@ class DownloadDelegate:
+             host,
+         )
+ 
+-        # Set up authentication headers - ADO uses Basic auth with PAT
+-        headers: dict[str, str] = {}
+-        if self._host.ado_token:
+-            # ADO uses Basic auth: username can be empty, password is the PAT
+-            auth = base64.b64encode(f":{self._host.ado_token}".encode()).decode()
+-            headers["Authorization"] = f"Basic {auth}"
+-
+         try:
+-            response = self._host._resilient_get(api_url, headers=headers, timeout=30)
+-            response.raise_for_status()
+-            return response.content
++            return self._ado_get(api_url, headers).content
+         except requests.exceptions.HTTPError as e:
+             if e.response.status_code == 404:
+                 # Try fallback branches
+@@ -545,27 +702,16 @@ class DownloadDelegate:
+                 )
+ 
+                 try:
+-                    response = self._host._resilient_get(fallback_url, headers=headers, timeout=30)
+-                    response.raise_for_status()
+-                    return response.content
++                    return self._ado_get(fallback_url, headers).content
+                 except requests.exceptions.HTTPError as fallback_err:
+                     raise RuntimeError(
+                         f"File not found: {file_path} in {dep_ref.repo_url} "
+                         f"(tried refs: {ref}, {fallback_ref})"
+                     ) from fallback_err
+             elif e.response.status_code in (401, 403):
+-                error_msg = f"Authentication failed for Azure DevOps {dep_ref.repo_url}. "
+-                if not self._host.ado_token:
+-                    error_msg += self._host.auth_resolver.build_error_context(
+-                        host,
+-                        "download",
+-                        org=dep_ref.ado_organization if dep_ref else None,
+-                        port=dep_ref.port if dep_ref else None,
+-                        dep_url=dep_ref.repo_url if dep_ref else None,
+-                    )
+-                else:
+-                    error_msg += "Please check your Azure DevOps PAT permissions."
+-                raise RuntimeError(error_msg) from e
++                raise _AdoAuthRejectedError(
++                    f"Azure DevOps rejected the credentials (HTTP {e.response.status_code})"
++                ) from e
+             else:
+                 raise RuntimeError(
+                     f"Failed to download {file_path}: HTTP {e.response.status_code}"
+diff --git a/src/apm_cli/install/phases/_redownload.py b/src/apm_cli/install/phases/_redownload.py
+index 4ef97801..b39bf9e0 100644
+--- a/src/apm_cli/install/phases/_redownload.py
++++ b/src/apm_cli/install/phases/_redownload.py
+@@ -7,10 +7,16 @@ case it falls back to a content-hash check: if the lockfile recorded a
+ re-hashing the on-disk content and comparing against the lockfile value is
+ enough to confirm the package is intact and skip re-downloading.
+ 
+-This module exposes :func:`_should_skip_redownload` so the three call sites
+-(parallel pre-download and two branches of the sequential integrate loop)
+-share one auditable definition.  Tests call it directly -- guard mutations
+-in this function MUST surface as test failures (mutation-break safety).
++The same check is the replay signal for lockfile entries that carry no
++``resolved_commit`` at all (registry deps, and remote deps fetched without
++SHA resolution such as Azure DevOps single-file packages): the recorded
++``content_hash`` is their only replayable identity, so an intact on-disk
++package is reused instead of re-fetching a floating ref.
++
++This module exposes :func:`_should_skip_redownload` so every call site
++(parallel pre-download and the sequential integrate loop) shares one
++auditable definition.  Tests call it directly -- guard mutations in this
++function MUST surface as test failures (mutation-break safety).
+ """
+ 
+ from __future__ import annotations
+diff --git a/src/apm_cli/install/phases/download.py b/src/apm_cli/install/phases/download.py
+index c05017b9..d05f3c34 100644
+--- a/src/apm_cli/install/phases/download.py
++++ b/src/apm_cli/install/phases/download.py
+@@ -103,6 +103,21 @@ def run(ctx: InstallContext) -> None:
+ 
+                 if _should_skip_redownload(_pd_locked_chk, _pd_path):
+                     continue
++        elif (
++            _pd_path.exists()
++            and _pd_locked_chk
++            and not _pd_locked_chk.resolved_commit
++            and not update_refs
++            and not _pd_ref_changed
++        ):
++            # No commit pin in the lockfile (e.g. Azure DevOps single-file
++            # packages): content_hash is the only replayable identity. When
++            # the on-disk package still matches it, the sequential loop
++            # replays from disk -- do not re-fetch the floating ref here.
++            from apm_cli.install.phases._redownload import _should_skip_redownload
++
++            if _should_skip_redownload(_pd_locked_chk, _pd_path):
++                continue
+         # Build download ref (use locked commit for reproducibility).
+         # build_download_ref() uses the manifest ref when ref_changed is True.
+         _pd_dlref = build_download_ref(
+diff --git a/src/apm_cli/install/phases/integrate.py b/src/apm_cli/install/phases/integrate.py
+index 2ab26ab2..319fb46d 100644
+--- a/src/apm_cli/install/phases/integrate.py
++++ b/src/apm_cli/install/phases/integrate.py
+@@ -158,6 +158,16 @@ def _resolve_download_strategy(
+             # skip-download signal (mirrors the git content-hash fallback above).
+             if _should_skip_redownload(locked_dep, install_path):
+                 lockfile_match = True
++        elif locked_dep and not locked_dep.resolved_commit and not ref_changed and not update_refs:
++            # Remote deps the lockfile could not pin to a commit (e.g. Azure
++            # DevOps single-file packages, fetched over REST with no SHA
++            # resolution). Without a SHA the only replayable identity is the
++            # recorded content_hash: when the on-disk package still matches
++            # it, replay from disk instead of re-fetching the floating ref and
++            # failing the supply-chain check on content the lockfile never
++            # promised. ``--update`` remains the way to accept new content.
++            if _should_skip_redownload(locked_dep, install_path):
++                lockfile_match = True
+ 
+     # Self-heal pipeline (PR #1158).
+     #

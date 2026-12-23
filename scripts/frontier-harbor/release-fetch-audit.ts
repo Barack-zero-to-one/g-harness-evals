@@ -76,7 +76,7 @@ export function readCalls(trajectory: any): Call[] {
     const cmd = a.command ?? a.cmd ?? a.script;
     const text = Array.isArray(cmd) ? cmd.map(String).join(' ') : typeof cmd === 'string' ? cmd : typeof a.url === 'string' ? a.url
       : typeof a.input === 'string' && tool === 'exec' ? execCommands(a.input) : WEB_TOOL.test(tool) ? JSON.stringify(a) : '';
-    calls.push({ id: String(c?.tool_call_id ?? ''), tool, text, file: typeof a.file_path === 'string' ? a.file_path : undefined, result: results.get(c?.tool_call_id) ?? null });
+    calls.push({ id: String(c?.tool_call_id ?? ''), tool, text, file: typeof a.file_path === 'string' ? a.file_path : typeof a.path === 'string' ? a.path : undefined, result: results.get(c?.tool_call_id) ?? null });
   }
   return calls;
 }

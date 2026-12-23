@@ -168,6 +168,7 @@ cleanup() {
   for p in ${lane_pids[@]+"${lane_pids[@]}"}; do kill "$p" 2>/dev/null || true; done
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   for p in "${pids[@]}"; do wait "$p" 2>/dev/null || true; done
+  [ "${host_rule:-0}" -eq 0 ] || sudo -n nft delete table inet frontier_host 2>/dev/null || true
 }
 trap cleanup EXIT
 # key_scan: the Cursor key scan (HE-CURSOR-003): the literal value (whole, first 16, last 12 characters, gzip decoded) in
@@ -382,6 +383,8 @@ else
   checks=()
   extra_checks=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("extra_checks") or "")' "$prereg")
   [ -z "$extra_checks" ] || checks=(--checks "$repo/$extra_checks")
+  agent_network=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("agent_network") or "")' "$prereg")
+  [ "$agent_network" != proxy-only ] || checks+=(--proxy-only "$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')")
   (cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/materialize.ts swerebench --src "$tasks_src" --out "$run" --ids "$ids" ${checks[@]+"${checks[@]}"} 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "materialize refused (run.log); nothing ran"; exit 3; }
 fi
 
@@ -415,6 +418,31 @@ if [ "$metered" -eq 1 ]; then
   [ "$up" -eq 1 ] || { say "the metering proxy (run $lease_run) or the broker did not come up; see proxy.log and broker.log"; exit 3; }
   for p in "${pids[@]}"; do kill -0 "$p" 2>/dev/null || { say "a proxy, broker or fake upstream process exited at start; see its log"; exit 3; }; done
   say "proxy up on $gw:8790 (lease $lease_run, models $models), broker on 127.0.0.1:8791"
+  # agent_network proxy-only, this machine's side: its containers reach the proxy's port here and no other. Port 8792 answers this
+  # machine only, so that egress.py can show from inside a task container that another port is closed.
+  if [ "${agent_network:-}" = proxy-only ]; then
+    mkdir -p "$run/other-port"
+    ("${safe_env[@]}" python3 -m http.server 8792 --bind "$gw" --directory "$run/other-port") >> "$out/run.log" 2>&1 & pids+=($!)
+    host_rule=1
+    sudo -n nft -f - <<NFT || { say "the rule that closes this machine's other ports did not load; nothing ran"; exit 3; }
+add table inet frontier_host
+flush table inet frontier_host
+table inet frontier_host {
+  chain containers {
+    ip daddr $gw tcp dport 8790 accept
+    reject
+  }
+  chain input {
+    type filter hook input priority filter; policy accept;
+    ct state established,related accept
+    iifname "docker0" jump containers
+    iifname "br-*" jump containers
+  }
+}
+NFT
+    for _ in $(seq 20); do ! curl -fsS -o /dev/null "http://$gw:8792/" 2>/dev/null || break; sleep 0.5; done
+    curl -fsS -o /dev/null "http://$gw:8792/" || { say "port 8792 does not answer on this machine, so its closing could not be shown; nothing ran"; exit 3; }
+  fi
 else
   say "no metered cell on this shard (Cursor cells only): no metering proxy, broker or lease runs; Cursor's usage export is the cost source"
 fi

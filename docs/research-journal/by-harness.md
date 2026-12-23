@@ -23,10 +23,11 @@ where committed, with named unversioned harnesses and unpinned legacy folders se
 | 2026-11-30 | [2026-11-mcp-at-scale](../benchmarks/2026-11-mcp-at-scale/report.md) | [Note](2026-11-30-rules-skills-and-mcp-at-scale.md) |
 | 2026-11-28 | [2026-11-19-rules-at-scale](../benchmarks/2026-11-19-rules-at-scale/report.md) | [Note](2026-11-30-rules-skills-and-mcp-at-scale.md) |
 
-### `Pi 1.5.0` (11 studys)
+### `Pi 1.5.0` (12 studys)
 
 | Date | Study folder | Journal note |
 |---|---|---|
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | Inventory only |
 | 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | Inventory only |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | [Note](2026-12-14-opus-stop-gate-52.md) |
 | 2026-12-13 | [2026-12-ideal-harness-v2](../benchmarks/2026-12-ideal-harness-v2/report.md) | [Note](2026-12-13-ideal-harness-v2.md) |

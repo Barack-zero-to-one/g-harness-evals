@@ -2,26 +2,27 @@
 # Grades the two SWE-rebench tasks of docs/benchmarks/2026-12-frontier-job-fit with no model, on the task's own tests plus
 # the study's extra tests (swe-checks/<task>/extra), built and laid out by the paid run's own materialize.ts: no change, the reference patch (committed, as a model may do), and every patch in swe-checks/<task>/
 # (right-*.diff must score 1, wrong-*.diff must score 0). Needs docker.
-#   bash scripts/frontier-job-fit/swe-check.sh <work dir> [out.json]
+#   bash scripts/frontier-job-fit/swe-check.sh <work dir> [out.json] [checks dir]
+# With a checks dir of another study (scripts/frontier-hard-bugs/checks) it grades that study's tasks, with no network, as that study does.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-work=${1:?usage: swe-check.sh <work dir> [out.json]}; out=${2:-$work/swe-check.json}
+work=${1:?usage: swe-check.sh <work dir> [out.json] [checks dir]}; out=${2:-$work/swe-check.json}; checks=${3:-$here/swe-checks}; net=(); [ -z "${3:-}" ] || net=(--network none)
 pin=$here/../frontier-harbor/pin-swe-rebench-07-2026.json
-mkdir -p "$work"; work=$(cd "$work" && pwd)
-ids=$(cd "$here/swe-checks" && ls -d -- */ | tr -d / | paste -sd,)
+mkdir -p "$work"; work=$(cd "$work" && pwd); checks=$(cd "$checks" && pwd)
+ids=$(cd "$checks" && ls -d -- */ | tr -d / | paste -sd,)
 uvx --from harbor==0.24.0 python "$here/../frontier-harbor/swe_rebench_fetch.py" fetch --pin "$pin" --out "$work/tasks" --ids "$ids"
-rm -rf "$work/run" && bun "$here/../frontier-harbor/materialize.ts" swerebench --src "$work/tasks" --out "$work/run" --ids "$ids" --checks "$here/swe-checks"
+rm -rf "$work/run" && bun "$here/../frontier-harbor/materialize.ts" swerebench --src "$work/tasks" --out "$work/run" --ids "$ids" --checks "$checks"
 : > "$work/rows.jsonl"; bad=0
 for task in ${ids//,/ }; do
   t=$work/run/tasks/$task
   img=frontier-job-fit-check/$(tr '[:upper:]' '[:lower:]' <<< "$task")
   docker build -q -t "$img" "$t/environment" > /dev/null
   env=$(python3 -c 'import sys,tomllib; print(" ".join(f"{k}={v}" for k, v in tomllib.load(open(sys.argv[1], "rb"))["verifier"]["env"].items()))' "$t/task.toml")
-  for case in no-change reference $(cd "$here/swe-checks/$task" && ls -- *.diff); do
+  for case in no-change reference $(cd "$checks/$task" && ls -- *.diff); do
     want=0; prep=true
     case $case in reference) want=1 prep='bash /solution/solve.sh && git config --global user.name check && git config --global user.email check@example.com && git add -A && git commit -qm done' ;; *.diff) prep="git apply /cases/$case"; [[ $case == right-* ]] && want=1 ;; esac
     log=$work/logs/$task/${case%.diff}; mkdir -p "$log"
-    docker run --rm --cpus 1 --memory 4g -v "$t/tests:/tests-ro:ro" -v "$t/solution:/solution:ro" -v "$here/swe-checks/$task:/cases:ro" -v "$log:/logs/verifier" "$img" \
+    docker run --rm ${net[@]+"${net[@]}"} --cpus 1 --memory 4g -v "$t/tests:/tests-ro:ro" -v "$t/solution:/solution:ro" -v "$checks/$task:/cases:ro" -v "$log:/logs/verifier" "$img" \
       bash -c "$prep && cp -r /tests-ro /tests && env $env bash /tests/test.sh" > "$log/run.log" 2>&1 || true
     got=$(cat "$log/reward.txt" 2>/dev/null || echo missing)
     [ "$got" = "$want" ] || bad=1

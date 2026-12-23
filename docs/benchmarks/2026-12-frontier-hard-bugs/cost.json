@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "cap_usd": 55,
+  "machines_usd": 1,
+  "later_block_usd": 10,
+  "draws": 20000,
+  "ratios": {
+    "gpt-6.3-astra": [
+      0.71,
+      2.61635845663971
+    ],
+    "gemini-4-neon": [
+      1.57,
+      4.449004940355926
+    ],
+    "claude-opus-5-6": [
+      0.77,
+      1.25
+    ]
+  },
+  "runs": 12,
+  "likely_usd": 31.23,
+  "high_usd": 43.35,
+  "blocks": {
+    "microsoft__apm-1553-shared-high": {
+      "likely_usd": 14.93,
+      "high_usd": 23.77
+    },
+    "fallow-rs__fallow-821-shared-high": {
+      "likely_usd": 6.29,
+      "high_usd": 8.93
+    },
+    "gleam-lang__gleam-5798-shared-high": {
+      "likely_usd": 4.21,
+      "high_usd": 5.82
+    },
+    "marimo-team__marimo-9754-shared-high": {
+      "likely_usd": 4.55,
+      "high_usd": 6.09
+    }
+  }
+}

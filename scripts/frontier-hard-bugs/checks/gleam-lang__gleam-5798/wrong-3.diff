@@ -1,0 +1,114 @@
+diff --git a/language-server/src/code_action.rs b/language-server/src/code_action.rs
+index 874fbfe11..6689aecc1 100644
+--- a/language-server/src/code_action.rs
++++ b/language-server/src/code_action.rs
+@@ -35,7 +35,7 @@ use lsp_types::{
+ };
+ use vec1::{Vec1, vec1};
+ 
+-use crate::engine::{completely_within, position_within};
++use crate::engine::position_within;
+ 
+ use super::{
+     TextEdits,
+@@ -10539,6 +10539,15 @@ enum StatementPosition {
+     NotTail,
+ }
+ 
++/// Returns true if the selection starts strictly inside the given range
++/// and ends within it. The selection is allowed to touch the end of the
++/// range: selecting some statements up to the very end of a block, a `use`
++/// body, or a function still counts as selecting something inside it,
++/// rather than the whole enclosing expression or statement.
++fn selection_starts_within(selected_range: Range, range: Range) -> bool {
++    selected_range.start > range.start && within(selected_range, range)
++}
++
+ impl<'a> ExtractFunction<'a> {
+     pub fn new(
+         module: &'a Module,
+@@ -11274,7 +11283,9 @@ impl<'a> ExtractFunction<'a> {
+             | TypedExpr::RecordUpdate { .. }
+             | TypedExpr::NegateBool { .. }
+             | TypedExpr::NegateInt { .. }
+-            | TypedExpr::Invalid { .. } => !completely_within(selected_range, expression_range),
++            | TypedExpr::Invalid { .. } => {
++                !selection_starts_within(selected_range, expression_range)
++            }
+         }
+     }
+ 
+@@ -11316,8 +11327,21 @@ impl<'a> ExtractFunction<'a> {
+             //
+             // If the selected range is completely within the expression, we don't
+             // want to extract it.
+-            ast::Statement::Use(_) | ast::Statement::Assert(_) => {
+-                !completely_within(selected_range, statement_range)
++            ast::Statement::Use(use_) => {
++                // A `use` covers the whole of the block that follows it, so
++                // its location ends together with the last statement of the
++                // block. If the selection starts in the body of the `use` --
++                // that is, after the `use ... <- ...` line -- then the user
++                // is selecting the statements in the body, not the `use`
++                // itself, even if the selection ends at the very end of the
++                // block (or just past it, as happens when selecting whole
++                // lines in an editor).
++                let use_line_range = self.edits.src_span_to_lsp_range(use_.location);
++                !selection_starts_within(selected_range, statement_range)
++                    && selected_range.start <= use_line_range.end
++            }
++            ast::Statement::Assert(_) => {
++                !selection_starts_within(selected_range, statement_range)
+             }
+ 
+             // We can only extract a whole let statement if the assignment
+@@ -11330,7 +11354,7 @@ impl<'a> ExtractFunction<'a> {
+                     .src_span_to_lsp_range(assignment.value.location());
+ 
+                 !within(selected_range, value_range)
+-                    && !completely_within(selected_range, statement_range)
++                    && !selection_starts_within(selected_range, statement_range)
+             }
+         }
+     }
+diff --git a/language-server/src/engine.rs b/language-server/src/engine.rs
+index 88ba30f39..7fec70c44 100644
+--- a/language-server/src/engine.rs
++++ b/language-server/src/engine.rs
+@@ -1882,36 +1882,6 @@ pub fn within(a: Range, b: Range) -> bool {
+     position_within(a.start, b) && position_within(a.end, b)
+ }
+ 
+-/// Returns true if the first range is completely within the second range.
+-/// The range cannot have any extreme in common to be considered completely
+-/// within another.
+-///
+-/// `completely_within(a, b)` is true this case:
+-///
+-/// - ```txt
+-///   |------| b
+-///     |---| a
+-///   ```
+-///
+-/// And `completely_within(a, b)` is false in all these cases:
+-///
+-/// - ```txt
+-///   |------| b
+-///   |---| a
+-///   ```
+-/// - ```txt
+-///   |------| b
+-///      |---| a
+-///   ```
+-/// - ```txt
+-///   |------| b
+-///   |------| a
+-///   ```
+-///
+-pub fn completely_within(a: Range, b: Range) -> bool {
+-    a.start > b.start && a.start < b.end && a.end > b.start && a.end < b.end
+-}
+-
+ // Returns true if a position is within a range.
+ pub fn position_within(position: Position, range: Range) -> bool {
+     position >= range.start && position <= range.end
