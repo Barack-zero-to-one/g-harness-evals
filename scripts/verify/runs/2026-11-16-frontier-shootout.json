@@ -77,7 +77,7 @@
     },
     {
       "what": "results/contamination/release-fetch.json",
-      "reason": "Summarised from scripts/frontier-harbor/release-fetch-audit.ts, which reads the GitHub-issue tries' transcripts in the private raw release listed in reproduce.md. Its Opus 5.5 figures with the two passes as fails come from this recipe's analysis step with the two ids added to lookup-fails.json."
+      "reason": "Summarised from scripts/frontier-harbor/release-fetch-audit.ts, which reads the GitHub-issue tries' transcripts in the private raw release listed in reproduce.md. Its figures with the three passes as fails come from this recipe's analysis step with the three ids added to lookup-fails.json."
     },
     {
       "what": "results/first-published.json",

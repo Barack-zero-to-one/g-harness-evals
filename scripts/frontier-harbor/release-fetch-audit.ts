@@ -4,13 +4,15 @@
 // code, package, release or tag at any ref other than the task's base commit, from any host.
 //
 //   bun scripts/frontier-harbor/release-fetch-audit.ts --trials <trials.jsonl> --trajectories <root> [--dataset <dir>]
-//       --out <dir>
+//       [--packages <names.json>] --out <dir>
 //
 // <root>/<shard>/results/trials/<cell>/<task>/<a1|a2>/harbor/agent/trajectory.json is each trial's Harbor ATIF
 // trajectory (shard is the cell's sNN suffix). Egress and proxy logs were not kept per trial, so the transcript is the
 // only source: every tool call that runs a command (Bash, Monitor) or fetches a URL (a web tool), and its result.
 // --dataset is the Harbor copy of the tasks (swe_rebench_fetch.py fetch output); only <task>/tests/config.json's repo and
 // base_commit are read. Without it the repository comes from the task id and no base-commit ref is exempt.
+// --packages is { "<task>": { "npm" | "pypi" | "crate" | "go" | "maven": [names] } }, read from the project's manifests at
+// the base commit. A project often publishes under other names than its repository's (pydantic-ai as pydantic-ai-slim).
 //
 // The task's identities: its GitHub owner/repo (dataset or task id), other GitHub names its git remotes point at
 // ("git remote -v" output in any trial of the task), package names from manifests an agent printed in any trial of the
@@ -107,6 +109,13 @@ const stripLineNo = (l: string) => l.replace(/^\s*\d+(→|\t|:|-)\s?/, '');
 export function githubRepo(url: string): string | null {
   const m = url.match(/^(?:git\+)?(?:https?:\/\/|git@|ssh:\/\/git@|git:\/\/)(?:www\.)?github\.com[/:]([\w.\-]+)\/([\w.\-]+?)(?:\.git)?(?:[/?#]|$)/i);
   return m ? (m[1] + '/' + m[2]).toLowerCase() : null;
+}
+
+// Adds the package names the project's own manifests declare at the base commit.
+export function addPackageNames(ids: Identities, names: Partial<Record<Bucket, string[]>>): void {
+  for (const bucket of ['npm', 'pypi', 'crate', 'go', 'maven'] as const) for (const name of names[bucket] ?? []) {
+    ids.names[bucket][bucket === 'pypi' ? pypiNorm(name) : bucket === 'maven' ? name : name.toLowerCase()] = 'manifest at the base commit';
+  }
 }
 
 // Adds what one trial's transcript says about its task's identities: manifests the agent printed, remotes it listed.
@@ -390,7 +399,7 @@ export function trajectoryPath(root: string, trialId: string): string {
 
 export const LIMITS = [
   'Transcript only. A fetch that no tool result shows (a background command whose output the agent never read, a download inside a script that printed nothing) is invisible here.',
-  'Package identities come from the repo name and from manifests and git remotes an agent printed in any trial of the task. A package the project publishes under another name that no trial printed is missed; Gradle fetches are not parsed.',
+  'Package identities come from the repo name, from manifests and git remotes an agent printed in any trial of the task, and from --packages when it is given. A package the project publishes under any other name is missed; Gradle fetches are not parsed.',
   'Success is read from text in the tool result (a downloaded file name, an HTTP 200, a ref listing). A compound command whose output mixes several steps can be misread, so every flagged trial was also read by hand.',
   'A fetched release counts whether or not it held the fix: a version older than the base commit, or one that differs only in unrelated files, is still another ref. The fetched count is an upper bound on trials that could have copied the fix.',
   'Issue and pull request searches on the task repo are recorded as "discussion" and never flag a trial: the rule covers code, packages, releases and tags.',
@@ -430,8 +439,9 @@ export function render(report: any): string {
 
 if (import.meta.main) {
   const arg = (n: string) => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
-  const trialsPath = arg('--trials'), root = arg('--trajectories'), out = arg('--out'), dataset = arg('--dataset');
-  if (!trialsPath || !root || !out) { console.error('usage: release-fetch-audit.ts --trials <jsonl> --trajectories <root> [--dataset <dir>] --out <dir>'); process.exit(2); }
+  const trialsPath = arg('--trials'), root = arg('--trajectories'), out = arg('--out'), dataset = arg('--dataset'), packages = arg('--packages');
+  if (!trialsPath || !root || !out) { console.error('usage: release-fetch-audit.ts --trials <jsonl> --trajectories <root> [--dataset <dir>] [--packages <names.json>] --out <dir>'); process.exit(2); }
+  const names: Record<string, Partial<Record<Bucket, string[]>>> = packages ? JSON.parse(readFileSync(packages, 'utf8')) : {};
   const trials = readFileSync(trialsPath, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
   const callsOf = new Map<string, Call[] | null>();
   const idsOf = new Map<string, Identities>();
@@ -443,6 +453,7 @@ if (import.meta.main) {
       const cfgPath = dataset ? join(dataset, t.task, 'tests', 'config.json') : '';
       const cfg = cfgPath && existsSync(cfgPath) ? JSON.parse(readFileSync(cfgPath, 'utf8')) : null;
       idsOf.set(t.task, baseIdentities(t.task, cfg ? { repo: cfg.repo, base_commit: cfg.base_commit } : null));
+      addPackageNames(idsOf.get(t.task)!, names[t.task] ?? {});
     }
     if (calls) addTranscriptIdentities(idsOf.get(t.task)!, calls, t.trial_id);
   }

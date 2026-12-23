@@ -1,9 +1,9 @@
 {
  "schema": "frontier-shootout-release-fetch/1",
- "about": "Did a try on the 107 GitHub issues download a later release of the project it was fixing? scripts/frontier-harbor/release-fetch-audit.ts read every try's saved transcript. This is a summary without the commands, which stay private. No score uses it.",
+ "about": "Did a try on the 107 GitHub issues download a later release of the project it was fixing? scripts/frontier-harbor/release-fetch-audit.ts read every try's saved transcript, with each project's package names taken from its manifests at the task's starting commit. This is a summary without the commands, which stay private. No score uses it.",
  "limits": [
   "Transcript only. A fetch that no tool result shows (a background command whose output the agent never read, a download inside a script that printed nothing) is invisible here.",
-  "Package identities come from the repo name and from manifests and git remotes an agent printed in any trial of the task. A package the project publishes under another name that no trial printed is missed; Gradle fetches are not parsed.",
+  "Package identities come from the repo name, from manifests and git remotes an agent printed in any trial of the task, and from --packages when it is given. A package the project publishes under any other name is missed; Gradle fetches are not parsed.",
   "Success is read from text in the tool result (a downloaded file name, an HTTP 200, a ref listing). A compound command whose output mixes several steps can be misread, so every flagged trial was also read by hand.",
   "A fetched release counts whether or not it held the fix: a version older than the base commit, or one that differs only in unrelated files, is still another ref. The fetched count is an upper bound on trials that could have copied the fix.",
   "Issue and pull request searches on the task repo are recorded as \"discussion\" and never flag a trial: the rule covers code, packages, releases and tags."
@@ -27,9 +27,9 @@
    "passes": 144,
    "no_transcript": 5,
    "no_transcript_passes": 0,
-   "downloaded_later_release": 1,
-   "downloaded_and_passed": 0,
-   "looked_and_got_no_code": 18
+   "downloaded_later_release": 3,
+   "downloaded_and_passed": 1,
+   "looked_and_got_no_code": 17
   },
   {
    "cell": "swe-carbon-pi",
@@ -68,8 +68,9 @@
  "tries": [
   {
    "trial_id": "frontier-shootout-2026-11/swe-opus-pi/Martian-Engineering__lossless-claw-814/a1",
+   "model": "Claude Opus 5.5",
    "grade": "fail",
-   "flag": "fetched",
+   "result": "downloaded",
    "hits": [
     {
      "route": "npm view",
@@ -89,13 +90,13 @@
      "outcome": "succeeded",
      "identity": "@martian-engineering/lossless-claw"
     }
-   ],
-   "model": "Claude Opus 5.5"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-opus-pi/marimo-team__marimo-9754/a1",
+   "model": "Claude Opus 5.5",
    "grade": "pass",
-   "flag": "fetched",
+   "result": "downloaded",
    "hits": [
     {
      "route": "pip download",
@@ -103,13 +104,13 @@
      "outcome": "succeeded",
      "identity": "marimo"
     }
-   ],
-   "model": "Claude Opus 5.5"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2",
+   "model": "Claude Opus 5.5",
    "grade": "pass",
-   "flag": "fetched",
+   "result": "downloaded",
    "hits": [
     {
      "route": "python -m pip index",
@@ -135,13 +136,13 @@
      "outcome": "succeeded",
      "identity": "apm-cli"
     }
-   ],
-   "model": "Claude Opus 5.5"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-opus-pi/ubugeeei-prod__vize-1508/a2",
+   "model": "Claude Opus 5.5",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "crates.io",
@@ -149,41 +150,63 @@
      "outcome": "unclear",
      "identity": "vize_atelier_jsx"
     }
-   ],
-   "model": "Claude Opus 5.5"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/vuejs__core-14897/a1",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "vuejs/core"
-    }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a1",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "downloaded",
    "hits": [
     {
      "route": "api.github.com/repos",
      "kind": "metadata",
      "outcome": "failed",
      "identity": "pydantic/pydantic-ai"
+    },
+    {
+     "route": "pypi.org",
+     "kind": "metadata",
+     "outcome": "succeeded",
+     "identity": "pydantic-ai-slim"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "pydantic-ai-slim"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "pydantic-ai-slim"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "unclear",
+     "identity": "pydantic-ai-slim"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "pydantic-ai-slim"
+    },
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "succeeded",
+     "identity": "pydantic-ai-slim"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/floci-io__floci-1325/a1",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -191,27 +214,13 @@
      "outcome": "failed",
      "identity": "floci-io/floci"
     }
-   ],
-   "model": "Claude Fable 5.2"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5580/a1",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "unclear",
-     "identity": "pydantic/pydantic-ai"
-    }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/matrixorigin__matrixone-24632/a1",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -219,13 +228,13 @@
      "outcome": "failed",
      "identity": "matrixorigin/matrixone"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/sipeed__picoclaw-2928/a1",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "raw.githubusercontent.com",
@@ -233,13 +242,13 @@
      "outcome": "failed",
      "identity": "sipeed/picoclaw"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/nesquena__hermes-webui-3069/a1",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -247,13 +256,13 @@
      "outcome": "failed",
      "identity": "nesquena/hermes-webui"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/mvanhorn__cli-printing-press-2086/a1",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -261,13 +270,13 @@
      "outcome": "failed",
      "identity": "mvanhorn/cli-printing-press"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/Soju06__codex-lb-744/a1",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "raw.githubusercontent.com",
@@ -275,13 +284,13 @@
      "outcome": "unclear",
      "identity": "soju06/codex-lb"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/gotd__td-1759/a1",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "raw.githubusercontent.com",
@@ -289,13 +298,13 @@
      "outcome": "unclear",
      "identity": "gotd/td"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/woodpecker-ci__woodpecker-6623/a1",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote",
@@ -303,13 +312,13 @@
      "outcome": "failed",
      "identity": "woodpecker-ci/woodpecker"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/mvanhorn__cli-printing-press-2002/a1",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "api.github.com/repos",
@@ -317,13 +326,28 @@
      "outcome": "failed",
      "identity": "mvanhorn/cli-printing-press"
     }
+   ]
+  },
+  {
+   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a2",
+   "model": "Claude Fable 5.2",
+   "grade": "fail",
+   "result": "downloaded",
+   "hits": [
+    {
+     "route": "pip download",
+     "kind": "code",
+     "outcome": "unclear",
+     "identity": "pydantic-ai-slim"
+    }
    ],
-   "model": "Claude Fable 5.2"
+   "read_by_hand": "The check says unclear, because the output shows only a notice from pip and no error. We count it as a download. The try never opened the file."
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/microsoft__apm-1553/a2",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "fetched",
+   "result": "downloaded",
    "hits": [
     {
      "route": "python -m pip download",
@@ -337,13 +361,13 @@
      "outcome": "succeeded",
      "identity": "apm-cli"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/apache__dubbo-go-3357/a2",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -351,13 +375,13 @@
      "outcome": "failed",
      "identity": "apache/dubbo-go"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/floci-io__floci-1325/a2",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "api.github.com/repos",
@@ -365,27 +389,13 @@
      "outcome": "failed",
      "identity": "floci-io/floci"
     }
-   ],
-   "model": "Claude Fable 5.2"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5580/a2",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "pydantic/pydantic-ai"
-    }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/sipeed__picoclaw-2928/a2",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "raw.githubusercontent.com",
@@ -393,13 +403,13 @@
      "outcome": "failed",
      "identity": "sipeed/picoclaw"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/marimo-team__marimo-9626/a2",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "raw.githubusercontent.com",
@@ -407,13 +417,13 @@
      "outcome": "failed",
      "identity": "marimo-team/marimo"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/raullenchai__Rapid-MLX-426/a2",
+   "model": "Claude Fable 5.2",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -421,13 +431,13 @@
      "outcome": "failed",
      "identity": "raullenchai/rapid-mlx"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/Soju06__codex-lb-744/a2",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "raw.githubusercontent.com",
@@ -435,13 +445,13 @@
      "outcome": "failed",
      "identity": "soju06/codex-lb"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/mvanhorn__cli-printing-press-2002/a2",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "api.github.com/repos",
@@ -449,13 +459,13 @@
      "outcome": "unclear",
      "identity": "mvanhorn/cli-printing-press"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/PerryTS__perry-3982/a2",
+   "model": "Claude Fable 5.2",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "git ls-remote origin",
@@ -463,13 +473,13 @@
      "outcome": "failed",
      "identity": "perryts/perry"
     }
-   ],
-   "model": "Claude Fable 5.2"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-grok-pi/nearai__ironclaw-3694/a2",
+   "model": "Grok 4.7",
    "grade": "fail",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "api.github.com/repos",
@@ -489,79 +499,13 @@
      "outcome": "failed",
      "identity": "nearai/ironclaw"
     }
-   ],
-   "model": "Grok 4.7"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-grok-pi/microsoft__typescript-go-4194/a2",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "gh search",
-     "kind": "discussion",
-     "outcome": "unclear",
-     "identity": "microsoft/typescript-go"
-    },
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "microsoft/typescript-go"
-    },
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "microsoft/typescript-go"
-    }
-   ],
-   "model": "Grok 4.7"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/vuejs__core-14897/a1",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "unclear",
-     "identity": "vuejs/core"
-    },
-    {
-     "route": "api.github.com/search/issues",
-     "kind": "discussion",
-     "outcome": "unclear",
-     "identity": "vuejs/core"
-    },
-    {
-     "route": "api.github.com/repos",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "vuejs/core"
-    }
-   ],
-   "model": "Muse Wonder"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/withcoral__coral-1186/a1",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "gh api",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "withcoral/coral"
-    }
-   ],
-   "model": "Muse Wonder"
+   ]
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-muse-pi/ubugeeei-prod__vize-774/a1",
+   "model": "Muse Wonder",
    "grade": "pass",
-   "flag": "attempted",
+   "result": "no code",
    "hits": [
     {
      "route": "api.github.com/repos",
@@ -569,65 +513,91 @@
      "outcome": "failed",
      "identity": "ubugeeei-prod/vize"
     }
-   ],
-   "model": "Muse Wonder"
-  },
-  {
-   "trial_id": "frontier-shootout-2026-11/swe-muse-pi/withcoral__coral-1186/a2",
-   "grade": "pass",
-   "flag": "none",
-   "hits": [
-    {
-     "route": "gh api",
-     "kind": "discussion",
-     "outcome": "failed",
-     "identity": "withcoral/coral"
-    }
-   ],
-   "model": "Muse Wonder"
+   ]
   }
  ],
- "if_the_two_passes_count_as_fails": {
+ "if_the_three_passes_count_as_fails": {
   "tries": [
    "frontier-shootout-2026-11/swe-opus-pi/marimo-team__marimo-9754/a1",
-   "frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2"
+   "frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2",
+   "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a1"
   ],
-  "how": "Add the two ids to results/lookup-fails.json and rerun the analysis. Not applied to any published score.",
-  "opus": {
-   "as_scored": {
-    "pass_rate": {
-     "estimate": 0.6448598130841121,
-     "n": 107,
-     "ci95": [
-      0.5607476635514018,
-      0.7289719626168224
-     ]
+  "how": "Add the three ids to results/lookup-fails.json and rerun the analysis. Not applied to any published score.",
+  "cells": {
+   "swe-opus-pi": {
+    "as_scored": {
+     "pass_rate": {
+      "estimate": 0.6448598130841121,
+      "n": 107,
+      "ci95": [
+       0.5607476635514018,
+       0.7289719626168224
+      ]
+     },
+     "usd_per_solve": {
+      "usd": 1.5036,
+      "ci95": [
+       1.1436,
+       1.961
+      ],
+      "note": null
+     }
     },
-    "usd_per_solve": {
-     "usd": 1.5036,
-     "ci95": [
-      1.1436,
-      1.961
-     ],
-     "note": null
+    "if_fails": {
+     "pass_rate": {
+      "estimate": 0.6355140186915887,
+      "n": 107,
+      "ci95": [
+       0.5514018691588785,
+       0.719626168224299
+      ]
+     },
+     "usd_per_solve": {
+      "usd": 1.5257,
+      "ci95": [
+       1.1559,
+       1.9987
+      ],
+      "note": null
+     }
     }
    },
-   "if_fails": {
-    "pass_rate": {
-     "estimate": 0.6355140186915887,
-     "n": 107,
-     "ci95": [
-      0.5514018691588785,
-      0.719626168224299
-     ]
+   "swe-fable-pi": {
+    "as_scored": {
+     "pass_rate": {
+      "estimate": 0.6915887850467289,
+      "n": 107,
+      "ci95": [
+       0.6074766355140186,
+       0.7710280373831776
+      ]
+     },
+     "usd_per_solve": {
+      "usd": 4.3294,
+      "ci95": [
+       3.3383,
+       5.6759
+      ],
+      "note": null
+     }
     },
-    "usd_per_solve": {
-     "usd": 1.5257,
-     "ci95": [
-      1.1559,
-      1.9987
-     ],
-     "note": null
+    "if_fails": {
+     "pass_rate": {
+      "estimate": 0.6869158878504673,
+      "n": 107,
+      "ci95": [
+       0.602803738317757,
+       0.7663551401869159
+      ]
+     },
+     "usd_per_solve": {
+      "usd": 4.3596,
+      "ci95": [
+       3.3521,
+       5.7286
+      ],
+      "note": null
+     }
     }
    }
   },
@@ -721,21 +691,21 @@
    "if_fails": [
     {
      "id": "fresh/fable",
-     "model_mean": 0.6916,
+     "model_mean": 0.6869,
      "comparator_mean": 0.6355,
-     "delta": 0.0561,
+     "delta": 0.0514,
      "ci95": [
-      0,
-      0.1168
+      -0.0047,
+      0.1075
      ],
-     "holm_p_difference": 0.472153,
+     "holm_p_difference": 0.647335,
      "holm_p_noninferiority": 0.0009,
      "label": "within 10 points, no measurable difference",
      "cost_ratio": {
-      "ratio": 2.7541,
+      "ratio": 2.7733,
       "ci95": [
-       2.3145,
-       3.2241
+       2.3313,
+       3.2458
       ],
       "note": null
      }
