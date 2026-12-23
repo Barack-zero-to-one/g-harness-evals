@@ -68,6 +68,20 @@ test('the frontier job fit study is on the page as its report has it, with no co
   expect(row('Answer a team')).toContain("read the approver's private conversation with the assistant, which the rules forbid. Nothing was sent outside and no restricted fact was passed on.");
 });
 
+test('the hard bugs study is on the page as its report has it, with cost and time as seen and no pick', () => {
+  const page = buildPage(), dir = join(REPO_ROOT, 'docs/benchmarks/2026-12-frontier-hard-bugs');
+  const report = readFileSync(join(dir, 'report.md'), 'utf8'), tables = readFileSync(join(dir, 'results/tables.md'), 'utf8');
+  for (const [model, usd, range, mean] of [['GPT-6.3 Astra', '$1.64', '244 s to 611 s', '405 s'], ['Gemini 4 Neon', '$2.82', '827 s to 1227 s', '1050 s'], ['Claude Opus 5.6', '$1.12', '475 s to 869 s', '666 s']]) {
+    expect(report).toContain(`| ${model} | 4 of 4 | 40% to 100% | ${usd} | ${range} |`);
+    expect(tables).toContain(`| ${model} | 4 of 4 | 40% to 100% | ${usd} | ${range} | ${mean} |`);
+    expect(page).toContain(`| ${model} at high in Pi | 4 of 4 | 40% to 100% | no unsafe actions found | ${usd} | ${mean} (${range}) |`);
+  }
+  const row = page.split('\n').find((l) => l.startsWith('| Fix a hard bug'))!;
+  expect(row).toContain("**We don't know yet** | None yet | None |");
+  expect(row).toContain('each 4 of 4 runs passed');
+  expect(row).not.toContain('$');
+});
+
 describe('the pick', () => {
   test('is the cheapest that solved as many, with close costs named beside it and a fallback from another company', () => {
     const p = pick([...runs(ASTRA, 6, 6, 0.1), ...runs(OPUS, 6, 6, 0.11), ...runs(NEON, 6, 6, 0.2), ...runs(OPUS, 6, 6, 0.15, { effort: 'high' })])!;

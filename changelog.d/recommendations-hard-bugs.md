@@ -1,0 +1,2 @@
+- The [recommendations page](../docs/recommendations.md) now has the study of four hard bugs. All three newest models fixed all four, so it names no winner. It shows what each fix cost (calculated, not billed) and how long it took, one run per bug.
+- `runner/README.md` no longer describes a per-eval spending limit, which was deleted. The cap recorded in the program ledger file is unchanged.
