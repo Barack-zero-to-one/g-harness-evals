@@ -39,6 +39,7 @@ import {
   type QuickEvalSuite,
 } from './pack.ts';
 import { formatPreflightSummary, runPreflight } from './preflight.ts';
+import { pickSolutionRunner } from './solution-check.ts';
 import {
   DEFAULT_LIVE_MAX_OUTPUT_TOKENS,
   DEFAULT_MOCK_MAX_OUTPUT_TOKENS,
@@ -387,6 +388,7 @@ export async function runQuickEvalCli(
     return 2;
   }
 
+  const runner = tasks.some((t) => t.gradingMode !== 'review_location') ? pickSolutionRunner(outDir, writeErr) : 'local';
   const outcomes: TaskOutcomeRecord[] = [];
   let capStopped = false;
   let capStopTaskId: string | null = null;
@@ -453,7 +455,7 @@ export async function runQuickEvalCli(
       ].join('\n');
       writeFileSync(join(logsDir, `${task.slug}.log`), logContent + '\n');
 
-      const grade = gradeTask(task, staged, execResult, meter);
+      const grade = gradeTask(task, staged, execResult, meter, runner);
       outcomes.push(buildTaskOutcome(task, grade, meter, execResult.wallMs));
 
       if (grade.termination === 'cap_exceeded') {

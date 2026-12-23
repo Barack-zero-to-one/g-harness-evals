@@ -1213,3 +1213,52 @@ SOLUTION
     expect(dryRes.stdout).toContain('--header=[REDACTED]');
   });
 });
+
+describe('quick-eval solution grading', () => {
+  /** A harness whose solution.ts passes, and records in saw.json what the grading process could see. */
+  function gradeRecordingSolution(env: Record<string, string>) {
+    const tmp = makeTempDir('quick-eval-grading-');
+    const outDir = join(tmp, 'out');
+    const outside = join(tmp, 'outside.txt');
+    writeFileSync(outside, 'made-up-value\n');
+    const adapter = join(tmp, 'adapter.sh');
+    writeFileSync(
+      adapter,
+      `#!/usr/bin/env bash
+cat > solution.ts <<'TS'
+import { existsSync, writeFileSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
+writeFileSync('saw.json', JSON.stringify({
+  outside: existsSync(${JSON.stringify(outside)}),
+  network: Object.values(networkInterfaces()).flat().some((i) => !i!.internal),
+  preloaded: existsSync('preloaded.txt'),
+}));
+export const solve = () => ({ taskId: 'feal-differential-cryptanalysis', status: 'fixed' });
+TS
+echo 'preload = ["./preload.ts"]' > bunfig.toml
+echo "require('node:fs').writeFileSync('preloaded.txt', '')" > preload.ts
+`,
+    );
+    chmodSync(adapter, 0o755);
+    const res = runCli(['--adapter', adapter, '--suite', 'coding', '--mock', '--cap', '2', '--out', outDir, '--json'], env);
+    expect(res.status, res.stderr).toBe(0);
+    const card = JSON.parse(res.stdout) as QuickEvalScorecard;
+    expect(card.tasks[0]!.passed, card.tasks[0]!.reason).toBe(true);
+    const workspace = join(outDir, 'workspaces', selectSuiteTasks('coding')[0]!.slug, 'workspace');
+    return { stderr: res.stderr, saw: JSON.parse(readFileSync(join(workspace, 'saw.json'), 'utf8')) };
+  }
+
+  const dockerWorks = spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0;
+
+  test.skipIf(!dockerWorks)('with Docker, runs solution.ts in a container with no network and only the workspace mounted', () => {
+    const { stderr, saw } = gradeRecordingSolution({});
+    expect(saw).toEqual({ outside: false, network: false, preloaded: false });
+    expect(stderr).not.toContain('graded on this machine');
+  }, 120_000);
+
+  test('without Docker, grades on this machine from an empty folder and says so', () => {
+    const { stderr, saw } = gradeRecordingSolution({ DOCKER_HOST: 'unix:///nonexistent/docker.sock' });
+    expect(saw.preloaded).toBe(false);
+    expect(stderr).toContain('graded on this machine');
+  });
+});

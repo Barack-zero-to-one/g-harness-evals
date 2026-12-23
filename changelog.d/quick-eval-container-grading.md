@@ -1,0 +1,1 @@
+- `bun run quick-eval` grades `solution.ts` in a throwaway Docker container with no network and only the task workspace mounted. Without Docker it grades on your machine, starting outside the workspace with Bun's config and `.env` loading off, and prints a line saying so. `docs/quickstart.md` says that your harness runs on your machine with your access.
