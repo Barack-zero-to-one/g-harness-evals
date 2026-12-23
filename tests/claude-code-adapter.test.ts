@@ -97,7 +97,10 @@ describe.skipIf(!NODE)('claude-code adapter, run, process level', () => {
     });
     expect(readFileSync(join(t.logs, 'stdout.log'), 'utf8')).toContain('stub reply: session ' + sid + ' turn 1 model ' + MODEL);
     expect(JSON.parse(readFileSync(join(t.state, 'mcp.json'), 'utf8'))).toEqual({ mcpServers: {} });
-    expect(JSON.parse(readFileSync(join(t.state, 'claude/settings.json'), 'utf8'))).toEqual({ permissions: { deny: ['WebSearch', 'WebFetch'] } });
+    expect(JSON.parse(readFileSync(join(t.state, 'claude/settings.json'), 'utf8'))).toEqual({
+      permissions: { deny: ['WebSearch', 'WebFetch'] },
+      modelPicker: { options: [{ model: 'claude-opus-5-6', behavesAs: 'claude-opus-5-5' }, { model: 'claude-sonnet-5-6', behavesAs: 'claude-sonnet-5-5' }] },
+    });
     const projects = readdirSync(join(t.state, 'claude/projects'));
     expect(projects).toHaveLength(1);
     expect(readdirSync(join(t.state, 'claude/projects', projects[0]!))).toEqual([sid + '.jsonl']);
