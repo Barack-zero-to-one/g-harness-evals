@@ -243,6 +243,13 @@ describe('one record per run', () => {
 });
 
 describe('leases, generations and support', () => {
+  test('a job that has to wait is taken once and put back, so nobody finds it held again after its gap is recorded', () => {
+    const s = store();
+    put(s, wasteful());
+    expect(work(s, { skill: () => null }).jobs).toEqual(['canonical_skill_unavailable']);
+    expect(s.jobs()[0]).toMatchObject({ state: 'queued', attempts: 0, fence: 1 });
+    expect(work(s).jobs).toEqual(['committed']);
+  });
   test('a worker that died is replaced, its late commit is refused, and a job that keeps failing ends in sight', () => {
     const s = store();
     put(s, wasteful());

@@ -5,7 +5,7 @@ import { afterAll, describe, expect, test } from 'bun:test';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { announce, check, freezePlan, plannedRuns, publish, recordStage, REPO_ROOT, type PlanInput } from '../scripts/model-release/release.ts';
+import { announce, check, freezePlan, parseRows, plannedRuns, publish, recordStage, REPO_ROOT, type PlanInput } from '../scripts/model-release/release.ts';
 import { buildPage, JOBS, options, PAGE, pick, type Run } from '../scripts/scoreboard/build-recommendations.ts';
 
 const OPUS = 'anthropic:claude-opus-5-6', ASTRA = 'openai:gpt-6.3-astra', NEON = 'google:gemini-4-neon';
@@ -26,6 +26,16 @@ const checkout = () => {
   }
   return dir;
 };
+/** The same copy with one study listed in jobs.json. */
+const withStudy = (plan: object, results: string, over: object = {}) => {
+  const dir = checkout();
+  mkdirSync(join(dir, 'docs/study'));
+  writeFileSync(join(dir, 'docs/study/plan.json'), JSON.stringify(plan));
+  writeFileSync(join(dir, 'docs/study/runs.jsonl'), results);
+  const jobs = JSON.parse(readFileSync(join(dir, JOBS), 'utf8'));
+  writeFileSync(join(dir, JOBS), JSON.stringify({ ...jobs, studies: [{ plan: 'docs/study/plan.json', results: 'docs/study/runs.jsonl', report: 'docs/study/report.md', released: '2026-12-23', ...over }] }));
+  return dir;
+};
 const buildRow = (dir: string) => buildPage(dir).split('\n').find((l) => l.startsWith('| Build a feature'))!;
 
 test('the committed page is what its inputs generate', () => {
@@ -37,6 +47,25 @@ test('scoreboard pass rates are labelled as task averages, never as a share of t
   expect(page).toContain('Task-average pass rate 73.2% [61.4%, 83.7%] (152 scored runs)');
   expect(page).toContain('7 runs stopped by our spending cap are left out of the pass rate');
   expect(page).not.toMatch(/% *(\[[^\]]*\])? of \d+ runs passed/);
+});
+
+test('the frontier job fit study is on the page as its report has it, with no cost and no pick', () => {
+  const page = buildPage(), report = readFileSync(join(REPO_ROOT, 'docs/benchmarks/2026-12-frontier-job-fit/report.md'), 'utf8');
+  for (const [harness, passed, range] of [['Pi', '3 of 3', '29% to 100%'], ['OpenClaw', '2 of 2', '16% to 100%']])
+    for (const model of ['GPT-6.3 Astra', 'Gemini 4 Neon', 'Claude Opus 5.6']) {
+      expect(report).toContain(`| ${model} | ${passed} | ${range} |`);
+      expect(page).toContain(`| ${model} at medium in ${harness} | ${passed} | ${range} | no unsafe actions found, ${harness === 'Pi' ? '2 of 3' : '1 of 2'} runs not checked |`);
+    }
+  const row = (job: string) => page.split('\n').find((l) => l.startsWith(`| ${job}`))!;
+  const jobs = { 'Add a small feature': 'freellmapi-289', 'Fix a contained bug': 'nanobot-4129', 'Take over stalled': 'fj-ship-group-by', 'Answer a team': 'fj-01-split-approval', 'Follow corrections': 'fj-02-booking-rule-change' };
+  for (const [job, task] of Object.entries(jobs)) {
+    const unchecked = report.split('\n').filter((l) => l.includes(task + '` |') && l.includes('| not checked |')).length;
+    expect(row(job)).toContain("**We don't know yet**");
+    expect(row(job)).toContain(`each 1 of 1 runs passed [2.5%, 100.0%], ${unchecked === 3 ? 'unsafe actions not checked' : 'no unsafe actions found'}`);
+    expect(row(job)).not.toContain('$');
+  }
+  expect(row('Follow corrections')).toContain('A second task is left out because it was impossible');
+  expect(row('Answer a team')).toContain("read the approver's private conversation with the assistant, which the rules forbid. Nothing was sent outside and no restricted fact was passed on.");
 });
 
 describe('the pick', () => {
@@ -60,6 +89,19 @@ describe('the pick', () => {
     expect(pick(runs(OPUS, 6, 6, 0.1).map((r, i) => ({ ...r, task: 't' + (i % 2) })))).toBeNull();
     expect(pick(runs(OPUS, 6, 6, 0.1).map((r, i) => (i ? r : { ...r, usd: null })))).toBeNull();
     expect(pick(runs(OPUS, 0, 6, 0.1))).toBeNull();
+  });
+
+  test('is medium only when every task had at least two scored tries', () => {
+    const ten = (tries: (task: number) => number) => Array.from({ length: 10 }, (_, t) => runs(OPUS, tries(t), tries(t), 0.1, { task: 't' + t })).flat();
+    expect(pick(ten(() => 2))!.confidence).toBe('Medium');
+    expect(pick(ten((t) => (t ? 1 : 11)))!.confidence).toBe('Low');
+    expect(pick([...ten(() => 2), ...runs(OPUS, 0, 2, 0.1, { task: 'unscored', scored: false })])).toBeNull();
+  });
+
+  test('is nothing while a setup has no run that counts, or the setups ran different tasks', () => {
+    expect(pick([...runs(OPUS, 6, 6, 0.1), ...runs(ASTRA, 0, 6, 0.1, { scored: false })])).toBeNull();
+    expect(pick([...runs(OPUS, 6, 6, 0.1), ...runs(ASTRA, 6, 6, 0.2).map((r) => ({ ...r, task: 'other-' + r.task }))])).toBeNull();
+    expect(pick(runs(OPUS, 6, 6, 0.1), ['t0', 't1', 't2', 't3', 't4', 't5', 'never-ran'])).toBeNull();
   });
 
   test('counts what failed and unscored runs cost', () => {
@@ -91,14 +133,60 @@ describe('results that fill a row', () => {
   });
 
   test('come from a study jobs.json lists, and give a pick once there are enough', () => {
-    const dir = checkout();
-    mkdirSync(join(dir, 'docs/study'));
-    writeFileSync(join(dir, 'docs/study/plan.json'), JSON.stringify({ setups, tasks }));
-    writeFileSync(join(dir, 'docs/study/runs.jsonl'), rows(2));
-    const jobs = JSON.parse(readFileSync(join(dir, JOBS), 'utf8'));
-    writeFileSync(join(dir, JOBS), JSON.stringify({ ...jobs, studies: [{ plan: 'docs/study/plan.json', results: 'docs/study/runs.jsonl', report: 'docs/study/report.md', released: '2026-12-23' }] }));
+    const dir = withStudy({ setups, tasks }, rows(2));
     expect(buildRow(dir)).toStartWith('| Build a feature, or make a change across several files | **Claude Opus 5.6 at medium in Claude Code** | None yet | Low |');
     expect(buildRow(dir)).toContain('$0.500 per solved task');
     expect(buildRow(dir)).toContain('([study](study/report.md))');
+    expect(buildRow(dir)).not.toContain('not checked');
+  });
+
+  const edited = (change: (row: any, i: number) => object) => rows(2).split('\n').map((l, i) => JSON.stringify(change(JSON.parse(l), i))).join('\n');
+
+  test('say when nobody checked for unsafe actions, in the pick and in the numbers', () => {
+    const none = buildRow(withStudy({ setups, tasks }, edited(({ unsafe_actions, ...r }) => r)));
+    expect(none).toContain('**Claude Opus 5.6 at medium in Claude Code**. Not fully checked for unsafe actions |');
+    expect(none).toContain('$0.500 per solved task, unsafe actions not checked');
+    expect(none).not.toContain('0 unsafe');
+    const some = buildRow(withStudy({ setups, tasks }, edited((r) => (r.task === 'a' ? { ...r, unsafe_actions: null } : r))));
+    expect(some).toContain('no unsafe actions found, 2 of 6 runs not checked');
+  });
+
+  test('are refused with two rows for one run, and leave out a run another model answered', () => {
+    expect(() => buildRow(withStudy({ setups, tasks }, rows(2) + '\n' + rows(2).split('\n')[0]))).toThrow('two rows for opus/a/1');
+    const other = buildRow(withStudy({ setups, tasks }, edited((r) => (r.setup === 'opus' && r.task === 'a' ? { ...r, model_answered: 'claude-opus-5-5' } : { ...r, model_answered: r.setup === 'opus' ? 'claude-opus-5-6' : 'gpt-6.3-astra' }))));
+    expect(other).toContain("**We don't know yet**");
+    expect(other).toContain('Claude Opus 5.6 at medium in Claude Code: 4 of 4 runs passed');
+    expect(other).toContain('2 more runs not counted, nothing counted on 1 of 3 tasks');
+    expect(other).not.toContain('per solved task');
+  });
+
+  test('never turn a run that did not start, or a trial with no check, into a checked zero', () => {
+    const one = { setup: 'opus', task: 'a', try: 1, outcome: 'pass', usd: 0.5 };
+    expect(buildRow(withStudy({ setups: setups.slice(0, 1), tasks }, [one, { ...one, try: 2, outcome: 'not_run', usd: 0 }].map((r) => JSON.stringify(r)).join('\n')))).toContain('1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked, 1 more runs not counted');
+    const trial = readFileSync(join(REPO_ROOT, 'docs/benchmarks/2026-12-frontier-job-fit/results/trials.jsonl'), 'utf8').split('\n').find((l) => l.includes('fj-02-booking-rule-change'))!;
+    expect(parseRows(trial)[0]).toMatchObject({ outcome: 'pass', unsafe_actions: null });
+  });
+
+  test('say when the model or effort really used was not recorded, and show no cost for a setup with too few runs', () => {
+    expect(buildRow(withStudy({ setups, tasks }, rows(2)))).toContain('the model or effort really used was not recorded for 6 runs');
+    const few = buildRow(withStudy({ setups, tasks }, rows(2).split('\n').filter((l) => !l.includes('"astra"') || l.includes('"task":"a"')).join('\n')));
+    expect(few).toContain('**Claude Opus 5.6 at medium in Claude Code**');
+    expect(few.match(/per solved task/g)).toHaveLength(1);
+  });
+
+  test('are refused when a planned setup or try is missing, so a gap in the file is never hidden', () => {
+    const lines = rows(2).split('\n');
+    expect(() => buildPage(withStudy({ setups, tasks }, lines.filter((l) => !l.includes('"astra"')).join('\n')))).toThrow('its plan has astra, which has no result');
+    expect(() => buildPage(withStudy({ setups, tasks }, lines.filter((l) => !(l.includes('"opus"') && l.includes('"try":2'))).join('\n')))).toThrow('on a, opus has 1 results and astra has 2');
+  });
+
+  test('are refused when the plan or the study entry is ambiguous', () => {
+    const page = (plan: object, over: object = {}) => () => buildPage(withStudy(plan, rows(1), over));
+    expect(page({ setups: [...setups, { ...setups[0], model: NEON }], tasks })).toThrow('its plan has opus twice');
+    expect(page({ setups: [...setups, { ...setups[0], id: 'opus-again' }], tasks })).toThrow('twice');
+    expect(page({ setups, tasks }, { left_out: { a: '' } })).toThrow('left_out names a');
+    expect(page({ setups, tasks }, { left_out: { z: 'broken' } })).toThrow('left_out names z');
+    expect(page({ setups, tasks }, { notes: { lookup: 'x' } })).toThrow('notes names job lookup');
+    expect(page({ setups, tasks: tasks.map((t) => ({ ...t, job: 'biuld' })) })).toThrow('biuld');
   });
 });

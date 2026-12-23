@@ -1,0 +1,1 @@
+- The discovery worker no longer takes a waiting job a second time before it stops. A reader could catch the job in that moment and see it as held, which made `tests/eval-feature-finding-runner.test.ts` fail now and then.
