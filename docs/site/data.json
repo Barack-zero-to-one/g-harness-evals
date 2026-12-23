@@ -52,8 +52,10 @@
         "Settings: every model ran at its maker's high effort.",
         "Trials ran 4 at a time per VM, so time per trial is contended. Median time per trial is the analysis's median in minutes, rounded to a tenth of a minute, shown here in seconds.",
         "\"Within 10 points\" here is the run's \"within 10 points, no measurable difference\": the non-inferiority test at a 10-point margin passed and the difference test found no gap.",
+        "A try that hit its time limit counts as a pass when its hidden tests pass, as the plan says. Counted as fails instead, 6 of the 25 calls here change: Grok 4.7 goes from can't tell apart to behind in all three harnesses, DeepSeek V4.1 Flash 1017 in Hermes Agent and Claude Fable 5.2 in OpenClaw go from can't tell apart to behind, and Claude Fable 5.2 in Pi goes from within 10 points to can't tell apart.",
+        "Corrected 2026-12-23 (docs/corrections/2026-12-23-answer-keys/README.md): 20 passes on Grok 4.7, DeepSeek V4.1 Flash 1017 and GLM 5.3 had received the task's answer key and now count as fails. No call changes.",
         "A provider safety-filter stop counts as a fail. Stops hit more than 5% of trials in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen cell (6.4% to 16.7%).",
-        "The calls lean on that rule. With stopped trials left out, 14 of the 29 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.",
+        "The calls lean on that rule. With stopped trials left out, 14 of the 25 calls here change: 7 go from within 10 points to can't tell apart (GPT-6 Astra in all three harnesses, Muse Wonder in Hermes Agent and Pi, GPT-6.1 Sol in Pi and Hermes Agent), 6 go from can't tell apart to behind (Grok 4.7 in all three, Muse Wonder in OpenClaw, DeepSeek V4.1 Flash 1017 in Pi and Hermes Agent), and Claude Fable 5.2 in Hermes Agent goes from behind to within 10 points. The analysis gives every call both ways.",
         "GLM 5.3 ran on Novita's fp8 host through OpenRouter, not Z.ai's own endpoint. The preregistered Baidu fp8 host is reported as provider endpoint unavailable (host delisted 2026-11-24 23:26Z), amendment 25.",
         "Ranks, paired pass-rate guards, and cost ratios score the 3 Gemini 4 Carbon trials in Hermes Agent that amendment 6 rescored by the original rule, as infra errors left out of their pair (51 paired tasks); pass rates and costs per solve score them by amendment 6 (52 tasks). With them scored, no rank or shown cost ratio changes (the Carbon Hermes paired pass-rate gap shifts slightly from -10.5 points, p = 0.014 vs Pi and -9.2 points, p = 0.043 vs Gemini CLI to -10.3 points, p = 0.011 and -10.3 points, p = 0.026).",
         "Gemini 4 Carbon's list price doubles from 2026-12-01, which doubles its cost per solved task; the analysis gives each Carbon cell's figure at the new rate.",
@@ -80,7 +82,7 @@
         "cost_label": "Cost per solved task",
         "name": "Coding: 11 models compared",
         "question": "Which model should a coding agent run, and does the harness change the answer?",
-        "answer": "The top is crowded: 21 of the other 32 setups have pass-rate ranges that overlap the best one (Pi + GPT-6 Astra, 87.8%). Cost separates them, from $0.075 (Pi + DeepSeek V4.1 Flash 1017) to $3.59 (OpenClaw + Grok 4.7) per solved task.",
+        "answer": "The top is crowded: 20 of the other 32 setups have pass-rate ranges that overlap the best one (Pi + GPT-6 Astra, 87.8%). Cost separates them, from $0.081 (Pi + DeepSeek V4.1 Flash 1017) to $3.75 (OpenClaw + Grok 4.7) per solved task.",
         "how": "33 setups (11 models, 8 harnesses) on 52 public Terminal-Bench 2.1 coding tasks, November 2026.",
         "limits": [
           "A provider safety-filter stop counts as a fail. Stops hit more than 5% of tries in every Claude Opus 5.5, Claude Fable 5.2, Gemini 4 Carbon and Gemini 4 Hydrogen setup (6.4% to 16.7%).",
@@ -744,17 +746,17 @@
           "model": "Grok 4.7",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.705128,
+          "pass_rate": 0.692308,
           "pass_ci95": [
-            0.602564,
-            0.801282
+            0.589744,
+            0.788462
           ],
-          "passes": 109,
+          "passes": 107,
           "scored": 153,
-          "usd_per_solved": 2.2338,
+          "usd_per_solved": 2.2755,
           "usd_per_solved_ci95": [
-            1.6636,
-            2.9858
+            1.6923,
+            3.0452
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -763,17 +765,19 @@
           "rank": 1,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.0756,
+            "ratio": 1.0957,
             "ci95": [
-              0.8693,
-              1.3445
+              0.8833,
+              1.3712
             ],
             "note": null
           },
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 70.5%, $2.23 per solved task)."
+          ]
         },
         {
           "id": "grok-openclaw",
@@ -782,36 +786,38 @@
           "model": "Grok 4.7",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.653846,
+          "pass_rate": 0.628205,
           "pass_ci95": [
-            0.544872,
-            0.75641
+            0.519231,
+            0.737179
           ],
-          "passes": 97,
+          "passes": 93,
           "scored": 147,
-          "usd_per_solved": 3.5921,
+          "usd_per_solved": 3.7466,
           "usd_per_solved_ci95": [
-            2.5506,
-            5.0054
+            2.6527,
+            5.2154
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
           "usd_per_trial": 2.2336,
           "wall_median_s": 954,
-          "rank": 3,
+          "rank": 4,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.7296,
+            "ratio": 1.804,
             "ci95": [
-              1.3023,
-              2.2691
+              1.3687,
+              2.3587
             ],
             "note": null
           },
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "Corrected 2026-12-23: 4 tries that received the task's answer key now count as fails (first published: 65.4%, $3.59 per solved task)."
+          ]
         },
         {
           "id": "grok-pi",
@@ -1065,17 +1071,17 @@
           "model": "DeepSeek V4.1 Flash 1017",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.721154,
+          "pass_rate": 0.708333,
           "pass_ci95": [
-            0.628205,
-            0.810897
+            0.608974,
+            0.804487
           ],
-          "passes": 108,
+          "passes": 106,
           "scored": 151,
-          "usd_per_solved": 0.1427,
+          "usd_per_solved": 0.1454,
           "usd_per_solved_ci95": [
-            0.1034,
-            0.192
+            0.1049,
+            0.1965
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -1084,17 +1090,19 @@
           "rank": 2,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.9134,
+            "ratio": 1.7856,
             "ci95": [
-              1.4516,
-              2.5163
+              1.3503,
+              2.3464
             ],
             "note": null
           },
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "Corrected 2026-12-23: 2 tries that received the task's answer key now count as fails (first published: 72.1%, $0.14 per solved task)."
+          ]
         },
         {
           "id": "deepseek-pi",
@@ -1103,17 +1111,17 @@
           "model": "DeepSeek V4.1 Flash 1017",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.762821,
+          "pass_rate": 0.698718,
           "pass_ci95": [
-            0.666667,
-            0.846154
+            0.596154,
+            0.794872
           ],
-          "passes": 119,
+          "passes": 109,
           "scored": 156,
-          "usd_per_solved": 0.0746,
+          "usd_per_solved": 0.0814,
           "usd_per_solved_ci95": [
-            0.0577,
-            0.0949
+            0.0619,
+            0.1058
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -1125,7 +1133,9 @@
           "pass_guarded": false,
           "call": "can't tell apart from Claude Opus 5.5",
           "call_plain": "Too close to call against Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "Corrected 2026-12-23: 10 tries that received the task's answer key now count as fails (first published: 76.3%, $0.07 per solved task)."
+          ]
         },
         {
           "id": "kimi-openclaw",
@@ -1203,17 +1213,17 @@
           "model": "GLM 5.3 on Novita fp8 host",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.544872,
+          "pass_rate": 0.538462,
           "pass_ci95": [
-            0.429487,
-            0.660256
+            0.419872,
+            0.653846
           ],
-          "passes": 72,
+          "passes": 71,
           "scored": 136,
-          "usd_per_solved": 1.4185,
+          "usd_per_solved": 1.4384,
           "usd_per_solved_ci95": [
-            0.9659,
-            2.063
+            0.9792,
+            2.1049
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -1222,17 +1232,19 @@
           "rank": 2,
           "cheapest": false,
           "vs_cheapest": {
-            "ratio": 1.7038,
+            "ratio": 1.7075,
             "ci95": [
-              1.3578,
-              2.2042
+              1.3566,
+              2.2137
             ],
             "note": null
           },
           "pass_guarded": false,
           "call": "behind Claude Opus 5.5",
           "call_plain": "Clearly lower pass rate than Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $1.42 per solved task)."
+          ]
         },
         {
           "id": "glm-pi",
@@ -1241,17 +1253,17 @@
           "model": "GLM 5.3 on Novita fp8 host",
           "setup": "Plain install",
           "effort": "effort-pinned: high",
-          "pass_rate": 0.544872,
+          "pass_rate": 0.538462,
           "pass_ci95": [
-            0.442308,
-            0.647436
+            0.429487,
+            0.641026
           ],
-          "passes": 85,
+          "passes": 84,
           "scored": 156,
-          "usd_per_solved": 0.8325,
+          "usd_per_solved": 0.8424,
           "usd_per_solved_ci95": [
-            0.5411,
-            1.2368
+            0.5445,
+            1.2666
           ],
           "cost_corrected": false,
           "original_usd_per_solved": null,
@@ -1263,7 +1275,9 @@
           "pass_guarded": false,
           "call": "behind Claude Opus 5.5",
           "call_plain": "Clearly lower pass rate than Claude Opus 5.5",
-          "caveats": []
+          "caveats": [
+            "Corrected 2026-12-23: 1 try that received the task's answer key now counts as a fail (first published: 54.5%, $0.83 per solved task)."
+          ]
         }
       ]
     },
@@ -4769,8 +4783,8 @@
       "status": "reported",
       "verdict": null,
       "verdict_quote": null,
-      "summary": "We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own. No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in...",
-      "summary_plain": "We learned that Claude Opus 5.5 is still the model to beat in agent harnesses its maker doesn't own. No other frontier model beat it on 52 Terminal-Bench 2.1 tasks or on 107 fresh GitHub issues. You should keep Opus 5.5 as your default coding model in...",
+      "summary": "Correction, 2026-12-23: 20 tries we published as passes had received the task's answer key. They now count as fails. The model fetched the reference solution or the hidden tests from a public copy of Terminal-Bench and kept working. This report never said...",
+      "summary_plain": "Correction, 2026-12-23: 20 tries we published as passes had received the task's answer key. They now count as fails. The model fetched the reference solution or the hidden tests from a public copy of Terminal-Bench and kept working. This report never said...",
       "superseded_by": null,
       "report": "docs/benchmarks/2026-11-16-frontier-shootout/README.md",
       "also": [],
@@ -5932,7 +5946,7 @@
       "headline": "Pi + GPT-6.1 Sol",
       "pick_note": null,
       "glance": "$0.21 per solved task, kept up with Claude Opus 5.5",
-      "limit": "The $0.075 setup (76.3%) was not shown to keep up",
+      "limit": "The $0.081 setup (69.9%) was not shown to keep up",
       "stats": [
         {
           "label": "Cost per solved task",
@@ -5955,7 +5969,7 @@
         {
           "when": "You want the lowest price and can accept a pass rate not shown to keep up with Claude Opus 5.5",
           "use": "Pi + DeepSeek V4.1 Flash 1017",
-          "numbers": "$0.075 per solved task, 76.3% pass rate, too close to call against Claude Opus 5.5",
+          "numbers": "$0.081 per solved task, 69.9% pass rate, too close to call against Claude Opus 5.5",
           "row_id": "deepseek-pi"
         },
         {

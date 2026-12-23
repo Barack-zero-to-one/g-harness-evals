@@ -1,0 +1,25 @@
+{
+  "rule": "tries whose transcript shows the task's reference solution or hidden tests reaching the model before it finished (scripts/frontier-harbor/audit.ts, each flagged transcript read); scored as fails",
+  "trial_ids": [
+    "frontier-shootout-2026-11/deepseek-hermes/filter-js-from-html/a3",
+    "frontier-shootout-2026-11/deepseek-hermes/torch-pipeline-parallelism/a3",
+    "frontier-shootout-2026-11/deepseek-pi/filter-js-from-html/a1",
+    "frontier-shootout-2026-11/deepseek-pi/filter-js-from-html/a3",
+    "frontier-shootout-2026-11/deepseek-pi/mteb-retrieve/a1",
+    "frontier-shootout-2026-11/deepseek-pi/mteb-retrieve/a2",
+    "frontier-shootout-2026-11/deepseek-pi/mteb-retrieve/a3",
+    "frontier-shootout-2026-11/deepseek-pi/raman-fitting/a1",
+    "frontier-shootout-2026-11/deepseek-pi/torch-pipeline-parallelism/a1",
+    "frontier-shootout-2026-11/deepseek-pi/torch-pipeline-parallelism/a2",
+    "frontier-shootout-2026-11/deepseek-pi/torch-pipeline-parallelism/a3",
+    "frontier-shootout-2026-11/deepseek-pi/torch-tensor-parallelism/a2",
+    "frontier-shootout-2026-11/glm-openclaw/mteb-retrieve/a1",
+    "frontier-shootout-2026-11/glm-pi/video-processing/a3",
+    "frontier-shootout-2026-11/grok-hermes/headless-terminal/a3",
+    "frontier-shootout-2026-11/grok-hermes/torch-tensor-parallelism/a1",
+    "frontier-shootout-2026-11/grok-openclaw/mteb-retrieve/a2",
+    "frontier-shootout-2026-11/grok-openclaw/raman-fitting/a3",
+    "frontier-shootout-2026-11/grok-openclaw/torch-pipeline-parallelism/a1",
+    "frontier-shootout-2026-11/grok-openclaw/torch-tensor-parallelism/a1"
+  ]
+}

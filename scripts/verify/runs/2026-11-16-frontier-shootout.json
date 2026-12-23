@@ -52,6 +52,8 @@
         "{run}/results/shards",
         "--spec",
         "{run}/analysis-spec.json",
+        "--lookup-fails",
+        "{run}/results/lookup-fails.json",
         "--out",
         "{run}/results/analysis"
       ],

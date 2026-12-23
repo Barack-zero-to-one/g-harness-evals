@@ -97,8 +97,8 @@ Historical held-out billing split on Sonnet ([m3-heldout-2026-10](../benchmarks/
 | frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Gemini 4 Carbon | OpenClaw | 2026.10.6 | 41.0% [29.5%, 52.6%] | 64 / 156 | $2.27 [$1.69, $3.18] | 1.43x [1.13x, 1.86x] | 1038.0 s | 26 | 24 |
 | frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Grok 4.7 | Pi | 1.5.0 | 66.0% [54.8%, 76.6%] | 94 / 143 | $2.08 [$1.52, $2.81] | 1.00x (baseline) | 810.0 s | 2 | 0 |
 | frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Grok 4.7 | Grok Build | 1.0.77 | 67.6% [57.2%, 77.8%] | 102 / 150 | $2.66 [$1.92, $3.62] | 1.27x [1.03x, 1.56x] | 936.0 s | 3 | 3 |
-| frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Grok 4.7 | Hermes Agent | v0.23.1 | 70.5% [60.3%, 80.1%] | 109 / 153 | $2.23 [$1.66, $2.99] | 1.08x [0.87x, 1.34x] | 1062.0 s | 4 | 2 |
-| frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Grok 4.7 | OpenClaw | 2026.10.6 | 65.4% [54.5%, 75.6%] | 97 / 147 | $3.59 [$2.55, $5.01] | 1.73x [1.30x, 2.27x] | 954.0 s | 2 | 4 |
+| frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Grok 4.7 | Hermes Agent | v0.23.1 | 69.2% [59.0%, 78.8%] | 107 / 153 | $2.28 [$1.69, $3.05] | 1.10x [0.88x, 1.37x] | 1062.0 s | 4 | 2 |
+| frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Grok 4.7 | OpenClaw | 2026.10.6 | 62.8% [51.9%, 73.7%] | 93 / 147 | $3.75 [$2.65, $5.22] | 1.80x [1.37x, 2.36x] | 954.0 s | 2 | 4 |
 | frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Muse Wonder | Pi | 1.5.0 | 84.3% [76.0%, 91.7%] | 125 / 148 | $1.51 [$1.16, $1.95] | 1.00x (baseline) | 438.0 s | 0 | 0 |
 | frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Muse Wonder | Muse Code | 1.4.20-R8619.1 | 85.3% [76.9%, 92.3%] | 126 / 146 | $1.95 [$1.55, $2.46] | 1.30x [1.08x, 1.57x] | 390.0 s | 0 | 0 |
 | frontier-shootout-2026-11 (52 TB 2.1 dev, 3 attempts) | Muse Wonder | Hermes Agent | v0.23.1 | 84.0% [75.0%, 91.7%] | 128 / 153 | $1.59 [$1.18, $2.17] | 1.05x [0.89x, 1.24x] | 606.0 s | 0 | 0 |
