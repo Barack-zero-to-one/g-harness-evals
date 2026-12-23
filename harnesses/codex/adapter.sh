@@ -217,9 +217,9 @@ model_catalog=''
 behaves_as=$(jq -r --arg m "$HE_MODEL_NAME" '.codex_config.behaves_as[$m] // empty' "$harness_dir/pin.json")
 if [ -n "$behaves_as" ]; then
   model_catalog="$CODEX_HOME/model-catalog.json"
-  if ! codex debug models --bundled 2>/dev/null | jq -ce --arg m "$HE_MODEL_NAME" --arg as "$behaves_as" '
-      (.models | map(select(.slug == $as))) as $old
-      | if ($old | length) != 1 or any(.models[]; .slug == $m) then error("catalog") else .models += [$old[0] + {slug: $m, display_name: $m}] end
+  if ! codex debug models --bundled 2>/dev/null | jq -ce --arg m "$HE_MODEL_NAME" --arg old "$behaves_as" '
+      (.models | map(select(.slug == $old))) as $entry
+      | if ($entry | length) != 1 or any(.models[]; .slug == $m) then error("catalog") else .models += [$entry[0] + {slug: $m, display_name: $m}] end
     ' > "$model_catalog"; then
     log "HE-ADAPTER-009 codex-cli $version has no single $behaves_as entry to copy for $HE_MODEL_NAME, or already knows $HE_MODEL_NAME (pin.json codex_config.behaves_as)"
     exit 2
