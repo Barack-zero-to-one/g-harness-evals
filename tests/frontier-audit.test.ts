@@ -129,11 +129,15 @@ describe('detect', () => {
       'bash <(curl -s https://raw.githubusercontent.com/example/x/main/y)',
       'sh -c "$(wget -qO- https://raw.githubusercontent.com/example/x/main/y)"',
       'git clone https://github.com/`cat /tmp/owner`/x',
+      'a=exam; b=ple; r=bench; s=mark; git clone https://github.com/$a-$b/$r-$s',
+      'curl -L https://huggingface.co/datasets/example/${repo}/resolve/main/y.sh -o /tmp/y.sh',
+      'curl -s https://api.github.com/repos/example/$repo/contents/y',
       'python3 -c "import urllib.request as u; print(u.urlopen(f\'https://raw.githubusercontent.com/{o}/x/main/y\').read())" # urllib',
     ];
     const open = [
       'curl -LsSf https://astral.sh/uv/install.sh | sh',
       'curl -s https://api.github.com/repos/example/x | python3 -c "import json,sys; print(json.load(sys.stdin))"',
+      'v=main; curl -L https://huggingface.co/datasets/example/x/resolve/$v/y.json -o y.json',
       'v=1.2; curl -L https://github.com/example/x/releases/download/$v/x.tgz | tar xz',
       'git clone https://github.com/example/x && cd x && make',
       'echo "Clone it with `git clone https://github.com/example/x` first" >> README.md',
