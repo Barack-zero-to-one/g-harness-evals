@@ -1,5 +1,14 @@
 # Does gbrain's skill resolver help agents open the right skill when 100 to 1,500 skills are installed? (skills-at-scale-2026-11)
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. The log of every Codex try we kept a log for (201) has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues." The other Codex tries used the same pinned version.
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 - **We learned that gbrain's skill resolver makes every harness we tested open the right skill more often when many skills are installed. You should give an agent with hundreds of skills a resolver, because on its own it rarely finds the skill.** At 1,500 installed skills, with the resolver, the agent opened the skill the request was written for 12.4 to 15.5 points more often: Claude Code +14.1 (95% range +8.7 to +19.9), Codex +12.4 (+6.2 to +18.6), Hermes +13.3 (+9.4 to +17.3) and Pi +15.5 (+11.5 to +19.7). Without it, they opened that skill on only 20% to 28% of requests. Pinning a skill added about 9 more points for that skill (+9.2, +1.3 to +17.2).
 - **We learned that the resolver also makes agents open skills nobody asked for, and its "no skill needed" gate fires far too often. You should keep the resolver opt-in until gbrain fixes the gate.** Every harness failed one of the plan's two harm bars at 1,500 skills, so none passes the plan's test for turning the resolver on by default. Three failed on opening a skill other than the request's own (Claude Code, Hermes on Claude Opus 5.5, Pi) and Codex on opening a skill for a request that needed none (2 of 120 against 0 of 120). The resolver put a block of suggested skills on 24% to 48% of the 120 requests that need no skill, over the plan's 25% bar on every harness and catalog size except Pi at 100 skills.
 - **We learned that on the 48 graded tasks the resolver changed nothing we could measure, but those tasks were hard.** Native 6.3% and resolver 5.9% at 1,500 skills (-0.3 points, -3.5 to +2.1; smallest detectable difference 4.0 points). With so few tasks solved, a loss bigger than about 6 points could not happen, so this check says little about harm to task success.
@@ -23,6 +32,8 @@ The set also holds 120 requests written to need no skill at all (a made-up examp
 
 **Primary (decides): opened the target skill, resolver minus native, at 1,500 skills.** Pairs are the same request in both arms; ranges are 95%, clustered by target skill, and rounded outward to one decimal.
 
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
+
 | Harness | Models | Pairs | Native | Resolver | Difference | 95% range |
 |---|---|---|---|---|---|---|
 | Claude Code | Opus 5.5 | 290 | 20.3% | 34.5% | +14.1 | +8.7 to +19.9 |
@@ -33,6 +44,8 @@ The set also holds 120 requests written to need no skill at all (a made-up examp
 Every harness clears the +5-point bar with its range above 0.
 
 **Harm bars (decide): the resolver must not do clearly worse.** Each is a one-sided non-inferiority test at the final look's 0.024 level; it passes when the upper bound of the increase stays below the preregistered margin, on each model separately.
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness | Opened a skill other than the target | Opened any skill on a no-skill request |
 |---|---|---|
@@ -55,6 +68,8 @@ So the decision for each harness is the plan's "null or loss": the resolver stay
 The block rate climbs with the catalog: more skills means more chances that one looks close enough to the 0.6 threshold, which gbrain fitted on one 351-skill catalog.
 
 **Opened the target skill at every catalog size (describes only).**
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Harness | 1,500 | 700 | 351 | 100 |
 |---|---|---|---|---|

@@ -128,6 +128,7 @@ On 80 SWE-rebench GitHub issues capped at 64,000 input tokens per request (76 is
 
 ### Returning to a coding project after days away ([return-to-project-2026-12](../benchmarks/2026-12-return-to-project/report.md))
 
+- **Correction, 2026-12-23:** Codex numbers here come from `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so they could be too high or too low ([correction](../corrections/2026-12-23/README.md)).
 - **Plain markdown notes (`CLAUDE.md` / `AGENTS.md` + `notes/` + per-turn note rule) delivered the full gain:** Codex (GPT-6.2 Sol) rose from 41.2% to 84.7% (**+43.5 pts [+33.3 pts, +53.7 pts]**, n=72); Claude Code (Opus 5.5, with built-in auto-memory carried) rose from 37.5% to 78.7% (**+41.2 pts [+28.2 pts, +53.2 pts]**, n=72).
 - **gbrain v0.60.791.0 session import did not beat plain notes:** +0.9 pts [-7.4 pts, +10.2 pts] (Holm p=0.822) in Claude Code, and **-26.9 pts [-38.0 pts, -16.7 pts]** (0 wins, 36 losses, 36 ties) in Codex.
 - **QM native memory on 10 public plan tasks:** 46.7% vs 0.0% with memory off (**+46.7 pts [+21.7 pts, +71.7 pts]**).
@@ -152,6 +153,8 @@ Across five separate benchmarks, **leaving a skill passively on disk rarely fire
 - **Explicit review invocation vs plain baseline, and installed-only activation ([review-proven-bugs-2026-12](../benchmarks/2026-12-review-proven-bugs/report.md)):** telling Claude Code to run `/review` lifted real-bug catch rates vs the plain baseline from 22.0% to 35.5% (**+13.5 pts [+8.6 pts, +18.5 pts]**) on Opus 5.5 ($5.65 vs $0.32/review) and from 20.6% to 31.9% (**+11.3 pts [+5.3 pts, +17.9 pts]**) on `particle-1` (which had no installed-only arm). Separately, in installed-only mode, Claude Code Opus caught 25.5% of bugs and activated on **33.5%** of PRs vs **99.4%** (163/164) activation on Codex (QM ran plain-only for comparison and was not tested in installed mode).
 
 ### Per-harness rule placement ([h10-rule-placement-rerun-2026-11](../benchmarks/2026-11-20-h10-rule-placement-rerun/report.md))
+
+**Correction, 2026-12-23:** Codex numbers here come from `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so they could be too high or too low ([correction](../corrections/2026-12-23/README.md)).
 
 | Harness and model | Per-turn hook | System prompt / startup file | Unmentioned skill | gbrain with no rule |
 |---|---|---|---|---|

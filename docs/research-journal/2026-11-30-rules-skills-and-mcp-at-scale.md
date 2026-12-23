@@ -6,6 +6,8 @@
 - **Harnesses & versions:** Claude Code `2.1.312` and `2.1.328`, Codex `0.165.0`, `0.170.0`, and `0.171.0`, Hermes Agent `v2026.9.24` and `v0.23.2`, OpenClaw `2026.10.6` and `2026.11.5`, Pi `1.5.0` and `1.5.2`, QM `main@8dd67953` / `main@77024e79` / `main@90e4ced7`; `gbrain` `v0.60.547.0` through `v0.60.766.0`
 - **Status / verdict:** `KEEP` per-turn hooks/startup/SOUL placement and deferred MCP tool search; `FIX-METHOD` on `gbrain` skill resolver (stays opt-in) and `gbrain` starter/verbs MCP surfaces on Codex/OpenClaw
 
+> **Correction, 2026-12-23:** the Codex results for rule placement and skills here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 ## 1. Question
 
 How far can you scale a harness's rules file (up to 160 KB), skill catalog (100 to 1,500 skills), and connected MCP servers (30 to 300 tools) before agents stop obeying instructions or stop picking the right tool, and where do those breakdowns actually happen?

@@ -418,6 +418,39 @@ def codex_config(model: str, url: str, context: dict[str, Any] | None = None) ->
     return cfg
 
 
+# Codex's own error item, from the start of the line, so a reply or command output that quotes the warning doesn't match.
+CODEX_UNKNOWN_MODEL = '^{"type":"item.completed","item":{"id":"[^"]*","type":"error","message":"Model metadata for .* not found'
+
+# Codex's own rule for finding a model's settings: the longest built-in name the model's name starts with
+# (codex-rs/models-manager/src/manager.rs find_model_by_longest_prefix).
+_CODEX_MODEL_JS = """
+const { execFileSync } = require("child_process"), fs = require("fs"), path = require("path");
+const [model, old, out] = process.argv.slice(1);
+const list = JSON.parse(execFileSync("codex", ["debug", "models", "--bundled"], { maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "ignore"] }));
+const from = list.models.filter((m) => m.slug === old);
+if (list.models.some((m) => model.startsWith(m.slug))) console.log("CODEX_MODEL built-in");
+else if (from.length !== 1) console.log("CODEX_MODEL unknown");
+else {
+  list.models.push({ ...from[0], slug: model, display_name: model });
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  fs.writeFileSync(out, JSON.stringify(list));
+  console.log("CODEX_MODEL copied");
+}
+"""
+
+
+def codex_behaves_as(model: str) -> str:
+    """The older model whose Codex settings a model newer than the pinned Codex takes, or an empty string."""
+    return json.loads(_pin_text("harnesses/codex/pin.json"))["codex_config"]["behaves_as"].get(model, "")
+
+
+def codex_model_command(model: str, path: str) -> str:
+    """Prints whether the installed Codex knows the model. When it doesn't and pin.json's behaves_as names an older model, it
+    writes Codex's own list of models plus a copy of that model's entry under the new name to path."""
+    args = " ".join(shlex.quote(a) for a in (_CODEX_MODEL_JS, model, codex_behaves_as(model), path))
+    return f"if [ -s ~/.nvm/nvm.sh ]; then . ~/.nvm/nvm.sh; fi; node -e {args}"
+
+
 def codex_window(model: str, context: dict[str, Any] | None = None) -> int:
     """The window Codex 0.165.0 runs the model at: its built-in max_context_window caps model_context_window."""
     return min(model_spec(model, context)["context_window"], PIN["harnesses"]["codex"]["max_context_window"]["value"])

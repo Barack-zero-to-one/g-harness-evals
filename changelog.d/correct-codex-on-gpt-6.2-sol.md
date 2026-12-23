@@ -1,0 +1,1 @@
+- Nine studies on GPT-6.2 Sol now carry a correction: their Codex `0.165.0` doesn't know that model and ran it on generic fallback settings, so the Codex results could be too high or too low. No measured number changed ([the nine studies](../docs/corrections/2026-12-23/README.md#nine-studies-on-gpt-62-sol)).

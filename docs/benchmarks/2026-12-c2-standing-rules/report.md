@@ -1,5 +1,14 @@
 # Does loading an approved standing rule at session start carry a correction into the other harness? (c2-standing-rules-2026-12)
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. The log of the Codex session in each of the 420 correction tries, and of all 30 Codex coding tries, has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model. The results for both directions and the pooled one each include a Codex session.
+> - **What isn't affected:** the other harnesses' own results. Here that is only the Claude Code coding check.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 - **We learned that with gbrain's session-start standing-rules section on, a fresh session in the other harness applied an approved correction a little more often than a separate shard with it off, and only for ways of working. You should keep it available on request and not turn it on by default on this evidence.** With the section on, session 2 applied the correction in 140 of 140 trials; with the same approved rule and the section off, in 132 of 140. That is +5.7 points (Newcombe paired 95% interval +1.9 to +10.9; 8 pairs went the section's way and none the other way; exact McNemar p = 0.008), below the 15-point bar the plan set for turning it on. All of the gain was on ways-of-working items: +16.0 points (+5.5 to +28.5) over 25 items in each direction, against 0 on roles and values, which were already at 90 of 90 without the section. Each arm ran on its own VM, so this is the gap between the rules shard and the control shard, not the switch flipped inside one shard (see Limits).
 - **We learned that a plain "Remember this" no longer saves a correction anyone can use. You should decide what `correct` does on a brain with no owner set.** Told "Remember this." after the correction, Claude Code and Codex called `correct` in 140 of 140 trials (one Claude Code trial also called `remember`). On a brain with no owner set, an agent's `correct` over MCP only proposes a rule and leaves the wrong fact in the brain until the owner approves (the same call from gbrain's command line replaces the fact at once; [deviations.md](deviations.md) item 6). Nobody approved it, and session 2 applied the correction in 0 of 140.
 - **We learned that the section cost no solved coding tasks.** Each harness solved 15 of 15 paired coding tasks with the section on and 15 of 15 with it off. That is a ceiling, so this check can show a loss but not a gain.
@@ -17,6 +26,8 @@ With the standing-rules section on, the approved rule is in the session's starti
 ## Results
 
 **Primary contrast (decides): rules minus control**, the same approved rule with the section on or off in session 2.
+
+Every row includes a Codex session, and Codex ran on fallback settings, so these could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Direction (session 1 -> session 2) | Pairs | Control | Rules | Difference | Newcombe 95% | Bootstrap 95% | Rules only / control only | McNemar p |
 |---|---|---|---|---|---|---|---|---|

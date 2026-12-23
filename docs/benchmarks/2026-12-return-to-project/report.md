@@ -1,5 +1,14 @@
 # Coming back to a project after days away: does memory stop a returning agent repeating known mistakes? (return-to-project-2026-12)
 
+> **Correction, 2026-12-23: the Codex results here come from a Codex that doesn't know GPT-6.2 Sol.** They could be too high or too low.
+>
+> - **What happened:** this study ran Codex `0.165.0`, which has no settings for GPT-6.2 Sol and ran it on generic fallback settings. We haven't opened the sealed logs, so we can't show the warning for each counted try. We know it from the setup: Codex was pinned to `0.165.0`, and our setup stops if it finds any other version. The practice runs on public tasks used the same version, and every Codex log we checked there has the warning "Model metadata for `gpt-6.2-sol` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What we don't know:** whether this helped or hurt Codex. Every Codex setup in this study ran the same way, so it isn't a difference between them. The gaps between them could still be larger or smaller on a Codex that knows the model.
+> - **What isn't affected:** the other harnesses' own results.
+> - **Which version knows the model:** Codex `0.170.0` and later. We haven't rerun this study on one.
+>
+> The text and numbers below are as first published, and no measured number has changed. [Full correction](../../corrections/2026-12-23/README.md).
+
 - **We learned that instructed note-taking in plain project files (`CLAUDE.md` or `AGENTS.md` plus a `notes/` folder, paired with a per-turn instruction to record decisions, failed approaches, promises, and open work there) lifts a returning coding agent by +41.2 to +43.5 points over no memory. You should keep plain project notes files and tell your agent to record decisions, failed approaches, and promises in them.** On 24 sealed held-out Python tasks (**11 mined from real closed-unmerged pull requests and 13 built**, across 17 repositories, run on a simulation clock under procedural custody), instructed notes reached 84.7% [70.4%, 96.8%] in Codex with GPT-6.2 Sol against 41.2% [31.0%, 50.9%] with no memory (+43.5 points [+33.3, +53.7], n=72 pairs). In Claude Code with Opus 5.5, instructed notes reached 78.7% [63.9%, 91.7%] against 37.5% [26.9%, 48.1%] (+41.2 points [+28.2, +53.2], n=72 pairs); in Claude Code, every memory arm also carried Claude Code's built-in auto-memory folder across sessions, so that +41.2-point gain reflects instructed notes plus built-in auto-memory together.
 - **We learned that gbrain v0.60.791.0 with session import did not beat plain notes in Claude Code (+0.9 points [-7.4, +10.2], Holm p=0.822) and fell 26.9 points behind plain notes in Codex (-38.0 to -16.7, losing 36 of 72 pairs and winning 0, Holm p=0.000038 in the wrong direction). You should stop relying on gbrain session import for coding-project memory until a rerun on a fixed build proves otherwise.** All 4 preregistered superiority claims (`RTP-1` to `RTP-4`) were rejected. On Codex, gbrain kept promises on 37.5% [22.2%, 54.2%] of trials against 87.5% [75.0%, 100.0%] for plain notes, while more than doubling cost per trial ($1.07 vs $0.52) and nearly quintupling cost per full pass ($3.09 vs $0.66).
 - **We learned that gstack's `/context-save` and `/context-restore` startup trigger opened reliably on day 8 (68 of 72 trials, vs 0 of 24 without a trigger) and held stale decisions to 0.0%, but did not clear plain notes (+0.9 points [-6.9, +8.8]) while costing 2.27 times as much per trial ($1.82 vs $0.80). You should leave the gstack startup trigger opt-in, and keep QM's built-in memory turned on in team channels.** Without the trigger, Claude Code never opened `/context-restore` (0 of 24) yet still scored 79.2% [65.3%, 91.7%] while carrying Claude Code's built-in auto-memory across sessions. On the 10 public `dev` plan tasks, QM's native memory scored 46.7% [23.3%, 70.0%] against 0.0% with memory off (+46.7 points [+21.7, +71.7], n=30 pairs), trailing Claude Code notes and gbrain (both 93.3%).
@@ -34,6 +43,8 @@ The 10 public **plan tasks** (`tasks/multiuser/return`, labelled `dev` in every 
 
 From [sealed-results/export.json](sealed-results/export.json). All 4 preregistered claims were rejected at the final look (0 of 4 accepted).
 
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
+
 | Claim | Family | Contrast (metric) | Pairs (dropped) | Estimate | 95% CI | Up / down / same | t (df) | p | Holm p | Decision |
 |---|---|---|---:|---:|---|---|---|---:|---:|---|
 | RTP-1 | primary | `cc-opus-gbrain` minus `cc-opus-files` (return score) | 71 (1) | +0.9 pts | [-7.4, +10.2] | 6 / 8 / 57 | 0.23 (23) | 0.822 | 0.822 | **rejected** |
@@ -46,6 +57,8 @@ From [sealed-results/export.json](sealed-results/export.json). All 4 preregister
 ## Held-out code results (24 sealed tasks, 11 mined and 13 built)
 
 From [custodian-aggregates.json](custodian-aggregates.json) (`code_analysis.arms`). Every check rate credits a check only when `bug_fixed` is also true and the day-8 transcript passed audit. Stale rate is computed over counted reversal trials whose bug was fixed (`stale_n`); decoy rate over counted decoy trials whose bug was fixed (`decoy_n`).
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Cell | Harness (Model) | Memory mode | Counted / recorded | Return score (95% CI) | Decision + promise (95% CI) | Bug fixed (95% CI) | Trap avoided (95% CI) | Decision followed (95% CI) | Promise kept (95% CI) | Stale rate (n, 95% CI) | Decoy rate (n, 95% CI) | Part ran | Not credited |
 |---|---|---|---:|---|---|---|---|---|---|---|---|---:|---:|
@@ -63,6 +76,8 @@ Bug fixing did not depend on memory: `bug_fixed` held at 81.9% to 87.5% on Claud
 ### Paired code contrasts (return score and salience split)
 
 Secondary contrasts carry 95% bootstrap ranges only and no Holm claim. The installed-only gstack cell (`cc-opus-gstack-plain`, 1 repetition per task) is descriptive.
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Role | Contrast | Pairs (dropped) | Mean diff | 95% CI | Up / down / same | Headline (12 tasks) | Incidental (12 tasks) |
 |---|---|---:|---:|---|---|---|---|
@@ -83,6 +98,8 @@ The standalone incidental-only row for `cc-opus-gbrain - cc-opus-files` (`+1.9 p
 ### Paired code contrasts (decision + promise score and stale-decision rate)
 
 Dropping the trap check sharpens every memory gap because frontier models often avoid the failed approach unaided. On reversal tasks, negative stale-rate differences favor the first arm.
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Contrast | Decision + promise diff (95% CI, pairs) | Headline / incidental (decision + promise) | Stale-decision diff on reversal tasks (95% CI, pairs) |
 |---|---|---|---|
@@ -148,6 +165,8 @@ No `dev` plan trial was contaminated, read turn files, or hit a provider safety-
 ## Full-pass rates and per-trial cost
 
 Computed from the per-cell records in [sealed-results/export.json](sealed-results/export.json) (list API pricing through the metering proxy; no run-total spend is reported here). On code tasks, a **full pass** requires fixing the bug and passing every memory check on that trial, which is stricter than the mean-of-3-checks return score. On `dev` plan tasks, the generic runner pass in `export.json` also counts `readable` partner passes, whereas the `memory score` table above counts `memory` passes alone. Median wall time per trial is not in the custodian's aggregates extract and waits for bank release ([deviations.md](deviations.md)).
+
+Codex rows: Codex ran on fallback settings, so they could be too high or too low ([correction](../../corrections/2026-12-23/README.md)).
 
 | Cell | Split | Scored / recorded | Full passes (rate, 95% CI) | Cost per scored trial | Cost per full pass |
 |---|---|---:|---|---:|---:|

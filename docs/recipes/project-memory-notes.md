@@ -1,5 +1,7 @@
 # Recipe: Project Memory with Plain Notes
 
+> **Correction, 2026-12-23:** the Codex numbers here come from Codex `0.165.0`, which doesn't know GPT-6.2 Sol and ran it on generic fallback settings. They could be too high or too low. Codex `0.170.0` and later know the model. No measured number changed. [Full correction](../corrections/2026-12-23/README.md).
+
 **We learned that instructed note-taking in plain project files (`CLAUDE.md` or `AGENTS.md` plus a `notes/` folder) lifts returning coding agents by +41.2 to +43.5 percentage points over no memory. You should keep plain project notes files and tell your agent to record decisions, failed approaches, promises, and open work in them.**
 
 Source report: [return-to-project-2026-12](../benchmarks/2026-12-return-to-project/report.md) (24 sealed held-out Python tasks across 17 repositories: 11 mined from real closed-unmerged pull requests and 13 built, run across multi-day simulated sessions under procedural custody).

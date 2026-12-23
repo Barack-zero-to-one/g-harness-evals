@@ -60,6 +60,8 @@ class FakeEnv:
             return Res("codex-cli 0.165.0" if self.old else VERSION_OUT[self.harness])
         if "rev-parse HEAD" in command and "anthropic" in command:
             return Res(rw.PIN["harnesses"]["hermes"]["commit"] + "\n" + rw.PIN["harnesses"]["hermes"]["anthropic"]["version"])
+        if "CODEX_MODEL" in command:
+            return Res("CODEX_MODEL built-in")
         if "claude --version" in command:
             return Res(rw.PIN["harnesses"]["claude-code"]["native_binary_sha256"] + " 2.1.328 (Claude Code)")
         if command in (agents.dl.gstack_probe(), rw.gbrain_probe()):

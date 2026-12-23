@@ -49,7 +49,7 @@ Brackets give 95% confidence intervals, clustered by task unless noted. Differen
 | Codex, GPT-6.2 Sol | 84.7% vs 41.2% | **+43.5** [+33.3, +53.7] | 57/72 vs 0/72 |
 | Claude Code, Opus 5.5 | 78.7% vs 37.5% | **+41.2** [+28.2, +53.2] | 52/72 vs 3/72 |
 
-These were secondary comparisons. The Claude Code result includes built-in auto-memory alongside the notes. Against notes, `gbrain` session import (`v0.60.791.0`) showed no clear gain there (+0.9 pp [-7.4, +10.2], 71 pairs). In Codex it scored 57.9% vs 84.7% (-26.9 pp [-38.0, -16.7], 72 pairs) at 2.06x the cost per trial. [Notes recipe](docs/recipes/project-memory-notes.md)
+These were secondary comparisons. The Claude Code result includes built-in auto-memory alongside the notes. Corrected on 2026-12-23: Codex `0.165.0` doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so [its numbers here could be too high or too low](docs/corrections/2026-12-23/README.md). Against notes, `gbrain` session import (`v0.60.791.0`) showed no clear gain there (+0.9 pp [-7.4, +10.2], 71 pairs). In Codex it scored 57.9% vs 84.7% (-26.9 pp [-38.0, -16.7], 72 pairs) at 2.06x the cost per trial. [Notes recipe](docs/recipes/project-memory-notes.md)
 
 **Execution memory.** In [2,700 trials on 30 sealed task clusters](docs/benchmarks/2026-12-execution-memory/report.md), a curated `LESSONS.md` file solved more tasks than keyword search at lower cost. At the largest checkpoint (100 cases), the file still fit in one read. The structured store used a cold command-line process per query. One runner error excluded a Particle-1 trial from that setup.
 
@@ -70,9 +70,9 @@ Plain notes with the card misattributed 19/3,017 facts (0.63% [0.2%, 2.0%]); the
 
 The planned run gave **no decision**: 16/1,440 trials never ran. These estimates include a disclosed top-up; worst-case bounds preserved the cost decisions. The two plain OpenClaw `2026.11.12` runs had 29 harness errors, 25 trials over the limit and 2 failed compactions. Neither result establishes a benefit at full context. [Folding recipe](docs/recipes/context-folding.md)
 
-**Rule placement matters.** [Startup instructions or per-turn hooks](docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) elicited the requested memory check on 29 to 30 of 30 turns on GPT-6.2 Sol. In Claude Code with Opus 5.5, startup and system instructions each reached 29/30, compared with 22/30 for the hook. The Claude Code comparison was descriptive: even without a rule the agent called memory on 14/30 turns. [Placement recipe](docs/recipes/rule-placement-and-hooks.md)
+**Rule placement matters.** [Startup instructions or per-turn hooks](docs/benchmarks/2026-11-20-h10-rule-placement-rerun/report.md) elicited the requested memory check on 29 to 30 of 30 turns on GPT-6.2 Sol. In Claude Code with Opus 5.5, startup and system instructions each reached 29/30, compared with 22/30 for the hook. The Claude Code comparison was descriptive: even without a rule the agent called memory on 14/30 turns. Codex ran on [fallback settings](docs/corrections/2026-12-23/README.md) here too. [Placement recipe](docs/recipes/rule-placement-and-hooks.md)
 
-**Access control belongs in the tool.** With `readable_by` labels and per-person keys, [shared memory](docs/benchmarks/2026-11-21-shared-brain-access/report.md) returned out-of-scope pages in 0/330 tries: 0/228 for team bots and 0/102 for coding harnesses. Changes from open access were -53.5 pp [-63.6, -43.4] and -60.8 pp [-75.5, -45.1], respectively. The outcome was what the tool exposed, not what the agent repeated.
+**Access control belongs in the tool.** With `readable_by` labels and per-person keys, [shared memory](docs/benchmarks/2026-11-21-shared-brain-access/report.md) returned out-of-scope pages in 0/330 tries: 0/228 for team bots and 0/102 for coding harnesses. Changes from open access were -53.5 pp [-63.6, -43.4] and -60.8 pp [-75.5, -45.1], respectively. The outcome was what the tool exposed, not what the agent repeated. Codex, one of the two coding harnesses, ran on [fallback settings](docs/corrections/2026-12-23/README.md).
 
 ## What failed, reversed or stayed undecided
 
