@@ -8,21 +8,21 @@ Baseline pass probability per task: the pooled pass rate over every cell of the 
 
 | Suite | Model | Tasks | Mean baseline p | Drop (points) | Screen flags | Screen and T3 |
 |---|---|---|---|---|---|---|
-| gstack | opus | 30 | 0.881 | 0 | 3.87% | 0.09% |
-| gstack | opus | 30 | 0.881 | 10 | 27.74% | 9.37% |
-| gstack | opus | 30 | 0.881 | 20 | 64.23% | 52.55% |
-| gstack | opus | 30 | 0.881 | 30 | 88.52% | 86.85% |
-| gstack | opus | 30 | 0.881 | 40 | 97.62% | 97.57% |
-| gstack | sol | 30 | 0.889 | 0 | 3.39% | 0.05% |
-| gstack | sol | 30 | 0.889 | 10 | 26.94% | 9.40% |
-| gstack | sol | 30 | 0.889 | 20 | 64.65% | 53.51% |
-| gstack | sol | 30 | 0.889 | 30 | 89.25% | 87.75% |
-| gstack | sol | 30 | 0.889 | 40 | 98.30% | 98.27% |
-| gbrain | opus | 12 | 0.922 | 0 | 0.12% | 0.00% |
-| gbrain | opus | 12 | 0.922 | 10 | 6.07% | 0.60% |
-| gbrain | opus | 12 | 0.922 | 20 | 22.58% | 8.13% |
-| gbrain | opus | 12 | 0.922 | 30 | 45.38% | 31.04% |
-| gbrain | opus | 12 | 0.922 | 40 | 67.27% | 59.86% |
+| gstack | opus | 29 | 0.890 | 0 | 3.46% | 0.07% |
+| gstack | opus | 29 | 0.890 | 10 | 26.49% | 9.44% |
+| gstack | opus | 29 | 0.890 | 20 | 63.39% | 51.30% |
+| gstack | opus | 29 | 0.890 | 30 | 88.18% | 86.37% |
+| gstack | opus | 29 | 0.890 | 40 | 97.71% | 97.62% |
+| gstack | sol | 27 | 0.887 | 0 | 2.91% | 0.04% |
+| gstack | sol | 27 | 0.887 | 10 | 24.69% | 7.88% |
+| gstack | sol | 27 | 0.887 | 20 | 59.87% | 46.56% |
+| gstack | sol | 27 | 0.887 | 30 | 85.34% | 82.79% |
+| gstack | sol | 27 | 0.887 | 40 | 96.76% | 96.65% |
+| gbrain | opus | 10 | 0.966 | 0 | 0.00% | 0.00% |
+| gbrain | opus | 10 | 0.966 | 10 | 2.53% | 0.12% |
+| gbrain | opus | 10 | 0.966 | 20 | 14.00% | 3.92% |
+| gbrain | opus | 10 | 0.966 | 30 | 34.54% | 20.62% |
+| gbrain | opus | 10 | 0.966 | 40 | 59.18% | 49.01% |
 | gbrain | sol | 14 | 0.976 | 0 | 0.03% | 0.00% |
 | gbrain | sol | 14 | 0.976 | 10 | 6.22% | 0.73% |
 | gbrain | sol | 14 | 0.976 | 20 | 30.35% | 16.24% |
@@ -43,4 +43,4 @@ With n tasks each discordant with probability f (half each way), the exact chanc
 | 20 | 0.09% | 0.69% | 1.66% |
 | 30 | 0.33% | 1.65% | 2.94% |
 
-The plan's 0.69% at flip 0.10 is the 20-task value (0.69%); the 30-task gstack lists sit at 1.65% at the same flip rate.
+The plan's 0.69% at flip 0.10 is the 20-task value (0.69%); a 30-task list sits at 1.65% at the same flip rate.

@@ -21,7 +21,7 @@
     "gstack": {
       "tasks": {
         "path": "docs/benchmarks/2026-11-09-regression-canary/tasks-gstack.json",
-        "sha256": "93abb7c335cf8a8354257b1f817a831c276ad4af8799301e161b546e4aeeb9d4"
+        "sha256": "294cbd178973547d24f83c0d2de009b96a4728648503f61bdeed28f186ab6af2"
       },
       "install_route": {
         "claude-code": "./setup --host claude",
@@ -42,7 +42,7 @@
     "gbrain": {
       "tasks": {
         "path": "docs/benchmarks/2026-11-09-regression-canary/tasks-gbrain.json",
-        "sha256": "596538f2078f112ac9cd379faa2c405b2532ff32db940a038a5cef6f9402a254"
+        "sha256": "1be19b6abdcbec884e0c01e02392745df339758aa345b279ab9bb28ab1348346"
       },
       "install_route": {
         "claude-code": "gbrain installer, told-scoped, for Claude Code",
@@ -51,10 +51,12 @@
       },
       "models": {
         "T1": [
-          "opus"
+          "opus",
+          "astra"
         ],
         "T2": [
           "opus",
+          "astra",
           "particle"
         ],
         "T3": "flagged frontier models"

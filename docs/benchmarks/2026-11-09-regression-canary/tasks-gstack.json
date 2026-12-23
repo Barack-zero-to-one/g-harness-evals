@@ -20,7 +20,6 @@
         "path-tracing",
         "financial-document-processor",
         "cobol-modernization",
-        "feal-linear-cryptanalysis",
         "code-from-image",
         "tune-mjcf",
         "chess-best-move",
@@ -45,16 +44,13 @@
       ],
       "digest": [
         "video-processing",
-        "extract-moves-from-video",
-        "dna-assembly",
-        "dna-insert"
+        "extract-moves-from-video"
       ]
     },
     "sol": {
       "harness": "codex",
       "model": "openai:gpt-6.1-sol",
       "tasks": [
-        "dna-insert",
         "bn-fit-modify",
         "video-processing",
         "overfull-hbox",
@@ -65,11 +61,9 @@
         "query-optimize",
         "headless-terminal",
         "compile-compcert",
-        "protein-assembly",
         "path-tracing",
         "financial-document-processor",
         "cobol-modernization",
-        "feal-linear-cryptanalysis",
         "code-from-image",
         "tune-mjcf",
         "chess-best-move",
@@ -102,7 +96,6 @@
       "harness": "codex",
       "model": "openai:gpt-6.3-astra",
       "tasks": [
-        "dna-insert",
         "bn-fit-modify",
         "video-processing",
         "overfull-hbox",
@@ -113,11 +106,9 @@
         "query-optimize",
         "headless-terminal",
         "compile-compcert",
-        "protein-assembly",
         "path-tracing",
         "financial-document-processor",
         "cobol-modernization",
-        "feal-linear-cryptanalysis",
         "code-from-image",
         "tune-mjcf",
         "chess-best-move",
@@ -151,25 +142,25 @@
     "opus": {
       "qualified": 44,
       "after_cost_cut": 38,
-      "drawn": 30,
+      "drawn": 29,
       "mean_home_usd_pool": 0.2899,
-      "mean_home_usd_drawn": 0.3039,
+      "mean_home_usd_drawn": 0.3078,
       "digest_candidates": 7
     },
     "sol": {
       "qualified": 42,
       "after_cost_cut": 41,
-      "drawn": 30,
+      "drawn": 27,
       "mean_home_usd_pool": 0.2199,
-      "mean_home_usd_drawn": 0.2276,
+      "mean_home_usd_drawn": 0.2309,
       "digest_candidates": 8
     },
     "astra": {
       "qualified": 42,
       "after_cost_cut": 41,
-      "drawn": 30,
+      "drawn": 27,
       "mean_home_usd_pool": 0.2199,
-      "mean_home_usd_drawn": 0.2276,
+      "mean_home_usd_drawn": 0.2309,
       "digest_candidates": 8
     }
   },
@@ -191,6 +182,16 @@
     "drawn_on": {
       "opus": "anthropic:claude-opus-5-5",
       "astra": "openai:gpt-6.1-sol"
+    },
+    "removed": {
+      "ruled_out": [
+        "dna-assembly",
+        "dna-insert",
+        "feal-differential-cryptanalysis",
+        "feal-linear-cryptanalysis",
+        "protein-assembly"
+      ],
+      "cannot_pass": {}
     },
     "seed": "regression-canary-2026-11-09",
     "max_home_usd": 1

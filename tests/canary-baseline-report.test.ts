@@ -54,13 +54,14 @@ describe('canary baseline report', () => {
     expect(flipShare(rows, list, 1, 2)).toEqual({ flips: 1, tasks: 2 });
   });
 
+  const n = (mk: keyof typeof tasks.models) => tasks.models[mk]!.tasks.length;
   test('a stable grid has no flips and no false alarms', () => {
     const r = baselineReport({ suite: 'gstack', trials: grid(), tasks, thresholds: th, draws: 200, release });
     expect(r.real.status).toBe('OK');
-    expect(r.suite_totals).toMatchObject({ trials: 540, infra: 0, same_release_pairs: 12, false_alarms: 0 });
+    expect(r.suite_totals).toMatchObject({ trials: (n('opus') + n('sol')) * 9, infra: 0, same_release_pairs: 12, false_alarms: 0 });
     for (const m of r.models) {
       expect(m.flip_release).toBe(0);
-      expect(m.plain).toMatchObject({ pass: 90, n: 90, rate: 1 });
+      expect(m.plain).toMatchObject({ pass: n(m.model) * 3, n: n(m.model) * 3, rate: 1 });
       expect(m.plain_contaminated).toBe(0);
     }
   });
@@ -71,7 +72,7 @@ describe('canary baseline report', () => {
     const flagged = opus.false_alarms.filter((f) => f.rules.length > 0).map((f) => `${f.arm} ${f.a}-${f.b}`);
     expect(flagged).toEqual(['new 1-3', 'new 2-3']);
     expect(r.suite_totals.false_alarms).toBe(2);
-    expect(opus.flip.new.rate).toBeCloseTo((0 + 12 / 30 + 12 / 30) / 3, 6);
+    expect(opus.flip.new.rate).toBeCloseTo((0 + 12 / n('opus') + 12 / n('opus')) / 3, 6);
     expect(opus.modelled?.flip).toBeCloseTo(opus.flip_release!, 6);
   });
   test('an empty or missing trials file, or one with no T2 trial of the suite, is refused instead of reading as a clean baseline', () => {

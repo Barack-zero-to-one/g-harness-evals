@@ -241,6 +241,28 @@ It sets the first screened release and reports, per suite and model:
 - **A flag on Astra is reported as unconfirmed.** It names the release and the tasks and starts no bigger test. A task that fails on both releases is put down to the model, not to the release.
 - **Lease cap.** gstack's T1 cap goes from $10 to $31, because the runner sets aside the worst case of each Astra call before it sends it and settles to the real cost.
 
+**Amendment 19, 2026-12-23: six tasks leave the lists, with no replacements.** Written while the Opus 5.6 baseline was running, and prompted by what its first trials showed. The baseline report gives gbrain's result on the old list and on the new one.
+
+- **Biology and cryptanalysis tasks leave gstack's lists for every model.** This project no longer uses them in model tests. That removes `feal-linear-cryptanalysis`, `dna-insert`, `dna-assembly` and `protein-assembly`. Opus 5.6's own safety filter also refused the first three, with and without gstack.
+- **Two gbrain tasks leave the Opus 5.6 list:** `ar-01-tansley-parcel-rate-marcus` and `ar-02-tansleigh-packaging-rate-pree`. Opus 5.6 failed both in all six release trials, so they could not show a worse release.
+- **What is left.** The four T1 tasks do not change on any list.
+
+| List | Before | Now | A 20-point drop is confirmed | A 30-point drop is confirmed |
+|---|---|---|---|---|
+| gstack, Opus 5.6 | 30 tasks, 4 digest | 29 tasks, 2 digest | 51% of the time (was 53%) | 86% (was 87%) |
+| gstack, GPT-6.3 Astra (full test from January) | 30 tasks, 4 digest | 27 tasks, 4 digest | 47% (was 54%) | 83% (was 88%) |
+| gbrain, Opus 5.6 | 12 tasks, 4 digest | 10 tasks, 4 digest | 4% (was 8%) | 21% (was 31%) |
+
+- **In plain words:** gstack's check is almost as sensitive as before. gbrain's Opus check catches less. Its install, tool use, cost and leak checks do not depend on the number of tasks.
+
+**Amendment 20, 2026-12-23: Bun in gstack's task containers, and a free check that commands still run.** Written while gstack's Opus 5.6 baseline was running.
+
+- **What went wrong.** On the night of 2026-12-23 the canary passed gstack 1.113.3.0, and it should not have. In a headless Claude Code session on a machine without Bun, that release's destructive-command guard can't start, and it then blocks every shell command, even `echo`. The task containers had no Bun, and T0 never tried a command.
+- **Bun is now in every task container,** on both releases and in the plain arm, because gstack asks people to install it.
+- **T0 now runs a harmless command** in every arm, in Claude Code and in Codex, and runs both releases again without Bun. A release that blocks the command is BROKEN. If the command fails in the plain arm, the run is an infrastructure failure and says nothing about gstack.
+- **1.113.3.0 does not count as passed.** The next night compares gstack with 1.113.1.0 again. Run on 1.113.3.0, the new T0 fails.
+- **What this does to the baseline.** gstack's Opus 5.6 baseline ran without Bun. Commands ran anyway, because the guard in both of its releases lets a command through when it can't start. From here on, gstack's guard and helper programs work where they didn't before.
+
 ## Disclosures
 
 gstack is Garry Tan's own project.

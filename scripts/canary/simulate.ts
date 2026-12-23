@@ -84,6 +84,12 @@ export function baselines(flip: number | null): Array<{ suite: string; model: st
       out.push({ suite, model: mk, p: flip === null ? smoothed(rows, f.source.drawn_on?.[mk] ?? spec.model, spec.tasks) : spec.tasks.map(() => pForFlip(flip)) });
     }
   }
+  // GPT-6.3 Astra has no source receipts of its own, so it is simulated only at a flip rate its baseline measured. Last, so the
+  // seeds of the rows above do not move.
+  if (flip !== null) for (const suite of ['gstack', 'gbrain'] as const) {
+    const spec = (JSON.parse(readFileSync(join(DIR, `tasks-${suite}.json`), 'utf8')) as TasksFile).models.astra;
+    if (spec) out.push({ suite, model: 'astra', p: spec.tasks.map(() => pForFlip(flip)) });
+  }
   return out;
 }
 
@@ -125,7 +131,7 @@ export function render(rows: Row[], th: Thresholds, draws: number): string {
     '|---|---|---|---|',
     ...[4, 12, 14, 20, 30].map((n) => `| ${n} | ${[0.05, 0.1, 0.15].map((f) => pc(analyticNullRate(n, f, th.screen_alpha))).join(' | ')} |`),
     '',
-    `The plan's 0.69% at flip 0.10 is the 20-task value (${pc(analyticNullRate(20, 0.1, th.screen_alpha))}); the 30-task gstack lists sit at ${pc(analyticNullRate(30, 0.1, th.screen_alpha))} at the same flip rate.`,
+    `The plan's 0.69% at flip 0.10 is the 20-task value (${pc(analyticNullRate(20, 0.1, th.screen_alpha))}); a 30-task list sits at ${pc(analyticNullRate(30, 0.1, th.screen_alpha))} at the same flip rate.`,
   ];
   return out.join('\n') + '\n';
 }

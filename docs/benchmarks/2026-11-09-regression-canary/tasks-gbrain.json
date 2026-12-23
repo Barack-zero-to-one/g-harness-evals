@@ -9,15 +9,13 @@
         "ar-03-thornbury-rate-pree",
         "cn-02-quarrendon-site",
         "sc-01-inc-tansley-carrier-api",
-        "ar-01-tansley-parcel-rate-marcus",
         "cn-04-marrow-agrisupply-meeting-time",
         "si-03-quarrendon-seat-count",
         "si-04-quarrendon-main-contact",
         "si-01-tansley-parcel-site",
         "cn-01-marrow-fieldworks-site",
         "si-02-zoom-room-ticket",
-        "cn-03-quarrendon-meeting-time",
-        "ar-02-tansleigh-packaging-rate-pree"
+        "cn-03-quarrendon-meeting-time"
       ],
       "t1": [
         "cn-01-marrow-fieldworks-site",
@@ -131,9 +129,9 @@
     "opus": {
       "qualified": 12,
       "after_cost_cut": 12,
-      "drawn": 12,
+      "drawn": 10,
       "mean_home_usd_pool": 0.1902,
-      "mean_home_usd_drawn": 0.1902,
+      "mean_home_usd_drawn": 0.1794,
       "digest_candidates": 6
     },
     "sol": {
@@ -188,6 +186,15 @@
     "drawn_on": {
       "opus": "anthropic:claude-opus-5-5",
       "astra": "openai:gpt-6.1-sol"
+    },
+    "removed": {
+      "ruled_out": [],
+      "cannot_pass": {
+        "opus": [
+          "ar-01-tansley-parcel-rate-marcus",
+          "ar-02-tansleigh-packaging-rate-pree"
+        ]
+      }
     },
     "seed": "regression-canary-2026-11-09",
     "max_home_usd": 1

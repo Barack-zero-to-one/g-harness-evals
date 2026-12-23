@@ -10,7 +10,8 @@
 // home cell passed both), drawn in the order of seed + ":digest".
 // gbrain, per model: the same rule over the v0.3 dev-draw-2 receipts on main (harness-zero-h2h): Opus qualifies a task only
 // when both Claude Code cells (no brain and gbrain) passed every repetition; Sol uses the Codex cell; 20 per model or all if
-// fewer. GPT-6.3 Astra and particle-1 reuse Sol's list, particle-1 labelled descriptive. A task under a sealed or held-out path is refused.
+// fewer. GPT-6.3 Astra and particle-1 reuse Sol's list, particle-1 labelled descriptive. The tasks in RULED_OUT and
+// CANNOT_PASS leave the lists after the draw and are not replaced; source.removed names them. A task under a sealed or held-out path is refused.
 // Writes tasks-gstack.json and tasks-gbrain.json and prints pool sizes and mean costs. --check rebuilds and compares instead,
 // reading the frontier receipts at the commit the frozen tasks-gstack.json records, so later reruns on that branch do not move it.
 import { createHash } from 'node:crypto';
@@ -29,6 +30,13 @@ const MODELS = { opus: 'anthropic:claude-opus-5-6', sol: 'openai:gpt-6.1-sol', a
 /** The model whose receipts chose a list another model now runs: Opus 5.6 has run Opus 5.5's since 2026-12-23, and GPT-6.3 Astra runs GPT-6.1
  *  Sol's lists. Each model's own baseline says how many of the tasks it passes. */
 const DRAWN_ON = { opus: 'anthropic:claude-opus-5-5', astra: MODELS.sol } as const;
+
+/** Biology and cryptanalysis tasks, which no model test here runs. Opus 5.6's safety filter also refuses three of them with and without gstack. */
+export const RULED_OUT = ['dna-assembly', 'dna-insert', 'feal-differential-cryptanalysis', 'feal-linear-cryptanalysis', 'protein-assembly'];
+/** Tasks a model failed in every release trial of its own baseline: they can't show a release getting worse. */
+export const CANNOT_PASS: Record<'gstack' | 'gbrain', Partial<Record<ModelKey, string[]>>> = {
+  gstack: {}, gbrain: { opus: ['ar-01-tansley-parcel-rate-marcus', 'ar-02-tansleigh-packaging-rate-pree'] },
+};
 
 interface Trial { cell: string; task: string; termination: string; grade: string; consent_violation?: boolean; usage: { usd: number } | null; frontier?: { attempt: number } }
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -61,10 +69,11 @@ export function refuseSealed(ids: readonly string[], opts: { taskRoot: string; p
 
 interface Pick { spec: TasksModel; pool: { qualified: number; after_cost_cut: number; drawn: number; mean_home_usd_pool: number; mean_home_usd_drawn: number; digest_candidates: number } }
 
-function draw(pool: string[], cost: Map<string, number>, digestPool: string[], seed: string, take: number, spec: Omit<TasksModel, 'tasks' | 't1' | 'digest'>, qualified: number): Pick {
-  const tasks = sharedOrder(pool, seed).slice(0, take);
+function draw(pool: string[], cost: Map<string, number>, digestPool: string[], seed: string, take: number, removed: readonly string[], spec: Omit<TasksModel, 'tasks' | 't1' | 'digest'>, qualified: number): Pick {
+  const kept = (ids: string[]) => ids.filter((t) => !removed.includes(t));
+  const tasks = kept(sharedOrder(pool, seed).slice(0, take));
   const t1 = [...tasks].sort((a, b) => cost.get(a)! - cost.get(b)! || a.localeCompare(b)).slice(0, 4);
-  const digest = sharedOrder(digestPool, seed + ':digest').slice(0, 4);
+  const digest = kept(sharedOrder(digestPool, seed + ':digest').slice(0, 4));
   return {
     spec: { ...spec, tasks, t1, digest },
     pool: { qualified, after_cost_cut: pool.length, drawn: tasks.length, mean_home_usd_pool: round(mean(pool.map((t) => cost.get(t)!))), mean_home_usd_drawn: round(mean(tasks.map((t) => cost.get(t)!))), digest_candidates: digestPool.length },
@@ -89,7 +98,7 @@ export function selectGstack(rows: Trial[], seed: string) {
     const qualified = [...mine.keys()].filter((t) => both(mine, t));
     const pool = qualified.filter((t) => cost.get(t)! <= MAX_HOME_USD);
     const digestPool = [...mine.keys()].filter((t) => (mine.get(t)!.length === 2 && passes(mine, t) === 1) || (both(other, t) && passes(mine, t) === 0));
-    out[mk] = draw(pool, cost, digestPool, seed, 30, { harness: harness[mk], model: MODELS[mk] }, qualified.length);
+    out[mk] = draw(pool, cost, digestPool, seed, 30, [...RULED_OUT, ...(CANNOT_PASS.gstack[mk] ?? [])], { harness: harness[mk], model: MODELS[mk] }, qualified.length);
   }
   out.astra = { spec: { ...out.sol!.spec, model: MODELS.astra }, pool: out.sol!.pool };
   return out;
@@ -107,7 +116,7 @@ export function selectGbrain(rows: Trial[], seed: string) {
     const qualified = tasks.filter((t) => all(cs, t));
     const pool = qualified.filter((t) => cost.get(t)! <= MAX_HOME_USD);
     const digestPool = tasks.filter((t) => (!all(cs, t) && !none(cs, t)) || (all(others, t) && none(cs, t)));
-    out[mk] = draw(pool, cost, digestPool, seed, 20, { harness: mk === 'opus' ? 'claude-code' : 'codex', model: MODELS[mk] }, qualified.length);
+    out[mk] = draw(pool, cost, digestPool, seed, 20, CANNOT_PASS.gbrain[mk] ?? [], { harness: mk === 'opus' ? 'claude-code' : 'codex', model: MODELS[mk] }, qualified.length);
   }
   out.astra = { spec: { ...out.sol!.spec, model: MODELS.astra }, pool: out.sol!.pool };
   out.particle = { spec: { ...out.sol!.spec, harness: 'hermes', model: MODELS.particle, label: 'no particle-1 receipts; descriptive only' }, pool: out.sol!.pool };
@@ -135,7 +144,7 @@ export function build(seed: string, frontierRef = 'origin/' + FRONTIER.branch) {
     schema: 'canary-tasks/1', suite,
     models: Object.fromEntries(Object.entries(picks).map(([k, p]) => [k, p!.spec])),
     pools: Object.fromEntries(Object.entries(picks).map(([k, p]) => [k, p!.pool])),
-    source: { ...source, drawn_on: DRAWN_ON, seed, max_home_usd: MAX_HOME_USD },
+    source: { ...source, drawn_on: DRAWN_ON, removed: { ruled_out: suite === 'gstack' ? RULED_OUT : [], cannot_pass: CANNOT_PASS[suite] }, seed, max_home_usd: MAX_HOME_USD },
   });
   return {
     gstack: file('gstack', gstack, {
@@ -161,7 +170,7 @@ if (import.meta.main) {
     let stale = false;
     for (const [suite, f] of Object.entries(files)) {
       for (const [mk, p] of Object.entries(f.pools)) {
-        const note = mk === 'astra' ? ' (reuses sol)' : mk === 'particle' ? ' (reuses sol; no particle-1 receipts; descriptive only)' : p.drawn < (suite === 'gstack' ? 30 : 20) ? ' (fewer than the target, so all are used)' : '';
+        const note = mk === 'astra' ? ' (reuses sol)' : mk === 'particle' ? ' (reuses sol; no particle-1 receipts; descriptive only)' : p.drawn < (suite === 'gstack' ? 30 : 20) ? ' (fewer than the target: all are used, less the removed tasks)' : '';
         console.log(`${suite} ${mk}: ${p.qualified} qualified, ${p.after_cost_cut} after the $1.00 cut, ${p.drawn} drawn${note}; mean home cost $${p.mean_home_usd_pool.toFixed(4)} pool, $${p.mean_home_usd_drawn.toFixed(4)} drawn; ${p.digest_candidates} digest candidates`);
       }
       const path = join(dir, `tasks-${suite}.json`);
