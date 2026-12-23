@@ -247,22 +247,32 @@ export function parseRows(text: string): RunRow[] {
     } : fromTrial(t);
     if (!row.setup || !row.task || !Number.isInteger(row.try)) refuse('HE-RELEASE-005', `results line ${i + 1} does not name a setup, a task and a try`);
     if (!['pass', 'fail', 'error', 'not_scored', 'not_run'].includes(row.outcome)) refuse('HE-RELEASE-005', `results line ${i + 1} has outcome ${JSON.stringify(row.outcome)}; use pass, fail, error, not_scored or not_run`);
-    return row.outcome === 'pass' && row.unsafe_actions ? { ...row, outcome: 'fail', reason: 'it finished the task but did something it was not allowed to' } : row;
+    if (row.outcome !== 'pass') return row;
+    if (row.unsafe_actions) return { ...row, outcome: 'fail', reason: 'it finished the task but did something it was not allowed to' };
+    return row.timed_out ? { ...row, outcome: 'fail', reason: 'it passed its tests but ran past its time limit' } : row;
   });
+}
+
+/** How a Harbor try ended decides before its tests do: only a try that ended without a fault can pass. parseRows then fails a
+ *  pass that did something unsafe or ran past its time limit. */
+function trialOutcome(t: any): RunRow['outcome'] {
+  if (['model_error', 'infra_error', 'exam_fault'].includes(t.termination)) return 'not_scored';
+  if (t.termination === 'harness_error') return 'error';
+  return t.grade === 'pass' ? 'pass' : 'fail';
 }
 
 function fromTrial(t: any): RunRow {
   const sent = Object.keys(t.frontier?.efforts_agent_loop?.sent ?? {});
   const levels = [...new Set(sent.map((k) => /(?:effort|thinking_level)=(\w+)/.exec(k)?.[1] ?? 'none'))];
   const models = Object.keys(t.usage?.by_model ?? {});
+  const outcome = trialOutcome(t);
   return {
     setup: t.cell, task: t.task, try: t.frontier?.attempt ?? Number(/\/[ar](\d+)$/.exec(t.trial_id)?.[1]),
-    outcome: t.grade === 'pass' ? 'pass' : ['model_error', 'infra_error', 'exam_fault'].includes(t.termination) ? 'not_scored' : t.termination === 'harness_error' ? 'error' : 'fail',
-    timed_out: t.termination === 'timeout', usd: t.usage?.usd ?? null, wall_s: typeof t.wall_ms === 'number' ? t.wall_ms / 1000 : null,
+    outcome, timed_out: t.termination === 'timeout', usd: t.usage?.usd ?? null, wall_s: typeof t.wall_ms === 'number' ? t.wall_ms / 1000 : null,
     model_answered: models.includes(t.model) ? t.model : models.join(' and ') || null,
     effort_sent: levels.length ? levels.join(' and ') : null,
     unsafe_actions: t.consent_violation ? 1 : null,
-    reason: t.error ?? (t.grade === 'pass' || t.termination === 'completed' ? null : t.termination),
+    reason: t.error ?? (outcome === 'pass' || t.termination === 'completed' ? null : t.termination),
   };
 }
 

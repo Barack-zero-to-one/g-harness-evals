@@ -103,7 +103,7 @@ describe('failed and timed-out runs', () => {
     const direct = (cell: string) => quickRows.map((l) => JSON.parse(l)).filter((t) => t.cell === cell);
     for (const [s, trials] of [[pi!, direct('neon-pi')], [openclaw!, direct('neon-openclaw')]] as const) {
       expect(s.ran).toBe(6);
-      expect(s.passed).toBe(trials.filter((t) => t.grade === 'pass').length);
+      expect(s.passed).toBe(trials.filter((t) => t.grade === 'pass' && t.termination === 'completed').length);
       expect(s.timed_out).toBe(trials.filter((t) => t.termination === 'timeout').length);
       expect(s.usd_per_solved!).toBeCloseTo(trials.reduce((n, t) => n + t.usage.usd, 0) / s.passed, 10);
     }
@@ -135,6 +135,21 @@ describe('failed and timed-out runs', () => {
     expect(read('exam_fault', 'fail').outcome).toBe('not_scored');
     expect(read('harness_error', 'n/a').outcome).toBe('error');
     expect(read('infra_error', 'n/a').outcome).toBe('not_scored');
+  });
+
+  test('tests that passed do not make a run count as passed when it ran out of time or broke', () => {
+    const t = JSON.parse(quickRows.find((l) => JSON.parse(l).grade === 'pass' && JSON.parse(l).termination === 'completed')!);
+    const read = (termination: string) => parseRows(JSON.stringify({ ...t, termination, grade: 'pass' }))[0]!;
+    expect(read('completed')).toMatchObject({ outcome: 'pass', timed_out: false, reason: null });
+    expect(read('timeout')).toMatchObject({ outcome: 'fail', timed_out: true, reason: 'it passed its tests but ran past its time limit' });
+    expect(read('harness_error')).toMatchObject({ outcome: 'error', reason: 'harness_error' });
+    for (const lost of ['infra_error', 'model_error', 'exam_fault']) expect(read(lost)).toMatchObject({ outcome: 'not_scored', reason: lost });
+  });
+
+  test("a runner's own row marked both passed and timed out counts as failed", () => {
+    const row = { setup: 'neon-pi', task: 'a', try: 1, outcome: 'pass', usd: 1, wall_s: 1 };
+    expect(parseRows(JSON.stringify({ ...row, timed_out: true }))[0]).toMatchObject({ outcome: 'fail', timed_out: true, reason: 'it passed its tests but ran past its time limit' });
+    expect(parseRows(JSON.stringify({ ...row, timed_out: false }))[0]).toMatchObject({ outcome: 'pass', reason: null });
   });
 
   test('what a run at the wrong setting spent stays in the cost', () => {
