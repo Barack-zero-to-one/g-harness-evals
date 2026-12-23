@@ -218,6 +218,14 @@ It sets the first screened release and reports, per suite and model:
 - **canary_rig** is set to 3c187b1a2f67ee5e61f18e048c2e83dce446ed89 by this commit. The tag `canary-rig-8` on origin will keep that commit reachable.
 - Tests: `tests/canary-gstack.test.ts` covers five cases against gstack's first-run gates as 55aaa6c4 writes them. Without answers, a headless skill stops at the intro question, and an interactive one doesn't stop. With arm.json's Codex answers, no question is asked, not even the upgrade offer an older arm gets. Leaving out one answer brings its question back. Claude Code arms carry no answers. A `gstack-config` that doesn't keep an answer fails the build, and bad arguments are refused. `tests/gbrain-ingest.test.ts` answers the 0.60.743.0 way and fails any write that sends `fact` or `valid_from` at the top level, and `tests/gbrain-recall.test.ts` accepts the one-item shape. At rig 8 those, `tests/canary-gbrain.test.ts`, `canary-gstack`, `canary-core`, `canary-core-run` and the tests 407b7eaf68 changed pass: 229 of 238, none failing, with the other 9 (in `tests/gbrain-image.test.ts`) skipped because they need a built gbrain sidecar image, and `bunx tsc --noEmit` is clean.
 
+**Amendment 15, 2026-12-23: Opus 5.6 replaces Opus 5.5, as a new series.** Written before any counted Opus 5.6 trial. Amendments 10 to 14 changed only the nightly's own code and are not in this copy.
+
+- **What changes.** The Opus half runs `claude-opus-5-6` in the same Claude Code 2.1.312, on the same tasks. GPT-6.1 Sol and particle-1 stay, and so does every threshold, tier, attempt count and lease cap.
+- **The task lists were chosen on Opus 5.5.** Each list says so under `source.drawn_on`. Opus 5.6 may not pass every one of them.
+- **Same handling as Opus 5.5.** That Claude Code version predates Opus 5.6 and would give it a smaller window, a shorter output limit and no installed skill descriptions. Its own `behavesAs` setting in `harnesses/claude-code/config/settings.json` gives Opus 5.6 what Opus 5.5 gets.
+- **A new series.** `prereg-canary.json` names it `2026-12-opus-5.6`. Opus 5.5 and Opus 5.6 numbers are never put in one trend.
+- **A fresh baseline.** T0 on every arm, then T2 at 3 attempts for plain, previous and new on Opus 5.6 only: gstack 1.113.0.0 to 1.113.1.0 and gbrain 0.60.851.0 to 0.60.873.0. The rules in "The baseline" and "Verdict for the results pull request" apply to Opus 5.6 alone, so a suite has 6 same-release pairs instead of 12. A trial that a spending limit stops does not count and is rerun once.
+
 ## Disclosures
 
 gstack is Garry Tan's own project.

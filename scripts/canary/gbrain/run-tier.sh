@@ -6,7 +6,7 @@
 #       [--fake [--fake-break prev|new]] [--remote]
 #
 # It renders one spec per arm (canary.ts render: the h2h told-scoped cell for each model in its home harness, Claude Code on
-# Opus 5.5, Codex on GPT-6.1 Sol, Hermes on particle-1, on the tier's tasks of tasks.json; the release arms carry the gbrain
+# Opus 5.6, Codex on GPT-6.1 Sol, Hermes on particle-1, on the tier's tasks of tasks.json; the release arms carry the gbrain
 # block, the gbrain-memory preamble, the release's peeled commit as gbrain_commit and its image's measured tool counts; the
 # plain arm carries none of them; each arm's spec has its own run id, <run-id>-<arm>), writes their sha256s to
 # <out>/specs/canary-spec.json, and runs each arm as one scripts/run-shard.sh shard on this machine, trials sequential

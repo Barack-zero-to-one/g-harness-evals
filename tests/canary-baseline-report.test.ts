@@ -33,6 +33,12 @@ function grid(fail: (mk: ModelKey, arm: Arm, i: number, attempt: number) => bool
 }
 
 describe('canary baseline report', () => {
+  test('the report names the model the trials ran, also after the task list moves to a newer one', () => {
+    const newer = structuredClone(tasks);
+    newer.models.opus!.model = 'anthropic:claude-opus-9';
+    const r = baselineReport({ suite: 'gstack', trials: grid(), tasks: newer, thresholds: th, draws: 200, release });
+    expect((r.real.models as Record<string, { model: string }>).opus!.model).toBe(tasks.models.opus!.model);
+  });
   test('attempt pairs and Wilson interval', () => {
     expect(attemptPairs([1, 2, 3])).toEqual([[1, 2], [1, 3], [2, 3]]);
     expect(wilson(0, 0)).toBeNull();

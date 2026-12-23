@@ -80,12 +80,12 @@ describe('specs', () => {
     expect(t3.specs.prev!.cells[0]!.tasks).toEqual(tierTasks(TASKS, 'opus', 'T3'));
     expect(t3.specs.new!.cells[0]!.tasks).toEqual(rotateHalf(tierTasks(TASKS, 'opus', 'T3')));
   });
-  test('a release cell is h2h\'s claude-code-opus-gbrain-mu-v03-dev2 cell and a plain cell its no-brain cell, but for id, repetitions, tasks and log_sections', () => {
+  test('a release cell is h2h\'s claude-code-opus-gbrain-mu-v03-dev2 cell and a plain cell its no-brain cell, but for model, id, repetitions, tasks and log_sections', () => {
     const pick = (c: Prereg['cells'][number]) => ({ harness: c.harness, model: c.model, slice: c.slice, split: c.split, task_set: c.task_set, ceiling: c.ceiling, network: c.network, gbrain: c.gbrain, preamble: c.preamble });
     const gb = h2h.cells.find((c) => c.id === 'claude-code-opus-gbrain-mu-v03-dev2')!;
     const none = h2h.cells.find((c) => c.id === 'claude-code-opus-none-mu-v03-dev2')!;
-    expect(pick(specs.prev!.cells.find((c) => c.id === cellId('prev', 'opus'))!)).toEqual(pick(gb));
-    expect(pick(specs.plain!.cells.find((c) => c.id === cellId('plain', 'opus'))!)).toEqual(pick(none));
+    expect(pick(specs.prev!.cells.find((c) => c.id === cellId('prev', 'opus'))!)).toEqual({ ...pick(gb), model: 'anthropic:claude-opus-5-6' });
+    expect(pick(specs.plain!.cells.find((c) => c.id === cellId('plain', 'opus'))!)).toEqual({ ...pick(none), model: 'anthropic:claude-opus-5-6' });
     expect(gb.gbrain).toEqual({ ...GBRAIN_BLOCK });
     expect(gb.preamble).toBe(GBRAIN_PREAMBLE);
     expect(h2h.wall_clock_s).toEqual(specs.plain!.wall_clock_s);

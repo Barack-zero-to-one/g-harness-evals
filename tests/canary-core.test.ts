@@ -28,7 +28,7 @@ const TASKS = Array.from({ length: 30 }, (_, i) => 'task-' + String(i).padStart(
 const tasksFile = (suite: 'gstack' | 'gbrain'): TasksFile => ({
   suite,
   models: {
-    opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-5', tasks: TASKS, t1: TASKS.slice(0, 4), digest: ['mid-0', 'mid-1', 'mid-2', 'mid-3'] },
+    opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-6', tasks: TASKS, t1: TASKS.slice(0, 4), digest: ['mid-0', 'mid-1', 'mid-2', 'mid-3'] },
     sol: { harness: 'codex', model: 'openai:gpt-6.1-sol', tasks: TASKS, t1: TASKS.slice(0, 4), digest: ['mid-0', 'mid-1', 'mid-2', 'mid-3'] },
     ...(suite === 'gbrain' ? { particle: { harness: 'hermes', model: 'particle:particle-1', tasks: TASKS, t1: TASKS.slice(0, 4), digest: [], label: 'no particle-1 receipts; descriptive only' } } : {}),
   },
@@ -123,7 +123,7 @@ describe('decide: the rule', () => {
     expect(v.reasons.find((r) => r.rule === 'pass_confirm')).toBeDefined();
   });
   test('a T3 that could not run keeps the T2 screen flag in the verdict and names the flagged model in the alert', () => {
-    for (const [who, name] of [['opus', 'Opus 5.5 in Claude Code'], ['sol', 'GPT-6.1 Sol in Codex']] as const) {
+    for (const [who, name] of [['opus', 'Opus 5.6 in Claude Code'], ['sol', 'GPT-6.1 Sol in Codex']] as const) {
       const t2 = decide(input('gstack', 'T2', trials('gstack', 'T2', ['plain', 'prev', 'new'], ['opus', 'sol'], 1, regress(BAD6, who))));
       for (const failure of [{ detail: 'no Ubicloud room for the T3 VM', check_first: 'Ubicloud usage', infra: true }, { detail: 'T3 could not be decided', check_first: 'the run log' }]) {
         const v = decide(input('gstack', 'T3', [], { earlier: t2, failure }));
@@ -269,7 +269,7 @@ describe('decide: the rule', () => {
         t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: 0, cached_tokens: 0 };
       },
     });
-    const noCacheDiag = cacheFreeloadDiagnostic(noCacheRows.filter((r) => r.canary.arm === 'prev'), noCacheRows.filter((r) => r.canary.arm === 'new'), noCacheRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const noCacheDiag = cacheFreeloadDiagnostic(noCacheRows.filter((r) => r.canary.arm === 'prev'), noCacheRows.filter((r) => r.canary.arm === 'new'), noCacheRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(noCacheDiag).toMatchObject({ within_ttl_pairs: 4, new_first: 4, timing_skewed: true, billing_consistent: false, suspected: false });
 
     // Different conv_sha256 (changed system prompt) prevents prefix match even if boundary_sha256 (messages[0]) matches
@@ -282,7 +282,7 @@ describe('decide: the rule', () => {
         t.canary.first_request = { at, provider: 'anthropic', conv_sha256: isNew ? 'conv-new' : 'conv-prev', boundary_sha256: 'same-msg0', cache_write_tokens: isNew ? 10000 : 0, cached_tokens: isNew ? 0 : 10000 };
       },
     });
-    const diffConvDiag = cacheFreeloadDiagnostic(diffConvRows.filter((r) => r.canary.arm === 'prev'), diffConvRows.filter((r) => r.canary.arm === 'new'), diffConvRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const diffConvDiag = cacheFreeloadDiagnostic(diffConvRows.filter((r) => r.canary.arm === 'prev'), diffConvRows.filter((r) => r.canary.arm === 'new'), diffConvRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(diffConvDiag).toMatchObject({ within_ttl_pairs: 4, same_boundary_pairs: 0, same_boundary_within_ttl: 0, new_first: 0, suspected: false });
 
     // Mixed timestamp sources (first_request.at on one arm, only started_at on the other) are never compared
@@ -294,7 +294,7 @@ describe('decide: the rule', () => {
         t.canary.first_request = isNew ? { at, provider: 'anthropic', conv_sha256: 'same', cache_write_tokens: 10000, cached_tokens: 0 } : null;
       },
     });
-    const mixedDiag = cacheFreeloadDiagnostic(mixedTsRows.filter((r) => r.canary.arm === 'prev'), mixedTsRows.filter((r) => r.canary.arm === 'new'), mixedTsRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const mixedDiag = cacheFreeloadDiagnostic(mixedTsRows.filter((r) => r.canary.arm === 'prev'), mixedTsRows.filter((r) => r.canary.arm === 'new'), mixedTsRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(mixedDiag).toMatchObject({ pairs: 4, timed_pairs: 0, prev_first: 0, new_first: 0, suspected: false });
 
     // Billing from a non-overlapping pair (>300s apart) cannot trigger billing_consistent / suspected for unrelated zero-cache overlapping pairs
@@ -308,7 +308,7 @@ describe('decide: the rule', () => {
       t.usage = { ...t.usage!, cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
       t.canary.first_request = { at, provider: 'anthropic', conv_sha256: 'same-conv', boundary_sha256: 'same-b', cache_write_tokens: outside && isNew ? 50000 : 0, cached_tokens: outside && !isNew ? 50000 : 0 };
     }
-    const splitBillingDiag = cacheFreeloadDiagnostic(splitBillingRows.filter((r) => r.canary.arm === 'prev'), splitBillingRows.filter((r) => r.canary.arm === 'new'), splitBillingRows.map((r) => r.task), 'anthropic:claude-opus-5-5');
+    const splitBillingDiag = cacheFreeloadDiagnostic(splitBillingRows.filter((r) => r.canary.arm === 'prev'), splitBillingRows.filter((r) => r.canary.arm === 'new'), splitBillingRows.map((r) => r.task), 'anthropic:claude-opus-5-6');
     expect(splitBillingDiag).toMatchObject({ pairs: 4, within_ttl_pairs: 3, new_first: 3, cache_write_tokens_new: 12500, timing_skewed: true, billing_consistent: false, suspected: false });
   });
   test('one planted gbrain leak is WATCH at once and triggers T2', () => {
@@ -426,7 +426,7 @@ describe('alert', () => {
   test('golden: a confirmed regression', () => {
     expect(renderAlert(v)).toBe([
       'Harness Evals canary: REGRESSION in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9)',
-      '- What moved: Opus 5.5 in Claude Code: pass 30/30 -> 24/30 (6 tasks got worse, 0 got better; screen p 0.0156; confirm -20.0 points [-33.3, -6.7])',
+      '- What moved: Opus 5.6 in Claude Code: pass 30/30 -> 24/30 (6 tasks got worse, 0 got better; screen p 0.0156; confirm -20.0 points [-33.3, -6.7])',
       '- Cost per trial: $0.30 -> $0.30 (x1.00 [1.00, 1.00]); tokens per trial 1,100 -> 1,100',
       '- Exposure: called in 60/60 -> 60/60; install route ./setup --host claude at 91009308',
       '- No-gstack/no-brain arm (same window): 30/30',
@@ -640,6 +640,14 @@ describe('receipts helpers', () => {
     expect(s.hours_since_last).toBe(48);
     expect(state(lines.slice(0, 2), at(6)).products.gstack).toMatchObject({ pending: 'T2', pending_month: '2026-11' });
     expect(s.products.gbrain.screened).toBeNull();
+  });
+  test('state: a run that measured only some of the models sets the screened release but is not the last T2', () => {
+    const at = (d: number) => new Date(Date.UTC(2026, 11, d, 9)).toISOString();
+    const lines: HistoryLine[] = [
+      { schema: 'canary-history/1', at: at(15), run_id: 'a', product: 'gstack', status: 'OK', tiers: ['T0', 'T1', 'T2'], prev: { sha: 'p', version: '1' }, new: { sha: 'n', version: '2' }, verdict: 'runs/a/gstack/verdict.json' },
+      { schema: 'canary-history/1', at: at(23), run_id: 'b', product: 'gstack', status: 'OK', tiers: ['T0', 'T2'], prev: { sha: 'n', version: '2' }, new: { sha: 'm', version: '3' }, verdict: 'runs/b/gstack/verdict.json', mode: 'baseline', series: 'opus-5.6', models: ['opus'] },
+    ];
+    expect(state(lines, at(24)).products.gstack).toMatchObject({ screened: { sha: 'm', version: '3' }, last_t2_at: at(15), t2_verdict: 'runs/a/gstack/verdict.json' });
   });
 });
 

@@ -4,7 +4,7 @@
   "models": {
     "opus": {
       "harness": "claude-code",
-      "model": "anthropic:claude-opus-5-5",
+      "model": "anthropic:claude-opus-5-6",
       "tasks": [
         "ar-03-thornbury-rate-pree",
         "cn-02-quarrendon-site",
@@ -145,6 +145,9 @@
       "particle": "reuses sol"
     },
     "rule": "home cells passed every repetition (Opus: both Claude Code cells); mean home cost <= $1.00; 20 in the shared order or all if fewer; t1 = 4 cheapest; digest = 4 drawn from home passed some but not every repetition or only the other model passed every repetition",
+    "drawn_on": {
+      "opus": "anthropic:claude-opus-5-5"
+    },
     "seed": "regression-canary-2026-11-09",
     "max_home_usd": 1
   }

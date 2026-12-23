@@ -74,14 +74,14 @@ const smoothed = (rows: Trial[], model: string, tasks: readonly string[]) => tas
 export function baselines(flip: number | null): Array<{ suite: string; model: string; p: number[] }> {
   const out: Array<{ suite: string; model: string; p: number[] }> = [];
   for (const suite of ['gstack', 'gbrain'] as const) {
-    const f = JSON.parse(readFileSync(join(DIR, `tasks-${suite}.json`), 'utf8')) as TasksFile & { source: { receipts: string[] } };
+    const f = JSON.parse(readFileSync(join(DIR, `tasks-${suite}.json`), 'utf8')) as TasksFile & { source: { receipts: string[]; drawn_on?: Record<string, string> } };
     const rows = flip !== null ? [] : f.source.receipts.flatMap((r) => {
       const m = r.match(/^(?:origin\/([^@]+)|main)@([0-9a-f]+):(.+)$/)!;
       return execFileSync('git', ['show', `${m[2]}:${m[3]}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 }).split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l) as Trial);
     });
     for (const mk of ['opus', 'sol'] as const) {
       const spec = f.models[mk]!;
-      out.push({ suite, model: mk, p: flip === null ? smoothed(rows, spec.model, spec.tasks) : spec.tasks.map(() => pForFlip(flip)) });
+      out.push({ suite, model: mk, p: flip === null ? smoothed(rows, f.source.drawn_on?.[mk] ?? spec.model, spec.tasks) : spec.tasks.map(() => pForFlip(flip)) });
     }
   }
   return out;

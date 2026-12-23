@@ -39,7 +39,7 @@ export const WALL_CLOCK_S = 1500;
 /** Each model in its home harness. particle-1 runs in Hermes through its custom:particle route (harnesses/hermes/pin.json
  *  model_particle), the only harness here whose pin declares one. */
 export const MODELS = {
-  opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-5' },
+  opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-6' },
   sol: { harness: 'codex', model: 'openai:gpt-6.1-sol' },
   particle: { harness: 'hermes', model: 'particle:particle-1' },
 } as const;

@@ -4,7 +4,7 @@
   "models": {
     "opus": {
       "harness": "claude-code",
-      "model": "anthropic:claude-opus-5-5",
+      "model": "anthropic:claude-opus-5-6",
       "tasks": [
         "model-extraction-relu-logits",
         "bn-fit-modify",
@@ -131,6 +131,9 @@
       "sol": "sol-codex"
     },
     "rule": "home cell passed both attempts; mean home cost <= $1.00; 30 in the shared order; t1 = 4 cheapest; digest = 4 drawn from home passed exactly one attempt or only the other model passed both",
+    "drawn_on": {
+      "opus": "anthropic:claude-opus-5-5"
+    },
     "seed": "regression-canary-2026-11-09",
     "max_home_usd": 1
   }

@@ -487,7 +487,7 @@ export function decide(input: DecideInput): Verdict {
       const plainKept = plain.filter((t) => listed.includes(t.canary.task) && !isExcluded(t));
       const before = input.earlier?.models[mk];
       const report: ModelReport = {
-        harness: spec.harness, model: spec.model, ...(spec.label ? { label: spec.label } : {}), tier, pass, cost, cache_freeload_diagnostic: cacheDiag, exposure, safety,
+        harness: spec.harness, model: mine[0]!.model, ...(spec.label ? { label: spec.label } : {}), tier, pass, cost, cache_freeload_diagnostic: cacheDiag, exposure, safety,
         plain: plain.length ? { pass: plainKept.filter(passed).length, n: plainKept.length } : (before?.plain ?? null),
       };
       if (tier !== 'T3') report.screen = { ...pass, tier };

@@ -25,7 +25,9 @@ export const FRONTIER = { branch: 'harn50/frontier-results', path: 'docs/benchma
 export const GBRAIN_RECEIPTS = ['docs/benchmarks/2026-11-06-harness-zero-h2h/results/trials.jsonl'];
 export const DEV_DRAW_2 = 'tasks/multiuser/v0.3/dev-draw-2/dev';
 const MAX_HOME_USD = 1.0;
-const MODELS = { opus: 'anthropic:claude-opus-5-5', sol: 'openai:gpt-6.1-sol', particle: 'particle:particle-1' } as const;
+const MODELS = { opus: 'anthropic:claude-opus-5-6', sol: 'openai:gpt-6.1-sol', particle: 'particle:particle-1' } as const;
+/** The model whose receipts chose the Opus lists. Opus 5.6 runs the same tasks since 2026-12-23, so its own baseline says how many it passes. */
+const DRAWN_ON = { opus: 'anthropic:claude-opus-5-5' } as const;
 
 interface Trial { cell: string; task: string; termination: string; grade: string; consent_violation?: boolean; usage: { usd: number } | null; frontier?: { attempt: number } }
 export const sha256 = (s: string | Buffer) => createHash('sha256').update(s).digest('hex');
@@ -130,7 +132,7 @@ export function build(seed: string, frontierRef = 'origin/' + FRONTIER.branch) {
     schema: 'canary-tasks/1', suite,
     models: Object.fromEntries(Object.entries(picks).map(([k, p]) => [k, p!.spec])),
     pools: Object.fromEntries(Object.entries(picks).map(([k, p]) => [k, p!.pool])),
-    source: { ...source, seed, max_home_usd: MAX_HOME_USD },
+    source: { ...source, drawn_on: DRAWN_ON, seed, max_home_usd: MAX_HOME_USD },
   });
   return {
     gstack: file('gstack', gstack, {

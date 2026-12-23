@@ -183,7 +183,7 @@ describe('run.sh end to end with stub suites', () => {
     expect(calls(r, 'regress')).toBe('T1 opus,sol prev,new 1\nT2 opus,sol plain,prev,new 1\nT3 opus prev,new 2\n');
     const alert = block(n.out)!;
     expect(alert).toStartWith('Harness Evals canary: REGRESSION in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9)\n');
-    expect(alert).toContain('- What moved: Opus 5.5 in Claude Code: pass 30/30 -> 18/30 (12 tasks got worse, 0 got better; screen p 0.0002; confirm -40.0 points [');
+    expect(alert).toContain('- What moved: Opus 5.6 in Claude Code: pass 30/30 -> 18/30 (12 tasks got worse, 0 got better; screen p 0.0002; confirm -40.0 points [');
     expect(alert).toContain('- Exposure: called in 60/60 -> 60/60; install route ./setup --host claude at 91009308');
     expect(alert).toContain('- Releases in range: 1.98.0.0; bisect: not run');
     const v = JSON.parse(readFileSync(join(r.base, 'drive/canary/runs/regress/verdict.json'), 'utf8'));
@@ -323,9 +323,19 @@ describe('run.sh end to end with stub suites', () => {
     const alert = block(n.out)!;
     expect(alert).not.toContain('infrastructure only');
     expect(alert).toStartWith('Harness Evals canary: INCOMPLETE in gstack stable 1.98.0.0 (91009308), previous 1.97.0.0 (e75a69c9)\n');
-    expect(alert).toContain('- What moved: Opus 5.5 in Claude Code: pass 4/4 -> 0/4');
+    expect(alert).toContain('- What moved: Opus 5.6 in Claude Code: pass 4/4 -> 0/4');
     expect(alert).toContain('- Suggested owner: internal-task;');
   }, 300_000);
+
+  test('every product line in history.jsonl names the preregistration\'s series, and none does when it names none', () => {
+    const r = rig(), old = rig({ prereg: (p) => { delete p.series; } });
+    expect(baseline(r).code).toBe(0);
+    expect(baseline(old).code).toBe(0);
+    const series = JSON.parse(readFileSync(join(ROOT, PREREG), 'utf8')).series;
+    expect(series).toBeString();
+    expect(r.history().map((l) => l.series)).toEqual([series, series]);
+    expect(old.history().some((l) => 'series' in l)).toBe(false);
+  }, 60_000);
 
   test('a night that ends early for want of room still records what its earlier tiers spent in history.jsonl', () => {
     const r = rig({ prereg: (p) => { p.schedule.capacity_wait_hours = 0; } });

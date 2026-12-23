@@ -1,0 +1,1 @@
+- The regression canary runs Opus 5.6 instead of Opus 5.5 in Claude Code, on the same tasks, as a new series (`2026-12-opus-5.6`). Numbers from the two models are never compared. `docs/canary.md` explains the series and no longer estimates a monthly cost that was too low.

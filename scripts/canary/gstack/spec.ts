@@ -15,7 +15,7 @@
 // to the lease, no reserve, and the concurrency the lease allows (at most 4, at least 1; a lease below one call's
 // worst-case reservation is refused). The cells' trials share their hours (preregistration amendments 2 and 3): when the
 // lease holds one worst-case call per cell, every cell runs at once in its own lane, one trial at a time
-// (parallel_cells); otherwise the cells alternate in time in jobs of twice the concurrency (interleave_chunk). Opus 5.5 runs in Claude Code and GPT-6.1 Sol in Codex; particle is not a gstack
+// (parallel_cells); otherwise the cells alternate in time in jobs of twice the concurrency (interleave_chunk). Opus 5.6 runs in Claude Code and GPT-6.1 Sol in Codex; particle is not a gstack
 // model. spec.json records its inputs under canary.inputs.
 // check refuses a spec whose bytes, or whose task list files, differ from what render writes for the inputs it records,
 // or that sits in another directory than the one its inputs name, and prints the spec's and the inputs' sha256.
@@ -33,7 +33,7 @@ const sha256 = (b: string | Buffer) => createHash('sha256').update(b).digest('he
 export const ARMS = ['plain', 'prev', 'new'] as const;
 export type Arm = (typeof ARMS)[number];
 export const MODELS = {
-  opus: { model: 'anthropic:claude-opus-5-5', harness: 'claude-code', short: 'cc', host: 'claude' },
+  opus: { model: 'anthropic:claude-opus-5-6', harness: 'claude-code', short: 'cc', host: 'claude' },
   sol: { model: 'openai:gpt-6.1-sol', harness: 'codex', short: 'codex', host: 'codex' },
 } as const;
 export type ModelKey = keyof typeof MODELS;
