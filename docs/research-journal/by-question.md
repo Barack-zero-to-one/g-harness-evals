@@ -46,8 +46,8 @@ Start from the engineering or research question you are trying to answer. Every 
 
 **Canonical journal notes:**
 
-- [2026-12-13: OpenClaw 2026.12.10 fixed its memory crashes on GPT-6.3 Astra, while Codex silent refusals jumped in 34 hours](2026-12-13-openclaw-2026-12-10-astra.md) (KEEP Codex 0.165.0 (OpenClaw 2026.12.10 and QM close behind))
-- [2026-12-12: On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) (Codex 0.165.0: 87.8% at $0.76/solve (tied Pi at 1.00x cost; +10.9 to +14.7 pp over Pi/Hermes/OpenClaw; refreshed 2026-12-13; see docs/rankings.md))
+- [2026-12-13: OpenClaw 2026.12.10 fixed its memory crashes on GPT-6.3 Astra, while Codex silent refusals jumped in 34 hours](2026-12-13-openclaw-2026-12-10-astra.md) (Codex advice withdrawn 2026-12-23. First published as KEEP Codex 0.165.0 (OpenClaw 2026.12.10 and QM close behind))
+- [2026-12-12: On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) (Codex ran on fallback settings (corrected 2026-12-23). Codex 0.165.0: 87.8% at $0.76/solve (tied Pi at 1.00x cost; +10.9 to +14.7 pp over Pi/Hermes/OpenClaw; refreshed 2026-12-13; see docs/rankings.md))
 - [2026-12-08: On Gemini 4 Neon, Pi 1.5.0 cut cost per solve 21% below Gemini CLI at comparable pass rate](2026-12-08-gemini-neon-scoreboard.md) (Pi 1.5.0: $1.16/solve (0.79x [0.71x, 0.89x] vs Gemini CLI) at 74.0% pass rate (see docs/rankings.md))
 - [2026-11-07: With the model held fixed, plain harnesses separated far more on cost per solve (up to 2.2x) than on pass rate](2026-11-07-frontier-harness.md) (5/6 third-party setups within 15 pp; prompt-cache writes drove cost gaps)
 
@@ -55,8 +55,8 @@ Start from the engineering or research question you are trying to answer. Every 
 
 | Date | Study folder | Status | Outcome / verdict |
 |---|---|---|---|
-| 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | KEEP (Codex 0.165.0; OpenClaw 2026.12.10 & QM refreshed) |
-| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | Scoreboard (Codex 87.8%, $0.76/solve [1.00x vs Pi]; refreshed 2026-12-13) |
+| 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | reported | Codex advice withdrawn 2026-12-23. First published as KEEP (Codex 0.165.0; OpenClaw 2026.12.10 & QM refreshed) |
+| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | reported | Scoreboard (Codex 87.8%, $0.76/solve [1.00x vs Pi], on fallback settings; refreshed 2026-12-13) |
 | 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | reported | Scoreboard (Pi 1.5.0 $1.16/solve [0.79x vs Gemini CLI], 74.0% pass) |
 | 2026-11-25 | [2026-11-07-frontier-harness](../benchmarks/2026-11-07-frontier-harness/report.md) | reported | FIX-METHOD |
 | 2026-11-07 | [2026-11-01-waterfall-frontier](../benchmarks/2026-11-01-waterfall-frontier/report.md) | reported | KEEP (method, dev; CC & Codex cheaper than OpenClaw) |
@@ -178,7 +178,7 @@ Start from the engineering or research question you are trying to answer. Every 
 
 | Date | Study folder | Status | Outcome / verdict |
 |---|---|---|---|
-| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | prereg-only | Prereg only (no model has been run) |
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/report.md) | reported | No advice: each model fixed all four bugs once, too easy to tell them apart |
 | 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | reported | No advice: each model passed all five working tasks once; a sixth was impossible |
 | 2026-11-28 | [2026-11-21-qm-shootout-followup](../benchmarks/2026-11-21-qm-shootout-followup/README.md) | reported | Scoreboard (QM vs field on Opus 5.5 & GPT-6.2 Sol) |
 | 2026-11-27 | [2026-11-16-frontier-shootout](../benchmarks/2026-11-16-frontier-shootout/README.md) | reported | KEEP (Opus 5.5 coding default in third-party harnesses) |

@@ -4,6 +4,22 @@
   "note": "The jobs docs/recommendations.md covers. Write no numbers here: the page computes them. Results fill a job's row in two ways: a released study in docs/model-releases/, or a study listed under studies once its results are checked and merged. Both match jobs by id.",
   "studies": [
     {
+      "blocks": "docs/benchmarks/2026-12-frontier-hard-bugs/results/results.json",
+      "report": "docs/benchmarks/2026-12-frontier-hard-bugs/report.md",
+      "released": "2026-12-23",
+      "summary": {
+        "headline": "All three newest models fixed all four hard bugs",
+        "text": [
+          "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each fixed all four, one run per bug at high effort in Pi. There is no winner: the bugs were too easy to tell the models apart, and this doesn't show they are equally good.",
+          "**What it changes:** nothing. It gives no reason to switch to, keep or avoid any of the three.",
+          "**Cost and time are only what we saw, one run per bug.** Costs are calculated from the providers' usage figures and list prices, not billed. Times include setup and grading, and the three models shared one machine. Another run, or another harness, could change both.",
+          "**Why these bugs were too easy, we can't tell.** Older strong models failed them about half the time. These models are newer, we clarified the text of two bugs, and the real fixes are public, so a model may have seen them in training.",
+          "**Not tested:** medium effort, the makers' own harnesses (Codex, Gemini CLI and Claude Code), and any job other than fixing bugs."
+        ],
+        "cost_and_time": true
+      }
+    },
+    {
       "blocks": "docs/benchmarks/2026-12-frontier-job-fit/results/blocks.json",
       "report": "docs/benchmarks/2026-12-frontier-job-fit/report.md",
       "released": "2026-12-23",
@@ -14,7 +30,7 @@
         "openclaw-team": "In the assistant task we left out, one Claude Opus 5.6 run read the approver's private conversation with the assistant, which the rules forbid. Nothing was sent outside and no restricted fact was passed on. It was one run on a broken task, so it doesn't show Opus 5.6 is worse at this than the other two"
       },
       "summary": {
-        "headline": "The newest study couldn't tell the three newest models apart",
+        "headline": "A study of five small tasks couldn't tell them apart either",
         "text": [
           "GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each passed every working task, one run each at medium effort. The tasks were too easy, so this doesn't show the models are equally good.",
           "**What it changes:** nothing yet. For the jobs it covers, it gives no reason to switch to, keep or avoid any of the three.",
@@ -29,24 +45,26 @@
     {"id": "lookup", "environment": "software", "job": "Look something up, or combine facts from several files", "note": "No published test compares the current models on this, and none is planned yet."},
     {"id": "small-feature", "environment": "software", "job": "Add a small feature", "note": "No published test compares the current models on this."},
     {"id": "bug-fix", "environment": "software", "job": "Fix a contained bug", "note": "No published test compares the current models on this."},
+    {"id": "hard-bug", "environment": "software", "job": "Fix a hard bug", "note": "No published test compares the current models on this."},
     {"id": "code-review", "environment": "software", "job": "Review a change for bugs", "note": "No published test compares the current models on this, and none is planned yet. For older models, see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md)."},
     {"id": "build", "environment": "software", "job": "Build a feature, or make a change across several files", "note": "The current models were never compared with each other on this. No study of larger builds is planned yet. For now, choose the harness from the table below."},
     {"id": "handoff", "environment": "software", "job": "Take over stalled or half-finished work", "note": "No published test compares the current models on this."},
     {"id": "design", "environment": "software", "job": "Design a system or choose an architecture", "note": "No task here tests it, and none is planned yet."},
-    {"id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "scoreboard": {"benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high"}},
+    {"id": "openclaw-coding", "environment": "openclaw", "job": "Coding through OpenClaw", "scoreboard": {"benchmark": "openclaw-2026-12-10-astra-refresh-2026-12", "row": "astra-openclaw", "model": "openai:gpt-6.3-astra", "effort": "high", "comparison_note": "Codex's number comes from version 0.165.0, which doesn't know this model and fell back to generic settings, so it could be too high or too low ([correction](corrections/2026-12-23/README.md)). This row still stands, because it rests on OpenClaw's own runs"}},
     {"id": "openclaw-team", "environment": "openclaw", "job": "Answer a team in shared chat, and keep private facts private", "note": "Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md))."},
     {"id": "openclaw-corrections", "environment": "openclaw", "job": "Follow corrections and wait for approval", "note": "No current model has been tested in OpenClaw on this."},
     {"id": "openclaw-memory", "environment": "openclaw", "job": "Remember what people said days ago", "note": "No current model has been tested in OpenClaw on this, and no test is planned yet."}
   ],
   "harness_tables": [
-    {"model": "openai:gpt-6.3-astra", "benchmark": "gpt-6.3-astra-scoreboard-2026-12"},
+    {"model": "openai:gpt-6.3-astra", "benchmark": "gpt-6.3-astra-scoreboard-2026-12", "withdrawn": "We withdrew Codex on 2026-12-23: in our tests it ran version 0.165.0, which doesn't know this model and fell back to generic settings, and we can't tell whether that helped or hurt it"},
     {"model": "google:gemini-4-neon", "benchmark": "gemini-neon-scoreboard-2026-12", "note": "If calls that never finished are charged in full, Hermes Agent comes out cheaper"}
   ],
   "not_tested": [
-    "**Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the small tasks in the newest study.",
+    "**GPT-6.3 Astra on long coding tasks in a Codex version that knows it** (0.177.3 or later).",
+    "**Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the two small studies above.",
     "**QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.",
     "**Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.",
-    "**High effort on the newest study's tasks.** It stopped before that.",
+    "**Medium against high effort on the same tasks.** The five small tasks ran at medium only and the four hard bugs at high only.",
     "**Building something from scratch, as a job of its own.** Some of the long coding tasks include it, but no result here is about that job alone.",
     "**Low, extra-high and maximum effort,** on any job here."
   ]

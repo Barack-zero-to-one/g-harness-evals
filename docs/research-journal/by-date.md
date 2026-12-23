@@ -8,7 +8,7 @@
 > ([README overview](https://github.com/garrytan/gstack-evals#research-journal)). Cross-repo themes
 > are linked here only after public results are frozen and published.
 
-Reverse-chronological timeline across all **16 canonical dated journal notes**, all **93 benchmark folders** (`docs/benchmarks/`; [docs/backfill-inventory.md](../backfill-inventory.md) covers all but the study and the plan of 2026-12-23), and all **15 standalone findings files** (`findings/`).
+Reverse-chronological timeline across all **16 canonical dated journal notes**, all **93 benchmark folders** (`docs/benchmarks/`; [docs/backfill-inventory.md](../backfill-inventory.md) covers all but the two studies of 2026-12-23), and all **15 standalone findings files** (`findings/`).
 
 ## Dated journal notes (16, newest first)
 
@@ -18,8 +18,8 @@ Reverse-chronological timeline across all **16 canonical dated journal notes**, 
 | 2026-12-14 | [Replacing model-driven orchestration cut cost 32% to 57%, yet 0/3 models cleared adoption gates](2026-12-14-simplify-278121.md) | KEEP existing orchestration (0/3 models cleared gates) | None |
 | 2026-12-14 | [Curated LESSONS.md beat keyword search and structured episode storage on solve rate and cost](2026-12-14-execution-memory.md) | FIX-METHOD on gbrain-candidate; default to curated LESSONS.md | None |
 | 2026-12-13 | [Adding notes, review, and folding onto Pi 1.5.0 cost 51% more per solve on Opus without lifting solves](2026-12-13-ideal-harness-v2.md) | KEEP plain Pi 1.5.0 on Opus 5.5 and Gemini 4 Neon | [Errata](../corrections/2026-12-16-opus-stop-gate-52/README.md) |
-| 2026-12-13 | [OpenClaw 2026.12.10 fixed its memory crashes on GPT-6.3 Astra, while Codex silent refusals jumped in 34 hours](2026-12-13-openclaw-2026-12-10-astra.md) | KEEP Codex 0.165.0 (OpenClaw 2026.12.10 and QM close behind) | None |
-| 2026-12-12 | [On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) | Codex 0.165.0: 87.8% at $0.76/solve (tied Pi at 1.00x cost; +10.9 to +14.7 pp over Pi/Hermes/OpenClaw; refreshed 2026-12-13; see docs/rankings.md) | [Errata](../corrections.md) |
+| 2026-12-13 | [OpenClaw 2026.12.10 fixed its memory crashes on GPT-6.3 Astra, while Codex silent refusals jumped in 34 hours](2026-12-13-openclaw-2026-12-10-astra.md) | Codex advice withdrawn 2026-12-23. First published as KEEP Codex 0.165.0 (OpenClaw 2026.12.10 and QM close behind) | [Errata](../corrections/2026-12-23/README.md) |
+| 2026-12-12 | [On GPT-6.3 Astra, Codex led 4 third-party harnesses, driven largely by silent HTTP 200 refusals outside Codex](2026-12-12-gpt-6.3-astra-scoreboard.md) | Codex ran on fallback settings (corrected 2026-12-23). Codex 0.165.0: 87.8% at $0.76/solve (tied Pi at 1.00x cost; +10.9 to +14.7 pp over Pi/Hermes/OpenClaw; refreshed 2026-12-13; see docs/rankings.md) | [Errata](../corrections.md) |
 | 2026-12-08 | [On Gemini 4 Neon, Pi 1.5.0 cut cost per solve 21% below Gemini CLI at comparable pass rate](2026-12-08-gemini-neon-scoreboard.md) | Pi 1.5.0: $1.16/solve (0.79x [0.71x, 0.89x] vs Gemini CLI) at 74.0% pass rate (see docs/rankings.md) | None |
 | 2026-12-07 | [gstack /review caught +13.5 pp more proven bugs in Claude Code, but noisy clean controls left false alarms undecided](2026-12-07-review-proven-bugs.md) | INCONCLUSIVE overall (recall win proven; false-alarm control floor missed) | [Errata](../corrections/2026-11-25/README.md) |
 | 2026-12-06 | [Plain project notes and a 9-line owner card beat stacked add-ons on returning work](2026-12-06-owner-identity-and-return-memory.md) | KEEP plain notes & owner card; FIX-METHOD on standalone importer & stacked add-ons | None |
@@ -35,14 +35,14 @@ Reverse-chronological timeline across all **16 canonical dated journal notes**, 
 
 | Date | Folder | Commit | Status | Journal note | Outcome / verdict |
 |---|---|---|---|---|---|
-| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md) | pending (#136) | prereg-only | Inventory only | Prereg only (no model has been run) |
+| 2026-12-23 | [2026-12-frontier-hard-bugs](../benchmarks/2026-12-frontier-hard-bugs/report.md) | `9c4d2a9` | reported | Inventory only | No advice: each model fixed all four bugs once, too easy to tell them apart |
 | 2026-12-23 | [2026-12-frontier-job-fit](../benchmarks/2026-12-frontier-job-fit/report.md) | `65d5791` | reported | Inventory only | No advice: each model passed all five working tasks once; a sixth was impossible |
 | 2026-12-14 | [2026-12-simplify-278121](../benchmarks/2026-12-simplify-278121/report.md) | `0910a0b` (#84) | reported | [Note](2026-12-14-simplify-278121.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-opus-stop-gate-52](../benchmarks/2026-12-opus-stop-gate-52/report.md) | `852a2a7` (#90) | reported | [Note](2026-12-14-opus-stop-gate-52.md) | KEEP (baseline) |
 | 2026-12-14 | [2026-12-execution-memory](../benchmarks/2026-12-execution-memory/report.md) | `9bf3370` (#83) | reported | [Note](2026-12-14-execution-memory.md) | FIX-METHOD |
-| 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | `1c50a48` (#80) | reported | [Note](2026-12-13-openclaw-2026-12-10-astra.md) | KEEP (Codex 0.165.0; OpenClaw 2026.12.10 & QM refreshed) |
+| 2026-12-13 | [2026-12-openclaw-2026-12-10-astra](../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | `1c50a48` (#80) | reported | [Note](2026-12-13-openclaw-2026-12-10-astra.md) | Codex advice withdrawn 2026-12-23. First published as KEEP (Codex 0.165.0; OpenClaw 2026.12.10 & QM refreshed) |
 | 2026-12-13 | [2026-12-ideal-harness-v2](../benchmarks/2026-12-ideal-harness-v2/report.md) | `7f1175e` (#74) | reported | [Note](2026-12-13-ideal-harness-v2.md) | KEEP (plain Pi 1.5.0 baseline) |
-| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | `6fd9e26` (#73) | reported | [Note](2026-12-12-gpt-6.3-astra-scoreboard.md) | Scoreboard (Codex 87.8%, $0.76/solve [1.00x vs Pi]; refreshed 2026-12-13) |
+| 2026-12-12 | [2026-12-gpt-6.3-astra-scoreboard](../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | `6fd9e26` (#73) | reported | [Note](2026-12-12-gpt-6.3-astra-scoreboard.md) | Scoreboard (Codex 87.8%, $0.76/solve [1.00x vs Pi], on fallback settings; refreshed 2026-12-13) |
 | 2026-12-11 | [2026-12-always-on-engineer-w3](../benchmarks/2026-12-always-on-engineer-w3/report.md) | `b65f963` (#62) | reported | [Note](2026-12-06-owner-identity-and-return-memory.md) | FIX-METHOD |
 | 2026-12-08 | [2026-12-gemini-neon-scoreboard](../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | `54ca69b` (#47) | reported | [Note](2026-12-08-gemini-neon-scoreboard.md) | Scoreboard (Pi 1.5.0 $1.16/solve [0.79x vs Gemini CLI], 74.0% pass) |
 | 2026-12-08 | [2026-12-always-on-engineer-w2](../benchmarks/2026-12-always-on-engineer-w2/report.md) | `fbadda2` (#52) | reported | [Note](2026-12-06-owner-identity-and-return-memory.md) | FIX-METHOD |
