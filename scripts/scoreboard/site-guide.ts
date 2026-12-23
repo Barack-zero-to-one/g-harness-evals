@@ -853,7 +853,7 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[], root 
         : compareNone
           ? `${setupLabel(pick)}: full passes ${fmtPct(pick.pass_rate)}, ${meta.baselineShort} ${fmtPct(none.pass_rate)}`
           : `${setupLabel(pick)}: full passes ${fmtPct(pick.pass_rate)}`,
-      limit: 'Small test, simulated days between sessions',
+      limit: codexSol(pick) ? 'Codex ran without its settings for this model; small test' : 'Small test, simulated days between sessions',
       stats: [
         ...(score
           ? [{ label: `Return score ${meta.withLabel}`, value: fmtPct(score.value), detail: `per-task mean of three memory checks passed, counted only when the bug is also fixed${score.ci95 ? `; 95% range ${pctRange(score.ci95)}` : ''}${noneScore && compareNone ? `; no memory: ${fmtPct(noneScore.value)}` : ''}` }]
@@ -882,6 +882,7 @@ export function buildDecisions(bs: SiteBenchmark[], disclosures: string[], root 
         }),
       ],
       watch_out: [
+        ...(codexSol(pick) ? [CODEX_SOL_FALLBACK] : []),
         `Small sealed test: ${need(b.design.tasks, 'tasks')} Python tasks, ${Math.round(pick.scored / b.design.tasks!)} tries each, so the ranges are wide.`,
         ...b.caveats.filter((c) => /auto-memory/.test(c)).map(plainify),
         ...(b.caveats.some((c) => /simulation clock/.test(c)) ? ['The days were simulated: three fresh sessions on a repository that had moved on, labelled day 1, day 3 and day 8, not real elapsed time.'] : []),
@@ -941,6 +942,10 @@ const sizeLine = (b: SiteBenchmark, what: string): string => {
   const harnesses = new Set(b.rows.map((r) => r.harness)).size;
   return `${b.rows.length} setups (${models} ${models === 1 ? 'model' : 'models'}, ${harnesses} ${harnesses === 1 ? 'harness' : 'harnesses'}) on ${b.design.tasks ?? 'the'} ${what}, ${b.design.tested}.`;
 };
+
+/** Several GPT-6.2 Sol studies ran a Codex that doesn't know the model: docs/corrections/2026-12-23. */
+export const CODEX_SOL_FALLBACK = "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).";
+const codexSol = (r: SiteBenchmarkRow): boolean => r.harness === 'Codex' && r.model === 'GPT-6.2 Sol';
 
 /** Both GPT-6.3 Astra runs used a Codex that doesn't know the model: docs/corrections/2026-12-23. */
 const ASTRA_CODEX_WITHDRAWN = "We don't know yet, and we've withdrawn our advice to use Codex here. It ran a version (0.165.0) that doesn't know this model and fell back to generic settings, which may have helped or hurt it. As measured: ";
@@ -1140,7 +1145,7 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         question: 'What helps a coding agent pick up a repository again after days away?',
         answer: leadSentence,
         how: sizeLine(b, 'sealed Python tasks'),
-        limits: [`Small sealed test: ${b.design.tasks} tasks, so the ranges are wide.`, ...b.caveats.filter((c) => /auto-memory/.test(c)).map(plainify)],
+        limits: [...(codexSol(pick) ? [CODEX_SOL_FALLBACK] : []), `Small sealed test: ${b.design.tasks} tasks, so the ranges are wide.`, ...b.caveats.filter((c) => /auto-memory/.test(c)).map(plainify)],
       };
     }
     case 'review-proven-bugs-2026-12': {

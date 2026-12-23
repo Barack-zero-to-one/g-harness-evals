@@ -24,6 +24,7 @@ import {
 } from './build.ts';
 import { validateReports, type ReportRow } from './schema.ts';
 import {
+  CODEX_SOL_FALLBACK,
   benchmarkPlain,
   buildDecisions,
   buildPrinciples,
@@ -38,9 +39,6 @@ import {
   type SitePrinciple,
 } from './site-guide.ts';
 import { renderAppJs, renderIndexHtml, renderStylesCss } from './site-render.ts';
-
-/** Several GPT-6.2 Sol studies ran a Codex that doesn't know the model: docs/corrections/2026-12-23. */
-const CODEX_SOL_FALLBACK = "Codex 0.165.0 doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026).";
 
 const r6 = (n: number): number => Math.round(n * 1e6) / 1e6;
 const PLAIN_PENDING: BenchmarkPlain = { name: '', question: '', answer: '', how: '', limits: [], settings: '', score_label: '', cost_label: '' };
