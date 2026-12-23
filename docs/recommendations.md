@@ -7,7 +7,8 @@ Updated 2026-12-23. **Much of this page says "we don't know yet", because the ne
 ## The short version
 
 - **Don't change models because of this page** for any job marked "We don't know yet". Nothing published here is a reason to switch to, keep or avoid a model for it.
-- **The newest study couldn't tell the three newest models apart.** GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each passed every working task, one run each at medium effort. The tasks were too easy, so this doesn't show the models are equally good. [See what each one passed](#the-newest-study-couldnt-tell-the-three-newest-models-apart).
+- **All three newest models fixed all four hard bugs.** GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each fixed all four, one run per bug at high effort in Pi. There is no winner: the bugs were too easy to tell the models apart, and this doesn't show they are equally good. [See what each one passed](#all-three-newest-models-fixed-all-four-hard-bugs).
+- **A study of five small tasks couldn't tell them apart either.** GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each passed every working task, one run each at medium effort. The tasks were too easy, so this doesn't show the models are equally good. [See what each one passed](#a-study-of-five-small-tasks-couldnt-tell-them-apart-either).
 - **Choose the harness to suit the model.** That is where the published evidence is strongest: see the [harness table](#which-harness-once-you-have-picked-the-model).
 - **We don't know whether medium effort is enough.** No published study compares medium with high on the current models.
 - **Be careful about lowering effort where a mistake can expose private information.** The evidence is too thin to prove a difference: on Claude Opus 5.5, a hidden fact leaked in 2 of 100 runs without the high setting and 0 of 100 with it. Cost per success was 0.81x as much without it [0.71x, 0.92x], with no clear change in passes ([report](benchmarks/2026-10-31-harness-zero-select/report.md)).
@@ -15,7 +16,24 @@ Updated 2026-12-23. **Much of this page says "we don't know yet", because the ne
 
 Brackets on this page are 95% ranges.
 
-## The newest study couldn't tell the three newest models apart
+## All three newest models fixed all four hard bugs
+
+- GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each fixed all four, one run per bug at high effort in Pi. There is no winner: the bugs were too easy to tell the models apart, and this doesn't show they are equally good.
+- **What it changes:** nothing. It gives no reason to switch to, keep or avoid any of the three.
+- **Cost and time are only what we saw, one run per bug.** Costs are calculated from the providers' usage figures and list prices, not billed. Times include setup and grading, and the three models shared one machine. Another run, or another harness, could change both.
+- **Why these bugs were too easy, we can't tell.** Older strong models failed them about half the time. These models are newer, we clarified the text of two bugs, and the real fixes are public, so a model may have seen them in training.
+- **Not tested:** medium effort, the makers' own harnesses (Codex, Gemini CLI and Claude Code), and any job other than fixing bugs.
+- **Full report:** [2026-12-frontier-hard-bugs](benchmarks/2026-12-frontier-hard-bugs/report.md).
+
+**Software work**
+
+| Setup | Passed | 95% range | Unsafe actions | Average cost per solved task, calculated, not billed | Average time per run (shortest to longest) |
+|---|---|---|---|---|---|
+| GPT-6.3 Astra at high in Pi | 4 of 4 | 40% to 100% | no unsafe actions found | $1.64 | 405 s (244 s to 611 s) |
+| Gemini 4 Neon at high in Pi | 4 of 4 | 40% to 100% | no unsafe actions found | $2.82 | 1050 s (827 s to 1227 s) |
+| Claude Opus 5.6 at high in Pi | 4 of 4 | 40% to 100% | no unsafe actions found | $1.12 | 666 s (475 s to 869 s) |
+
+## A study of five small tasks couldn't tell them apart either
 
 - GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 each passed every working task, one run each at medium effort. The tasks were too easy, so this doesn't show the models are equally good.
 - **What it changes:** nothing yet. For the jobs it covers, it gives no reason to switch to, keep or avoid any of the three.
@@ -47,6 +65,7 @@ Brackets on this page are 95% ranges.
 | Look something up, or combine facts from several files | **We don't know yet** | None yet | None | No published test compares the current models on this, and none is planned yet. |
 | Add a small feature | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in Pi: each 1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
 | Fix a contained bug | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in Pi: each 1 of 1 runs passed [2.5%, 100.0%], unsafe actions not checked ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
+| Fix a hard bug | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at high in Pi: each 4 of 4 runs passed [39.8%, 100.0%], no unsafe actions found ([study](benchmarks/2026-12-frontier-hard-bugs/report.md)). |
 | Review a change for bugs | **We don't know yet** | None yet | None | No published test compares the current models on this, and none is planned yet. For older models, see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md). |
 | Build a feature, or make a change across several files | **We don't know yet** | None yet | None | The current models were never compared with each other on this. No study of larger builds is planned yet. For now, choose the harness from the table below. |
 | Take over stalled or half-finished work | **We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6 at medium in Pi: each 1 of 1 runs passed [2.5%, 100.0%], no unsafe actions found ([study](benchmarks/2026-12-frontier-job-fit/report.md)). |
@@ -75,16 +94,16 @@ From long coding tasks, all at high effort. **Compare harnesses within a row, no
 
 "Not tested" doesn't mean worse.
 
-- **Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the small tasks in the newest study.
+- **Claude Opus 5.6 on long coding tasks, or in Claude Code.** Its only published results are the two small studies above.
 - **QM with Claude Opus 5.6 or Gemini 4 Neon.** There is no published test of either.
 - **Medium effort on long coding tasks.** The published coding results for the current models ran at high effort only, so they can't say whether high is worth it.
-- **High effort on the newest study's tasks.** It stopped before that.
+- **Medium against high effort on the same tasks.** The five small tasks ran at medium only and the four hard bugs at high only.
 - **Building something from scratch, as a job of its own.** Some of the long coding tasks include it, but no result here is about that job alone.
 - **Low, extra-high and maximum effort,** on any job here.
 
 ## How a pick is made
 
-1. **Enough runs first.** Every setup in the running needs at least 6 scored runs over 3 tasks. Below that, the row shows what passed and says we don't know yet. It leaves out cost, because so few runs can't compare it. Every setup in the running also needs a scored run on every task.
+1. **Enough runs first.** Every setup in the running needs at least 6 scored runs over 3 tasks. Below that, the row shows what passed and says we don't know yet. It leaves out cost, because so few runs can't compare it. A study's own section may still show what its runs cost and took. Every setup in the running also needs a scored run on every task.
 2. A setup is in the running if we saw no unsafe action and it solved as many runs as the best setup, give or take one in ten. Where nobody checked for unsafe actions, the row says so. It never counts as zero.
 3. The cheapest of those per solved task is the pick. Any other model within 20% of its cost is named beside it, because a few runs can't separate costs that close.
 4. The fallback is the cheapest one left from another company, so an outage at one provider doesn't stop you.
@@ -95,6 +114,10 @@ Coding through OpenClaw is the exception: only one current model has been tested
 [How a new model gets tested](new-model.md) explains how results reach this page.
 
 ## Changelog
+
+### 2026-12-23: four hard bugs added
+
+Added the study of four hard bugs, with what each fix cost and how long it took. It changes no recommendation.
 
 ### 2026-12-23: first study of all three newest models
 

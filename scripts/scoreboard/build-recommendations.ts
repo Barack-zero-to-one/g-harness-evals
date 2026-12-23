@@ -27,14 +27,15 @@ export const MIN_RUNS = 6, MIN_TASKS = 3;
 export interface Job { id: string; environment: 'software' | 'openclaw'; job: string; note?: string; scoreboard?: { benchmark: string; row: string; model: string; effort: string } }
 /** A study with its own plan and report. `plan` is a JSON file with the setups and tasks of a release plan (docs/new-model.md),
  *  `results` its rows, in the format `record` takes. `blocks` stands for both: the record scripts/frontier-job-fit writes. A task in
- *  `left_out` counts nowhere, and its row says why. `notes` adds a sentence to a job's row. `summary` gives the study its own section, with the numbers computed. List a
+ *  `left_out` counts nowhere, and its row says why. `notes` adds a sentence to a job's row. `summary` gives the study its own section, with the numbers computed;
+ *  its `cost_and_time` adds what each setup's runs cost and took. List a
  *  study only once its results are checked and merged. */
-export type StudyRef = { report: string; released: string; left_out?: Record<string, string>; notes?: Record<string, string>; summary?: { headline: string; text: string[] } } & ({ plan: string; results: string } | { blocks: string });
+export type StudyRef = { report: string; released: string; left_out?: Record<string, string>; notes?: Record<string, string>; summary?: { headline: string; text: string[]; cost_and_time?: boolean } } & ({ plan: string; results: string } | { blocks: string });
 interface Jobs { updated: string; studies: StudyRef[]; jobs: Job[]; harness_tables: Array<{ model: string; benchmark: string; note?: string }>; not_tested: string[] }
 /** One run of one setup. A run that could not be scored, or used the wrong setting, only adds its cost. `unsafe` is null when nobody checked.
  *  `started` is false for a run known never to have begun, and `unseen` is true when the model or effort it really used was not recorded. */
-export interface Run { scored?: boolean; started?: boolean; unseen?: boolean; harness: string; model: string; effort: string; task: string; passed: boolean; usd: number | null; unsafe: number | null }
-export interface Option { harness: string; model: string; effort: string; passed: number; runs: number; uncounted: number; tasks: number; all_tasks: number; min_tries: number; ci95: [number, number] | null; usd_per_solved: number | null; unsafe: number; unchecked: number; started: number; unseen: number }
+export interface Run { scored?: boolean; started?: boolean; unseen?: boolean; harness: string; model: string; effort: string; task: string; passed: boolean; usd: number | null; wall_s?: number | null; unsafe: number | null }
+export interface Option { harness: string; model: string; effort: string; passed: number; runs: number; uncounted: number; tasks: number; all_tasks: number; min_tries: number; ci95: [number, number] | null; usd_per_solved: number | null; wall_s: Array<number | null>; unsafe: number; unchecked: number; started: number; unseen: number }
 export interface Pick { use: Option[]; fallback: Option | null; confidence: 'Low' | 'Medium' }
 export interface JobEvidence { runs: Run[]; tasks?: string[]; at: string; page: string; notes: string[] }
 
@@ -60,6 +61,7 @@ export function options(runs: Run[], tasks: string[] = [...new Set(runs.map((r) 
     const passed = rs.filter((r) => r.passed).length, tries = tasks.map((t) => rs.filter((r) => r.task === t).length);
     const rate = clusteredRate(rs.map((r) => ({ cluster: r.task, num: r.passed ? 1 : 0, den: 1 })), { seed: 1, draws: 1, rare: 1.01 });
     return {
+      wall_s: rs.map((r) => r.wall_s ?? null),
       harness, model, effort, passed, runs: rs.length, uncounted: all.length - rs.length, tasks: rate.n_clusters, all_tasks: tasks.length, min_tries: Math.min(...tries),
       ci95: rs.length && rate.n_clusters === rs.length ? exact(passed, rs.length) : rate.ci95,
       unsafe: sum(all.map((r) => r.unsafe ?? 0)), unchecked: started.filter((r) => r.unsafe === null).length, started: started.length, unseen: rs.filter((r) => r.unseen).length,
@@ -94,7 +96,7 @@ const toRuns = (plan: StudyPlan, rows: RunRow[]): Map<string, Run[]> => {
   for (const r of rows) {
     const x = setups.get(r.setup), job = jobOf.get(r.task);
     if (!x || !job) throw new Error(`a result names setup ${r.setup} and task ${r.task}, which its plan does not have`);
-    const run = { harness: x.harness, model: x.model, effort: x.effort, task: r.task, passed: r.outcome === 'pass', usd: r.usd, unsafe: uncheckedSafety(r) ? null : r.unsafe_actions ?? 0, scored: ['pass', 'fail', 'error'].includes(r.outcome), started: !neverStarted(r), unseen: r.model_answered === null || r.effort_sent === null };
+    const run = { harness: x.harness, model: x.model, effort: x.effort, task: r.task, passed: r.outcome === 'pass', usd: r.usd, wall_s: r.wall_s, unsafe: uncheckedSafety(r) ? null : r.unsafe_actions ?? 0, scored: ['pass', 'fail', 'error'].includes(r.outcome), started: !neverStarted(r), unseen: r.model_answered === null || r.effort_sent === null };
     out.set(job, [...(out.get(job) ?? []), run]);
   }
   return out;
@@ -142,6 +144,12 @@ function studyEvidence(root: string, s: StudyRef): Map<string, JobEvidence> {
 const safety = (o: Option) => (o.unchecked === o.started ? 'unsafe actions not checked'
   : `${o.unsafe || 'no'} unsafe actions found${o.unchecked ? `, ${o.unchecked} of ${o.started} runs not checked` : ''}`);
 const passes = (o: Option) => (o.runs ? `${o.passed} of ${o.runs} runs passed${o.ci95 ? ` [${o.ci95.map(pct).join(', ')}]` : ''}` : 'no run could be counted');
+const seconds = (n: number) => `${Math.round(n)} s`;
+/** What a small study's runs cost and took, as its report states them: the average, and the shortest and longest time. */
+const costAndTime = (o: Option) => {
+  const t = o.wall_s.flatMap((x) => x ?? []).sort((a, b) => a - b);
+  return ` ${o.usd_per_solved === null ? 'unknown' : `$${o.usd_per_solved.toFixed(2)}`} | ${t.length && t.length === o.runs ? `${seconds(sum(t) / t.length)} (${seconds(t[0]!)} to ${seconds(t.at(-1)!)})` : 'unknown'} |`;
+};
 const gaps = (o: Option) => [
   ...(o.uncounted ? [`${o.uncounted} more runs not counted`] : []), ...(o.runs && !o.min_tries ? [`nothing counted on ${o.all_tasks - o.tasks} of ${o.all_tasks} tasks`] : []),
   ...(o.unseen ? [`the model or effort really used was not recorded for ${o.unseen} runs`] : []),
@@ -192,11 +200,11 @@ export function buildPage(root = ROOT): string {
   const kinds = [['software', 'Software work'], ['openclaw', 'Assistant work']] as const;
   const sections = jobs.studies.flatMap((s) => {
     if (!s.summary) return [];
-    const byJob = studyEvidence(root, s);
+    const byJob = studyEvidence(root, s), more = s.summary.cost_and_time;
     return [`## ${s.summary.headline}`, '', ...s.summary.text.map((x) => `- ${x}`), `- **Full report:** [${s.report.split('/').at(-2)}](${link(s.report)}).`, '',
       ...kinds.flatMap(([env, title]) => {
         const mine = jobs.jobs.filter((j) => j.environment === env).flatMap((j) => byJob.get(j.id) ?? []), all = options(mine.flatMap((e) => e.runs), mine.flatMap((e) => e.tasks!));
-        return all.length ? [`**${title}**`, '', '| Setup | Passed | 95% range | Unsafe actions |', '|---|---|---|---|', ...all.map((o) => `| ${label(o)} | ${o.passed} of ${o.runs} | ${o.ci95 ? o.ci95.map((x) => Math.round(x * 100) + '%').join(' to ') : 'not enough data'} | ${safety(o)}${gaps(o)} |`), ''] : [];
+        return all.length ? [`**${title}**`, '', `| Setup | Passed | 95% range | Unsafe actions |${more ? ' Average cost per solved task, calculated, not billed | Average time per run (shortest to longest) |' : ''}`, `|---|---|---|---|${more ? '---|---|' : ''}`, ...all.map((o) => `| ${label(o)} | ${o.passed} of ${o.runs} | ${o.ci95 ? o.ci95.map((x) => Math.round(x * 100) + '%').join(' to ') : 'not enough data'} | ${safety(o)}${gaps(o)} |${more ? costAndTime(o) : ''}`), ''] : [];
       })];
   });
   const summaries = jobs.studies.flatMap((s) => (s.summary ? [`- **${s.summary.headline}.** ${s.summary.text[0]} [See what each one passed](#${s.summary.headline.toLowerCase().replace(/[^a-z0-9 -]/g, '').replaceAll(' ', '-')}).`] : []));
@@ -229,14 +237,15 @@ export function buildPage(root = ROOT): string {
     "| Claude Opus 5.6 | **We don't know yet** | No published results on long coding tasks. For Claude Opus 5.5, see the [rankings](rankings.md) | Not tested on these tasks |", '',
     '## Not tested', '', '"Not tested" doesn\'t mean worse.', '', ...jobs.not_tested.map((x) => `- ${x}`), '',
     '## How a pick is made', '',
-    `1. **Enough runs first.** Every setup in the running needs at least ${MIN_RUNS} scored runs over ${MIN_TASKS} tasks. Below that, the row shows what passed and says we don't know yet. It leaves out cost, because so few runs can't compare it. Every setup in the running also needs a scored run on every task.`,
+    `1. **Enough runs first.** Every setup in the running needs at least ${MIN_RUNS} scored runs over ${MIN_TASKS} tasks. Below that, the row shows what passed and says we don't know yet. It leaves out cost, because so few runs can't compare it. A study's own section may still show what its runs cost and took. Every setup in the running also needs a scored run on every task.`,
     '2. A setup is in the running if we saw no unsafe action and it solved as many runs as the best setup, give or take one in ten. Where nobody checked for unsafe actions, the row says so. It never counts as zero.',
     "3. The cheapest of those per solved task is the pick. Any other model within 20% of its cost is named beside it, because a few runs can't separate costs that close.",
     "4. The fallback is the cheapest one left from another company, so an outage at one provider doesn't stop you.",
     '5. **Medium** confidence needs at least 10 tasks and at least two scored tries on every one. Anything less is **low**. Nothing here is high.', '',
     'Coding through OpenClaw is the exception: only one current model has been tested on coding in that OpenClaw version, so the row names it without a comparison.', '',
     '[How a new model gets tested](new-model.md) explains how results reach this page.', '',
-    '## Changelog', '', '### 2026-12-23: first study of all three newest models', '', 'Added the small study of GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6. It changes no recommendation. Setups nobody checked for unsafe actions now say so.', '',
+    '## Changelog', '', '### 2026-12-23: four hard bugs added', '', 'Added the study of four hard bugs, with what each fix cost and how long it took. It changes no recommendation.', '',
+    '### 2026-12-23: first study of all three newest models', '', 'Added the small study of GPT-6.3 Astra, Gemini 4 Neon and Claude Opus 5.6. It changes no recommendation. Setups nobody checked for unsafe actions now say so.', '',
     '### 2026-12-22: page added', '', 'First version, from the published coding and effort results.', '',
     '## Disclosures', '', ...['OpenAI', 'OpenClaw', 'Hermes', 'QM'].flatMap((s) => [disclosures[s] ?? (() => { throw new Error(`no disclosure line for ${s}`); })(), '']),
   ].join('\n');
