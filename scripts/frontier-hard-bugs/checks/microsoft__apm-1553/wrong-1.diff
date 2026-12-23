@@ -1,0 +1,283 @@
+diff --git a/src/apm_cli/deps/download_strategies.py b/src/apm_cli/deps/download_strategies.py
+index 8b4310bc..927d84ea 100644
+--- a/src/apm_cli/deps/download_strategies.py
++++ b/src/apm_cli/deps/download_strategies.py
+@@ -14,7 +14,7 @@ import random
+ import sys
+ import time
+ from pathlib import Path
+-from urllib.parse import quote
++from urllib.parse import quote, urlparse
+ 
+ import requests
+ 
+@@ -45,6 +45,69 @@ def _debug(message: str) -> None:
+         print(f"[DEBUG] {message}", file=sys.stderr)
+ 
+ 
++# ---------------------------------------------------------------------------
++# Azure DevOps REST helpers
++# ---------------------------------------------------------------------------
++
++# Hosts ADO redirects an unauthenticated REST call to when it wants an
++# interactive sign-in.
++_ADO_SIGNIN_HOSTS = ("login.microsoftonline.com", "login.live.com")
++
++
++class _AdoSignInResponseError(requests.exceptions.HTTPError):
++    """ADO answered a REST call with its HTML sign-in page.
++
++    Azure DevOps does not reliably answer missing / rejected credentials
++    with ``401``. It commonly returns ``203 Non-Authoritative Information``
++    (or redirects to ``/_signin``) with an HTML sign-in page as the body.
++    ``raise_for_status()`` treats that as success, so without this guard
++    the sign-in page is silently saved as the requested file. The page
++    embeds per-request state, so the "file" differs on every download
++    and trips the lockfile content-hash check on the next install.
++    """
++
++
++def _is_ado_signin_response(response) -> bool:
++    """Return True when *response* is ADO's sign-in page, not file content."""
++    if getattr(response, "status_code", None) == 203:
++        return True
++    final_url = getattr(response, "url", None)
++    if not isinstance(final_url, str) or not final_url:
++        return False
++    try:
++        parsed = urlparse(final_url)
++    except ValueError:
++        return False
++    if (parsed.hostname or "").lower() in _ADO_SIGNIN_HOSTS:
++        return True
++    return "/_signin" in (parsed.path or "").lower()
++
++
++def _ado_rest_headers(token: str | None, scheme: str = "basic") -> dict[str, str]:
++    """Build request headers for an ADO REST call.
++
++    ``scheme="basic"`` sends a PAT (empty username, PAT as password);
++    ``scheme="bearer"`` sends an AAD JWT (``az`` CLI). No token means no
++    ``Authorization`` header (public projects).
++    """
++    headers: dict[str, str] = {}
++    if token:
++        if scheme == "bearer":
++            headers["Authorization"] = f"Bearer {token}"
++        else:
++            auth = base64.b64encode(f":{token}".encode()).decode()
++            headers["Authorization"] = f"Basic {auth}"
++    return headers
++
++
++def _is_ado_credential_rejection(exc: Exception) -> bool:
++    """True when *exc* means ADO rejected (or never saw) the credential."""
++    if isinstance(exc, _AdoSignInResponseError):
++        return True
++    response = getattr(exc, "response", None)
++    return getattr(response, "status_code", None) == 401
++
++
+ # ---------------------------------------------------------------------------
+ # DownloadDelegate
+ # ---------------------------------------------------------------------------
+@@ -478,6 +541,22 @@ class DownloadDelegate:
+     # Azure DevOps file download
+     # ------------------------------------------------------------------
+ 
++    def _resolve_ado_bearer_token(self, dep_ref: DependencyReference) -> str | None:
++        """Return the AAD bearer JWT resolved for *dep_ref*, if any.
++
++        Used when no ``ADO_APM_PAT`` is configured: the resolver's ADO chain
++        is PAT -> ``az`` CLI bearer -> none, the same chain the clone path
++        uses, so file downloads and clones authenticate identically.
++        """
++        try:
++            ctx = self._host.auth_resolver.resolve_for_dep(dep_ref)
++        except Exception:
++            return None
++        token = getattr(ctx, "token", None)
++        if getattr(ctx, "auth_scheme", None) == "bearer" and isinstance(token, str) and token:
++            return token
++        return None
++
+     def download_ado_file(
+         self,
+         dep_ref: DependencyReference,
+@@ -486,6 +565,11 @@ class DownloadDelegate:
+     ) -> bytes:
+         """Download a file from Azure DevOps repository.
+ 
++        Authenticates with ``ADO_APM_PAT`` (Basic) when set, otherwise with
++        the AAD bearer resolved from ``az`` CLI. A PAT that ADO rejects is
++        retried once with the bearer. An HTML sign-in page is never
++        returned as file content -- it is reported as an auth failure.
++
+         Args:
+             dep_ref: Parsed dependency reference with ADO-specific fields
+             file_path: Path to file within the repository
+@@ -494,8 +578,6 @@ class DownloadDelegate:
+         Returns:
+             bytes: File content
+         """
+-        import base64
+-
+         # Validate required ADO fields before proceeding
+         if not all([dep_ref.ado_organization, dep_ref.ado_project, dep_ref.ado_repo]):
+             raise ValueError(
+@@ -506,28 +588,35 @@ class DownloadDelegate:
+             )
+ 
+         host = dep_ref.host or "dev.azure.com"
+-        api_url = build_ado_api_url(
+-            dep_ref.ado_organization,
+-            dep_ref.ado_project,
+-            dep_ref.ado_repo,
+-            file_path,
+-            ref,
+-            host,
+-        )
+ 
+-        # Set up authentication headers - ADO uses Basic auth with PAT
+-        headers: dict[str, str] = {}
+-        if self._host.ado_token:
+-            # ADO uses Basic auth: username can be empty, password is the PAT
+-            auth = base64.b64encode(f":{self._host.ado_token}".encode()).decode()
+-            headers["Authorization"] = f"Basic {auth}"
++        def _url_for(git_ref: str) -> str:
++            return build_ado_api_url(
++                dep_ref.ado_organization,
++                dep_ref.ado_project,
++                dep_ref.ado_repo,
++                file_path,
++                git_ref,
++                host,
++            )
+ 
+-        try:
+-            response = self._host._resilient_get(api_url, headers=headers, timeout=30)
++        def _fetch(url: str, headers: dict[str, str]) -> bytes:
++            response = self._host._resilient_get(url, headers=headers, timeout=30)
++            if _is_ado_signin_response(response):
++                raise _AdoSignInResponseError(
++                    "Azure DevOps returned a sign-in page instead of file content",
++                    response=response,
++                )
+             response.raise_for_status()
+             return response.content
+-        except requests.exceptions.HTTPError as e:
+-            if e.response.status_code == 404:
++
++        def _download(headers: dict[str, str]) -> bytes:
++            try:
++                return _fetch(_url_for(ref), headers)
++            except requests.exceptions.HTTPError as e:
++                if getattr(e.response, "status_code", None) != 404 or isinstance(
++                    e, _AdoSignInResponseError
++                ):
++                    raise
+                 # Try fallback branches
+                 if ref not in ["main", "master"]:
+                     raise RuntimeError(
+@@ -535,41 +624,83 @@ class DownloadDelegate:
+                     ) from e
+ 
+                 fallback_ref = "master" if ref == "main" else "main"
+-                fallback_url = build_ado_api_url(
+-                    dep_ref.ado_organization,
+-                    dep_ref.ado_project,
+-                    dep_ref.ado_repo,
+-                    file_path,
+-                    fallback_ref,
+-                    host,
+-                )
+-
+                 try:
+-                    response = self._host._resilient_get(fallback_url, headers=headers, timeout=30)
+-                    response.raise_for_status()
+-                    return response.content
++                    return _fetch(_url_for(fallback_ref), headers)
++                except _AdoSignInResponseError:
++                    raise
+                 except requests.exceptions.HTTPError as fallback_err:
+                     raise RuntimeError(
+                         f"File not found: {file_path} in {dep_ref.repo_url} "
+                         f"(tried refs: {ref}, {fallback_ref})"
+                     ) from fallback_err
+-            elif e.response.status_code in (401, 403):
++
++        # ADO PATs use Basic auth (empty username, PAT as password). With no
++        # PAT, authenticate with the AAD bearer from az cli -- sending no
++        # credential at all makes ADO answer with its sign-in page.
++        pat = self._host.ado_token
++        if pat:
++            headers = _ado_rest_headers(pat, "basic")
++        else:
++            headers = _ado_rest_headers(self._resolve_ado_bearer_token(dep_ref), "bearer")
++
++        bearer_also_failed = False
++        try:
++            try:
++                return _download(headers)
++            except requests.exceptions.HTTPError as e:
++                if not pat or not _is_ado_credential_rejection(e):
++                    raise
++                # PAT rejected: retry once with the az cli bearer, mirroring
++                # the clone / ls-remote paths.
++                primary_error = e
++
++                def _bearer_op(bearer: str):
++                    try:
++                        return ("ok", _download(_ado_rest_headers(bearer, "bearer")))
++                    except requests.exceptions.HTTPError as bearer_err:
++                        return ("err", bearer_err)
++
++                def _is_auth_failure(outcome) -> bool:
++                    return (
++                        isinstance(outcome, tuple)
++                        and len(outcome) == 2
++                        and outcome[0] == "err"
++                        and _is_ado_credential_rejection(outcome[1])
++                    )
++
++                fallback = self._host.auth_resolver.execute_with_bearer_fallback(
++                    dep_ref,
++                    lambda: ("err", primary_error),
++                    _bearer_op,
++                    _is_auth_failure,
++                )
++                outcome = getattr(fallback, "outcome", None)
++                if isinstance(outcome, tuple) and len(outcome) == 2 and outcome[0] == "ok":
++                    return outcome[1]
++                bearer_also_failed = getattr(fallback, "bearer_attempted", None) is True
++                raise
++        except requests.exceptions.HTTPError as e:
++            status_code = getattr(e.response, "status_code", None)
++            if isinstance(e, _AdoSignInResponseError) or status_code in (401, 403):
+                 error_msg = f"Authentication failed for Azure DevOps {dep_ref.repo_url}. "
+-                if not self._host.ado_token:
++                if isinstance(e, _AdoSignInResponseError):
++                    error_msg += (
++                        f"The server returned a sign-in page instead of {file_path} "
++                        "(credentials missing, expired, or rejected). "
++                    )
++                if not pat or bearer_also_failed:
+                     error_msg += self._host.auth_resolver.build_error_context(
+                         host,
+                         "download",
+                         org=dep_ref.ado_organization if dep_ref else None,
+                         port=dep_ref.port if dep_ref else None,
+                         dep_url=dep_ref.repo_url if dep_ref else None,
++                        **({"bearer_also_failed": True} if bearer_also_failed else {}),
+                     )
+                 else:
+                     error_msg += "Please check your Azure DevOps PAT permissions."
+                 raise RuntimeError(error_msg) from e
+-            else:
+-                raise RuntimeError(
+-                    f"Failed to download {file_path}: HTTP {e.response.status_code}"
+-                ) from e
++            raise RuntimeError(f"Failed to download {file_path}: HTTP {status_code}") from e
+         except requests.exceptions.RequestException as e:
+             raise RuntimeError(f"Network error downloading {file_path}: {e}") from e
+ 

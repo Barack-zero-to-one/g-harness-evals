@@ -1,0 +1,279 @@
+diff --git a/core/schema.rs b/core/schema.rs
+index f2d038685..7ded0f1cf 100644
+--- a/core/schema.rs
++++ b/core/schema.rs
+@@ -1654,6 +1654,7 @@ impl Schema {
+                 has_rowid: true,
+                 is_strict: false,
+                 has_autoincrement: false,
++                autoincrement_in_table_constraint: false,
+                 foreign_keys: vec![],
+                 check_constraints: vec![],
+                 rowid_alias_conflict_clause: None,
+@@ -2628,6 +2629,11 @@ pub struct BTreeTable {
+     pub has_rowid: bool,
+     pub is_strict: bool,
+     pub has_autoincrement: bool,
++    /// AUTOINCREMENT is declared on a table-level `PRIMARY KEY (col AUTOINCREMENT)`
++    /// constraint rather than inline on the column definition. ALTER COLUMN replaces
++    /// the column definition but keeps table constraints, so only the inline form
++    /// loses AUTOINCREMENT when its column is altered.
++    pub autoincrement_in_table_constraint: bool,
+     pub unique_sets: Vec<UniqueSet>,
+     pub foreign_keys: Vec<Arc<ForeignKey>>,
+     pub check_constraints: Vec<CheckConstraint>,
+@@ -2694,6 +2700,7 @@ impl BTreeTable {
+             has_rowid,
+             is_strict: characteristics.contains(BTreeCharacteristics::STRICT),
+             has_autoincrement: characteristics.contains(BTreeCharacteristics::HAS_AUTOINCREMENT),
++            autoincrement_in_table_constraint: false,
+             unique_sets,
+             foreign_keys,
+             check_constraints,
+@@ -2875,6 +2882,22 @@ impl BTreeTable {
+             .find(|(_, column)| column.is_rowid_alias())
+     }
+ 
++    /// Whether replacing the definition of the column at `column_index` (ALTER COLUMN)
++    /// removes AUTOINCREMENT from the table. An inline `PRIMARY KEY AUTOINCREMENT` is
++    /// part of the replaced definition; a table-level PRIMARY KEY constraint survives.
++    pub fn alter_column_drops_autoincrement(&self, column_index: usize) -> bool {
++        if !self.has_autoincrement || self.autoincrement_in_table_constraint {
++            return false;
++        }
++        let column_name = self.columns[column_index]
++            .name
++            .as_deref()
++            .expect("btree column should be named");
++        self.primary_key_columns
++            .iter()
++            .any(|(pk_name, _)| pk_name.eq_ignore_ascii_case(column_name))
++    }
++
+     pub fn has_virtual_columns(&self) -> bool {
+         self.has_virtual_columns
+     }
+@@ -3620,6 +3643,7 @@ pub fn create_table(tbl_name: &str, body: &CreateTableBody, root_page: i64) -> R
+     trace!("Creating table {}", table_name);
+     let has_rowid;
+     let mut has_autoincrement = false;
++    let mut autoincrement_in_table_constraint = false;
+     let mut primary_key_columns = vec![];
+     let mut foreign_keys = vec![];
+     let mut check_constraints = vec![];
+@@ -3666,6 +3690,7 @@ pub fn create_table(tbl_name: &str, body: &CreateTableBody, root_page: i64) -> R
+                     }
+                     if *auto_increment {
+                         has_autoincrement = true;
++                        autoincrement_in_table_constraint = true;
+                     }
+ 
+                     for column in columns {
+@@ -4112,6 +4137,7 @@ pub fn create_table(tbl_name: &str, body: &CreateTableBody, root_page: i64) -> R
+         has_rowid,
+         primary_key_columns,
+         has_autoincrement,
++        autoincrement_in_table_constraint,
+         columns: cols,
+         is_strict,
+         foreign_keys,
+@@ -4815,6 +4841,7 @@ pub fn sqlite_schema_table() -> BTreeTable {
+         has_rowid: true,
+         is_strict: false,
+         has_autoincrement: false,
++        autoincrement_in_table_constraint: false,
+         primary_key_columns: vec![],
+         columns,
+         foreign_keys: vec![],
+@@ -5596,6 +5623,7 @@ mod tests {
+             has_rowid: true,
+             is_strict: false,
+             has_autoincrement: false,
++            autoincrement_in_table_constraint: false,
+             primary_key_columns: vec![("nonexistent".to_string(), SortOrder::Asc)],
+             columns,
+             unique_sets: vec![],
+diff --git a/core/translate/alter.rs b/core/translate/alter.rs
+index 88802ff84..cfcd0a7d4 100644
+--- a/core/translate/alter.rs
++++ b/core/translate/alter.rs
+@@ -6,7 +6,7 @@ use turso_parser::{
+ };
+ 
+ use super::{
+-    schema::{validate_check_expr, SQLITE_TABLEID},
++    schema::{emit_delete_sqlite_sequence_entry, validate_check_expr, SQLITE_TABLEID},
+     update::translate_update_for_schema_change,
+ };
+ use crate::{
+@@ -1693,6 +1693,12 @@ pub fn translate_alter_table(
+                 }
+             }
+ 
++            // An inline `PRIMARY KEY AUTOINCREMENT` is part of the column definition
++            // being replaced, so the table stops being AUTOINCREMENT and its
++            // sqlite_sequence row would otherwise be left behind.
++            let drops_autoincrement =
++                !rename && btree.alter_column_drops_autoincrement(column_index);
++
+             let rewritten_table = if rewrites_physical_layout {
+                 let mut table = btree.clone();
+                 table.columns_mut()[column_index] =
+@@ -2039,6 +2045,19 @@ pub fn translate_alter_table(
+                 );
+             }
+ 
++            if drops_autoincrement {
++                if let Some(sqlite_sequence) = resolver.with_schema(database_id, |s| {
++                    s.get_btree_table(crate::schema::SQLITE_SEQUENCE_TABLE_NAME)
++                }) {
++                    emit_delete_sqlite_sequence_entry(
++                        program,
++                        &sqlite_sequence,
++                        database_id,
++                        &btree.name,
++                    );
++                }
++            }
++
+             program.emit_insn(Insn::SetCookie {
+                 db: database_id,
+                 cookie: Cookie::SchemaVersion,
+diff --git a/core/translate/schema.rs b/core/translate/schema.rs
+index 286d88405..f29167d09 100644
+--- a/core/translate/schema.rs
++++ b/core/translate/schema.rs
+@@ -1776,6 +1776,59 @@ fn validate_drop_table(
+     }
+     Ok(())
+ }
++/// Delete `table_name`'s row from `sqlite_sequence`, if it has one.
++pub(crate) fn emit_delete_sqlite_sequence_entry(
++    program: &mut ProgramBuilder,
++    seq_table: &Arc<BTreeTable>,
++    database_id: usize,
++    table_name: &str,
++) {
++    let seq_cursor_id = program.alloc_cursor_id(CursorType::BTreeTable(seq_table.clone()));
++    let seq_table_name_reg = program.alloc_register();
++    let deleted_table_name_reg = program.emit_string8_new_reg(table_name.to_string());
++    program.mark_last_insn_constant();
++
++    program.emit_insn(Insn::OpenWrite {
++        cursor_id: seq_cursor_id,
++        root_page: seq_table.root_page.into(),
++        db: database_id,
++    });
++
++    let end_loop_label = program.allocate_label();
++    let loop_start_label = program.allocate_label();
++
++    program.emit_insn(Insn::Rewind {
++        cursor_id: seq_cursor_id,
++        pc_if_empty: end_loop_label,
++    });
++
++    program.preassign_label_to_next_insn(loop_start_label);
++
++    program.emit_column_or_rowid(seq_cursor_id, 0, seq_table_name_reg);
++
++    let continue_loop_label = program.allocate_label();
++    program.emit_insn(Insn::Ne {
++        lhs: seq_table_name_reg,
++        rhs: deleted_table_name_reg,
++        target_pc: continue_loop_label,
++        flags: CmpInsFlags::default(),
++        collation: None,
++    });
++
++    program.emit_insn(Insn::Delete {
++        cursor_id: seq_cursor_id,
++        table_name: SQLITE_SEQUENCE_TABLE_NAME.to_string(),
++        is_part_of_update: false,
++    });
++
++    program.preassign_label_to_next_insn(continue_loop_label);
++    program.emit_insn(Insn::Next {
++        cursor_id: seq_cursor_id,
++        pc_if_next: loop_start_label,
++    });
++
++    program.preassign_label_to_next_insn(end_loop_label);
++}
+ 
+ pub fn translate_drop_table(
+     tbl_name: ast::QualifiedName,
+@@ -2246,52 +2299,12 @@ pub fn translate_drop_table(
+         .get_table(SQLITE_SEQUENCE_TABLE_NAME)
+         .and_then(|t| t.btree())
+     {
+-        let seq_cursor_id = program.alloc_cursor_id(CursorType::BTreeTable(seq_table.clone()));
+-        let seq_table_name_reg = program.alloc_register();
+-        let dropped_table_name_reg =
+-            program.emit_string8_new_reg(normalize_ident(tbl_name.name.as_str()));
+-        program.mark_last_insn_constant();
+-
+-        program.emit_insn(Insn::OpenWrite {
+-            cursor_id: seq_cursor_id,
+-            root_page: seq_table.root_page.into(),
+-            db: database_id,
+-        });
+-
+-        let end_loop_label = program.allocate_label();
+-        let loop_start_label = program.allocate_label();
+-
+-        program.emit_insn(Insn::Rewind {
+-            cursor_id: seq_cursor_id,
+-            pc_if_empty: end_loop_label,
+-        });
+-
+-        program.preassign_label_to_next_insn(loop_start_label);
+-
+-        program.emit_column_or_rowid(seq_cursor_id, 0, seq_table_name_reg);
+-
+-        let continue_loop_label = program.allocate_label();
+-        program.emit_insn(Insn::Ne {
+-            lhs: seq_table_name_reg,
+-            rhs: dropped_table_name_reg,
+-            target_pc: continue_loop_label,
+-            flags: CmpInsFlags::default(),
+-            collation: None,
+-        });
+-
+-        program.emit_insn(Insn::Delete {
+-            cursor_id: seq_cursor_id,
+-            table_name: SQLITE_SEQUENCE_TABLE_NAME.to_string(),
+-            is_part_of_update: false,
+-        });
+-
+-        program.preassign_label_to_next_insn(continue_loop_label);
+-        program.emit_insn(Insn::Next {
+-            cursor_id: seq_cursor_id,
+-            pc_if_next: loop_start_label,
+-        });
+-
+-        program.preassign_label_to_next_insn(end_loop_label);
++        emit_delete_sqlite_sequence_entry(
++            program,
++            &seq_table,
++            database_id,
++            &normalize_ident(tbl_name.name.as_str()),
++        );
+     }
+ 
+     // Clean up turso_cdc_version entry for the dropped table (if version table exists)
+diff --git a/core/vdbe/execute.rs b/core/vdbe/execute.rs
+index cffcbb470..230c414b0 100644
+--- a/core/vdbe/execute.rs
++++ b/core/vdbe/execute.rs
+@@ -13053,6 +13053,10 @@ pub fn op_alter_column(
+                 }
+             }
+         } else {
++            // Check before the old definition (and its inline PRIMARY KEY) is replaced.
++            if btree.alter_column_drops_autoincrement(*column_index) {
++                btree.has_autoincrement = false;
++            }
+             btree.columns_mut()[*column_index] = new_column.clone();
+         }
+ 

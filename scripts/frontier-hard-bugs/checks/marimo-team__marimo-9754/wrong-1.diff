@@ -1,0 +1,356 @@
+diff --git a/marimo/_ai/_tools/tools/dependency_graph.py b/marimo/_ai/_tools/tools/dependency_graph.py
+index b11a3459a..647b92f2d 100644
+--- a/marimo/_ai/_tools/tools/dependency_graph.py
++++ b/marimo/_ai/_tools/tools/dependency_graph.py
+@@ -188,7 +188,9 @@ class GetCellDependencyGraph(
+         for var_name, defining_cells in graph.definitions.items():
+             variable_owners[var_name] = sorted(defining_cells)
+ 
+-        multiply_defined = sorted(graph.get_multiply_defined())
++        multiply_defined = sorted(
++            name for name, _ in graph.get_multiply_defined()
++        )
+ 
+         # Cycles (sorted for deterministic output)
+         cycles: list[CycleInfo] = []
+diff --git a/marimo/_ast/app.py b/marimo/_ast/app.py
+index 9fef1a13a..84d1b67be 100644
+--- a/marimo/_ast/app.py
++++ b/marimo/_ast/app.py
+@@ -170,7 +170,7 @@ class _SetupContext:
+         self,
+         *,
+         hide_code: bool = False,
+-        **kwargs: Any,  # noqa: ARG002
++        **kwargs: Any,  # ruff: ignore[unused-method-parameter]
+     ) -> _SetupContext:
+         """When called with parameters, update the setup cell config.
+ 
+@@ -274,7 +274,7 @@ class App:
+ 
+         # Filename is derived from the callsite of the app
+         # unless explicitly set (e.g. for static loading case)
+-        self._filename: str | None = kwargs.get("_filename", None)
++        self._filename: str | None = kwargs.get("_filename")
+         if self._filename is None:
+             try:
+                 self._filename = inspect.getfile(inspect.stack()[1].frame)
+@@ -609,11 +609,11 @@ class App:
+                 raise CycleError(
+                     "This app can't be run because it has cycles."
+                 )
+-            multiply_defined_names = self._graph.get_multiply_defined()
+-            if multiply_defined_names:
++            multiply_defined = self._graph.get_multiply_defined()
++            if multiply_defined:
+                 raise MultipleDefinitionError(
+                     "This app can't be run because it has multiple "
+-                    f"definitions of the name {multiply_defined_names[0]}"
++                    f"definitions of the name {multiply_defined[0][0]}"
+                 )
+             self._execution_order = dataflow.topological_sort(
+                 self._graph, list(self._cell_manager.valid_cell_ids())
+diff --git a/marimo/_code_mode/_context.py b/marimo/_code_mode/_context.py
+index 52853eadc..08860ce10 100644
+--- a/marimo/_code_mode/_context.py
++++ b/marimo/_code_mode/_context.py
+@@ -1434,7 +1434,7 @@ class AsyncCodeModeContext:
+         if save_to is not None:
+             # Screenshot writes are infrequent and small; a sync write
+             # keeps the API simple without meaningful blocking cost.
+-            Path(save_to).write_bytes(image)  # noqa: ASYNC240
++            Path(save_to).write_bytes(image)  # ruff: ignore[blocking-path-call-in-async-function]
+ 
+         if as_data_url:
+             return _to_data_url(image)
+@@ -1558,7 +1558,9 @@ class AsyncCodeModeContext:
+         original_order = list(graph.cells.keys())
+ 
+         # Snapshot existing problems so we only flag *new* ones.
+-        existing_multiply_defined = set(graph.get_multiply_defined())
++        existing_multiply_defined = {
++            name for name, _ in graph.get_multiply_defined()
++        }
+         existing_cycles = set(graph.cycles)
+ 
+         try:
+@@ -1589,9 +1591,11 @@ class AsyncCodeModeContext:
+                 registered.append(cell_id)
+ 
+             # Only error on problems *introduced* by these ops.
+-            new_multiply_defined = (
+-                set(graph.get_multiply_defined()) - existing_multiply_defined
+-            )
++            new_multiply_defined = {
++                name: cell_ids
++                for name, cell_ids in graph.get_multiply_defined()
++                if name not in existing_multiply_defined
++            }
+             new_cycles = set(graph.cycles) - existing_cycles
+ 
+             _skip_hint = (
+@@ -1606,8 +1610,8 @@ class AsyncCodeModeContext:
+                 # definitions should still appear in the error details.
+                 registered_ids = set(registered)
+                 details: list[str] = []
+-                for name in sorted(new_multiply_defined):
+-                    existing = graph.get_defining_cells(name) - registered_ids
++                for name, cell_ids in sorted(new_multiply_defined.items()):
++                    existing = cell_ids - registered_ids
+                     if existing:
+                         labels = ", ".join(
+                             self._cell_label(cid) for cid in sorted(existing)
+diff --git a/marimo/_convert/ipynb/to_ir.py b/marimo/_convert/ipynb/to_ir.py
+index cd9bf2032..9885f6cd1 100644
+--- a/marimo/_convert/ipynb/to_ir.py
++++ b/marimo/_convert/ipynb/to_ir.py
+@@ -161,7 +161,7 @@ def transform_fixup_multiple_definitions(sources: list[str]) -> list[str]:
+     for cell in cells:
+         graph.register_cell(cell_id=cell.cell_id, cell=cell)
+ 
+-    multiply_defined_names = graph.get_multiply_defined()
++    multiply_defined_names = [name for name, _ in graph.get_multiply_defined()]
+     if not multiply_defined_names:
+         return sources
+ 
+diff --git a/marimo/_lint/validate_graph.py b/marimo/_lint/validate_graph.py
+index a0d894aba..3f9c20d1d 100644
+--- a/marimo/_lint/validate_graph.py
++++ b/marimo/_lint/validate_graph.py
+@@ -52,17 +52,19 @@ def check_for_multiple_definitions(
+ ) -> dict[CellId_t, list[MultipleDefinitionError]]:
+     """Check whether multiple cells define the same global name."""
+     errors = defaultdict(list)
+-    defs = sorted(set().union(*(cell.defs for cell in graph.cells.values())))
+-    for name in defs:
+-        defining_cells = graph.definitions[name]
+-        if len(defining_cells) > 1:
+-            for cid in defining_cells:
+-                errors[cid].append(
+-                    MultipleDefinitionError(
+-                        name=str(name),
+-                        cells=tuple(sorted(defining_cells - {cid})),
+-                    )
++    registry = graph.definition_registry
++    for name, defining_cells in sorted(
++        graph.get_multiply_defined(), key=lambda item: item[0]
++    ):
++        for cid in defining_cells:
++            errors[cid].append(
++                MultipleDefinitionError(
++                    name=str(name),
++                    cells=tuple(
++                        sorted(registry.get_conflicting_cells(name, cid))
++                    ),
+                 )
++            )
+     return errors
+ 
+ 
+diff --git a/marimo/_runtime/dataflow/definitions.py b/marimo/_runtime/dataflow/definitions.py
+index 0fb622c57..eb06560f7 100644
+--- a/marimo/_runtime/dataflow/definitions.py
++++ b/marimo/_runtime/dataflow/definitions.py
+@@ -12,6 +12,18 @@ if TYPE_CHECKING:
+     from marimo._types.ids import CellId_t
+ 
+ 
++def _conflict_key(name: Name, variable: VariableData) -> str:
++    """The identity under which a definition conflicts with others.
++
++    Python definitions are identified by their name. SQL tables and views
++    are identified by their fully qualified name, so that `a.t` and `b.t`
++    don't conflict even though both are registered under the name `t`.
++    """
++    if variable.language == "sql" and variable.qualified_name:
++        return variable.qualified_name
++    return name
++
++
+ @dataclass
+ class DefinitionRegistry:
+     """Tracks variable definitions across cells.
+@@ -24,6 +36,10 @@ class DefinitionRegistry:
+     """
+ 
+     # A mapping from defs to the cells that define them
++    #
++    # SQL tables and views are registered under their unqualified name,
++    # so this may contain multiple cells even when there is no conflict
++    # (e.g., `a.t` and `b.t`); see `conflicting_definitions`.
+     definitions: dict[Name, set[CellId_t]] = field(default_factory=dict)
+ 
+     # Typed definitions for SQL support: (name, type) -> cell_ids
+@@ -36,6 +52,13 @@ class DefinitionRegistry:
+     # e.g. "my_table" -> {"table", "view"}
+     definition_types: dict[Name, set[str]] = field(default_factory=dict)
+ 
++    # Definitions grouped by the identity they conflict under:
++    # name -> conflict key -> cell_ids
++    # e.g. "t" -> {"a.t": {cell_id_1}, "b.t": {cell_id_2}}
++    conflict_definitions: dict[Name, dict[str, set[CellId_t]]] = field(
++        default_factory=dict
++    )
++
+     def register_definition(
+         self,
+         cell_id: CellId_t,
+@@ -50,28 +73,21 @@ class DefinitionRegistry:
+             variable_data: List of metadata about the variable (from cell.variable_data[name])
+ 
+         Returns:
+-            Set of sibling cell IDs (cells that also define this variable)
++            Set of cells that conflict with this definition
+         """
+         variable = variable_data[-1]  # Only the last definition matters
+-        typed_def = (name, variable.kind)
+-
+-        # Check if this is a duplicate definition
+-        if (
+-            name in self.definitions
+-            and typed_def not in self.typed_definitions
+-        ):
+-            # Duplicate if the qualified name is no different
+-            if variable.qualified_name == name or variable.language != "sql":
+-                self.definitions[name].add(cell_id)
+-        else:
+-            self.definitions.setdefault(name, set()).add(cell_id)
+-
+-        self.typed_definitions.setdefault(typed_def, set()).add(cell_id)
++
++        self.definitions.setdefault(name, set()).add(cell_id)
++        self.typed_definitions.setdefault((name, variable.kind), set()).add(
++            cell_id
++        )
+         self.definition_types.setdefault(name, set()).add(variable.kind)
+ 
+-        # Return siblings (other cells that define this name)
+-        siblings = self.definitions[name] - {cell_id}
+-        return siblings
++        keyed = self.conflict_definitions.setdefault(name, {})
++        for data in variable_data:
++            keyed.setdefault(_conflict_key(name, data), set()).add(cell_id)
++
++        return self.get_conflicting_cells(name, cell_id)
+ 
+     def unregister_definitions(
+         self,
+@@ -90,19 +106,35 @@ class DefinitionRegistry:
+ 
+             name_defs = self.definitions[name]
+             name_defs.discard(cell_id)
+-
+             if not name_defs:
+-                # No more cells define this name, so we remove it
+                 del self.definitions[name]
+-                # Clean up all typed definitions
+-                for typed_def in self.definition_types.get(name, set()):
+-                    self.typed_definitions.pop((name, typed_def), None)
++
++            kinds = self.definition_types.get(name, set())
++            for kind in list(kinds):
++                typed_defs = self.typed_definitions.get((name, kind))
++                if typed_defs is not None:
++                    typed_defs.discard(cell_id)
++                    if typed_defs:
++                        continue
++                    del self.typed_definitions[(name, kind)]
++                kinds.discard(kind)
++            if not kinds:
+                 self.definition_types.pop(name, None)
+ 
++            keyed = self.conflict_definitions.get(name, {})
++            for key in list(keyed):
++                keyed[key].discard(cell_id)
++                if not keyed[key]:
++                    del keyed[key]
++            if not keyed:
++                self.conflict_definitions.pop(name, None)
++
+     def get_defining_cells(self, name: Name) -> set[CellId_t]:
+         """Get all cells that define a variable name.
+ 
+-        This is a singleton for well-formed graphs (no multiply-defined names).
++        This is a singleton for well-formed graphs (no multiply-defined
++        names), except for SQL tables and views that share a name but are
++        qualified differently (e.g., `a.t` and `b.t`).
+ 
+         Args:
+             name: The variable name
+@@ -112,6 +144,26 @@ class DefinitionRegistry:
+         """
+         return self.definitions.get(name, set())
+ 
++    def get_conflicting_cells(
++        self, name: Name, cell_id: CellId_t
++    ) -> set[CellId_t]:
++        """Get the other cells whose definition of `name` conflicts with `cell_id`'s.
++
++        Args:
++            name: The variable name
++            cell_id: The cell whose definition to check
++
++        Returns:
++            Set of cell IDs, excluding `cell_id`, that define `name` under
++            the same (qualified) identity as `cell_id`
++        """
++        conflicts: set[CellId_t] = set()
++        for cell_ids in self.conflict_definitions.get(name, {}).values():
++            if cell_id in cell_ids:
++                conflicts |= cell_ids
++        conflicts.discard(cell_id)
++        return conflicts
++
+     def find_sql_hierarchical_matches(
+         self, sql_ref: SQLRef
+     ) -> list[tuple[set[CellId_t], Name]]:
+@@ -144,10 +196,23 @@ class DefinitionRegistry:
+ 
+         return matching_cell_ids_list
+ 
+-    def get_multiply_defined(self) -> list[Name]:
+-        """Return a list of names that are defined in multiple cells."""
+-        names: list[Name] = []
+-        for name, definers in self.definitions.items():
+-            if len(definers) > 1:
+-                names.append(name)
+-        return names
++    def get_multiply_defined(self) -> list[tuple[Name, set[CellId_t]]]:
++        """Return names that are defined in multiple cells.
++
++        Definitions are grouped by their conflict identity, so SQL tables or
++        views that share a name but live in different schemas or catalogs
++        (e.g., `a.t` and `b.t`) are not considered multiply defined.
++
++        Returns:
++            A list of `(name, cell_ids)` tuples, where `cell_ids` are the
++            cells with conflicting definitions of `name`.
++        """
++        multiply_defined: list[tuple[Name, set[CellId_t]]] = []
++        for name, keyed in self.conflict_definitions.items():
++            conflicting: set[CellId_t] = set()
++            for cell_ids in keyed.values():
++                if len(cell_ids) > 1:
++                    conflicting |= cell_ids
++            if conflicting:
++                multiply_defined.append((name, conflicting))
++        return multiply_defined
+diff --git a/marimo/_runtime/dataflow/graph.py b/marimo/_runtime/dataflow/graph.py
+index f974c3d34..f6e9ff862 100644
+--- a/marimo/_runtime/dataflow/graph.py
++++ b/marimo/_runtime/dataflow/graph.py
+@@ -263,8 +263,12 @@ class DirectedGraph(GraphTopology):
+                 imports[imported.definition] = imported
+         return imports
+ 
+-    def get_multiply_defined(self) -> list[Name]:
+-        """Return a list of names that are defined in multiple cells."""
++    def get_multiply_defined(self) -> list[tuple[Name, set[CellId_t]]]:
++        """Return `(name, cell_ids)` for names defined in multiple cells.
++
++        SQL tables and views are compared by their fully qualified name, so
++        `a.t` and `b.t` are not considered multiply defined.
++        """
+         return self.definition_registry.get_multiply_defined()
+ 
+     def get_deleted_nonlocal_ref(self) -> list[Name]:

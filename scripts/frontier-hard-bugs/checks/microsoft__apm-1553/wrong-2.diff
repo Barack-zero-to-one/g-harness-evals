@@ -1,0 +1,157 @@
+diff --git a/src/apm_cli/deps/download_strategies.py b/src/apm_cli/deps/download_strategies.py
+index 8b4310bc..9796fce8 100644
+--- a/src/apm_cli/deps/download_strategies.py
++++ b/src/apm_cli/deps/download_strategies.py
+@@ -45,6 +45,31 @@ def _debug(message: str) -> None:
+         print(f"[DEBUG] {message}", file=sys.stderr)
+ 
+ 
++def _is_ado_signin_response(response) -> bool:
++    """Return True when an ADO REST response is a sign-in page, not content.
++
++    Azure DevOps does not reliably answer unauthenticated (or wrongly
++    authenticated) REST calls with 401. It commonly returns HTTP 203
++    "Non-Authoritative Information" with an HTML sign-in page, or redirects
++    to a sign-in endpoint that serves HTML. ``raise_for_status()`` accepts
++    both, so the page would otherwise be treated as file content. The
++    ``items`` endpoint never serves repository files as ``text/html``.
++    """
++    if getattr(response, "status_code", None) == 203:
++        return True
++    headers = getattr(response, "headers", None) or {}
++    try:
++        content_type = str(headers.get("Content-Type", "") or "")
++    except Exception:
++        return False
++    return "text/html" in content_type.lower()
++
++
++def _is_ado_auth_failure_response(response) -> bool:
++    """Return True when an ADO REST response signals rejected credentials."""
++    return getattr(response, "status_code", None) == 401 or _is_ado_signin_response(response)
++
++
+ # ---------------------------------------------------------------------------
+ # DownloadDelegate
+ # ---------------------------------------------------------------------------
+@@ -478,6 +503,22 @@ class DownloadDelegate:
+     # Azure DevOps file download
+     # ------------------------------------------------------------------
+ 
++    def _resolve_ado_bearer_token(self, dep_ref: DependencyReference) -> str | None:
++        """Return an AAD bearer token for *dep_ref* when no PAT is configured.
++
++        Uses the shared :class:`AuthResolver` chain (the same one git clones
++        use), which yields a bearer from ``az`` CLI when available. Returns
++        ``None`` when the resolver produced no bearer credential.
++        """
++        try:
++            ctx = self._host.auth_resolver.resolve_for_dep(dep_ref)
++        except Exception:
++            return None
++        if getattr(ctx, "auth_scheme", None) != "bearer":
++            return None
++        token = getattr(ctx, "token", None)
++        return token if isinstance(token, str) and token else None
++
+     def download_ado_file(
+         self,
+         dep_ref: DependencyReference,
+@@ -515,17 +556,62 @@ class DownloadDelegate:
+             host,
+         )
+ 
+-        # Set up authentication headers - ADO uses Basic auth with PAT
++        # Set up authentication headers. Mirror the git clone path's ADO
++        # credential chain (ADO_APM_PAT -> AAD bearer via az CLI) so that a
++        # user who can clone via ``az login`` can also fetch single files.
++        # Without this, the REST call went out unauthenticated and ADO
++        # answered with an HTML sign-in page (#1557).
+         headers: dict[str, str] = {}
+-        if self._host.ado_token:
++        used_pat = bool(self._host.ado_token)
++        if used_pat:
+             # ADO uses Basic auth: username can be empty, password is the PAT
+             auth = base64.b64encode(f":{self._host.ado_token}".encode()).decode()
+             headers["Authorization"] = f"Basic {auth}"
+-
+-        try:
+-            response = self._host._resilient_get(api_url, headers=headers, timeout=30)
++        else:
++            bearer = self._resolve_ado_bearer_token(dep_ref)
++            if bearer:
++                headers["Authorization"] = f"Bearer {bearer}"
++
++        def _fetch(url: str) -> bytes:
++            response = self._host._resilient_get(url, headers=headers, timeout=30)
++            if used_pat and _is_ado_auth_failure_response(response):
++                # Stale / under-scoped PAT: retry once with an AAD bearer,
++                # matching the clone path's in-attempt fallback.
++                outcome = self._host.auth_resolver.execute_with_bearer_fallback(
++                    dep_ref,
++                    lambda: response,
++                    lambda tok: self._host._resilient_get(
++                        url, headers={"Authorization": f"Bearer {tok}"}, timeout=30
++                    ),
++                    _is_ado_auth_failure_response,
++                )
++                response = outcome.outcome
++            if _is_ado_signin_response(response):
++                # ADO answers unauthenticated REST calls with HTTP 203 and an
++                # HTML sign-in page instead of a 401. Never hand that page
++                # back as file content: it would be written into the package
++                # and, since it differs per request, trip the lockfile
++                # content-hash check on every subsequent install.
++                raise RuntimeError(_auth_error_message())
+             response.raise_for_status()
+             return response.content
++
++        def _auth_error_message() -> str:
++            error_msg = f"Authentication failed for Azure DevOps {dep_ref.repo_url}. "
++            if not used_pat:
++                error_msg += self._host.auth_resolver.build_error_context(
++                    host,
++                    "download",
++                    org=dep_ref.ado_organization if dep_ref else None,
++                    port=dep_ref.port if dep_ref else None,
++                    dep_url=dep_ref.repo_url if dep_ref else None,
++                )
++            else:
++                error_msg += "Please check your Azure DevOps PAT permissions."
++            return error_msg
++
++        try:
++            return _fetch(api_url)
+         except requests.exceptions.HTTPError as e:
+             if e.response.status_code == 404:
+                 # Try fallback branches
+@@ -545,27 +631,14 @@ class DownloadDelegate:
+                 )
+ 
+                 try:
+-                    response = self._host._resilient_get(fallback_url, headers=headers, timeout=30)
+-                    response.raise_for_status()
+-                    return response.content
++                    return _fetch(fallback_url)
+                 except requests.exceptions.HTTPError as fallback_err:
+                     raise RuntimeError(
+                         f"File not found: {file_path} in {dep_ref.repo_url} "
+                         f"(tried refs: {ref}, {fallback_ref})"
+                     ) from fallback_err
+             elif e.response.status_code in (401, 403):
+-                error_msg = f"Authentication failed for Azure DevOps {dep_ref.repo_url}. "
+-                if not self._host.ado_token:
+-                    error_msg += self._host.auth_resolver.build_error_context(
+-                        host,
+-                        "download",
+-                        org=dep_ref.ado_organization if dep_ref else None,
+-                        port=dep_ref.port if dep_ref else None,
+-                        dep_url=dep_ref.repo_url if dep_ref else None,
+-                    )
+-                else:
+-                    error_msg += "Please check your Azure DevOps PAT permissions."
+-                raise RuntimeError(error_msg) from e
++                raise RuntimeError(_auth_error_message()) from e
+             else:
+                 raise RuntimeError(
+                     f"Failed to download {file_path}: HTTP {e.response.status_code}"

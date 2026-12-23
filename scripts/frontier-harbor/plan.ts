@@ -62,6 +62,8 @@
 //   context window; and, with one_budget true, shards that run one after another from one budget, so each planned lease (not
 //   their sum) must fit the cap, and the caller passes what is left as --lease-usd; and, with
 //   charge_refusals true, the proxy and the key check charge a request refused without a token count its full reservation.
+//   agent_network (optional, swe-rebench-07-2026 only) "proxy-only": while the model works its container reaches our metering proxy and nothing else,
+//   and afterwards nothing at all (egress.py ProxyOnlyDockerEnvironment); its tools must be in the image (extra_checks image.dockerfile).
 //   extra_checks (optional, swe-rebench-07-2026 only) names a repo directory whose <task>/extra tests run after each task's own
 //   (materialize.ts swerebench --checks).
 //   harness_versions (optional) runs a harness at another version pin.json pins for it (harnesses.<h>.releases); every
@@ -232,6 +234,7 @@ export interface Prereg {
   environment_override?: { override_cpus?: number; override_memory_mb?: number };
   limits?: Limits;
   extra_checks?: string;
+  agent_network?: 'proxy-only';
 }
 export interface Limits { max_output_tokens?: number; first_request_tokens?: number; one_budget?: boolean; charge_refusals?: boolean }
 export interface Trial { id: string; cell: string; task: string; attempt: number }
@@ -347,6 +350,7 @@ export function loadPlan(path: string, pin: FrontierPin = loadPin()): Plan {
     if ([one, charge].some((b) => b !== undefined && typeof b !== 'boolean')) bad('limits.one_budget and limits.charge_refusals must be true or false');
   }
   if (p.extra_checks !== undefined && (source.name !== 'swe-rebench-07-2026' || !existsSync(resolve(REPO, p.extra_checks, 'test.sh')))) bad('extra_checks needs the swe-rebench-07-2026 source and a directory with a test.sh');
+  if (p.agent_network !== undefined && (p.agent_network !== 'proxy-only' || source.name !== 'swe-rebench-07-2026')) bad('agent_network must be "proxy-only", on the swe-rebench-07-2026 source');
   const order = sharedOrder(ids, p.shared_order_seed);
   const keptOrder = sharedOrder(keptIds, p.shared_order_seed);
   if (!p.cells?.length) bad('no cells');
@@ -782,7 +786,7 @@ export function shardJobs(plan: Plan, name: string, run: string, brokerUrl: stri
             ...(c.harness === 'qm' ? { cap_drop: ['CAP_NET_RAW'] } : {}),
           };
           return {
-            import_path: plan.source.name === TB21_SOURCE ? (ENVIRONMENTS[c.harness] ?? 'egress:BlocklistDockerEnvironment') : 'egress:SourceBlocklistDockerEnvironment',
+            import_path: plan.source.name === TB21_SOURCE ? (ENVIRONMENTS[c.harness] ?? 'egress:BlocklistDockerEnvironment') : plan.prereg.agent_network ? 'egress:ProxyOnlyDockerEnvironment' : 'egress:SourceBlocklistDockerEnvironment',
             delete: true,
             ...(Object.keys(envKwargs).length ? { kwargs: envKwargs } : {}),
           };

@@ -1,0 +1,24 @@
+{
+ "subsets": {
+  "microsoft__apm-1553": {
+   "tasks": [
+    "microsoft__apm-1553"
+   ]
+  },
+  "fallow-rs__fallow-821": {
+   "tasks": [
+    "fallow-rs__fallow-821"
+   ]
+  },
+  "tursodatabase__turso-7117": {
+   "tasks": [
+    "tursodatabase__turso-7117"
+   ]
+  },
+  "marimo-team__marimo-9754": {
+   "tasks": [
+    "marimo-team__marimo-9754"
+   ]
+  }
+ }
+}

@@ -382,6 +382,7 @@ else
   checks=()
   extra_checks=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("extra_checks") or "")' "$prereg")
   [ -z "$extra_checks" ] || checks=(--checks "$repo/$extra_checks")
+  [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("agent_network") or "")' "$prereg")" != proxy-only ] || checks+=(--proxy-only "$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')")
   (cd "$repo" && "${safe_env[@]}" bun scripts/frontier-harbor/materialize.ts swerebench --src "$tasks_src" --out "$run" --ids "$ids" ${checks[@]+"${checks[@]}"} 2>>"$out/run.log") | tee -a "$out/run-shard.log" || { say "materialize refused (run.log); nothing ran"; exit 3; }
 fi
 

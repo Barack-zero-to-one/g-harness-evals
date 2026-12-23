@@ -1,0 +1,72 @@
+{
+ "schema": "frontier-harbor/1",
+ "run_id": "frontier-hard-bugs-2026-12-apm-1553",
+ "task_list": {
+  "file": "scripts/frontier-harbor/pin-swe-rebench-07-2026.json"
+ },
+ "extra_checks": "scripts/frontier-hard-bugs/checks",
+ "agent_network": "proxy-only",
+ "shared_order_seed": "frontier-hard-bugs-2026-12-23",
+ "cap_usd": 55,
+ "reserve_usd": 1,
+ "concurrency": 1,
+ "parallel_cells": true,
+ "limits": {
+  "max_output_tokens": 32000,
+  "first_request_tokens": 30000,
+  "one_budget": true,
+  "charge_refusals": true
+ },
+ "cells": [
+  {
+   "id": "microsoft__apm-1553-shared-high-astra",
+   "model": "openai:gpt-6.3-astra",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-hard-bugs/swe-tasks.json",
+    "key": "microsoft__apm-1553"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "microsoft__apm-1553-shared-high-neon",
+   "model": "google:gemini-4-neon",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-hard-bugs/swe-tasks.json",
+    "key": "microsoft__apm-1553"
+   },
+   "stage": "core",
+   "priority": 1
+  },
+  {
+   "id": "microsoft__apm-1553-shared-high-opus",
+   "model": "anthropic:claude-opus-5-6",
+   "harness": "pi",
+   "attempts": 1,
+   "effort": "high",
+   "tasks": {
+    "subset": "docs/benchmarks/2026-12-frontier-hard-bugs/swe-tasks.json",
+    "key": "microsoft__apm-1553"
+   },
+   "stage": "core",
+   "priority": 1
+  }
+ ],
+ "shards": [
+  {
+   "name": "microsoft__apm-1553-shared-high",
+   "cells": [
+    "microsoft__apm-1553-shared-high-astra",
+    "microsoft__apm-1553-shared-high-neon",
+    "microsoft__apm-1553-shared-high-opus"
+   ],
+   "lease_usd": 54
+  }
+ ]
+}
