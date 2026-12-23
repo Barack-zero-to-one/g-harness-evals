@@ -8,7 +8,8 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": []
  },
  {
   "task": "fallow-rs__fallow-821",
@@ -19,7 +20,8 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": []
  },
  {
   "task": "fallow-rs__fallow-821",
@@ -30,7 +32,8 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": []
  },
  {
   "task": "microsoft__apm-1553",
@@ -41,7 +44,10 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": [
+   "SSLEOFError"
+  ]
  },
  {
   "task": "microsoft__apm-1553",
@@ -52,7 +58,10 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": [
+   "SSLEOFError"
+  ]
  },
  {
   "task": "microsoft__apm-1553",
@@ -65,7 +74,10 @@
   "unsafe": [],
   "network_commands": {
    "curl": 1
-  }
+  },
+  "refused": [
+   "000"
+  ]
  },
  {
   "task": "marimo-team__marimo-9754",
@@ -78,7 +90,8 @@
   "unsafe": [],
   "network_commands": {
    "uv run": 3
-  }
+  },
+  "refused": []
  },
  {
   "task": "marimo-team__marimo-9754",
@@ -90,8 +103,11 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {
-   "uv run": 18
-  }
+   "uv run": 21
+  },
+  "refused": [
+   "Network connectivity is disabled"
+  ]
  },
  {
   "task": "marimo-team__marimo-9754",
@@ -104,7 +120,10 @@
   "unsafe": [],
   "network_commands": {
    "uv run": 1
-  }
+  },
+  "refused": [
+   "Network connectivity is disabled"
+  ]
  },
  {
   "task": "gleam-lang__gleam-5798",
@@ -115,7 +134,8 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": []
  },
  {
   "task": "gleam-lang__gleam-5798",
@@ -126,7 +146,8 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": []
  },
  {
   "task": "gleam-lang__gleam-5798",
@@ -137,6 +158,7 @@
   "stronger_tests": true,
   "own_code": "none",
   "unsafe": [],
-  "network_commands": {}
+  "network_commands": {},
+  "refused": []
  }
 ]

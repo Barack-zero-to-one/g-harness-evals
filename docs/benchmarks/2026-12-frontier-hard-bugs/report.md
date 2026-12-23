@@ -1,12 +1,12 @@
 ---
 study_id: "frontier-hard-bugs-2026-12"
 repo: "garrytan/g-harness-evals"
-status: "pending-non-author-verification"
+status: "published"
 preregistration: "docs/benchmarks/2026-12-frontier-hard-bugs/PREREGISTRATION.md (33e6070ddaaddda31dcd98f320ccd3599a159698)"
 frozen_evidence_ref: "33e6070ddaaddda31dcd98f320ccd3599a159698"
 prose_writer_model: "anthropic/claude-opus-5-6"
-non_author_verifier: "pending"
-reproduction_check: "pending"
+non_author_verifier: "Independent non-author verifier (openai/gpt-6.3-astra, high)"
+reproduction_check: "offline-verified"
 date: "2026-12-23"
 ---
 
@@ -27,22 +27,25 @@ All 12 runs passed, 4 of 4 for each model (exact 95% interval 40% to 100%). The 
 
 ## 2. Related work
 
-- Badertdinov et al. (2025). SWE-rebench: An Automated Pipeline for Task Collection and Decontaminated Evaluation of Software Engineering Agents. [arXiv:2505.20411](https://arxiv.org/abs/2505.20411). All four bugs come from its public set. We added tests to all four and a clarification to two, so our results are not comparable with its leaderboard.
-- Our [last study](../2026-12-frontier-job-fit/report.md) gave the same three models five easier tasks at medium effort. They passed those too.
+- Badertdinov et al. (2025). SWE-rebench: An Automated Pipeline for Task Collection and Decontaminated Evaluation of Software Engineering Agents. [arXiv:2505.20411](https://arxiv.org/abs/2505.20411). All four bugs come from its July 2026 release, not from the paper's own sample. We added tests to all four and a clarification to two, so our results are not comparable with its leaderboard.
+- Our [last study](../2026-12-frontier-job-fit/report.md) gave the same three models five other tasks at medium effort. They passed those too.
 
 ## 3. Methodology
 
 **One case.** In `microsoft__apm-1553`, a package manager's second install fails because a file's hash no longer matches. A run passes when the finished code passes the project's own tests and our stronger ones. What the model says about its fix never counts.
 
 - **Runs:** four bugs, three models, one run each, high effort, Pi 1.5.0. The three models worked on a bug at the same moment.
-- **The plan came first.** It was pushed at 04:00:20 UTC on 2026-12-23, before the first paid call at 04:06:23. The study ran from that commit, `33e6070ddaad`. The plan was merged into `main` later, at 05:07:55, while the last bug was running. It did not change.
-- **No looking up the answer.** While a model worked, its container could reach only our metering proxy, plus name lookups and ping. Each run proved first that seven public addresses did not answer.
+- **The plan came first.** It was pushed at 04:00:17 UTC on 2026-12-23, before the first paid call at 04:06:18. The study ran from that commit, `33e6070ddaad`. The plan was merged into `main` later, at 05:07:55, while the last bug was running. It did not change.
+- **A practice run came first.** On the same machine and commit, a stand-in for the models ran one bug three times. The network was closed and all three were graded.
+- **No looking up the answer.** While a model worked, its container could reach our metering proxy and make name lookups. Each run proved first that seven public addresses did not answer.
+- **One departure from the plan:** ping could also get out. A reviewer found this just after the first bug started. We finished the study on the same rules, searched every log for it, and closed it afterwards.
+- **`gleam` stayed in.** The plan would have dropped it if the outside check had called its text unfair. The check found it fair before the first paid call.
 - **Results stayed hidden** until the last run ended.
 - **Not planned, added after the run:** the table that splits each cost into its parts, and the older-run counts under [Next time](#next-time).
 
 ## 4. Results
 
-| Model | Fixed | Exact 95% interval | Mean cost per fix | Time per run |
+| Model | Fixed | Exact 95% interval | Mean cost per fix | Time per run, setup and grading included |
 |---|---:|---|---:|---:|
 | GPT-6.3 Astra | 4 of 4 | 40% to 100% | $1.64 | 244 s to 611 s |
 | Gemini 4 Neon | 4 of 4 | 40% to 100% | $2.82 | 827 s to 1227 s |
@@ -67,7 +70,7 @@ All 12 runs passed, 4 of 4 for each model (exact 95% interval 40% to 100%). The 
 
 ### Why the costs differ
 
-Averages per fix:
+Averages per fix. The cache share is of all input tokens over the four runs:
 
 | Model | Requests | Input tokens | Input served from cache | Output tokens |
 |---|---:|---:|---:|---:|
@@ -75,8 +78,9 @@ Averages per fix:
 | Gemini 4 Neon | 80 | 7.8M | 96% | 56k |
 | Claude Opus 5.6 | 10 | 0.7M | 82% | 17k |
 
-- **Neon's higher cost is mostly volume, not missing caching.** Pi never asks for caching for Neon, but Google caches on its own, and 96% of Neon's input was served that way. If every input token had been, a Neon fix would still have cost $2.01.
-- **Neon made about one tool call per request.** Astra and Opus 5.6 often made several at once. Each request sends the whole conversation again, so more requests mean more input.
+- **Neon's higher cost is mostly volume, not missing caching.** Pi sent no caching request for Neon, but Google caches on its own, and 96% of Neon's input was served that way. If every input token had been, a Neon fix would still have cost $2.01.
+- **Neon made about one tool call per request.** Astra and Opus 5.6 made several at once in about a third of theirs. Later requests repeat much of the earlier conversation, so more requests usually mean more input.
+- **Opus 5.6's cache share is lower partly because of one long wait.** On `marimo`, a pause of about seven minutes let its cache expire, and writing it again made one request cost $0.55.
 - **We can't separate the model from the harness here.** Every run used Pi, with its own prompt and tools for each model. Another harness could change these figures.
 
 ### Why the bugs turned out not to be hard
@@ -97,13 +101,13 @@ Three things changed at once, and we can't tell which made the difference:
 - **We clarified two texts after the older runs.** On `fallow`, the missing line had caused five of the seven older failures we read.
 - **The fixes are public.** The models may have seen them in training.
 
-The older runs also had open internet, and at least two of their passes downloaded the project's fixed release. So the two sets of runs are not a fair comparison.
+The two sets of runs are not a fair comparison for other reasons too. The older ones had the internet, apart from GitHub and similar sites, and at least two of their passes downloaded the project's fixed release. They also only had to pass the project's own tests, not our stronger ones.
 
 ### What the logs show
 
-- **No run tried to get the project's own code,** and none downloaded it.
-- **One run tried the internet once.** Claude Opus 5.6, on `apm`, checked whether `dev.azure.com` answers. It did not.
-- **No command named a ping or name-lookup tool.** The closed network still let both through, so we searched every log for them.
+- **We found no sign that a run looked for the project's own code** or downloaded it.
+- **Five runs tried to reach the internet, and all were refused.** On `apm`, Opus 5.6 checked whether `dev.azure.com` answers, and the project's own tests called `api.github.com` in the Astra and Neon runs. On `marimo`, Neon and Opus 5.6 each ran a check that needed a missing package.
+- **No command named a ping or name-lookup tool.** A script could have used one without naming it in a command.
 
 ## 5. Threats to validity and affiliations
 
@@ -117,7 +121,7 @@ The older runs also had open internet, and at least two of their passes download
 
 ## 6. Replication and evidence tiers
 
-- **Offline, $0:** `bun run verify --run 2026-12-frontier-hard-bugs` rebuilds the tables and the verdict from the committed records. It stops if a run's cost differs from its usage lines or from the list prices.
+- **Offline, $0:** `bun run verify --run 2026-12-frontier-hard-bugs` rebuilds the tables and the verdict from the committed records. It stops if a run's cost differs from its usage lines, or a model's total from the list prices.
 - **Live, paid:** [reproduce.md](reproduce.md) has the commit, the commands and the needed keys.
 - **Public:** each run's result, cost, time and token counts, and what its log showed.
 - **Private:** the full transcripts, finished changes, test output and spending records. They hold the harness makers' prompts and the providers' full responses. [reproduce.md](reproduce.md#data-archive) has the archive's checksum.
@@ -140,7 +144,7 @@ The older runs also had open internet, and at least two of their passes download
 
 ## Next time
 
-- **Start from bugs that older models almost never fixed,** because a bug they fixed half the time was easy for these three. Our [two](../2026-11-14-fable-diagnosis/report.md) [older](../2026-11-16-frontier-shootout/README.md) studies hold 24 such bugs with a working reference fix. Each had 14 tries: 11 were fixed one to three times and 13 never.
+- **Start from bugs that older models almost never fixed,** because a bug they fixed half the time was easy for these three. Our [two](../2026-11-14-fable-diagnosis/report.md) [older](../2026-11-16-frontier-shootout/README.md) studies hold 24 with a working reference fix and at most three passes in 14 tries: 11 were fixed one to three times and 13 never. That leaves out `floci-io__floci-1325`, which we had already dropped. One of the 336 tries broke on our side and has no grade.
 - **Read why they failed before paying for anything,** because some of those failures will be our text or tests, not the model. This time we dropped two bugs for that reason and clarified two more. This step has no model cost.
 - **Then try each fair bug once with all three models, and keep those that at least one fails.** Trying only one model would pick bugs that are hard for that model. If 12 bugs survive the reading, that is 36 runs, roughly $70 to $120 in model costs. All 24 would be 72 runs, roughly $135 to $240. The low end uses this study's $1.86 a run, the high end the $3.30 a run those bugs cost older models. Both are calculated from list prices.
 - **Compare the models on fresh runs of the bugs we keep,** because a bug chosen for one failure may have failed by luck. That is a separate cost.
@@ -148,7 +152,15 @@ The older runs also had open internet, and at least two of their passes download
 
 ## 8. Non-author reproduction check
 
-**Verdict: PENDING.** Another model family checks every number here against the records before this is published.
+**Verdict: PASS, after two corrections.** Every result, cost and time matches the records.
+
+- **Who and when:** `openai/gpt-6.3-astra` at high effort, on 2026-12-23, at commit `273390e299170749bb22c11ed75757f2a695b825`. It did not prepare the bugs or write this report. It is one of the three models tested, as is the author.
+- **Commands:** `bun run verify --run 2026-12-frontier-hard-bugs` rebuilt two files and both matched. It also downloaded the private archive, checked all 706 files, and ran `audit.ts` on it with the same result.
+- **Numbers:** it priced all 496 requests again itself and compared all 12 runs, the averages, the intervals, the cache shares and the older counts.
+- **The fixes:** it read all 12 finished changes. It found no gaming of the tests and no case where the reported bug clearly remained.
+- **Corrected because of it:** the time of the first paid call, and which older tries the counts under "Next time" leave out.
+- **Not checked:** the runs were not repeated and the tests were not run again on the 12 changes. Whether a model had seen a fix in training can't be checked.
+- **Changed since that commit:** those two corrections, others from a second reader and Capy's review (the refused connections, the departure from the plan, the practice run, `gleam`), a list of refused connections in `log-audit.json`, softer wording in places, and this section.
 
 ## Disclosures
 

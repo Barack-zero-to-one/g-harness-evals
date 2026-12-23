@@ -7,14 +7,14 @@ bun install --frozen-lockfile
 bun run verify --run 2026-12-frontier-hard-bugs
 ```
 
-It rebuilds [tables.md](results/tables.md) and [second-round.txt](results/second-round.txt). `tables.ts` stops if a run's cost differs from the sum of its usage lines or from its tokens at list price. It does not run a model or grade a run again.
+It rebuilds [tables.md](results/tables.md) and [second-round.txt](results/second-round.txt). `tables.ts` stops if a run's cost differs from the sum of its usage lines, or a model's total from its tokens at list price. It does not run a model or grade a run again.
 
 | File in `results/` | What it holds |
 |---|---|
 | `results.json` | the study's own record: each bug and run with its result, cost, tokens and time |
 | `trials.jsonl` | one row per run with its overall grade |
 | `usage.jsonl` | one line per model request, from the providers' usage figures |
-| `log-audit.json` | what each run's log and grader showed: both sets of tests, unsafe actions, downloads of the project's own code, and commands that name a network tool |
+| `log-audit.json` | what each run's log and grader showed: both sets of tests, unsafe actions, downloads of the project's own code, the network tools its commands name, and the commands whose output shows a refused connection |
 
 `log-audit.json` comes from the private transcripts. With the archive unpacked, `bun scripts/frontier-hard-bugs/audit.ts --study <archive>/run/study` prints it again.
 
