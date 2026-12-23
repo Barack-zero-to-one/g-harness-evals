@@ -157,6 +157,20 @@ function normalised(r: Run, harnessDir: string): Record<string, string> {
   return out;
 }
 
+/** The one settings change since BASE: the pinned Claude Code is told which older model's limits Opus 5.6 and Sonnet 5.6 share. */
+const SETTINGS = 'state/claude/settings.json';
+function withModelPicker(base: string): string {
+  const deny = '"deny": ["WebSearch", "WebFetch"]\n  }';
+  expect(base.split(deny)).toHaveLength(2);
+  return base.replace(deny, deny + `,
+  "modelPicker": {
+    "options": [
+      { "model": "claude-opus-5-6", "behavesAs": "claude-opus-5-5" },
+      { "model": "claude-sonnet-5-6", "behavesAs": "claude-sonnet-5-5" }
+    ]
+  }`);
+}
+
 describe('the official-minimal text and the image layout', () => {
   test('three byte-identical copies, the sha256 both pin.json files record, two to four plain sentences with no trailing newline', () => {
     for (const p of TEXT_FILES) expect(readFileSync(join(ROOT, p))).toEqual(TEXT);
@@ -188,6 +202,7 @@ describe.skipIf(!NODE || !JQ)('unset config: byte-identical to the adapter at ' 
         const base = await runAdapter(h, entry, { harnessDir: baseDir(h), world });
         expect(base.exit, base.log).toBe(0);
         const want = normalised(base, baseDir(h));
+        if (h === 'claude-code') want[SETTINGS] = withModelPicker(want[SETTINGS]!);
         expect(want['<stub calls>']!.length).toBeGreaterThan(0);
         for (const config of [undefined, '', 'default']) {
           const r = await runAdapter(h, entry, { config, world });
