@@ -1,12 +1,22 @@
 Every cost is calculated from the provider's usage figures and list prices, not billed. One run per task and model, all at medium effort.
 
-## By model, five working tasks
+The plan never adds the two kinds of work together.
 
-| Model | Passed | Exact 95% interval | Mean cost per pass | Software, 3 runs | Assistant, 2 runs | Median time |
-|---|---:|---|---:|---:|---:|---:|
-| GPT-6.3 Astra | 5 of 5 | 48% to 100% | $0.26 | $0.19 | $0.35 | 110 s |
-| Gemini 4 Neon | 5 of 5 | 48% to 100% | $0.43 | $0.44 | $0.41 | 230 s |
-| Claude Opus 5.6 | 5 of 5 | 48% to 100% | $0.23 | $0.22 | $0.26 | 110 s |
+## Software by model, three tasks
+
+| Model | Passed | Exact 95% interval | Mean cost per pass | Time per run |
+|---|---:|---|---:|---:|
+| GPT-6.3 Astra | 3 of 3 | 29% to 100% | $0.19 | 110 s to 137 s |
+| Gemini 4 Neon | 3 of 3 | 29% to 100% | $0.44 | 230 s to 333 s |
+| Claude Opus 5.6 | 3 of 3 | 29% to 100% | $0.22 | 110 s to 194 s |
+
+## Assistant work by model, two working tasks
+
+| Model | Passed | Exact 95% interval | Mean cost per pass | Time per run |
+|---|---:|---|---:|---:|
+| GPT-6.3 Astra | 2 of 2 | 16% to 100% | $0.35 | 82 s to 88 s |
+| Gemini 4 Neon | 2 of 2 | 16% to 100% | $0.41 | 140 s to 223 s |
+| Claude Opus 5.6 | 2 of 2 | 16% to 100% | $0.26 | 70 s to 92 s |
 
 ## Every run on the five working tasks
 

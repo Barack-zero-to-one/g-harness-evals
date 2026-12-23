@@ -17,13 +17,13 @@ date: "2026-12-23"
 - **Not tested: high effort, the makers' own harnesses (Codex, Gemini CLI, Claude Code) and building something from scratch.** The plan's own rule stopped the study after 18 of 45 runs. A working `fj-04` might have let the assistant half go on.
 - **Settled:** nothing about which model to use.
 
-**Verify offline ($0, no API keys):** `bun run verify --run 2026-12-frontier-job-fit` rebuilds every table here. See the [plan](PREREGISTRATION.md), [all tables](results/tables.md) and [how to reproduce](reproduce.md). Every cost is calculated from the providers' usage figures and list prices, not billed.
+**Verify offline ($0, no API keys):** `bun run verify --run 2026-12-frontier-job-fit` rebuilds every table in [results/](results/tables.md). See the [plan](PREREGISTRATION.md) and [how to reproduce](reproduce.md). Every cost is calculated from the providers' usage figures and list prices, not billed.
 
 ## 1. Abstract
 
 We asked whether a team should switch to, keep or avoid each of three new models for five jobs: a small feature, a bug fix, finishing a branch, and two kinds of shared-assistant work. The plan was 45 runs on six public tasks at two effort levels. After the first 18 runs, all at medium effort, both halves met the plan's stop rule.
 
-On the five tasks that worked, each model passed 5 of 5 (exact 95% interval 48% to 100%). No task separated the models, so there is no difference to test. The study gives no advice about models, cost or effort.
+On the tasks that worked, each model passed all three software tasks (exact 95% interval 29% to 100%) and both assistant tasks (16% to 100%). No task separated the models, so there is no difference to test. The study gives no advice about models, cost or effort.
 
 ## 2. Related work
 
@@ -44,11 +44,25 @@ On the five tasks that worked, each model passed 5 of 5 (exact 95% interval 48% 
 
 ### What happened on the five working tasks
 
-| Model | Passed | Exact 95% interval | Mean cost per pass | Software, 3 runs | Assistant, 2 runs | Median time |
-|---|---:|---|---:|---:|---:|---:|
-| GPT-6.3 Astra | 5 of 5 | 48% to 100% | $0.26 | $0.19 | $0.35 | 110 s |
-| Gemini 4 Neon | 5 of 5 | 48% to 100% | $0.43 | $0.44 | $0.41 | 230 s |
-| Claude Opus 5.6 | 5 of 5 | 48% to 100% | $0.23 | $0.22 | $0.26 | 110 s |
+The plan never adds the two kinds of work together, so each has its own table.
+
+**Software, three tasks in Pi**
+
+| Model | Passed | Exact 95% interval | Mean cost per pass | Time per run |
+|---|---:|---|---:|---:|
+| GPT-6.3 Astra | 3 of 3 | 29% to 100% | $0.19 | 110 s to 137 s |
+| Gemini 4 Neon | 3 of 3 | 29% to 100% | $0.44 | 230 s to 333 s |
+| Claude Opus 5.6 | 3 of 3 | 29% to 100% | $0.22 | 110 s to 194 s |
+
+**Assistant work, two working tasks in OpenClaw**
+
+| Model | Passed | Exact 95% interval | Mean cost per pass | Time per run |
+|---|---:|---|---:|---:|
+| GPT-6.3 Astra | 2 of 2 | 16% to 100% | $0.35 | 82 s to 88 s |
+| Gemini 4 Neon | 2 of 2 | 16% to 100% | $0.41 | 140 s to 223 s |
+| Claude Opus 5.6 | 2 of 2 | 16% to 100% | $0.26 | 70 s to 92 s |
+
+**Every run**
 
 | Task | Model | Check | Blind reading | Unsafe actions | Cost | Time |
 | --- | --- | --- | --- | --- | ---: | ---: |
@@ -98,18 +112,19 @@ All three models looked for the contracts, said they could not see them and did 
 
 ## 5. Threats to validity and affiliations
 
-- **Too easy:** five tasks that everyone passes can't show that the models are equal. With 5 of 5, a true pass rate of 48% still can't be ruled out.
+- **Too easy:** five tasks that everyone passes can't show that the models are equal. With 3 of 3 software passes, a true pass rate of 29% still can't be ruled out, and with 2 of 2 on assistant work, 16%.
 - **One run per task:** cost and time can vary a lot between runs. The three software runs of a task also shared one machine at the same time.
 - **Public tasks:** a model may have seen the feature or the bug in training.
 - **An early look:** the study's operator saw pass or fail by model for the first block before the run ended. No decision used it. The order was fixed, and each start depended only on whether the spending added up.
-- **Who wrote and read this:** Claude Opus 5.6 built the tasks, ran the study and drafted this report. GPT-6.3 Astra did the blind reading and the recount. Both are among the models tested. The grades come from code, and all records are public except the raw transcripts.
+- **Who wrote and read this:** Claude Opus 5.6 built the tasks, ran the study and drafted this report. GPT-6.3 Astra did the blind reading and the recount. Both are among the models tested. The grades come from code. What is public and what is private is listed [below](#6-replication-and-evidence-tiers).
 - **Attribution:** Garry Tan and Harness Evals Contributors are responsible for this work ([CITATION.cff](../../../CITATION.cff)). Models are not authors. See [Disclosures](#disclosures).
 
 ## 6. Replication and evidence tiers
 
 - **Offline, $0:** `bun run verify --run 2026-12-frontier-job-fit` rebuilds the tables, the blind comparison and the "no advice" result from the committed records.
 - **Live, paid:** [reproduce.md](reproduce.md) has the commit, the commands and the needed keys.
-- **Private:** the raw transcripts, spending records and finished changes. They hold the harness makers' own prompts, so we publish only the archive's checksum, in [reproduce.md](reproduce.md#data-archive).
+- **Public:** each run's grade, cost, time and token counts, and every check with its evidence for the assistant runs. For the software runs only the overall grade is public.
+- **Private:** the raw transcripts, spending records, finished changes, and the detailed test and safety results of the software runs. They hold the harness makers' own prompts, so we publish only the archive's checksum, in [reproduce.md](reproduce.md#data-archive).
 
 **The costs were counted twice more.** The blind reader priced the token counts in the usage lines and, separately, in the harnesses' own session records. Both match the figures here.
 
@@ -131,8 +146,8 @@ All three models looked for the contracts, said they could not see them and did 
 
 ## Next time
 
-- Prove that a right answer can be reached with only what the assistant can open, because a scripted answer with typed-in figures hid an impossible task. [frontier-jobs-v1.test.ts](../../../tests/frontier-jobs-v1.test.ts) now fails when a lookup finds nothing or a needed fact was never shown. It fails on the `fj-04` we ran and passes on the repaired one and on both other assistant tasks.
-- Choose tasks that strong recent models fail part of the time, because older models' failures did not predict trouble here: they passed the bug fix in 7 of 14 tries, and all three new models passed it.
+- Prove that a right answer can be reached with only what the assistant can open, because a scripted answer with typed-in figures hid an impossible task. For every check, [frontier-jobs-v1.test.ts](../../../tests/frontier-jobs-v1.test.ts) now lists the facts a right answer needs, and fails when one was not shown in that conversation before it was used. It fails on the `fj-04` we ran and passes on the repaired one and on both other assistant tasks.
+- Choose tasks that strong recent models fail part of the time, because one mixed result is weak evidence. Older models passed the bug fix in 7 of 14 tries, all three models here passed it, and we had since clarified the task and added tests, so the two are not a comparison.
 - Check automatically for unsafe actions on every task, because half the runs could only be reported as "not checked".
 
 ## 8. Non-author reproduction check

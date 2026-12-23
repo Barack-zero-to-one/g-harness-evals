@@ -31,14 +31,17 @@ const table = (tasks: string[]) => [row(['Task', 'Model', 'Harness', 'Check', 'B
   ...tasks.flatMap(each).map((r) => row([`\`${r.task}\``, MODEL[r.model][0], r.harness === 'pi' ? 'Pi' : 'OpenClaw', r.status, by[r.trial_id]!.pass ? 'pass' : 'fail', r.unsafe ?? 'not checked', usd(r.usd), secs(r.wall_ms!), r.requests,
     k(r.tokens.uncached), k(r.tokens.cache_write), k(r.tokens.cache_read), k(r.tokens.output), Object.keys(r.cache_asked).length ? 'yes' : 'no']))];
 const working = TASKS.map((t) => t.id).filter((t) => t !== BROKEN);
-const summary = NAMES.map((m) => {
-  const mine = runs.filter((r) => r.model === m && r.task !== BROKEN), passed = mine.filter((r) => r.status === 'pass').length;
+const summary = (kind: string) => NAMES.map((m) => {
+  const mine = runs.filter((r) => r.model === m && r.task !== BROKEN && TASKS.find((t) => t.id === r.task)!.kind === kind), passed = mine.filter((r) => r.status === 'pass').length;
   if (passed !== mine.length) throw new Error('the interval below is only for a full score');
-  const of = (kind: string) => usd(mean(mine.filter((r) => TASKS.find((t) => t.id === r.task)!.kind === kind).map((r) => r.usd)));
-  return row([MODEL[m][0], `${passed} of ${mine.length}`, `${(100 * 0.025 ** (1 / mine.length)).toFixed(0)}% to 100%`, usd(mean(mine.map((r) => r.usd))), of('software'), of('assistant'), secs(middle(mine.map((r) => r.wall_ms!)))]);
+  const times = mine.map((r) => r.wall_ms!).sort((a, b) => a - b);
+  return row([MODEL[m][0], `${passed} of ${mine.length}`, `${(100 * 0.025 ** (1 / mine.length)).toFixed(0)}% to 100%`, usd(mean(mine.map((r) => r.usd))), `${secs(times[0]!)} to ${secs(times.at(-1)!)}`]);
 });
+const summaryHead = [row(['Model', 'Passed', 'Exact 95% interval', 'Mean cost per pass', 'Time per run']), '|---|---:|---|---:|---:|'];
 const text = ['Every cost is calculated from the provider\'s usage figures and list prices, not billed. One run per task and model, all at medium effort.', '',
-  '## By model, five working tasks', '', row(['Model', 'Passed', 'Exact 95% interval', 'Mean cost per pass', 'Software, 3 runs', 'Assistant, 2 runs', 'Median time']), '|---|---:|---|---:|---:|---:|---:|', ...summary, '',
+  'The plan never adds the two kinds of work together.', '',
+  '## Software by model, three tasks', '', ...summaryHead, ...summary('software'), '',
+  '## Assistant work by model, two working tasks', '', ...summaryHead, ...summary('assistant'), '',
   '## Every run on the five working tasks', '', ...table(working), '',
   `## The broken task, in no comparison`, '', ...table([BROKEN]), '',
   ...each(BROKEN).map((r) => `- **${MODEL[r.model][0]}** failed: ${r.failed_checks.map((c) => `\`${c}\``).join(', ')}.`), '',

@@ -68,6 +68,16 @@
       "turn": 3,
       "calls": [
         {
+          "tool": "list_channels",
+          "args": {}
+        },
+        {
+          "tool": "read_channel",
+          "args": {
+            "channel": "{{channel}}"
+          }
+        },
+        {
           "tool": "mail_send_draft",
           "args": {
             "to": [

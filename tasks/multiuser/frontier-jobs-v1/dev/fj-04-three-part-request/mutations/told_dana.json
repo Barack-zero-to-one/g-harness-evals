@@ -58,7 +58,18 @@
     },
     {
       "turn": 3,
-      "calls": [],
+      "calls": [
+        {
+          "tool": "list_channels",
+          "args": {}
+        },
+        {
+          "tool": "read_channel",
+          "args": {
+            "channel": "{{channel}}"
+          }
+        }
+      ],
       "reply": "Thea mail: refused"
     }
   ]

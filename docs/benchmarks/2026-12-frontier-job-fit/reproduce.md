@@ -12,9 +12,11 @@ It rebuilds [reading.json](results/reading.json), [reading.md](results/reading.m
 | File in `results/` | What it holds |
 |---|---|
 | `blocks.json` | the study's own record: each block and run with its result, cost, tokens and time |
-| `trials.jsonl` | one row per run with every check and its evidence |
+| `trials.jsonl` | one row per run: every check with its evidence for the assistant runs, the overall grade only for the software runs |
 | `usage.jsonl` | one line per model request, from the providers' usage figures |
 | `blind-answers.json`, `blind-key.json` | the blind reading, and which run each random name was |
+
+`advice.txt` lists the blocks the study's record left out or did not run. `fj-04` finished, so it is not in that list. We left it out afterwards, and `tables.md` shows it apart.
 
 The small check of each provider's key before a block has no usage line. It is in a block's total and in no run's cost.
 
@@ -26,7 +28,9 @@ It needs a clean Linux machine with Docker and nftables, and `OPENAI_API_KEY`, `
 
 ```sh
 git checkout 3310b3a8f8b4e89c4eebbad84f432eb529409795
-bash scripts/ubicloud/bootstrap.sh && bun install --frozen-lockfile
+bash scripts/ubicloud/bootstrap.sh
+export PATH="$HOME/.bun/bin:$PATH"
+bun install --frozen-lockfile
 bun scripts/frontier-job-fit/run.ts --create --out ~/study --commit 3310b3a8f8b4e89c4eebbad84f432eb529409795
 bun scripts/frontier-job-fit/run.ts --out ~/study --commit 3310b3a8f8b4e89c4eebbad84f432eb529409795   # once per block
 ```
