@@ -142,28 +142,34 @@ test('every matrix leg has its outputs, and the checks job and ci-result read ex
 // Value: protects=only a newer push to the same pull request cancels a run: a push to main and the merge lane's own main
 // merge always finish, and a head that cannot be read is never cancelled; fails_when=main or a lane merge shares a pull
 // request's group, a run whose head the pull request has already moved past joins it (a late plan job would cancel the
-// newer run), a long job skips the group, a matrix leg's group drops its shard (legs of one run would cancel each other),
+// newer run), such a run goes on testing the replaced commit, or stops on a stale read of the head, a long job skips the group, a matrix leg's group drops its shard (legs of one run would cancel each other),
 // or a re-run attempt shares a group with the newest run or with another run's re-run; why_new=cancelling superseded runs (internal-task); seam=the plan step's script with a stub gh; no_claim=GitHub's
 // concurrency engine.
 describe('concurrency groups', () => {
   const ATTEMPT = "${{ github.run_attempt != '1' && format('-run-{0}-attempt-{1}', github.run_id, github.run_attempt) || '' }}";
   const plan = step('plan', 'Concurrency group').run!;
-  const ghStub = (reply: string | null, live: string | null) => {
+  const ghStub = (reply: string | null, live: string | null, order: string | null) => {
     const bin = temp('gh-stub-');
     const say = (v: string | null) => (v === null ? 'exit 1' : 'printf "%s\\n" ' + JSON.stringify(v));
-    writeFileSync(join(bin, 'gh'), '#!/bin/sh\ncase "$*" in\n  *pulls/*) ' + say(live) + ' ;;\n  *) ' + say(reply) + ' ;;\nesac\n', { mode: 0o755 });
+    writeFileSync(join(bin, 'gh'), '#!/bin/sh\ncase "$*" in\n  *pulls/*) ' + say(live) + ' ;;\n  *compare/*) ' + say(order) + ' ;;\n  *) ' + say(reply) + ' ;;\nesac\n', { mode: 0o755 });
     return bin + ':' + (process.env.PATH ?? '');
   };
-  const group = (env: Record<string, string>, reply: string | null, live: string | null = 'a'.repeat(40)) => runStep(plan, { REPO: 'garrytan/harness-evals', RUN_ID: '77', PR: '12', HEAD_SHA: 'a'.repeat(40), ...env }, ghStub(reply, live)).out.group;
-  test('a pull request head shares its pull request\'s group; main, the lane\'s main merge, an unreadable head and a superseded head get their own', () => {
+  const planned = (env: Record<string, string>, reply: string | null, live: string | null = 'a'.repeat(40), order: string | null = 'ahead') => runStep(plan, { REPO: 'garrytan/harness-evals', RUN_ID: '77', RUN_ATTEMPT: '1', PR: '12', HEAD_SHA: 'a'.repeat(40), ...env }, ghStub(reply, live, order));
+  const group = (...args: Parameters<typeof planned>) => planned(...args).out.group;
+  test('a pull request head shares its pull request\'s group; main, the lane\'s main merge and an unreadable head get their own', () => {
     expect(group({ EVENT: 'pull_request' }, '1 Fix the scorer')).toBe('ci-pr-12');
     expect(group({ EVENT: 'pull_request' }, '2 Merge branch main into fix')).toBe('ci-pr-12');
-    expect(group({ EVENT: 'pull_request' }, '2 Bring in the latest main')).toBe('ci-run-77');
+    expect(group({ EVENT: 'pull_request' }, '2 Bring in the latest main', 'b'.repeat(40))).toBe('ci-run-77');
     expect(group({ EVENT: 'pull_request' }, '2 Bring in the latest main [full tests]')).toBe('ci-run-77');
     expect(group({ EVENT: 'pull_request' }, null)).toBe('ci-run-77');
-    expect(group({ EVENT: 'pull_request' }, '1 Fix the scorer', 'b'.repeat(40))).toBe('ci-run-77');
     expect(group({ EVENT: 'pull_request' }, '1 Fix the scorer', null)).toBe('ci-run-77');
     expect(group({ EVENT: 'push', PR: '', HEAD_SHA: '' }, '1 anything')).toBe('ci-run-77');
+  });
+  test('a run whose commit a newer one replaced stops with a failure; a stale read, a rewritten branch, a failed read and a re-run go on in a group of their own', () => {
+    const old = (order: string | null, env: Record<string, string> = {}) => { const r = planned({ EVENT: 'pull_request', ...env }, '1 Fix the scorer', 'b'.repeat(40), order); return [r.status, r.out.group ?? null]; };
+    expect(old('ahead')).toEqual([1, null]);
+    for (const order of ['behind', 'diverged', null]) expect(old(order)).toEqual([0, 'ci-run-77']);
+    expect(old('ahead', { RUN_ATTEMPT: '2' })).toEqual([0, 'ci-run-77']);
   });
   test('every job that waits for plan uses its group, a leg\'s group names its shard, and the workflow has no other concurrency', () => {
     const planned = Object.entries(CI.jobs).filter(([, j]) => [j.needs ?? []].flat().includes('plan') && j.concurrency);

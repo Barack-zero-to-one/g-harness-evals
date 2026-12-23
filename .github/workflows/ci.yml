@@ -30,7 +30,8 @@
 # Cancelling superseded runs: the plan job names each run's concurrency group. A later push to the same pull request
 # cancels the earlier run's legs, except on a head that is the merge lane's own main merge ("Bring in the latest main",
 # scripts the lane runs from the Captain drive), whose run always finishes; a push to main gets a group of its own, so
-# nothing ever cancels it. The merge lane reads main's run after every merge.
+# nothing ever cancels it. A run that was still waiting for a machine when a newer commit replaced its own stops in its plan
+# job, and ci-result fails on that old commit only. The merge lane reads main's run after every merge.
 # Paid runs (live harness trials) are manual, run on a trusted pushed SHA with a reserved budget, and land receipts in the
 # repo. Actions are pinned to commit SHAs; Bun is pinned by bun-version.
 name: ci
@@ -99,6 +100,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
           GH_TOKEN: ${{ github.token }}
         run: |
           group="ci-run-$RUN_ID"
@@ -109,7 +111,14 @@ jobs:
               "2 Bring in the latest main"*) echo "the merge lane's main merge: this run always finishes" ;;
               *)
                 live=$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha) || live=""
-                if [ "$live" = "$HEAD_SHA" ]; then group="ci-pr-$PR"; else echo "the pull request's head is now ${live:-unreadable}, not $HEAD_SHA: this superseded run neither cancels a newer run nor is cancelled"; fi ;;
+                if [ "$live" = "$HEAD_SHA" ]; then
+                  group="ci-pr-$PR"
+                else
+                  order=""
+                  [ -z "$live" ] || [ "$RUN_ATTEMPT" != 1 ] || order=$(gh api "repos/$REPO/compare/$HEAD_SHA...$live" --jq .status) || order=""
+                  if [ "$order" = ahead ]; then echo "::notice title=Superseded::a newer commit, $live, replaced $HEAD_SHA on this pull request, so this run stops here"; exit 1; fi
+                  echo "the pull request's head is now ${live:-unreadable}, not $HEAD_SHA: this run neither cancels a newer run nor is cancelled"
+                fi ;;
             esac
           fi
           echo "group=$group" | tee -a "$GITHUB_OUTPUT"
