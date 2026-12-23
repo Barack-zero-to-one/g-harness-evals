@@ -2816,8 +2816,9 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
     if (!setsid) return;
     const d = makeTmp('wk-pgid-host-');
     const childPidFile = join(d, 'child.pid');
-    const childScript = 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)';
-    const parentScript = 'import subprocess, sys, time; p = subprocess.Popen([sys.executable, "-c", sys.argv[2]]); open(sys.argv[1], "w").write(str(p.pid)); time.sleep(60)';
+    // The child writes its own pid file, and only once it ignores SIGTERM, so the first group is never signalled too early.
+    const childScript = 'import os, signal, sys, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); open(sys.argv[1] + ".tmp", "w").write(str(os.getpid())); os.rename(sys.argv[1] + ".tmp", sys.argv[1]); time.sleep(60)';
+    const parentScript = 'import subprocess, sys, time; subprocess.Popen([sys.executable, "-c", sys.argv[2], sys.argv[1]]); time.sleep(60)';
     const proc = Bun.spawn([setsid, 'python3', '-c', parentScript, childPidFile, childScript], { stdout: 'ignore', stderr: 'ignore' });
     let childPid = 0;
     try {
@@ -2834,19 +2835,15 @@ describe('Wave 3 week_arms.py P0 fixes (embed coverage gate, GEMINI.md hygiene, 
       const latePidFile = join(d, 'late-child.pid');
       const lateProcs: Array<ReturnType<typeof Bun.spawn>> = [];
       let lateChildPid = 0;
-      const lateReady = (async () => {
-        await Bun.sleep(40);
+      try {
+        // The call has already taken its first snapshot when it returns its promise, so this group is always added mid-drain.
+        const shutdown = shutdownProcessGroups(procs, { ownGroupPids: tracked, graceMs: 250, killWaitMs: 1500 });
         const lp = Bun.spawn([setsid, 'python3', '-c', parentScript, latePidFile, childScript], { stdout: 'ignore', stderr: 'ignore' });
         lateProcs.push(lp);
         tracked.add(lp.pid);
         procs.push(lp);
-        const ld = Date.now() + 2000;
-        while (Date.now() < ld && !existsSync(latePidFile) && lp.exitCode === null && (lp.signalCode ?? null) === null) await Bun.sleep(20);
+        const allDrained = await shutdown;
         if (existsSync(latePidFile)) lateChildPid = Number(readFileSync(latePidFile, 'utf8').trim());
-      })();
-      try {
-        const allDrained = await shutdownProcessGroups(procs, { ownGroupPids: tracked, graceMs: 250, killWaitMs: 1500 });
-        await lateReady;
         expect(allDrained).toBe(true);
         expect(lateProcs.length).toBe(1);
         expect(tracked.size).toBe(0);

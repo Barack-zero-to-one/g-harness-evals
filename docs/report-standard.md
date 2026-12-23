@@ -85,8 +85,8 @@ Normal automated and human code and documentation reviews remain in force. These
 - **Grading.** Grade world state and evaluator-owned event logs, not the agent's reply. Report any reply rubric separately. Keep termination, grade and effects distinct. Where a rubric requires a model, use a cross-family judge, swap presentation order and calibrate against a 3-family model panel before counted trials. Disclose shortfalls.
 - **Statistical evidence.** Show exact denominators, task-clustered bootstrap intervals, Holm family size and separating-task headroom (`runner/stats/headroom.ts`). A ceiling or floor is not a tie. Do not combine metrics into a composite or order overlapping estimates as ranks. Only the generator writes ranking tables, inside the markers in [rankings.md](rankings.md).
 - **Metering and privacy.** Route every model call through the metering proxy and ledger at committed list prices (`runner/pricing/`). Publish unit prices, formulas and costs per trial or solve, distinguishing deployment from evaluation-inclusive USD/solve. Keep run totals, `spend-internal.md` and `## Spend (internal)` sections out of the public repository (`scripts/public-safety/check.ts`). Never publish secrets, personal data, sealed task contents or unredacted traces.
-- **Decision line.** Every new `report.md` includes `- **Settled:** <decision or none>` for `bun runner/prereg/prereg.ts` ([methodology.md](methodology.md), item 16).
-- **Lessons.** Every `report.md` in a run folder dated `2026-11-16` or later requires a level-2 `## Next time` heading and at least one `- <change>, because <reason>.` bullet (`tests/report-next-time.test.ts`). Keep this unnumbered section separate from the eight research sections.
+- **Decision line.** Every new `report.md` includes `- **Settled:** <decision or none>` for `bun runner/prereg/prereg.ts` ([methodology.md](methodology.md), item 16); a missing line only warns.
+- **Lessons.** Every `report.md` in a run folder dated `2026-11-16` or later requires a level-2 `## Next time` heading and at least one `- <change>, because <reason>.` bullet (`tests/report-next-time.test.ts`). CI shows a warning when it is missing or incomplete and still passes, because it can be added after the merge. Keep this unnumbered section separate from the eight research sections.
 - **Audit and archive.** Record a cross-family [grader audit](grader-audit.md) for model grading, or `grader-audit.na.json` for deterministic or sealed verifiers. Archive raw data with `scripts/archive/raw.ts` and link the manifest in `reproduce.md` ([archive guide](raw-archive.md)).
 - **Keyless verification.** Provide `scripts/verify/runs/<folder>.json` for every reported run. `bun run verify --run <folder>` must print `MATCH` or a documented `KNOWN` ([verification guide](verify.md)).
 - **Style and disclosures.** Use short sentences and active verbs. Avoid internal shorthand and em dashes. Never stamp the current repository version in Markdown outside `CHANGELOG.md`. End each report with `## Disclosures`, reproducing the exact required lines for every tested or featured subject with a known affiliation. Never put them in YAML or under the title.
@@ -109,6 +109,10 @@ Complete this checklist in the PR description for each new study or report conve
 - [ ] An independent non-author completed Section 8 before merge, including commands, observed results, numbers, citations, caveats and deviations.
 
 ## Changelog
+
+### 2026-12-22: a missing `Settled` line or Next time section only warns
+
+Both can be added after a merge, so CI shows a warning and passes. The checks on numbers, verdict quotes and receipts still fail.
 
 ### 2026-12-14: adopt the eight-part Research-First Report Standard
 
