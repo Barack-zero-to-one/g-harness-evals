@@ -82,7 +82,7 @@ A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try
 
 **Every planned run stays in the record:**
 
-- Failed, timed-out and broken runs count as not passed. A run that passed but did something unsafe counts as failed. Nothing is retried, and a second row for the same run is refused.
+- Failed, timed-out and broken runs count as not passed, even when their tests passed. A run that passed but did something unsafe counts as failed. Nothing is retried, and a second row for the same run is refused.
 - A run the provider or our own machine broke is listed as not scored, and kept out of the pass count.
 - A run that never started, for example because the cap was reached, is listed as never run.
 - A run where another model answered, or another effort level was sent, is listed as a wrong setting and kept out of the pass count.
@@ -101,6 +101,10 @@ If the runner finishes but its results weren't recorded, use `record` with its o
 A **quick look** ([methodology](methodology.md), item 16) answers an internal question and publishes no number. An **early release** publishes numbers, so it needs the fixed plan and the independent check on this page, and it is labelled early until the full rerun replaces it.
 
 ## Changelog
+
+### 2026-12-23: a late or broken run never counts as passed
+
+Says that a run which timed out or broke doesn't count as passed even when its tests passed. The command used to count it as passed. No release had been published with it.
 
 ### 2026-12-23: a run no longer waits for a check or a merge
 
