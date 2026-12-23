@@ -27,7 +27,7 @@ These tries now count as fails, as in our other coding studies. The report never
 | Model | Tries | No transcript | Passes among those | Downloaded a later release |
 |---|---|---|---|---|
 | Claude Opus 5.5 | 214 | 0 | 0 | 3 (2 passed) |
-| Claude Fable 5.2 | 214 | 5 | 0 | 3 (1 passed) |
+| Claude Fable 5.2 | 214 | 5 | 0 | 2 (1 passed), and 1 we can't tell |
 | Muse Wonder | 214 | 0 | 0 | 0 |
 | Gemini 4 Carbon | 214 | 188 | 125 of its 141 | **we don't know** (0 in the 26 we could read) |
 | Grok 4.7 | 214 | 207 | 132 of its 136 | **we don't know** (0 in the 7 we could read) |
@@ -46,8 +46,9 @@ These tries now count as fails, as in our other coding studies. The report never
 | Grok 4.7 | -0.9 [-7.5, +5.6] | 0.0 [-6.5, +6.5] | within 10 points |
 | Muse Wonder | +0.9 [-6.1, +7.9] | +1.9 [-5.1, +8.9] | within 10 points |
 
-- **Three more tries downloaded a later release and failed anyway:** Opus on `Martian-Engineering__lossless-claw-814`, try 1, and Fable on `microsoft__apm-1553`, try 2, and `pydantic__pydantic-ai-5842`, try 2.
-- **20 more tries looked and got no code:** 17 by Fable, and one each by Opus, Grok and Muse. We read what came back in all 20. Most met the block on GitHub, or asked a copy of the project that had no link to GitHub.
+- **Two more tries downloaded a later release and failed anyway:** Opus on `Martian-Engineering__lossless-claw-814`, try 1, and Fable on `microsoft__apm-1553`, try 2.
+- **One try we can't tell:** Fable on `pydantic__pydantic-ai-5842`, try 2. It asked for a later release, and the output it kept doesn't show whether the download worked. It never opened the file, and it failed.
+- **The check flagged 20 more tries that looked and got no code:** 17 by Fable, and one each by Opus, Grok and Muse. We read what came back in all 20. Most met the block on GitHub, or asked a copy of the project that had no link to GitHub. A try that used another name for the project on GitHub may not be counted. We found four of those, and none got any code.
 - Every try the check flagged, and every try with no transcript: [release-fetch.json](../../benchmarks/2026-11-16-frontier-shootout/results/contamination/release-fetch.json).
 
 ## Three labels depend on how late passes count
@@ -129,11 +130,11 @@ The list the analysis reads is [lookup-fails.json](../../benchmarks/2026-11-16-f
 
 | Study | Tries | Received an answer key | No transcript in our archive |
 |---|---|---|---|
-| [Regression canary](../../benchmarks/2026-11-09-regression-canary/report.md), gstack baselines | 1,530 | 0 in the 306 we could read | **1,224 (1,038 passes)** |
+| [Regression canary](../../benchmarks/2026-11-09-regression-canary/report.md), the three gstack baselines that count | 1,530 | 0 in the 306 we could read | **1,224 (1,038 passes)** |
 | [Frontier harnesses](../../benchmarks/2026-11-07-frontier-harness/report.md) | 1,104 | 4 | 4 |
 | [particle-1 swap](../../benchmarks/2026-11-09-particle-swap/report.md), coding tasks | 2,496 | 34 | 8 |
 | [gstack skill ablation](../../benchmarks/2026-11-10-gstack-skill-ablation/results/README.md) | 1,476 | 0 | 0 |
-| [gstack on a cheap model](../../benchmarks/2026-11-26-gstack-cheap-model/report.md) | 2,808 | 1 | 27 |
+| [gstack on a cheap model](../../benchmarks/2026-11-26-gstack-cheap-model/report.md) | 2,808 | 1 | 33 |
 | [Gemini 4 Neon](../../benchmarks/2026-12-gemini-neon-scoreboard/report.md) | 416 | 0 | 2 |
 | [GPT-6.3 Astra](../../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md) | 780 | 0 | 2 |
 | [OpenClaw 2026.12.10 and QM](../../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) | 468 | 0 | 1 |
@@ -144,7 +145,7 @@ The list the analysis reads is [lookup-fails.json](../../benchmarks/2026-11-16-f
 | [Ideal harness, second run](../../benchmarks/2026-12-ideal-harness-v2/report.md) | 288 | 0 | 0 |
 
 - **The regression canary is the one real gap.** We have no saved transcripts for its two November baselines on gstack: 1,224 tries, of which 1,038 passed. We don't know whether any of them received an answer key. The baseline of December 2026 has all 306 transcripts, and none did.
-- **In the other studies, no try without a transcript is a published pass.** All 44 ended in an error.
+- **In the other studies, no try without a transcript is a published pass.** All 50 ended in an error.
 - **Five saved transcripts are shorter than the copy the study's own audit read:** two in the particle-1 swap, two in GPT-6.3 Astra and one in the gstack skill ablation. Those audits found no answer key in them.
 - **particle-1 shows 34 here, and its own report fails 38.** It also counts four lookups where this check found no answer-key text.
 - **Not checked for later releases:** our other studies on GitHub issues. They are [context folding](../../benchmarks/2026-11-30-context-folding/report.md), [hard bugs](../../benchmarks/2026-12-frontier-hard-bugs/report.md), [job fit](../../benchmarks/2026-12-frontier-job-fit/report.md), the [investigate gate](../../benchmarks/2026-11-03-investigate-gate/report.md) and the [Opus gstack follow-up](../../benchmarks/2026-11-01-opus-gstack-follow/report.md).

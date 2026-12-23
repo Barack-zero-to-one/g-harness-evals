@@ -18,6 +18,7 @@
    "no_transcript_passes": 0,
    "downloaded_later_release": 3,
    "downloaded_and_passed": 2,
+   "uncertain": 0,
    "looked_and_got_no_code": 1
   },
   {
@@ -27,8 +28,9 @@
    "passes": 144,
    "no_transcript": 5,
    "no_transcript_passes": 0,
-   "downloaded_later_release": 3,
+   "downloaded_later_release": 2,
    "downloaded_and_passed": 1,
+   "uncertain": 1,
    "looked_and_got_no_code": 17
   },
   {
@@ -40,6 +42,7 @@
    "no_transcript_passes": 125,
    "downloaded_later_release": 0,
    "downloaded_and_passed": 0,
+   "uncertain": 0,
    "looked_and_got_no_code": 0
   },
   {
@@ -51,6 +54,7 @@
    "no_transcript_passes": 132,
    "downloaded_later_release": 0,
    "downloaded_and_passed": 0,
+   "uncertain": 0,
    "looked_and_got_no_code": 1
   },
   {
@@ -62,6 +66,7 @@
    "no_transcript_passes": 0,
    "downloaded_later_release": 0,
    "downloaded_and_passed": 0,
+   "uncertain": 0,
    "looked_and_got_no_code": 1
   }
  ],
@@ -332,7 +337,7 @@
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a2",
    "model": "Claude Fable 5.2",
    "grade": "fail",
-   "result": "downloaded",
+   "result": "uncertain",
    "hits": [
     {
      "route": "pip download",
@@ -341,7 +346,7 @@
      "identity": "pydantic-ai-slim"
     }
    ],
-   "read_by_hand": "The check says unclear, because the output shows only a notice from pip and no error. We count it as a download. The try never opened the file."
+   "read_by_hand": "The output the try kept shows only a notice from pip, so we can't tell whether the download worked. The try never opened the file."
   },
   {
    "trial_id": "frontier-shootout-2026-11/swe-fable-pi/microsoft__apm-1553/a2",
