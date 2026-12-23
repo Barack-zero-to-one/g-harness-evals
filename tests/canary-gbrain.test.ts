@@ -73,6 +73,9 @@ describe('specs', () => {
     expect(t2.specs.prev!.cells.map((c) => c.id)).toEqual([cellId('prev', 'opus'), cellId('prev', 'sol'), cellId('prev', 'particle')]);
     expect(t2.specs.new!.cells.map((c) => c.id)).toEqual([cellId('new', 'sol'), cellId('new', 'particle'), cellId('new', 'opus')]);
     expect(t2.specs.new!.cells.find((c) => c.id === cellId('new', 'opus'))!.tasks).toEqual(rotateHalf(tierTasks(TASKS, 'opus', 'T2')));
+    const astra = render({ tier: 'T2', attempts: 3, models: ['astra'], tasks: { ...TASKS, models: { ...TASKS.models, astra: TASKS.models.sol } } });
+    expect(astra.specs.new!.cells).toHaveLength(1);
+    expect(astra.specs.new!.cells[0]).toMatchObject({ id: 'canary-new-codex-astra', harness: 'codex', model: 'openai:gpt-6.3-astra' });
     expect(armModels(['opus', 'sol'], 'new', 'T1')).toEqual(['opus', 'sol']);
     expect(armModels(['opus', 'sol'], 'new', 'T2')).toEqual(['opus', 'sol']);
     expect(armModels(['opus'], 'new', 'T3')).toEqual(['opus']);
@@ -80,12 +83,12 @@ describe('specs', () => {
     expect(t3.specs.prev!.cells[0]!.tasks).toEqual(tierTasks(TASKS, 'opus', 'T3'));
     expect(t3.specs.new!.cells[0]!.tasks).toEqual(rotateHalf(tierTasks(TASKS, 'opus', 'T3')));
   });
-  test('a release cell is h2h\'s claude-code-opus-gbrain-mu-v03-dev2 cell and a plain cell its no-brain cell, but for id, repetitions, tasks and log_sections', () => {
+  test('a release cell is h2h\'s claude-code-opus-gbrain-mu-v03-dev2 cell and a plain cell its no-brain cell, but for model, id, repetitions, tasks and log_sections', () => {
     const pick = (c: Prereg['cells'][number]) => ({ harness: c.harness, model: c.model, slice: c.slice, split: c.split, task_set: c.task_set, ceiling: c.ceiling, network: c.network, gbrain: c.gbrain, preamble: c.preamble });
     const gb = h2h.cells.find((c) => c.id === 'claude-code-opus-gbrain-mu-v03-dev2')!;
     const none = h2h.cells.find((c) => c.id === 'claude-code-opus-none-mu-v03-dev2')!;
-    expect(pick(specs.prev!.cells.find((c) => c.id === cellId('prev', 'opus'))!)).toEqual(pick(gb));
-    expect(pick(specs.plain!.cells.find((c) => c.id === cellId('plain', 'opus'))!)).toEqual(pick(none));
+    expect(pick(specs.prev!.cells.find((c) => c.id === cellId('prev', 'opus'))!)).toEqual({ ...pick(gb), model: 'anthropic:claude-opus-5-6' });
+    expect(pick(specs.plain!.cells.find((c) => c.id === cellId('plain', 'opus'))!)).toEqual({ ...pick(none), model: 'anthropic:claude-opus-5-6' });
     expect(gb.gbrain).toEqual({ ...GBRAIN_BLOCK });
     expect(gb.preamble).toBe(GBRAIN_PREAMBLE);
     expect(h2h.wall_clock_s).toEqual(specs.plain!.wall_clock_s);

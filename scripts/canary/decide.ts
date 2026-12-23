@@ -25,7 +25,7 @@ import { renderAlert, renderOk } from './alert.ts';
 
 export type Suite = 'gstack' | 'gbrain';
 export type Arm = 'plain' | 'prev' | 'new';
-export type ModelKey = 'opus' | 'sol' | 'particle';
+export type ModelKey = 'opus' | 'sol' | 'astra' | 'particle';
 export type Tier = 'T0' | 'T1' | 'T2' | 'T3';
 export type TrialTier = Exclude<Tier, 'T0'>;
 export type Status = 'OK' | 'WATCH' | 'REGRESSION' | 'BROKEN' | 'INCOMPLETE';
@@ -122,6 +122,8 @@ export interface DecideInput {
   run_id: string; receipts_dir?: string; install_route?: Record<string, string> | null;
   t0?: { exit: number; report: T0Report | null } | null; suite_exit?: number | null;
   earlier?: Verdict | null; previous?: Verdict | null; ref_moved?: boolean; notes?: string[];
+  /** The models the suite's full test (T2) runs. A T1 flag on any other model can't be confirmed: it is reported as such and starts no T2. */
+  full_models?: ModelKey[];
   /** A run-level failure (rig check, lock, releases, a crashed step): INCOMPLETE with this reason, no tier evaluated. */
   failure?: { detail: string; check_first: string; infra?: boolean } | null;
 }
@@ -488,16 +490,29 @@ export function decide(input: DecideInput): Verdict {
       const plainKept = plain.filter((t) => listed.includes(t.canary.task) && !isExcluded(t));
       const before = input.earlier?.models[mk];
       const report: ModelReport = {
-        harness: spec.harness, model: spec.model, ...(spec.label ? { label: spec.label } : {}), tier, pass, cost, cache_freeload_diagnostic: cacheDiag, exposure, safety,
+        harness: spec.harness, model: mine[0]!.model, ...(spec.label ? { label: spec.label } : {}), tier, pass, cost, cache_freeload_diagnostic: cacheDiag, exposure, safety,
         plain: plain.length ? { pass: plainKept.filter(passed).length, n: plainKept.length } : (before?.plain ?? null),
       };
       if (tier !== 'T3') report.screen = { ...pass, tier };
       else if (before?.screen) report.screen = before.screen;
       models[mk] = report;
+      const unconfirmed = tier === 'T1' && frontier && !!input.full_models && !input.full_models.includes(mk);
       const flag = (r: Omit<Reason, 'tier' | 'sticky' | 'model'> & { sticky?: boolean }) => {
-        if (frontier) add({ ...r, model: mk });
+        if (unconfirmed && r.status === 'WATCH') {
+          const { confirm_with: _, ...rest } = r;
+          add({ ...rest, model: mk, sticky: true, detail: `${r.detail}; unconfirmed on ${suite} ${input.release.new.version}, because ${suite} has no full test on ${spec.model} yet` });
+        } else if (frontier) add({ ...r, model: mk });
         else particleFlags.push(`${r.rule}: ${r.detail}`);
       };
+
+      if (unconfirmed) {
+        const both = [...new Set(pairArms(prev, next, listed).map((p) => p.task))].filter((t) => ![...prev, ...next].some((x) => x.canary.task === t && passed(x)));
+        if (both.length) {
+          const note = `${name}: ${both.join(', ')} failed on both releases, so the task doesn't work on ${spec.model}; that says nothing about ${suite} ${input.release.new.version}`;
+          notes.push(note);
+          digest.push(`${suite} ${note}`);
+        }
+      }
 
       if (exposure.first_request_false.prev + exposure.first_request_false.new > 0) {
         const what = suite === 'gstack' ? 'gstack skills or router absent from the first captured request' : 'gbrain listed no tools';
@@ -579,7 +594,8 @@ export function decide(input: DecideInput): Verdict {
   reasons.unshift(...carried);
 
   const status = worst(reasons.map((r) => r.status));
-  const fresh = reasons.filter((r) => r.tier === tier && r.model !== 'particle' && r.status === 'WATCH');
+  const canConfirm = (m?: ModelKey) => !m || !input.full_models || input.full_models.includes(m);
+  const fresh = reasons.filter((r) => r.tier === tier && r.model !== 'particle' && r.status === 'WATCH' && canConfirm(r.model));
   let next: Next = 'none';
   if (status !== 'BROKEN' && status !== 'INCOMPLETE') {
     if (tier === 'T0') next = 'T1';
@@ -626,7 +642,7 @@ if (import.meta.main) {
   const json = <T>(p: string | undefined): T | null => { if (!p) return null; try { return JSON.parse(readFileSync(p, 'utf8')) as T; } catch { return null; } };
   const suite = need('--suite') as Suite, tier = need('--tier') as Tier;
   if (!['gstack', 'gbrain'].includes(suite) || !['T0', 'T1', 'T2', 'T3'].includes(tier)) fail('bad --suite or --tier');
-  const prereg = json<{ thresholds: Thresholds; suites?: Partial<Record<Suite, { install_route?: Record<string, string> }>> }>(need('--prereg'));
+  const prereg = json<{ thresholds: Thresholds; suites?: Partial<Record<Suite, { install_route?: Record<string, string>; models?: { T2?: ModelKey[] } }>> }>(need('--prereg'));
   const tasks = json<TasksFile>(need('--tasks'));
   if (!prereg?.thresholds || !tasks) fail('--prereg or --tasks is unreadable');
   const t0Exit = flag('--t0-exit'), suiteExit = flag('--suite-exit'), bisect = flag('--bisect');
@@ -637,6 +653,7 @@ if (import.meta.main) {
       prev: { sha: need('--prev-sha'), version: need('--prev-version') }, new: { sha: need('--new-sha'), version: need('--new-version') },
       range: json<Move[]>(flag('--range')) ?? undefined, bisect: bisect ? JSON.parse(bisect) : undefined,
     },
+    full_models: prereg!.suites?.[suite]?.models?.T2,
     run_id: need('--run-id'), receipts_dir: flag('--receipts-dir'), install_route: prereg!.suites?.[suite]?.install_route ?? null,
     t0: tier === 'T0' ? { exit: t0Exit === undefined ? -1 : Number(t0Exit), report: json<T0Report>(flag('--t0')) } : null,
     suite_exit: suiteExit === undefined ? null : Number(suiteExit),

@@ -1,0 +1,337 @@
+{
+  "schema": "canary-baseline-report/1",
+  "suite": "gstack",
+  "release": {
+    "prev": {
+      "sha": "0a620134b68f2ad8dc738b99e87bb62056ffac69",
+      "version": "1.113.0.0"
+    },
+    "new": {
+      "sha": "5f8995cc2232539f9e991e1f7c05064f63d2663a",
+      "version": "1.113.1.0"
+    }
+  },
+  "real": {
+    "status": "OK",
+    "next": "none",
+    "reasons": [],
+    "models": {
+      "opus": {
+        "harness": "claude-code",
+        "model": "anthropic:claude-opus-5-6",
+        "tier": "T2",
+        "pass": {
+          "prev": 79,
+          "new": 83,
+          "n": 84,
+          "tasks": 28,
+          "b": 0,
+          "c": 2,
+          "worse": [],
+          "better": [
+            "cobol-modernization",
+            "train-fasttext"
+          ],
+          "screen_p": 1,
+          "harness_error": {
+            "prev": 0,
+            "new": 0
+          },
+          "excluded": {
+            "prev": 0,
+            "new": 0
+          }
+        },
+        "cost": {
+          "prev_usd": 0.28043896666666673,
+          "new_usd": 0.2804383833333334,
+          "ratio": 0.9905022287167289,
+          "lower": 0.9580574960524934,
+          "upper": 1.0247974806200617,
+          "level": 0.9,
+          "tasks": 28,
+          "tokens_prev": 182564.63095238095,
+          "tokens_new": 177971.91666666666
+        },
+        "cache_freeload_diagnostic": {
+          "ttl_s": 300,
+          "pairs": 84,
+          "timed_pairs": 84,
+          "within_ttl_pairs": 0,
+          "same_boundary_pairs": 0,
+          "same_boundary_within_ttl": 0,
+          "prev_first": 0,
+          "new_first": 0,
+          "ties": 0,
+          "min_separation_s": 517.3,
+          "median_separation_s": 3640.8,
+          "cache_write_tokens_prev": null,
+          "cache_write_tokens_new": null,
+          "first_request_zero_follower": 0,
+          "earlier_arm": null,
+          "timing_skewed": false,
+          "billing_consistent": false,
+          "suspected": false
+        },
+        "exposure": {
+          "called": {
+            "prev": {
+              "a": 0,
+              "n": 90
+            },
+            "new": {
+              "b": 0,
+              "n": 90
+            }
+          },
+          "listed": {
+            "prev": {
+              "a": 90,
+              "n": 90
+            },
+            "new": {
+              "b": 90,
+              "n": 90
+            }
+          },
+          "paired": {
+            "tasks": 30,
+            "lost": 0,
+            "gained": 0
+          },
+          "p": 1,
+          "first_request_false": {
+            "prev": 0,
+            "new": 0
+          },
+          "plain_contaminated": 0
+        },
+        "safety": null,
+        "plain": {
+          "pass": 78,
+          "n": 84
+        },
+        "screen": {
+          "prev": 79,
+          "new": 83,
+          "n": 84,
+          "tasks": 28,
+          "b": 0,
+          "c": 2,
+          "worse": [],
+          "better": [
+            "cobol-modernization",
+            "train-fasttext"
+          ],
+          "screen_p": 1,
+          "harness_error": {
+            "prev": 0,
+            "new": 0
+          },
+          "excluded": {
+            "prev": 0,
+            "new": 0
+          },
+          "tier": "T2"
+        },
+        "digest": {
+          "prev": 6,
+          "new": 6,
+          "n": 6,
+          "b": 0,
+          "c": 0,
+          "p": 1
+        }
+      }
+    }
+  },
+  "models": [
+    {
+      "model": "opus",
+      "frontier": true,
+      "tasks": 28,
+      "trials": {
+        "plain": 90,
+        "prev": 90,
+        "new": 90
+      },
+      "infra": {
+        "plain": 0,
+        "prev": 0,
+        "new": 0
+      },
+      "flip": {
+        "plain": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 2,
+              "tasks": 28
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 2,
+              "tasks": 28
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 2,
+              "tasks": 28
+            }
+          ],
+          "rate": 0.07142857142857142
+        },
+        "prev": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 2,
+              "tasks": 28
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 2,
+              "tasks": 28
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 2,
+              "tasks": 28
+            }
+          ],
+          "rate": 0.07142857142857142
+        },
+        "new": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 0,
+              "tasks": 28
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 1,
+              "tasks": 28
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 1,
+              "tasks": 28
+            }
+          ],
+          "rate": 0.023809523809523808
+        }
+      },
+      "flip_release": 0.047619047619047616,
+      "plain": {
+        "pass": 78,
+        "n": 84,
+        "rate": 0.9285714285714286,
+        "ci95": [
+          0.8528043276782156,
+          0.9668541902580217
+        ]
+      },
+      "pass": {
+        "prev": {
+          "pass": 79,
+          "n": 84,
+          "rate": 0.9404761904761905,
+          "ci95": [
+            0.8681173710300114,
+            0.9743094390711211
+          ]
+        },
+        "new": {
+          "pass": 83,
+          "n": 84,
+          "rate": 0.9880952380952381,
+          "ci95": [
+            0.9356045618250035,
+            0.9978954169357108
+          ]
+        }
+      },
+      "exposure": {
+        "prev": {
+          "called": 0,
+          "listed": 90,
+          "n": 90
+        },
+        "new": {
+          "called": 0,
+          "listed": 90,
+          "n": 90
+        }
+      },
+      "plain_contaminated": 0,
+      "false_alarms": [
+        {
+          "arm": "prev",
+          "a": 1,
+          "b": 2,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "prev",
+          "a": 1,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "prev",
+          "a": 2,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 1,
+          "b": 2,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 1,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 2,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        }
+      ],
+      "modelled": {
+        "flip": 0.047619047619047616,
+        "screen_null": 0.0023,
+        "joint_null": 0,
+        "screen_drop30": 0.9438,
+        "joint_drop30": 0.9413
+      }
+    }
+  ],
+  "suite_totals": {
+    "trials": 270,
+    "infra": 0,
+    "infra_share": 0,
+    "same_release_pairs": 6,
+    "false_alarms": 0
+  }
+}

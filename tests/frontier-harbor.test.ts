@@ -394,7 +394,7 @@ describe('attestCanary and canary/gstack/spec.ts', () => {
     const dir = fresh('canary-spec');
     const tasksPath = join(dir, 'tasks.json');
     const [t1, t2] = pin.shared_order.order;
-    writeFileSync(tasksPath, JSON.stringify({ suite: 'gstack', models: { opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-5', t1: [t1], tasks: [t1, t2] } } }));
+    writeFileSync(tasksPath, JSON.stringify({ suite: 'gstack', models: { opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-6', t1: [t1], tasks: [t1, t2] } } }));
     const inputs = inputsFrom({ tasks: tasksPath, tier: 'T1', attempts: 1, arms: ['plain'], models: ['opus'], leaseUsd: 50, runId: 'canary-test', dir });
     const specPath = writeSpec(inputs);
     const checked = checkSpec(specPath);
@@ -421,7 +421,7 @@ describe('attestCanary and canary/gstack/spec.ts', () => {
     mkdirSync(join(dir, 'arms'), { recursive: true });
     const four = pin.shared_order.order.slice(0, 4);
     const tasksPath = join(dir, 'tasks.json');
-    writeFileSync(tasksPath, JSON.stringify({ suite: 'gstack', models: { opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-5', t1: four, tasks: four } } }));
+    writeFileSync(tasksPath, JSON.stringify({ suite: 'gstack', models: { opus: { harness: 'claude-code', model: 'anthropic:claude-opus-5-6', t1: four, tasks: four } } }));
     const shaA = 'a'.repeat(40), shaB = 'b'.repeat(40), tarSha = 'c'.repeat(64);
     for (const [arm, sha, version] of [['prev', shaA, '1.109.0.0'], ['new', shaB, '1.109.3.0']] as const) {
       writeFileSync(join(dir, 'arms', `${arm}-claude.tar.gz`), 'tar');

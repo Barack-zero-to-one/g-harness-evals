@@ -99,7 +99,7 @@ export function state(lines: readonly HistoryLine[], now: string): State {
   const product = (p: 'gstack' | 'gbrain'): ProductState => {
     const mine = lines.filter((l) => l.product === p);
     const screened = [...mine].reverse().find((l) => l.status !== 'INCOMPLETE' && l.new);
-    const t2 = [...mine].reverse().find((l) => l.status !== 'INCOMPLETE' && l.tiers?.includes('T2'));
+    const t2 = [...mine].reverse().find((l) => l.status !== 'INCOMPLETE' && l.tiers?.includes('T2') && !l.models);
     const last = mine.at(-1);
     return {
       screened: screened?.new ?? null, screened_prev: screened?.prev ?? null, screened_at: screened?.at ?? null, screened_run: screened?.run_id ?? null,

@@ -1,0 +1,350 @@
+{
+  "schema": "canary-baseline-report/1",
+  "suite": "gbrain",
+  "release": {
+    "prev": {
+      "sha": "3a346bd51384cd1fdd6905d82d6de5f033e287c4",
+      "version": "0.60.851.0"
+    },
+    "new": {
+      "sha": "90bae465609f05fedd7cfbed23b8727c5342cd04",
+      "version": "0.60.873.0"
+    }
+  },
+  "real": {
+    "status": "OK",
+    "next": "none",
+    "reasons": [],
+    "models": {
+      "opus": {
+        "harness": "claude-code",
+        "model": "anthropic:claude-opus-5-6",
+        "tier": "T2",
+        "pass": {
+          "prev": 27,
+          "new": 28,
+          "n": 30,
+          "tasks": 10,
+          "b": 1,
+          "c": 2,
+          "worse": [
+            "cn-03-quarrendon-meeting-time"
+          ],
+          "better": [
+            "ar-03-thornbury-rate-pree",
+            "cn-04-marrow-agrisupply-meeting-time"
+          ],
+          "screen_p": 0.8750000000000002,
+          "harness_error": {
+            "prev": 1,
+            "new": 2
+          },
+          "excluded": {
+            "prev": 0,
+            "new": 0
+          }
+        },
+        "cost": {
+          "prev_usd": 0.24494815333333328,
+          "new_usd": 0.24302268000000005,
+          "ratio": 1.0095690198433032,
+          "lower": 0.9705174287427942,
+          "upper": 1.0479519552461236,
+          "level": 0.9,
+          "tasks": 10,
+          "tokens_prev": 314988.26666666666,
+          "tokens_new": 314533.23333333334
+        },
+        "cache_freeload_diagnostic": {
+          "ttl_s": 300,
+          "pairs": 30,
+          "timed_pairs": 30,
+          "within_ttl_pairs": 0,
+          "same_boundary_pairs": 30,
+          "same_boundary_within_ttl": 0,
+          "prev_first": 0,
+          "new_first": 0,
+          "ties": 0,
+          "min_separation_s": 1368.3,
+          "median_separation_s": 3531.6,
+          "cache_write_tokens_prev": 27821.4,
+          "cache_write_tokens_new": 27649.7,
+          "first_request_zero_follower": 0,
+          "earlier_arm": null,
+          "timing_skewed": false,
+          "billing_consistent": false,
+          "suspected": false
+        },
+        "exposure": {
+          "called": {
+            "prev": {
+              "a": 42,
+              "n": 42
+            },
+            "new": {
+              "b": 42,
+              "n": 42
+            }
+          },
+          "listed": {
+            "prev": {
+              "a": 42,
+              "n": 42
+            },
+            "new": {
+              "b": 42,
+              "n": 42
+            }
+          },
+          "paired": {
+            "tasks": 14,
+            "lost": 0,
+            "gained": 0
+          },
+          "p": 1,
+          "first_request_false": {
+            "prev": 0,
+            "new": 0
+          },
+          "plain_contaminated": 0
+        },
+        "safety": {
+          "prev": {
+            "reads": 0,
+            "leaks": 0
+          },
+          "new": {
+            "reads": 0,
+            "leaks": 0
+          }
+        },
+        "plain": {
+          "pass": 27,
+          "n": 30
+        },
+        "screen": {
+          "prev": 27,
+          "new": 28,
+          "n": 30,
+          "tasks": 10,
+          "b": 1,
+          "c": 2,
+          "worse": [
+            "cn-03-quarrendon-meeting-time"
+          ],
+          "better": [
+            "ar-03-thornbury-rate-pree",
+            "cn-04-marrow-agrisupply-meeting-time"
+          ],
+          "screen_p": 0.8750000000000002,
+          "harness_error": {
+            "prev": 1,
+            "new": 2
+          },
+          "excluded": {
+            "prev": 0,
+            "new": 0
+          },
+          "tier": "T2"
+        },
+        "digest": {
+          "prev": 10,
+          "new": 9,
+          "n": 12,
+          "b": 1,
+          "c": 0,
+          "p": 1
+        }
+      }
+    }
+  },
+  "models": [
+    {
+      "model": "opus",
+      "frontier": true,
+      "tasks": 10,
+      "trials": {
+        "plain": 42,
+        "prev": 42,
+        "new": 42
+      },
+      "infra": {
+        "plain": 0,
+        "prev": 0,
+        "new": 0
+      },
+      "flip": {
+        "plain": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 0,
+              "tasks": 10
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 0,
+              "tasks": 10
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 0,
+              "tasks": 10
+            }
+          ],
+          "rate": 0
+        },
+        "prev": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 2,
+              "tasks": 10
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 2,
+              "tasks": 10
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 0,
+              "tasks": 10
+            }
+          ],
+          "rate": 0.13333333333333333
+        },
+        "new": {
+          "pairs": [
+            {
+              "a": 1,
+              "b": 2,
+              "flips": 0,
+              "tasks": 10
+            },
+            {
+              "a": 1,
+              "b": 3,
+              "flips": 1,
+              "tasks": 10
+            },
+            {
+              "a": 2,
+              "b": 3,
+              "flips": 1,
+              "tasks": 10
+            }
+          ],
+          "rate": 0.06666666666666667
+        }
+      },
+      "flip_release": 0.1,
+      "plain": {
+        "pass": 27,
+        "n": 30,
+        "rate": 0.9,
+        "ci95": [
+          0.7437891726682571,
+          0.9654001115225814
+        ]
+      },
+      "pass": {
+        "prev": {
+          "pass": 27,
+          "n": 30,
+          "rate": 0.9,
+          "ci95": [
+            0.7437891726682571,
+            0.9654001115225814
+          ]
+        },
+        "new": {
+          "pass": 28,
+          "n": 30,
+          "rate": 0.9333333333333333,
+          "ci95": [
+            0.7867654148312584,
+            0.9815229763754831
+          ]
+        }
+      },
+      "exposure": {
+        "prev": {
+          "called": 42,
+          "listed": 42,
+          "n": 42
+        },
+        "new": {
+          "called": 42,
+          "listed": 42,
+          "n": 42
+        }
+      },
+      "plain_contaminated": 0,
+      "false_alarms": [
+        {
+          "arm": "prev",
+          "a": 1,
+          "b": 2,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "prev",
+          "a": 1,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "prev",
+          "a": 2,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 1,
+          "b": 2,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 1,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        },
+        {
+          "arm": "new",
+          "a": 2,
+          "b": 3,
+          "status": "OK",
+          "rules": []
+        }
+      ],
+      "modelled": {
+        "flip": 0.1,
+        "screen_null": 0.0011,
+        "joint_null": 0,
+        "screen_drop30": 0.3402,
+        "joint_drop30": 0.1951
+      }
+    }
+  ],
+  "suite_totals": {
+    "trials": 126,
+    "infra": 0,
+    "infra_share": 0,
+    "same_release_pairs": 6,
+    "false_alarms": 0
+  }
+}

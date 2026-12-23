@@ -5,7 +5,7 @@
 // flip rate (simulate.ts), the plain-arm headroom and the exposure rates per release arm.
 //
 //   bun scripts/canary/baseline-report.ts --suite gstack|gbrain --trials <trials.jsonl> --prev-sha <sha> --prev-version <v>
-//     --new-sha <sha> --new-version <v> [--prereg <prereg-canary.json>] [--tasks <tasks.json>] [--draws 10000] [--out <file.json>]
+//     --new-sha <sha> --new-version <v> [--prereg <prereg-canary.json>] [--tasks-dir <dir holding tasks-gstack.json and tasks-gbrain.json>] [--draws 10000] [--out <file.json>]
 //
 // Prints the report as JSON (and writes it to --out). It refuses (exit 2) a --trials file that is missing, or that holds no
 // T2 trial of the suite, so an empty file never reads as a clean baseline. The pass-rate statistics use decide.ts's own functions, and every
@@ -16,7 +16,7 @@ import { decide, isExcluded, passed, readTrials, type Arm, type CanaryTrial, typ
 import { table } from './simulate.ts';
 
 const DIR = join(resolve(import.meta.dir, '../..'), 'docs/benchmarks/2026-11-09-regression-canary');
-const FRONTIER: readonly ModelKey[] = ['opus', 'sol'];
+const FRONTIER: readonly ModelKey[] = ['opus', 'sol', 'astra'];
 
 /** Wilson 95% interval for k of n. */
 export function wilson(k: number, n: number): [number, number] | null {
@@ -66,11 +66,13 @@ export interface BaselineReport {
 }
 
 export function baselineReport(input: {
-  suite: Suite; trials: CanaryTrial[]; tasks: TasksFile; thresholds: Thresholds; draws: number;
+  suite: Suite; trials: CanaryTrial[]; tasks: TasksFile; thresholds: Thresholds; draws: number; tasksDir?: string;
   release: BaselineReport['release'];
 }): BaselineReport {
   const { suite, tasks, thresholds: th } = input;
-  const rows = input.trials.filter((t) => t.canary?.suite === suite && t.canary.tier === 'T2');
+  // A baseline can hold trials of a task that has since left its model's lists; they stay in the results file and out of the score.
+  const listed = (t: CanaryTrial) => { const m = tasks.models[t.canary.model_key]; return !m || m.tasks.includes(t.canary.task) || m.digest.includes(t.canary.task); };
+  const rows = input.trials.filter((t) => t.canary?.suite === suite && t.canary.tier === 'T2' && listed(t));
   if (!rows.length) throw new Error('baseline-report: no ' + suite + ' T2 trials to report on; the trials file is empty, missing or holds another suite');
   const models = (Object.keys(tasks.models) as ModelKey[]).filter((m) => rows.some((t) => t.canary.model_key === m));
   const real = decide({ suite, tier: 'T2', trials: rows, tasks, thresholds: th, expected: { arms: ['plain', 'prev', 'new'], models }, release: input.release, run_id: 'baseline-report' });
@@ -110,7 +112,7 @@ export function baselineReport(input: {
     let modelled: ModelBaseline['modelled'] = null;
     if (FRONTIER.includes(mk) && flipRelease !== null) {
       const f = Math.min(flipRelease, 0.5);
-      const mine2 = table(th, input.draws, f).filter((r) => r.suite === suite && r.model === mk);
+      const mine2 = table(th, input.draws, f, input.tasksDir).filter((r) => r.suite === suite && r.model === mk);
       const at = (d: number) => mine2.find((r) => r.drop === d)!;
       modelled = { flip: f, screen_null: at(0).screen, joint_null: at(0).joint, screen_drop30: at(30).screen, joint_drop30: at(30).joint };
     }
@@ -147,13 +149,15 @@ if (import.meta.main) {
   const suite = need('--suite') as Suite;
   if (suite !== 'gstack' && suite !== 'gbrain') { console.error('baseline-report: bad --suite'); process.exit(2); }
   const prereg = JSON.parse(readFileSync(flag('--prereg') ?? join(DIR, 'prereg-canary.json'), 'utf8')) as { thresholds: Thresholds };
-  const tasks = JSON.parse(readFileSync(flag('--tasks') ?? join(DIR, `tasks-${suite}.json`), 'utf8')) as TasksFile;
+  if (argv.includes('--tasks')) { console.error('baseline-report: --tasks is gone; pass --tasks-dir <the folder that holds tasks-gstack.json and tasks-gbrain.json>'); process.exit(2); }
+  const tasksDir = flag('--tasks-dir') ?? DIR;
+  const tasks = JSON.parse(readFileSync(join(tasksDir, `tasks-${suite}.json`), 'utf8')) as TasksFile;
   const trialsPath = need('--trials');
   if (!existsSync(trialsPath)) { console.error('baseline-report: ' + trialsPath + ' does not exist'); process.exit(2); }
   let report: BaselineReport;
   try {
     report = baselineReport({
-      suite, trials: readTrials([trialsPath]), tasks, thresholds: prereg.thresholds, draws: Number(flag('--draws') ?? 10000),
+      suite, trials: readTrials([trialsPath]), tasks, tasksDir, thresholds: prereg.thresholds, draws: Number(flag('--draws') ?? 10000),
       release: { prev: { sha: need('--prev-sha'), version: need('--prev-version') }, new: { sha: need('--new-sha'), version: need('--new-version') } },
     });
   } catch (e) {

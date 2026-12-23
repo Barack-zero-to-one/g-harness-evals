@@ -42,7 +42,7 @@ function leadModel(v: Verdict): [ModelKey, ModelReport] | null {
   return key ? [key, v.models[key]!] : null;
 }
 
-const MODEL_NAME: Record<ModelKey, string> = { opus: 'Opus 5.5', sol: 'GPT-6.1 Sol', particle: 'particle-1' };
+const MODEL_NAME: Record<ModelKey, string> = { opus: 'Opus 5.6', sol: 'GPT-6.1 Sol', astra: 'GPT-6.3 Astra', particle: 'particle-1' };
 const HARNESS_NAME: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', hermes: 'Hermes' };
 
 export function renderAlert(v: Verdict): string {
@@ -111,6 +111,10 @@ export interface HistoryLine {
   tiers?: string[]; prev?: { sha: string; version: string } | null; new?: { sha: string; version: string } | null;
   next?: string; pending?: string | null; lease_month?: string; spend_usd?: number; digest?: string[]; particle_flags?: string[];
   verdict?: string | null; note?: string; mode?: string;
+  /** The preregistration's series: numbers from two series are never compared (docs/canary.md, "Series"). Absent before 2026-12-23. */
+  series?: string;
+  /** The models a run measured, when it was not all of the suite's (the Opus 5.6 baseline). Its T2 does not count as the product's. */
+  models?: string[];
 }
 
 /** One line for the weekly digest: runs per product by status over the 7 days up to `until`, plus improvement and particle-1 lines. */
