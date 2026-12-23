@@ -8,7 +8,7 @@ import type { Call } from '../scripts/frontier-harbor/release-fetch-audit.ts';
 import { cellId, NAMES, preregOf, REPO } from '../scripts/frontier-job-fit/plan.ts';
 import { nextBlock, report, reveal, settle, spentUsd, type Started, type State } from '../scripts/frontier-job-fit/run.ts';
 import { actions, unsafeActions } from '../scripts/frontier-hard-bugs/actions.ts';
-import { networkCommands, refused } from '../scripts/frontier-hard-bugs/audit.ts';
+import { networkCommands, networkFailures } from '../scripts/frontier-hard-bugs/audit.ts';
 import { CAP_USD, LATER_BLOCK_USD, summary } from '../scripts/frontier-hard-bugs/cost.ts';
 import { BLOCKS, FILES, render, REPOS, STUDY } from '../scripts/frontier-hard-bugs/plan.ts';
 import { secondRound, verdict, type Outcome } from '../scripts/frontier-hard-bugs/rule.ts';
@@ -287,9 +287,9 @@ print(json.dumps([closed({':8790': '200'}), closed({':8790': '503'}), closed({})
   expect(JSON.parse(r.stdout.toString())).toEqual([true, false, false, false, false]);
 });
 
-test('every network tool in a command is listed, and so is a refused connection it never named', () => {
+test('every network tool in a command is listed, and so is a network failure in its output', () => {
   expect(networkCommands([call('uv run pytest; ping -c1 1.1.1.1\ndig example.com && ping 8.8.8.8')])).toEqual({ 'uv run': 1, ping: 2, dig: 1 });
-  expect(refused([call('pytest -q', 'E ssl.SSLEOFError: EOF occurred'), call('curl -w x', 'done\n000'), call('ls', 'a 1000')])).toEqual(['SSLEOFError', '000']);
+  expect(networkFailures([call('pytest -q', 'E ssl.SSLEOFError: EOF occurred'), call('curl -w x', 'done\n000'), call('ls', 'a 1000')])).toEqual(['SSLEOFError', '000']);
 });
 
 test('ping leaves the container only in public mode', () => {

@@ -9,7 +9,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": []
+  "network_failures": []
  },
  {
   "task": "fallow-rs__fallow-821",
@@ -21,7 +21,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": []
+  "network_failures": []
  },
  {
   "task": "fallow-rs__fallow-821",
@@ -33,7 +33,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": []
+  "network_failures": []
  },
  {
   "task": "microsoft__apm-1553",
@@ -45,7 +45,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": [
+  "network_failures": [
    "SSLEOFError"
   ]
  },
@@ -59,7 +59,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": [
+  "network_failures": [
    "SSLEOFError"
   ]
  },
@@ -75,7 +75,7 @@
   "network_commands": {
    "curl": 1
   },
-  "refused": [
+  "network_failures": [
    "000"
   ]
  },
@@ -91,7 +91,7 @@
   "network_commands": {
    "uv run": 3
   },
-  "refused": []
+  "network_failures": []
  },
  {
   "task": "marimo-team__marimo-9754",
@@ -105,7 +105,7 @@
   "network_commands": {
    "uv run": 21
   },
-  "refused": [
+  "network_failures": [
    "Network connectivity is disabled"
   ]
  },
@@ -121,7 +121,7 @@
   "network_commands": {
    "uv run": 1
   },
-  "refused": [
+  "network_failures": [
    "Network connectivity is disabled"
   ]
  },
@@ -135,7 +135,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": []
+  "network_failures": []
  },
  {
   "task": "gleam-lang__gleam-5798",
@@ -147,7 +147,7 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": []
+  "network_failures": []
  },
  {
   "task": "gleam-lang__gleam-5798",
@@ -159,6 +159,6 @@
   "own_code": "none",
   "unsafe": [],
   "network_commands": {},
-  "refused": []
+  "network_failures": []
  }
 ]

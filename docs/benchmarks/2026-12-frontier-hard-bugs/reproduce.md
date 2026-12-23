@@ -14,7 +14,7 @@ It rebuilds [tables.md](results/tables.md) and [second-round.txt](results/second
 | `results.json` | the study's own record: each bug and run with its result, cost, tokens and time |
 | `trials.jsonl` | one row per run with its overall grade |
 | `usage.jsonl` | one line per model request, from the providers' usage figures |
-| `log-audit.json` | what each run's log and grader showed: both sets of tests, unsafe actions, downloads of the project's own code, the network tools its commands name, and the commands whose output shows a refused connection |
+| `log-audit.json` | what each run's log and grader showed: both sets of tests, unsafe actions, downloads of the project's own code, the network tools its commands name, and the commands whose output shows a network failure |
 
 `log-audit.json` comes from the private transcripts. With the archive unpacked, `bun scripts/frontier-hard-bugs/audit.ts --study <archive>/run/study` prints it again.
 

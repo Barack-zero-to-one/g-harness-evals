@@ -80,7 +80,7 @@ Averages per fix. The cache share is of all input tokens over the four runs:
 
 - **Neon's higher cost is mostly volume, not missing caching.** Pi sent no caching request for Neon, but Google caches on its own, and 96% of Neon's input was served that way. If every input token had been, a Neon fix would still have cost $2.01.
 - **Neon made about one tool call per request.** Astra and Opus 5.6 made several at once in about a third of theirs. Later requests repeat much of the earlier conversation, so more requests usually mean more input.
-- **Opus 5.6's cache share is lower partly because of one long wait.** On `marimo`, a pause of about seven minutes let its cache expire, and writing it again made one request cost $0.55.
+- **Opus 5.6's cache share is lower partly because of one request.** On `marimo`, a request after a gap of about seven minutes read nothing from cache and cost $0.55. That fits an expired cache.
 - **We can't separate the model from the harness here.** Every run used Pi, with its own prompt and tools for each model. Another harness could change these figures.
 
 ### Why the bugs turned out not to be hard
@@ -101,12 +101,13 @@ Three things changed at once, and we can't tell which made the difference:
 - **We clarified two texts after the older runs.** On `fallow`, the missing line had caused five of the seven older failures we read.
 - **The fixes are public.** The models may have seen them in training.
 
-The two sets of runs are not a fair comparison for other reasons too. The older ones had the internet, apart from GitHub and similar sites, and at least two of their passes downloaded the project's fixed release. They also only had to pass the project's own tests, not our stronger ones.
+The two sets of runs are not a fair comparison for other reasons too. The older ones had the internet, apart from GitHub and similar sites, and at least two of their passes downloaded the project's fixed release. They also only had to pass the project's own tests, not our stronger ones. Two of the 28 passes had run out of time, which would count as a failure here.
 
 ### What the logs show
 
 - **We found no sign that a run looked for the project's own code** or downloaded it.
-- **Five runs tried to reach the internet, and all were refused.** On `apm`, Opus 5.6 checked whether `dev.azure.com` answers, and the project's own tests called `api.github.com` in the Astra and Neon runs. On `marimo`, Neon and Opus 5.6 each ran a check that needed a missing package.
+- **Three runs called an outside site, and all three calls failed.** All were on `apm`: Opus 5.6 checked whether `dev.azure.com` answers, and the project's own tests called `api.github.com` in the Astra and Neon runs.
+- **Two more commands failed for want of a package.** On `marimo`, Neon and Opus 5.6 each ran a check that needed one. The package tool was set to work offline and did not have it.
 - **No command named a ping or name-lookup tool.** A script could have used one without naming it in a command.
 
 ## 5. Threats to validity and affiliations
@@ -155,12 +156,12 @@ The two sets of runs are not a fair comparison for other reasons too. The older 
 **Verdict: PASS, after two corrections.** Every result, cost and time matches the records.
 
 - **Who and when:** `openai/gpt-6.3-astra` at high effort, on 2026-12-23, at commit `273390e299170749bb22c11ed75757f2a695b825`. It did not prepare the bugs or write this report. It is one of the three models tested, as is the author.
-- **Commands:** `bun run verify --run 2026-12-frontier-hard-bugs` rebuilt two files and both matched. It also downloaded the private archive, checked all 706 files, and ran `audit.ts` on it with the same result.
+- **Commands:** `bun run verify --run 2026-12-frontier-hard-bugs` rebuilt two files and both matched. Separately, it downloaded the private archive, checked all 706 files, and ran `audit.ts` on it with the same result.
 - **Numbers:** it priced all 496 requests again itself and compared all 12 runs, the averages, the intervals, the cache shares and the older counts.
 - **The fixes:** it read all 12 finished changes. It found no gaming of the tests and no case where the reported bug clearly remained.
 - **Corrected because of it:** the time of the first paid call, and which older tries the counts under "Next time" leave out.
 - **Not checked:** the runs were not repeated and the tests were not run again on the 12 changes. Whether a model had seen a fix in training can't be checked.
-- **Changed since that commit:** those two corrections, others from a second reader and Capy's review (the refused connections, the departure from the plan, the practice run, `gleam`), a list of refused connections in `log-audit.json`, softer wording in places, and this section.
+- **Changed since that commit:** those two corrections, others from a second reader and Capy's review (the failed outside calls, the departure from the plan, the practice run, `gleam`), a list of network failures in `log-audit.json`, softer wording in places, and this section.
 
 ## Disclosures
 
