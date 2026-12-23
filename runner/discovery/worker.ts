@@ -52,12 +52,11 @@ export function drain(o: DrainOptions): DrainResult {
   const generation = generationOf(o.adapterVersion ?? ADAPTER_VERSION);
   store.applyAcl(policyOf());
   for (const id of store.pendingEvents()) result.events.push(store.accept(id, policyOf(), generation));
-  const waiting = new Set<number>();
   for (let job = store.lease(); job && enabled(); job = store.lease()) {
-    if (waiting.has(job.job_id)) { store.block(job, job.last_error ?? 'waiting'); break; }
     const outcome = work(job);
     result.jobs.push(outcome);
-    if (store.job(job.job_id)!.state === 'queued' && !outcome.startsWith('error')) waiting.add(job.job_id);
+    // A job that waits is still the first in the queue, so leasing again would only take it back.
+    if (store.job(job.job_id)!.state === 'queued' && !outcome.startsWith('error')) break;
   }
   const policy = policyOf();
   store.applyAcl(policy);
