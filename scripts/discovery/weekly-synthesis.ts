@@ -13,8 +13,12 @@ import { DiscoveryStore } from '../../runner/discovery/store.ts';
 
 const FIELDS = ['kind', 'status', 'state', 'support_count', 'suites', 'counts', 'affected_pins', 'expected', 'alternatives', 'proposed_change', 'falsifying_control', 'synthetic_disproof', 'red_green_regression', 'owner', 'next_decision', 'stable_id_components'] as const;
 
-/** What the nightly job adds: when it started, the commit of main it read, the folders there it could not analyse (their names are public), and what a reader has to know. */
-export interface Source { started_at: string; main_sha: string; no_manifest: Array<{ run: string; trials: number | null }>; note: string }
+/** What reached main since the last export (since: when that job started). baseline: there was none, so nothing is called new. finished: every planned trial
+ *  has a record. counted: whether its trials are in this export. findings: the ids of those it supports. says: the same in one line. */
+export interface NewRuns { baseline: boolean; since: string | null; finished: NewRun[]; unfinished: NewRun[]; says: string }
+export interface NewRun { run: string; run_id: string; counted: boolean; findings: string[] }
+/** What the nightly job adds: when it started, the commit of main it read, which runs are new, the folders there it could not analyse (their names are public), and what a reader has to know. */
+export interface Source { started_at: string; main_sha: string; new_runs: NewRuns; no_manifest: Array<{ run: string; trials: number | null }>; note: string }
 export interface Handoff extends Partial<Source> { contract_version: string; skill_sha256: string; scope: string; audience: string; generated_at_utc: string; findings: Array<{ canonical_finding_id: string; version: number; recurring: boolean } & Record<string, unknown>>; sha256: string }
 
 /** Distinct runs behind a finding: shards of one run ("<run>:shards:s01") are one. */

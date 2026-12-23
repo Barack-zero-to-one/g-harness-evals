@@ -55,7 +55,7 @@ Frozen in the preregistration (`thresholds` in prereg-canary.json); the code is 
 
 ## The alert
 
-On anything but OK, `run.sh` prints the alert between `CANARY_ALERT_BEGIN` and `CANARY_ALERT_END`. The automation sends it to internal-task-a word for word, who relays it to internal-task-b (gstack) or internal-task-c (gbrain). Lines whose data does not apply are left out.
+On anything but OK, `run.sh` prints the alert between `CANARY_ALERT_BEGIN` and `CANARY_ALERT_END`. The automation sends it to internal-task-a word for word, who relays it to internal-task-b (gstack) or internal-task-c (gbrain). Lines whose data does not apply are left out. When the discovery job after a nightly run fails, `run.sh` prints a second alert between the same markers, also on an OK night; the exit code stays the canary's.
 
     Harness Evals canary: <BROKEN|REGRESSION|WATCH|INCOMPLETE> in <gstack|gbrain> stable <new version> (<new sha>), previous <prev version> (<prev sha>)
     - What moved: <model> in <harness>: pass <prev x>/<n> -> <new y>/<n> (<b> tasks got worse, <c> got better; screen p <p>; confirm <diff> points [<lo>, <hi>])
@@ -130,3 +130,7 @@ A night the canary could not run for want of Ubicloud room, with no tier having 
 ### 2026-12-10: prevent cross-shard Anthropic prompt-cache freeloading and log arrival skew
 
 "Suites" now documents sequential Anthropic `prev`/`new` gbrain shards across all tiers (T1, T2, T3, bisect) with symmetric weighted-share caps and a fail-closed 310 s Anthropic prompt-cache cooldown, half-rotated `new` task lists (and rotated model order on multi-model gbrain T2+ runs) to reduce overlap on non-Anthropic providers, the `canary_rig` pre-data amendment requirement before nightly activation, and the per-model `cache_freeload_diagnostic` block in `verdict.json`. Why: concurrent `prev` and `new` shards on the same Anthropic key shared Anthropic's 5-minute prompt cache (both the shared `tools + system` prefix and identical task prompts), letting the slightly faster release pay cold cache writes while the slower release freeloaded on cached reads and producing false cost regressions. Tested in `tests/canary-gbrain.test.ts`, `tests/canary-gbrain-stop.test.ts`, `tests/canary-core.test.ts` and `tests/frontier-harbor.test.ts`.
+
+### 2026-12-22: a failed discovery job raises an alert of its own
+
+"The alert" now says that `run.sh` prints a second alert when the discovery job after a nightly run fails, also on an OK night. Why: the job's problems were only in its night file and a local log, so nobody was told. Tested in `tests/canary-core-run.test.ts`.

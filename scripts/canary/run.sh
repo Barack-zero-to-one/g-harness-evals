@@ -160,7 +160,14 @@ finish() {
   if [ "$mode" = nightly ] && [ "$fake" -eq 0 ] && [ "$locked" -eq 1 ] && [ "${HARNESS_DISCOVERY:-on}" != off ] && [ -n "$drive" ] && [ -f "$root/scripts/discovery/maintain.ts" ]; then
     # The job reads the results on main as it is now, whatever commit this checkout is pinned at. It unpacks them in this run's own work folder.
     mkdir -p "$work/discovery"
-    TMPDIR="$work/discovery" timeout 120 bun "$root/scripts/discovery/maintain.ts" --shared "$drive/discovery" >> "$out/discovery.log" 2>&1 || log "discovery maintenance exited $? (non-fatal; canary receipts unchanged)"
+    TMPDIR="$work/discovery" timeout 120 bun "$root/scripts/discovery/maintain.ts" --shared "$drive/discovery" >> "$out/discovery.log" 2>&1 || {
+      local rc=$? why
+      log "discovery maintenance exited $rc (non-fatal; canary receipts unchanged)"
+      why=$(sed -n 's/^discovery maintenance: /- /p' "$out/discovery.log" | head -5)
+      printf 'Harness Evals discovery: the nightly export needs a person (the canary result stands)\n%s\n- What to check first: discovery/nights/ on the project drive\n' "${why:-- The job stopped before it could say why (exit $rc)}" > "$out/discovery-alert.md"
+      cat "$out/discovery-alert.md" >> "$drive/canary/runs/$run_id/alert.md"
+      printf 'CANARY_ALERT_BEGIN\n'; cat "$out/discovery-alert.md"; printf 'CANARY_ALERT_END\n'
+    }
     rm -rf "$work/discovery"
   fi
   case $worst in BROKEN) exit 10 ;; INCOMPLETE) exit 30 ;; *) exit 0 ;; esac

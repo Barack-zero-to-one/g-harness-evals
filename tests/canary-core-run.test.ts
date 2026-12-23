@@ -11,7 +11,7 @@
 // seam=stub suites and a bare remote; no_claim=the real rigs (scripts/canary/gstack and gbrain have their own tests).
 import { afterAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -469,7 +469,10 @@ describe('the discovery maintenance call at the end of a nightly run', () => {
     const quiet = nightly(r, 'n0', '2026-11-10T21:00:00Z'), before = r.history().length;
     expect([quiet.code, calls()]).toEqual([0, []]);
     const n1 = real('n1', '2026-11-11T09:00:00Z');
-    expect([n1.code, n1.out]).toEqual([quiet.code, quiet.out]);
+    // What went wrong gets an alert of its own, after the canary's, in the output and in the drive copy.
+    const alert = (why: string) => `Harness Evals discovery: the nightly export needs a person (the canary result stands)\n${why}\n- What to check first: discovery/nights/ on the project drive\n`;
+    expect([n1.code, n1.out]).toEqual([quiet.code, `${quiet.out}CANARY_ALERT_BEGIN\n${alert('- The job stopped before it could say why (exit 137)')}CANARY_ALERT_END\n`]);
+    expect(readFileSync(join(r.base, 'drive/canary/runs/n1/alert.md'), 'utf8')).toBe(quiet.out + alert('- The job stopped before it could say why (exit 137)'));
     expect(n1.err).toContain('discovery maintenance exited 137 (non-fatal');
     expect(calls()).toEqual([{ args: ['--shared', join(r.base, 'drive/discovery')], tmp: join(r.base, 'work/n1/discovery') }]);
     expect([existsSync(join(r.base, 'work/n1/discovery')), existsSync(join(r.base, 'work/n1/out/discovery.log'))]).toEqual([false, true]);
@@ -478,5 +481,39 @@ describe('the discovery maintenance call at the end of a nightly run', () => {
     expect(real('n3', '2026-11-13T09:00:00Z', {}, []).code).toBe(0);
     expect(real('n4', '2026-11-14T09:00:00Z', { CANARY_RECEIPTS_REMOTE: join(r.base, 'missing.git') }).code).toBe(30);
     expect(calls()).toHaveLength(1);
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), `console.error('discovery maintenance: one; no export was written\\ndiscovery maintenance: two; no export was written'); process.exitCode = 1;\n`);
+    expect(real('n5', '2026-11-15T09:00:00Z')).toMatchObject({ code: 0, out: `${quiet.out}CANARY_ALERT_BEGIN\n${alert('- one; no export was written\n- two; no export was written')}CANARY_ALERT_END\n` });
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), '');
+    expect(real('n6', '2026-11-16T09:00:00Z')).toMatchObject({ code: 0, out: quiet.out });
+  }, 120_000);
+
+  test('two copies of a run that name different models: the job stops, the alert names both, nothing is exported, and the next night compares with the last good one', () => {
+    const r = rig(), results = join(r.base, 'results'), shared = join(r.base, 'drive/discovery');
+    expect(baseline(r).code).toBe(0);
+    expect(nightly(r, 'move', '2026-11-10T09:00:00Z').code).toBe(0);
+    const quiet = nightly(r, 'n0', '2026-11-10T21:00:00Z');
+    // The real job, with results made up here in place of main and the pinned skill, which not every machine has.
+    mkdirSync(join(r.repo, 'scripts/discovery'), { recursive: true });
+    writeFileSync(join(r.repo, 'scripts/discovery/maintain.ts'), `import { cpSync } from 'node:fs';\nimport { SKILL_SHA256 } from ${JSON.stringify(join(ROOT, 'runner/discovery/contract.ts'))};\nimport { cli } from ${JSON.stringify(join(ROOT, 'scripts/discovery/maintain.ts'))};\nprocess.exitCode = cli(process.argv.slice(2), { skill: () => ({ sha256: SKILL_SHA256 }), unpack: (into) => { cpSync(${JSON.stringify(results)}, into + '/docs/benchmarks', { recursive: true }); return 'a commit'; } });\n`);
+    const put = (dir: string, run_id: string, model: string) => {
+      const trials = ['alpha', 'beta'].flatMap((cell) => [0, 1, 2, 3, 4, 5].map((t) => ({ id: `${run_id}/${cell}/t${t}/r1`, cell, task: `t${t}` })));
+      mkdirSync(join(results, dir), { recursive: true });
+      writeFileSync(join(results, dir, 'manifest.json'), JSON.stringify({ run_id, cells: ['alpha', 'beta'].map((id) => ({ id, harness: id, model })), trials }));
+      writeFileSync(join(results, dir, 'trials.jsonl'), trials.map((t) => JSON.stringify({ trial_id: t.id, cell: t.cell, task: t.task, termination: 'completed', usage: { requests: t.cell === 'alpha' ? 12 : 4 } })).join('\n') + '\n');
+    };
+    const files = () => (existsSync(join(shared, 'exports')) ? (readdirSync(join(shared, 'exports'), { recursive: true }) as string[]).filter((f) => f.endsWith('.json')).sort() : []);
+    const says = () => (JSON.parse(readFileSync(join(shared, 'exports', files().at(-1)!), 'utf8')) as { new_runs: { says: string } }).new_runs.says;
+    const real = (id: string, day: number) => r.run(['--local', '--prereg-ref', 'main', '--run-id', id, '--now', `2026-11-${day}T09:00:00Z`, '--drive-dir', join(r.base, 'drive')]);
+    put('first/results', 'first', 'model-a');
+    writeFileSync(join(results, 'withdrawn-runs.json'), '[]');
+    expect([real('n1', 11), files().length, says()]).toMatchObject([{ code: 0, out: quiet.out }, 1, expect.stringContaining('Baseline: ')]);
+    const good = files(), since = (JSON.parse(readFileSync(join(shared, 'exports', good[0]!), 'utf8')) as { started_at: string }).started_at;
+    put('second/results', 'second', 'model-a');
+    put('first/results-corrected', 'first', 'model-b');
+    const alert = 'Harness Evals discovery: the nightly export needs a person (the canary result stands)\n- run first has two copies that disagree, first/results and first/results-corrected: model model-a in the first, model-b in the second. Say which is right and delete the other from main; no export was written\n- What to check first: discovery/nights/ on the project drive\n';
+    expect([real('n2', 12), files()]).toMatchObject([{ code: 0, out: `${quiet.out}CANARY_ALERT_BEGIN\n${alert}CANARY_ALERT_END\n` }, good]);
+    expect(readFileSync(join(r.base, 'drive/canary/runs/n2/alert.md'), 'utf8')).toBe(quiet.out + alert);
+    rmSync(join(results, 'first/results'), { recursive: true });
+    expect([real('n3', 13), files().length, says()]).toMatchObject([{ code: 0, out: quiet.out }, 2, `1 run finished since ${since}.`]);
   }, 120_000);
 });
