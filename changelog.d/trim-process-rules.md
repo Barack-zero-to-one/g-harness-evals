@@ -1,0 +1,1 @@
+- Reports no longer need a `Settled` line, a product disposition table or a pull request checklist, and pages in `docs/` no longer need a changelog entry for every change. Every report still has a `Next time` section. The CI warnings for a missing `Settled` line or `Next time` section are gone. Checks on numbers, verdict quotes, receipts, plans and spend are unchanged.
