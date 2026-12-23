@@ -202,6 +202,18 @@ test.skipIf(!READY)('spend files, unclassified and denied paths, disallowed form
   expect(out.stdout).toContain('PS-SIZE sealed/backups.json:0');
 }, 120_000);
 
+test.skipIf(!READY)('an over-budget file is refused and still scanned, so a key or an internal path in it is named in the same run', () => {
+  const r = fresh();
+  const key = keyCanary();
+  const token = tokenCanary();
+  r.commit({ 'sealed/backups.json': 'x'.repeat(2 ** 20 + 1) + '\nk ' + key + '\ngithub_token = "' + token + '"\nsee ' + drive() + '\n' }, 'add');
+  const out = range(r);
+  expect(out.status).toBe(1);
+  for (const f of ['PS-SIZE sealed/backups.json:0 ', 'PS-KEY-SHAPE sealed/backups.json:2 ', 'PS-GITLEAKS sealed/backups.json:3 ', 'PS-DRIVE-PATH sealed/backups.json:4 ']) expect(out.stdout).toContain(f);
+  expect(out.all).not.toContain(key);
+  expect(out.all).not.toContain(token);
+}, 120_000);
+
 test.skipIf(!READY)('the identity gate refuses a non-noreply author, committer or trailer through the CLI, and never prints the address', () => {
   const bad = 'dev.' + rand(6) + '@example.com';
   const r = fresh();

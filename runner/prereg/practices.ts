@@ -2782,6 +2782,11 @@ export function judgeReceiptProblems(text: string, folder: string, cwd: string, 
   return problems;
 }
 
+/** The one problem that only warns: the line records a decision and can be added after the merge. Every other one fails. */
+export const NO_SETTLED = 'no "- **Settled:**" line naming the ship-or-kill call this result settled, or "none"';
+/** Set to true to make a missing Settled line fail the check again. */
+export const SETTLED_BLOCKS = false;
+
 /** Problems with a new run's results: the Settled line in report.md and, with spend, the cost lines in spend-internal.md. */
 export function resultsProblems(folder: string, cwd: string, spend: boolean): PracticeProblem[] {
   const report = join(folder, 'report.md');
@@ -2789,7 +2794,7 @@ export function resultsProblems(folder: string, cwd: string, spend: boolean): Pr
   const out: PracticeProblem[] = [];
   const id = folder;
   if (!present(fields(clean(readFileSync(join(cwd, report), 'utf8')).split('\n')).get('settled'))) {
-    out.push({ id, file: report, problem: 'no "- **Settled:**" line naming the ship-or-kill call this result settled, or "none"' });
+    out.push({ id, file: report, problem: NO_SETTLED });
   }
   if (!spend) return out;
   const file = join(folder, 'spend-internal.md');

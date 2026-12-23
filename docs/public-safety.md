@@ -239,7 +239,7 @@ Allowlistable with a blob-bound `allow.json` entry.
 <a id="ps-size"></a>
 ### PS-SIZE
 
-A new blob is larger than its content class budget in `classes.json`.
+A new blob is larger than its content class budget in `classes.json`. It is still scanned, up to the largest budget of any class, so its other findings show in the same run.
 
 **Fix:** The file is over its content class size budget in classes.json; split it, compress it as gzip, or keep it out of the repository.
 
@@ -275,7 +275,7 @@ Not allowlistable.
 <a id="ps-private-shingle"></a>
 ### PS-PRIVATE-SHINGLE
 
-A file, message or PR text shares 20 or more 8-word shingles with a private reference text. Private-class: the gate prints no detail.
+A file's text, a file, branch or archive member name, a message or PR text shares 20 or more 8-word shingles with a private reference text. Private-class: the gate prints no detail.
 
 **Fix:** Not allowlistable; see the private record.
 
@@ -436,6 +436,7 @@ Not allowlistable.
 
 ## Changelog
 
+- 2026-12-22: A file name that overlaps private text is refused, as a branch or archive member name already was, and none of these names is printed when the private pack is loaded. When an archive member name is refused, every finding in that archive names the archive only, and its line number counts inside the member. A file over its size budget is still refused and is now scanned too.
 - 2026-12-12: The watcher gives a newly pushed head time for a verdict even when the commit itself is old.
 - 2026-11-11: `lib/reference.ts` holds the reference shingle code the private pack builder used to keep to itself: the 8-word tokenizer, the 20-shingle threshold, the reference file paths and the common-phrase drop. The export's new `reference-overlap` gate uses the same code, so both count alike. It holds no reference text.
 - 2026-11-09: the identity gate accepts the Capy account address (`identity.owner_accepted` in `rules.json`) as author and committer, and the header scans no longer flag it on those two lines. It stays refused in trailers, file contents, path names, ref names and anywhere else in a commit. The doctor's identity probe accepts it too. Pushes use this only after the private pack pins the new gate tree.

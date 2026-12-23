@@ -55,7 +55,7 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     - **Harbor caps stay inside the paid budget (from 2026-12-08):** for a plan frozen on or after 2026-12-08, `harborCapProblems` cross-checks `- Paid budget:` against `cap_usd` in every sibling `prereg-harbor*.json` in the plan folder (base, amendment, extension and per-shard Harbor plans). It fails closed when Paid budget is missing or unparseable while such a file exists, or when any Harbor JSON is unreadable, symlinked, invalid, lacks a non-negative numeric `cap_usd`, or sets `cap_usd` above Paid budget.
     - **A quick look (R112) is exempt.** It declares `- Size: quick look`, at most $100 paid, and its three-line plan as `- Question:`, `- Decision:` and `- Stop rule:` in `## Eval loop`. It publishes no number.
     - A field reads `- Name: value` or `- **Name:** value`. An empty value or a leftover placeholder such as `<n>` counts as missing. A shard's JSON preregistration is covered by the Markdown preregistration registered from the same folder.
-    - **Results:** once a new run's `report.md` exists it carries `- **Settled:**` (the ship-or-kill call the result settled, or `none`), and in the private repository its `spend-internal.md` carries `- **Paid spend:** $<n>` and `- **Meter spend:** $<n>` (Capy's meter for our own model use). See [report-standard.md](report-standard.md).
+    - **Results:** once a new run's `report.md` exists it carries `- **Settled:**` (the ship-or-kill call the result settled, or `none`), and in the private repository its `spend-internal.md` carries `- **Paid spend:** $<n>` and `- **Meter spend:** $<n>` (Capy's meter for our own model use). A missing `Settled` line shows a warning and passes, because it can be added after the merge; a missing spend line still fails. See [report-standard.md](report-standard.md).
     - **Frozen runs are exempt by a grandfather list, not a date.** The 131 experiments registered when the check landed (2026-11-19) are listed in `runner/prereg/practices-grandfathered.json`, and the check pins that file's sha256, so the list can't grow. Their preregistrations, reports and run folders are never reread. A new Markdown preregistration in an old run's folder is checked, but that folder's report is not.
 
     Copy this into a new preregistration and replace every `<...>`:
@@ -111,6 +111,10 @@ Terms: a **trial** is one harness attempt at one task from a frozen image; a **c
     ```
 
 ## Changelog
+
+### 2026-12-22: Item 16 says a missing `Settled` line only warns
+
+The line can be added after a merge, so CI shows a warning and passes. Every other item 16 problem still fails.
 
 ### 2026-12-09: Item 10 points at docs/rankings.md
 

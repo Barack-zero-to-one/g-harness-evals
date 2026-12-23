@@ -4,8 +4,11 @@
 // when nothing pins the report, in report.md itself), and their docs/scoreboard/reports.json row names it under next_time,
 // or, for a run with no row yet, docs/next-time.md links it.
 //
-// Value: protects=no new report merges without its Next time lessons, and every backfilled section is reachable from the
-// reports index; fails_when=a report.md dated from 2026-11-16 lacks the section or an item, an item has no reason, a
+// A missing or incomplete section shows a warning and passes, because it can be added after the merge. Set NEXT_TIME_BLOCKS
+// to true to make it fail again.
+//
+// Value: protects=a new report without its Next time lessons, or a backfilled section the reports index can't reach, is
+// shown; warns_when=a report.md dated from 2026-11-16 lacks the section or an item, an item has no reason, a
 // next-time.md has no row naming it, or a row's next_time holds no item; why_new=the section is new; seam=the committed
 // run folders and reports.json; no_claim=whether an item is true to its run, which the claim check reads.
 import { describe, expect, test } from 'bun:test';
@@ -16,6 +19,7 @@ import type { ReportRow } from '../scripts/scoreboard/schema.ts';
 const ROOT = join(import.meta.dir, '..');
 const BENCH = join(ROOT, 'docs', 'benchmarks');
 const REQUIRED_FROM = '2026-11-16';
+const NEXT_TIME_BLOCKS = false;
 
 /** The item lines under "## Next time", up to the next heading of level one or two; null when the section is missing. */
 function nextTimeItems(text: string): string[] | null {
@@ -37,6 +41,11 @@ const problemsOf = (where: string, text: string): string[] => {
   return items.filter((i) => !i.includes(', because ')).map((i) => `${where}: item has no reason ("<change>, because <reason>."): ${i}`);
 };
 
+function report(problems: string[]): void {
+  if (NEXT_TIME_BLOCKS) expect(problems).toEqual([]);
+  for (const p of problems) console.log(`::warning file=${p.split(/[:#]/)[0]},title=Next time section::${p.replaceAll('%', '%25')}`);
+}
+
 const folders = readdirSync(BENCH, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
 const rows = (JSON.parse(readFileSync(join(ROOT, 'docs', 'scoreboard', 'reports.json'), 'utf8')) as { reports: ReportRow[] }).reports;
 // docs/next-time.md links the sections of runs with no reports.json row yet, as benchmarks/<folder>/<file>[#anchor].
@@ -57,7 +66,7 @@ describe('Next time section', () => {
     const problems = dated
       .filter((f) => existsSync(join(BENCH, f, 'report.md')))
       .flatMap((f) => problemsOf(`docs/benchmarks/${f}/report.md`, readFileSync(join(BENCH, f, 'report.md'), 'utf8')));
-    expect(problems).toEqual([]);
+    report(problems);
   });
 
   test("every next-time.md has the section with at least one item, and its folder's row names it, or docs/next-time.md does when there is no row", () => {
@@ -71,7 +80,7 @@ describe('Next time section', () => {
       ...problemsOf(`docs/benchmarks/${f}/next-time.md`, readFileSync(join(BENCH, f, 'next-time.md'), 'utf8')),
       ...(linked(f) ? [] : [`docs/benchmarks/${f}/next-time.md: neither its reports.json row (under next_time) nor, with no row, docs/next-time.md links it`]),
     ]);
-    expect(problems).toEqual([]);
+    report(problems);
   });
 
   test('every section docs/next-time.md links belongs to a run with no reports.json row and has at least one item', () => {
@@ -82,7 +91,7 @@ describe('Next time section', () => {
       if (!existsSync(path)) return [`docs/next-time.md: docs/benchmarks/${folder}/${file} is missing`];
       return problemsOf(`docs/benchmarks/${folder}/${file}`, readFileSync(path, 'utf8'));
     });
-    expect(problems).toEqual([]);
+    report(problems);
   });
 
   test("every row's next_time points at a Next time section with at least one item", () => {
@@ -90,9 +99,9 @@ describe('Next time section', () => {
     expect(named.length).toBeGreaterThan(0);
     const problems = named.flatMap((r) => {
       const path = join(BENCH, r.folder, r.next_time!.split('#')[0]!);
-      if (!existsSync(path)) return [`reports.json: ${r.folder}: ${r.next_time} is missing`];
+      if (!existsSync(path)) return [`docs/scoreboard/reports.json: ${r.folder}: ${r.next_time} is missing`];
       return problemsOf(`docs/benchmarks/${r.folder}/${r.next_time}`, readFileSync(path, 'utf8'));
     });
-    expect(problems).toEqual([]);
+    report(problems);
   });
 });

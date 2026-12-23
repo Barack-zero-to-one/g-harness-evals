@@ -1,0 +1,1 @@
+- A report with no `Settled` line, or with a missing or incomplete `Next time` section, shows a warning in CI instead of failing it, because both can be added after the merge. Every other plan and report problem still fails, wrong numbers included. `SETTLED_BLOCKS` in `runner/prereg/practices.ts` and `NEXT_TIME_BLOCKS` in `tests/report-next-time.test.ts` make them fail again.
