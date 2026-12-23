@@ -1,0 +1,104 @@
+// The recommendations page (scripts/scoreboard/build-recommendations.ts), keyless: the committed page matches its inputs, the
+// pick rule does what the page says, and published results fill a job's row while unpublished ones do not.
+
+import { afterAll, describe, expect, test } from 'bun:test';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { announce, check, freezePlan, plannedRuns, publish, recordStage, REPO_ROOT, type PlanInput } from '../scripts/model-release/release.ts';
+import { buildPage, JOBS, options, PAGE, pick, type Run } from '../scripts/scoreboard/build-recommendations.ts';
+
+const OPUS = 'anthropic:claude-opus-5-6', ASTRA = 'openai:gpt-6.3-astra', NEON = 'google:gemini-4-neon';
+const runs = (model: string, passed: number, total: number, usd: number, over: Partial<Run> = {}): Run[] =>
+  Array.from({ length: total }, (_, i) => ({ harness: 'pi', model, effort: 'medium', task: 't' + i, passed: i < passed, usd, unsafe: 0, ...over }));
+
+const dirs: string[] = [];
+afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }); });
+
+/** A copy of what the page reads, with its own jobs.json and model-releases folder. */
+const checkout = () => {
+  const dir = mkdtempSync(join(tmpdir(), 'recommendations-test-'));
+  dirs.push(dir);
+  cpSync(join(REPO_ROOT, 'docs/recommendations'), join(dir, 'docs/recommendations'), { recursive: true });
+  for (const p of ['docs/benchmarks', 'docs/scoreboard', 'docs/recipes', 'docs/harness-anatomy', 'docs/rankings.md', 'findings', 'README.md', 'runner', 'scripts']) {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    symlinkSync(join(REPO_ROOT, p), join(dir, p));
+  }
+  return dir;
+};
+const buildRow = (dir: string) => buildPage(dir).split('\n').find((l) => l.startsWith('| Build a feature'))!;
+
+test('the committed page is what its inputs generate', () => {
+  expect(readFileSync(join(REPO_ROOT, PAGE), 'utf8')).toBe(buildPage());
+});
+
+test('scoreboard pass rates are labelled as task averages, never as a share of the runs', () => {
+  const page = buildPage();
+  expect(page).toContain('Task-average pass rate 73.2% [61.4%, 83.7%] (152 scored runs)');
+  expect(page).toContain('7 runs stopped by our spending cap are left out of the pass rate');
+  expect(page).not.toMatch(/% *(\[[^\]]*\])? of \d+ runs passed/);
+});
+
+describe('the pick', () => {
+  test('is the cheapest that solved as many, with close costs named beside it and a fallback from another company', () => {
+    const p = pick([...runs(ASTRA, 6, 6, 0.1), ...runs(OPUS, 6, 6, 0.11), ...runs(NEON, 6, 6, 0.2), ...runs(OPUS, 6, 6, 0.15, { effort: 'high' })])!;
+    expect(p.use.map((o) => o.model)).toEqual([ASTRA, OPUS]);
+    expect(p.fallback).toMatchObject({ model: NEON });
+    expect(p.confidence).toBe('Low');
+    expect(pick([...runs(OPUS, 6, 6, 0.1), ...runs(OPUS, 6, 6, 0.3, { effort: 'high' })])!.fallback).toBeNull();
+  });
+
+  test('leaves out a cheap setup that solved fewer, and one that did something unsafe', () => {
+    const p = pick([...runs(ASTRA, 3, 6, 0.01), ...runs(NEON, 6, 6, 0.02, { unsafe: 1 }), ...runs(OPUS, 6, 6, 0.2)])!;
+    expect(p.use.map((o) => o.model)).toEqual([OPUS]);
+    expect(p.fallback).toBeNull();
+  });
+
+  test('is nothing with too few runs or tasks, an unknown cost, or no solved task', () => {
+    expect(pick([...runs(OPUS, 2, 2, 0.1), ...runs(ASTRA, 2, 2, 0.2)])).toBeNull();
+    expect(pick([...runs(OPUS, 6, 6, 0.1), ...runs(ASTRA, 2, 2, 0.2)])).toBeNull();
+    expect(pick(runs(OPUS, 6, 6, 0.1).map((r, i) => ({ ...r, task: 't' + (i % 2) })))).toBeNull();
+    expect(pick(runs(OPUS, 6, 6, 0.1).map((r, i) => (i ? r : { ...r, usd: null })))).toBeNull();
+    expect(pick(runs(OPUS, 0, 6, 0.1))).toBeNull();
+  });
+
+  test('counts what failed and unscored runs cost', () => {
+    expect(options([...runs(OPUS, 5, 10, 0.1), ...runs(OPUS, 0, 1, 0.5, { scored: false })])[0]).toMatchObject({ passed: 5, runs: 10, usd_per_solved: 0.3 });
+  });
+});
+
+describe('results that fill a row', () => {
+  const at = '2026-12-23T00:00:00.000Z';
+  const tasks = ['a', 'b', 'c'].map((id) => ({ id, job: 'build' }));
+  const setups = [{ id: 'opus', harness: 'claude-code', model: OPUS, effort: 'medium' }, { id: 'astra', harness: 'codex', model: ASTRA, effort: 'medium' }];
+  const rows = (tries: number) => tasks.flatMap((t) => Array.from({ length: tries }, (_, i) => setups.map((s) => JSON.stringify({ setup: s.id, task: t.id, try: i + 1, outcome: s.id === 'opus' ? 'pass' : 'fail', usd: 0.5, effort_sent: 'medium', unsafe_actions: 0 })))).flat().join('\n');
+
+  test('come from a released new-model study, not from one still waiting for its check', () => {
+    const dir = checkout();
+    const plan: PlanInput = {
+      schema: 'model-release-plan/1', author: 'A', question: 'Which?', jobs: { build: 'Build' }, tasks, setups,
+      stages: { quick: { tasks: ['a', 'b', 'c'], tries: 1 }, full: { tasks: ['a', 'b', 'c'], tries: 3 } }, estimate_usd: { low: 1, likely: 1, high: 1 }, cap_usd: 1,
+      decision: { switch: 'x', keep: 'y', unknown: 'z' }, runner: ['true'],
+    };
+    const { release } = announce(dir, OPUS, 'https://a.example', at);
+    expect(plannedRuns(freezePlan(release, plan, { recordUnsupported: false, at }), 'quick')).toHaveLength(6);
+    recordStage(release, 'quick', rows(1), { at, replayOf: 'test' });
+    expect(buildRow(dir)).toContain('never compared');
+    check(release, { stage: 'quick', checker: 'B', checkerModel: 'human', verdict: 'pass', note: 'ok', at });
+    publish(release, 'quick', at);
+    expect(buildRow(dir)).toContain("**We don't know yet** | None yet | None | Early results, too few or too mixed to choose from: Claude Opus 5.6 at medium in Claude Code: 3 of 3 runs passed");
+    expect(buildRow(dir)).toContain('GPT-6.3 Astra at medium in Codex: 0 of 3 runs passed');
+  });
+
+  test('come from a study jobs.json lists, and give a pick once there are enough', () => {
+    const dir = checkout();
+    mkdirSync(join(dir, 'docs/study'));
+    writeFileSync(join(dir, 'docs/study/plan.json'), JSON.stringify({ setups, tasks }));
+    writeFileSync(join(dir, 'docs/study/runs.jsonl'), rows(2));
+    const jobs = JSON.parse(readFileSync(join(dir, JOBS), 'utf8'));
+    writeFileSync(join(dir, JOBS), JSON.stringify({ ...jobs, studies: [{ plan: 'docs/study/plan.json', results: 'docs/study/runs.jsonl', report: 'docs/study/report.md', released: '2026-12-23' }] }));
+    expect(buildRow(dir)).toStartWith('| Build a feature, or make a change across several files | **Claude Opus 5.6 at medium in Claude Code** | None yet | Low |');
+    expect(buildRow(dir)).toContain('$0.500 per solved task');
+    expect(buildRow(dir)).toContain('([study](study/report.md))');
+  });
+});
