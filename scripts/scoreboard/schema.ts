@@ -18,6 +18,8 @@ export interface EntryCell {
   version: string;
   model: string;
   caveats?: string[];
+  /** The figures first published, when a dated correction changed the run's own analysis, so the site marks the row. */
+  first_published?: { pass_rate: number; usd_per_solved: number };
   overrides?: Partial<Record<CellField | OptionalCellField, Source>>;
 }
 
