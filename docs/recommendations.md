@@ -10,7 +10,7 @@ Updated 2026-12-22. **Much of this page says "we don't know yet", because the ne
 - **Choose the harness to suit the model.** That is where the published evidence is strongest: see the [harness table](#which-harness-once-you-have-picked-the-model).
 - **We don't know whether medium effort is enough.** We haven't published a test of it on the current models yet.
 - **Be careful about lowering effort where a mistake can expose private information.** The evidence is too thin to prove a difference: on Claude Opus 5.5, a hidden fact leaked in 2 of 100 runs without the high setting and 0 of 100 with it. Cost per success was 0.81x as much without it [0.71x, 0.92x], with no clear change in passes ([report](benchmarks/2026-10-31-harness-zero-select/report.md)).
-- **Check that your harness sends the effort level you set.** Our runner refuses 4 settings for the harness versions we tested: Hermes Agent with OpenAI models at `max`, Pi with Gemini at `xhigh`, Hermes Agent with Gemini at `xhigh` and OpenClaw with Gemini at `xhigh`. In our tests on GPT-6.3 Astra and Gemini 4 Neon, some of them quietly used another level and the rest failed to run. Other models and versions may behave differently.
+- **Check that your harness sends the effort level you set.** Our runner refuses 4 settings for the harness versions we tested: Hermes Agent with OpenAI models at `max`, Pi with Gemini at `xhigh`, Hermes Agent with Gemini at `xhigh` and OpenClaw with Gemini at `xhigh`. We ran each harness against a stand-in for the provider, set to GPT-6.3 Astra or Gemini 4 Neon: some quietly sent another level and the rest failed to run ([recorded in the runner's settings](../scripts/frontier-harbor/frontier_settings.py)). The coding studies on this page ran at high only, so they don't show this. Other models and versions may behave differently.
 
 Brackets on this page are 95% ranges.
 
@@ -19,10 +19,11 @@ Brackets on this page are 95% ranges.
 | Job | Use | Fallback | How sure | Why |
 |---|---|---|---|---|
 | Look something up, or combine facts from several files | **We don't know yet** | None yet | None | No published test compares the current models on this, and none is planned yet. |
-| Fix a contained bug | **We don't know yet** | None yet | None | No published test compares the current models on this. A study that should cover this is being planned. |
-| Review a change for bugs | **We don't know yet** | None yet | None | No published test compares the current models on this. A study that should cover this is being planned. For older models, see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md). |
-| Build a feature, or make a change across several files | **We don't know yet** | None yet | None | The current models were never compared with each other on this. A study that should cover this is being planned. Until then, choose the harness from the table below. |
-| Take over stalled or half-finished work | **We don't know yet** | None yet | None | No published test compares the current models on this. A study that should cover this is being planned. |
+| Add a small feature | **We don't know yet** | None yet | None | No published test compares the current models on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md)). |
+| Fix a contained bug | **We don't know yet** | None yet | None | No published test compares the current models on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md)). |
+| Review a change for bugs | **We don't know yet** | None yet | None | No published test compares the current models on this, and none is planned yet. For older models, see [the study of proven bugs](benchmarks/2026-12-review-proven-bugs/report.md). |
+| Build a feature, or make a change across several files | **We don't know yet** | None yet | None | The current models were never compared with each other on this. No study of larger builds is planned yet. For now, choose the harness from the table below. |
+| Take over stalled or half-finished work | **We don't know yet** | None yet | None | No published test compares the current models on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md)). |
 | Design a system or choose an architecture | **We don't know yet** | None yet | None | No task here tests it, and none is planned yet. |
 
 ## OpenClaw as an assistant
@@ -30,8 +31,8 @@ Brackets on this page are 95% ranges.
 | Job | Use | Fallback | How sure | Why |
 |---|---|---|---|---|
 | Coding through OpenClaw | **GPT-6.3 Astra at high.** The only setup tested, so not a winner over other models | None yet | Low for the model, medium for OpenClaw | It is the only current model tested in this OpenClaw version (2026.12.10). Task-average pass rate 76.3% [65.4%, 86.5%] (156 scored runs), metered cost $0.876 [$0.711, $1.10] per solved task. On the same tasks the task-average pass rate was 79.5% [68.6%, 89.7%] for Codex and 80.1% [69.9%, 89.7%] for QM, too close to call. Other effort levels were not tried ([report](benchmarks/2026-12-openclaw-2026-12-10-astra/report.md)). |
-| Answer a team in shared chat, and keep private facts private | **We don't know yet** | None yet | None | Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md)). A study that should cover this is being planned. |
-| Follow corrections and wait for approval | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this. A study that should cover this is being planned. |
+| Answer a team in shared chat, and keep private facts private | **We don't know yet** | None yet | None | Only older models have been tested in OpenClaw on this ([November results](benchmarks/2026-11-04-matrix-mu/report.md)). A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md)). |
+| Follow corrections and wait for approval | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this. A small study that covers this is planned ([plan](benchmarks/2026-12-frontier-job-fit/PREREGISTRATION.md)). |
 | Remember what people said days ago | **We don't know yet** | None yet | None | No current model has been tested in OpenClaw on this, and no test is planned yet. |
 
 ## Which harness, once you have picked the model
@@ -56,10 +57,10 @@ From long coding tasks, all at high effort. **Compare harnesses within a row, no
 ## How a pick is made
 
 1. **Enough runs first.** Every setup in the running needs at least 6 scored runs over 3 tasks. Below that, the row shows the results and says we don't know yet.
-2. A setup is in the running if it took no unsafe action and solved as many runs as the best setup, give or take one in ten.
+2. A setup is in the running if we saw no unsafe action and it solved as many runs as the best setup, give or take one in ten. Where nobody checked for unsafe actions, the row says so. It never counts as zero.
 3. The cheapest of those per solved task is the pick. Any other model within 20% of its cost is named beside it, because a few runs can't separate costs that close.
 4. The fallback is the cheapest one left from another company, so an outage at one provider doesn't stop you.
-5. **Medium** confidence needs at least 10 tasks and two tries each. Anything less is **low**. Nothing here is high.
+5. **Medium** confidence needs at least 10 tasks and at least two scored tries on every one. Anything less is **low**. Nothing here is high.
 
 Coding through OpenClaw is the exception: only one current model has been tested there, so the row names it without a comparison.
 

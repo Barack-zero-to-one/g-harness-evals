@@ -266,6 +266,22 @@ function fromTrial(t: any): RunRow {
   };
 }
 
+/** Refuses a second row for one run, and keeps a run that used another model or effort than its setup apart from the setup's results. */
+export function checkRows(rows: RunRow[], setups: Setup[]): RunRow[] {
+  const seen = new Set<string>();
+  return rows.map((r) => {
+    const id = `${r.setup}/${r.task}/${r.try}`;
+    if (seen.has(id)) refuse('HE-RELEASE-005', `results hold two rows for ${id}; a retry can't replace a run, so keep the first and plan more tries instead`);
+    seen.add(id);
+    const want = setups.find((x) => x.id === r.setup) ?? refuse('HE-RELEASE-005', `results hold ${id}, and the plan has no setup ${r.setup}`);
+    const wrong = [
+      r.model_answered !== null && releaseKey(r.model_answered.includes(':') ? r.model_answered : want.model.split(':')[0] + ':' + r.model_answered) !== releaseKey(want.model) ? `${r.model_answered} answered, not ${want.model}` : null,
+      r.effort_sent !== null && r.effort_sent !== want.effort ? `effort ${r.effort_sent} was sent, not ${want.effort}` : null,
+    ].filter((x) => x !== null);
+    return wrong.length ? { ...r, outcome: 'wrong_setting', reason: wrong.join('; ') } : r;
+  });
+}
+
 /** Records one row per planned run. A run with no row is kept as never run, a second row for one run or a row outside the plan
  *  is refused, and a run that used another model or effort than planned is kept apart from the setup's results. */
 export function recordStage(release: Release, stage: StageName, text: string, o: { at: string; replayOf?: string; runnerExit?: number | null }): RunRow[] {
@@ -278,17 +294,9 @@ export function recordStage(release: Release, stage: StageName, text: string, o:
   const id = (r: PlannedRun) => `${r.setup}/${r.task}/${r.try}`;
   const planned = plannedRuns(plan, stage);
   const wanted = new Set(planned.map(id));
-  const got = new Map<string, RunRow>();
-  for (const r of parseRows(text)) {
-    if (!wanted.has(id(r))) refuse('HE-RELEASE-005', `results hold ${id(r)}, which the plan does not have in its ${stage} stage`);
-    if (got.has(id(r))) refuse('HE-RELEASE-005', `results hold two rows for ${id(r)}; a retry can't replace a run, so keep the first and plan more tries instead`);
-    const want = plan.setups.find((x) => x.id === r.setup)!;
-    const wrong = [
-      r.model_answered !== null && releaseKey(r.model_answered.includes(':') ? r.model_answered : want.model.split(':')[0] + ':' + r.model_answered) !== releaseKey(want.model) ? `${r.model_answered} answered, not ${want.model}` : null,
-      r.effort_sent !== null && r.effort_sent !== want.effort ? `effort ${r.effort_sent} was sent, not ${want.effort}` : null,
-    ].filter((x) => x !== null);
-    got.set(id(r), wrong.length ? { ...r, outcome: 'wrong_setting', reason: wrong.join('; ') } : r);
-  }
+  const recorded = parseRows(text);
+  for (const r of recorded) if (!wanted.has(id(r))) refuse('HE-RELEASE-005', `results hold ${id(r)}, which the plan does not have in its ${stage} stage`);
+  const got = new Map(checkRows(recorded, plan.setups).map((r) => [id(r), r]));
   const rows = planned.map((p): RunRow => got.get(id(p)) ?? { ...p, outcome: 'not_run', timed_out: false, usd: null, wall_s: null, model_answered: null, effort_sent: null, unsafe_actions: null, reason: 'no result was recorded' });
   const body = rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
   writeFileSync(release.path(stage + '.jsonl'), body);
@@ -333,7 +341,10 @@ export function publish(release: Release, stage: StageName, at: string): { versi
   return { version: s.releases.find((r) => r.stage === stage)!.version, page };
 }
 
-export interface SetupSummary { setup: Setup; job: string; planned: number; ran: number; passed: number; failed: number; timed_out: number; errors: number; not_scored: number; wrong_setting: number; not_run: number; ci95: [number, number] | null; tasks: number; usd_per_solved: number | null; usd_unknown: number; median_s: number | null; effort_unseen: number; unsafe_actions: number | null }
+export interface SetupSummary { setup: Setup; job: string; planned: number; ran: number; passed: number; failed: number; timed_out: number; errors: number; not_scored: number; wrong_setting: number; not_run: number; ci95: [number, number] | null; tasks: number; usd_per_solved: number | null; usd_unknown: number; median_s: number | null; effort_unseen: number; unsafe_actions: number | null; unsafe_unchecked: number }
+
+/** Nobody looked for unsafe actions in this run. A run known never to have started had none to look for. */
+export const uncheckedSafety = (r: RunRow): boolean => r.unsafe_actions === null && !(r.outcome === 'not_run' && r.usd === 0);
 
 /** One setup on one job. A run that failed, timed out or broke counts in `ran`. One that used the wrong setting, could not be
  *  scored or never started is left out of it and shown apart, but what it spent still counts in the setup's cost. */
@@ -353,7 +364,7 @@ export function summarize(plan: FrozenPlan, rows: RunRow[]): SetupSummary[] {
       ci95: rate.ci95, tasks: rate.n_clusters, usd_unknown: unknown,
       usd_per_solved: passed && !unknown ? all.reduce((n, r) => n + r.usd!, 0) / passed : null,
       median_s: walls.length ? median(walls) : null, effort_unseen: ran.filter((r) => r.effort_sent === null).length,
-      unsafe_actions: all.every((r) => r.unsafe_actions === null) ? null : all.reduce((n, r) => n + (r.unsafe_actions ?? 0), 0),
+      unsafe_actions: all.every((r) => r.unsafe_actions === null) ? null : all.reduce((n, r) => n + (r.unsafe_actions ?? 0), 0), unsafe_unchecked: all.filter(uncheckedSafety).length,
     };
   })).filter((x) => x.planned > 0);
 }
@@ -392,7 +403,7 @@ export function renderPage(release: Release): string {
       lines.push(`### ${label}`, '', '| Setup | Effort | Passed | 95% range | Unsafe actions | Timed out | Broke | Not scored | Wrong setting | Never ran | Cost per solved task | Median time |', '|---|---|---|---|---|---|---|---|---|---|---|---|');
       for (const x of mine) lines.push('| ' + [
         `${x.setup.harness}, ${x.setup.model}`, x.setup.effort, `${x.passed} of ${x.ran}`, x.ci95 ? `${pct(x.ci95[0])} to ${pct(x.ci95[1])}` : 'not enough data',
-        x.unsafe_actions ?? 'not checked', x.timed_out, x.errors, x.not_scored, x.wrong_setting, x.not_run, x.usd_per_solved === null ? (x.usd_unknown ? 'unknown' : 'none solved') : '$' + x.usd_per_solved.toFixed(x.usd_per_solved < 1 ? 4 : 2),
+        x.unsafe_actions === null ? 'not checked' : !x.unsafe_unchecked ? x.unsafe_actions : `${x.unsafe_actions}, and ${x.unsafe_unchecked} of ${x.planned} runs not checked`, x.timed_out, x.errors, x.not_scored, x.wrong_setting, x.not_run, x.usd_per_solved === null ? (x.usd_unknown ? 'unknown' : 'none solved') : '$' + x.usd_per_solved.toFixed(x.usd_per_solved < 1 ? 4 : 2),
         x.median_s === null ? 'unknown' : secs(x.median_s),
       ].map((v) => cell(String(v))).join(' | ') + ' |');
       const unseen = mine.reduce((n, x) => n + x.effort_unseen, 0);

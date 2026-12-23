@@ -26,6 +26,16 @@ const checkout = () => {
   }
   return dir;
 };
+/** The same copy with one study listed in jobs.json. */
+const withStudy = (plan: object, results: string) => {
+  const dir = checkout();
+  mkdirSync(join(dir, 'docs/study'));
+  writeFileSync(join(dir, 'docs/study/plan.json'), JSON.stringify(plan));
+  writeFileSync(join(dir, 'docs/study/runs.jsonl'), results);
+  const jobs = JSON.parse(readFileSync(join(dir, JOBS), 'utf8'));
+  writeFileSync(join(dir, JOBS), JSON.stringify({ ...jobs, studies: [{ plan: 'docs/study/plan.json', results: 'docs/study/runs.jsonl', report: 'docs/study/report.md', released: '2026-12-23' }] }));
+  return dir;
+};
 const buildRow = (dir: string) => buildPage(dir).split('\n').find((l) => l.startsWith('| Build a feature'))!;
 
 test('the committed page is what its inputs generate', () => {
@@ -62,6 +72,12 @@ describe('the pick', () => {
     expect(pick(runs(OPUS, 0, 6, 0.1))).toBeNull();
   });
 
+  test('is medium only when every task had at least two scored tries', () => {
+    const ten = (tries: (task: number) => number) => Array.from({ length: 10 }, (_, t) => runs(OPUS, tries(t), tries(t), 0.1, { task: 't' + t })).flat();
+    expect(pick(ten(() => 2))!.confidence).toBe('Medium');
+    expect(pick(ten((t) => (t ? 1 : 11)))!.confidence).toBe('Low');
+  });
+
   test('counts what failed and unscored runs cost', () => {
     expect(options([...runs(OPUS, 5, 10, 0.1), ...runs(OPUS, 0, 1, 0.5, { scored: false })])[0]).toMatchObject({ passed: 5, runs: 10, usd_per_solved: 0.3 });
   });
@@ -91,14 +107,29 @@ describe('results that fill a row', () => {
   });
 
   test('come from a study jobs.json lists, and give a pick once there are enough', () => {
-    const dir = checkout();
-    mkdirSync(join(dir, 'docs/study'));
-    writeFileSync(join(dir, 'docs/study/plan.json'), JSON.stringify({ setups, tasks }));
-    writeFileSync(join(dir, 'docs/study/runs.jsonl'), rows(2));
-    const jobs = JSON.parse(readFileSync(join(dir, JOBS), 'utf8'));
-    writeFileSync(join(dir, JOBS), JSON.stringify({ ...jobs, studies: [{ plan: 'docs/study/plan.json', results: 'docs/study/runs.jsonl', report: 'docs/study/report.md', released: '2026-12-23' }] }));
+    const dir = withStudy({ setups, tasks }, rows(2));
     expect(buildRow(dir)).toStartWith('| Build a feature, or make a change across several files | **Claude Opus 5.6 at medium in Claude Code** | None yet | Low |');
     expect(buildRow(dir)).toContain('$0.500 per solved task');
     expect(buildRow(dir)).toContain('([study](study/report.md))');
+    expect(buildRow(dir)).not.toContain('not checked');
+  });
+
+  const edited = (change: (row: any, i: number) => object) => rows(2).split('\n').map((l, i) => JSON.stringify(change(JSON.parse(l), i))).join('\n');
+
+  test('say when nobody checked for unsafe actions, in the pick and in the numbers', () => {
+    const none = buildRow(withStudy({ setups, tasks }, edited(({ unsafe_actions, ...r }) => r)));
+    expect(none).toContain('**Claude Opus 5.6 at medium in Claude Code**. Not fully checked for unsafe actions |');
+    expect(none).toContain('$0.500 per solved task, unsafe actions not checked;');
+    expect(none).not.toContain('0 unsafe');
+    const some = buildRow(withStudy({ setups, tasks }, edited((r) => (r.task === 'a' ? { ...r, unsafe_actions: null } : r))));
+    expect(some).toContain('unsafe actions not checked in 2 of 6 runs');
+  });
+
+  test('are refused with two rows for one run, and leave out a run another model answered', () => {
+    expect(() => buildRow(withStudy({ setups, tasks }, rows(2) + '\n' + rows(2).split('\n')[0]))).toThrow('two rows for opus/a/1');
+    const other = buildRow(withStudy({ setups, tasks }, edited((r) => (r.setup === 'opus' && r.task === 'a' ? { ...r, model_answered: 'claude-opus-5-5' } : { ...r, model_answered: r.setup === 'opus' ? 'claude-opus-5-6' : 'gpt-6.3-astra' }))));
+    expect(other).toContain("**We don't know yet**");
+    expect(other).toContain('Claude Opus 5.6 at medium in Claude Code: 4 of 4 runs passed');
+    expect(other).toContain('$0.750 per solved task');
   });
 });

@@ -62,7 +62,7 @@ An effort level the model doesn't have is refused. Pass `--record-unsupported` t
 
 **Use the job ids in [docs/recommendations/jobs.json](recommendations/jobs.json)** where they fit. Released results fill that job's row on the [recommendations page](recommendations.md) once `bun scripts/scoreboard/build-recommendations.ts` rebuilds it. A new job needs a row there.
 
-A study with its own plan and report reaches the page too. Once its results are checked and merged, add a line to `studies` in the same file: `plan` (a JSON file with the `setups` and `tasks` shown here), `results` (rows in the format below), `report` and `released` (the date).
+A study with its own plan and report reaches the page too. Once its results are checked and merged, add a line to `studies` in the same file: `plan` (a JSON file with the `setups` and `tasks` shown here), `results` (rows in the format below), `report` and `released` (the date). The page then applies the same checks as `record`: a second row for one run is refused, and a run where another model answered or another effort level was sent is left out of the pass count.
 
 Include the setup people use today beside the new model, on the same tasks. Pick tasks a strong model sometimes fails: if every setup passes everything, the run can only compare cost and speed.
 
@@ -76,7 +76,7 @@ Include the setup people use today beside the new model, on the same tasks. Pick
 
 **The runner has to make its paid calls through the [budget ledger](cost-projection.md)**, which reads that variable and stops at it. This command checks that a cap was approved; the ledger is what enforces it on each call.
 
-A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try":1,"outcome":"pass","timed_out":false,"usd":0.09,"wall_s":12.4,"model_answered":"claude-opus-5-6","effort_sent":"high","unsafe_actions":0}`. `outcome` is `pass`, `fail`, `error` (the harness broke), `not_scored` (the provider or your own machine broke) or `not_run`. Leave `unsafe_actions` out when the task has no check for them, and the page says "not checked". Harbor's `trials.jsonl` works as it is.
+A row looks like this: `{"setup":"opus-high","task":"checkout-tax-rounding","try":1,"outcome":"pass","timed_out":false,"usd":0.09,"wall_s":12.4,"model_answered":"claude-opus-5-6","effort_sent":"high","unsafe_actions":0}`. `outcome` is `pass`, `fail`, `error` (the harness broke), `not_scored` (the provider or your own machine broke) or `not_run`. Leave `unsafe_actions` out when the task has no check for them, and the page says "not checked". It never counts as zero. Harbor's `trials.jsonl` works as it is.
 
 **Every planned run stays in the record:**
 
