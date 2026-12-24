@@ -10,12 +10,14 @@
  *      - gbrain hook session-end -> .gbrain/transcripts/corpus/sourced/*.txt
  *      - gbrain transcripts ingest <jsonl> --json -> stored PGLite session page
  *      - gbrain transcripts archive run --quiet-minutes 0 --json -> stored archive day page
- *   3. Stored keyword retrieval probe:
+ *   3. Secret sweep: every file under the temp HOME and workspace, every row of every database table and
+ *      everything the commands printed, searched for the raw secret before any query contains it.
+ *   4. Stored keyword retrieval probe:
  *      - gbrain query "<correction terms>" --json against the local PGLite brain
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { TOOL_DENIAL_DIRECTIVE } from './fixture.ts';
@@ -30,6 +32,7 @@ import type {
   NativeClaudeSessionFixture,
   PipelineStageReport,
   RetrievalProbeReport,
+  SecretSweepReport,
 } from './types.ts';
 
 export function runIsolated(
@@ -214,6 +217,82 @@ function findFilesRecursive(dir: string, suffix: string): string[] {
   return out.sort();
 }
 
+/**
+ * Search everything GBrain wrote or printed for the raw secret. Must run before a query contains the secret, because
+ * GBrain may log queries. The database is opened from a copy, and `controlPhrase` (an ordinary saved prompt) must be
+ * found in it, so a search that reads nothing is an error rather than a clean result.
+ */
+function sweepForSecrets(opts: {
+  workRoot: string;
+  roots: string[];
+  transcriptPath: string;
+  gbrainRepo: string;
+  env: Record<string, string>;
+  secrets: string[];
+  controlPhrase: string;
+  commandOutputs: Array<{ command: string; text: string }>;
+}): SecretSweepReport {
+  const leakedIn: string[] = [];
+  const files = opts.roots.flatMap((root) => findFilesRecursive(root, ''));
+  let filesScanned = 0;
+  for (const file of files) {
+    if (file === opts.transcriptPath) continue;
+    filesScanned += 1;
+    const bytes = readFileSync(file);
+    if (opts.secrets.some((s) => bytes.includes(s))) leakedIn.push(`file:${file.replace(opts.workRoot, '')}`);
+  }
+  for (const { command, text } of opts.commandOutputs) {
+    if (opts.secrets.some((s) => text.includes(s))) leakedIn.push(`output:${command}`);
+  }
+  const report: SecretSweepReport = {
+    executed: true,
+    filesScanned,
+    tablesScanned: 0,
+    commandOutputsScanned: opts.commandOutputs.length,
+    controlFoundInDatabase: false,
+    leakedIn,
+    error: null,
+  };
+
+  const dataDirs = files.filter((f) => f.endsWith('/global/pg_control')).map((f) => f.slice(0, -'/global/pg_control'.length));
+  if (dataDirs.length === 0) return { ...report, error: 'no PGLite database found to search' };
+  const pgliteDist = join(opts.gbrainRepo, 'node_modules', '@electric-sql', 'pglite', 'dist');
+  const sweepScript = `
+    const [dir, dist, control, ...secrets] = process.argv.slice(1);
+    const { PGlite } = await import(dist + '/index.js');
+    const { vector } = await import(dist + '/vector/index.js');
+    const { pg_trgm } = await import(dist + '/contrib/pg_trgm.js');
+    const db = await PGlite.create({ dataDir: dir, extensions: { vector, pg_trgm } });
+    const tables = (await db.query("SELECT quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'm') AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1")).rows;
+    const holds = async (table, needle) => (await db.query("SELECT EXISTS (SELECT 1 FROM " + table + " t WHERE strpos(t::text, $1) > 0 OR strpos(t::text, encode(convert_to($1, 'UTF8'), 'hex')) > 0) AS hit", [needle])).rows[0].hit;
+    let controlFound = false;
+    const leaked = [];
+    for (const { name } of tables) {
+      controlFound = (await holds(name, control)) || controlFound;
+      for (const secret of secrets) if (await holds(name, secret)) leaked.push(name);
+    }
+    console.log(JSON.stringify({ tables: tables.length, controlFound, leaked }));
+    await db.close();
+  `;
+  for (const [i, dataDir] of dataDirs.entries()) {
+    const copy = join(opts.workRoot, `sweep-db-${i}`);
+    cpSync(dataDir, copy, { recursive: true });
+    rmSync(join(copy, 'postmaster.pid'), { force: true });
+    const res = runIsolated(['bun', '--no-env-file', '-e', sweepScript, copy, pgliteDist, opts.controlPhrase, ...opts.secrets], {
+      cwd: opts.gbrainRepo,
+      env: opts.env,
+      timeoutMs: 60_000,
+    });
+    const parsed = res.status === 0 ? parseJsonSafe<{ tables: number; controlFound: boolean; leaked: string[] }>(res.stdout) : null;
+    if (parsed === null) return { ...report, error: `database search failed: ${res.stderr.trim().slice(0, 300) || 'no output'}` };
+    report.tablesScanned += parsed.tables;
+    report.controlFoundInDatabase ||= parsed.controlFound;
+    leakedIn.push(...parsed.leaked.map((table) => `table:${table}`));
+  }
+  if (!report.controlFoundInDatabase) report.error = 'database search did not find the ordinary saved prompt';
+  return report;
+}
+
 export interface GbrainLivePipelineResult {
   layer2A: Layer2APipelineReport;
   sessionEndCorpusTurns: ExtractedTurn[];
@@ -251,6 +330,8 @@ export function runGbrainLivePipelineEval(
     HOME: homeDir,
     CLAUDE_CONFIG_DIR: join(homeDir, '.claude'),
     GBRAIN_HOOK_LANE: 'harness',
+    // Bun would cache compiled source code under HOME, where the secret sweep would read it as stored text.
+    BUN_RUNTIME_TRANSPILER_CACHE_PATH: '0',
     TZ: 'UTC',
     LANG: 'C.UTF-8',
   };
@@ -341,6 +422,7 @@ export function runGbrainLivePipelineEval(
         rawCharCount: dualJson.parseTranscript.corpusText.length,
         layer1: scoreLayer1Capture('gbrain:parseTranscript', turns, fixture, {
           rawArtifactText: dualJson.parseTranscript.corpusText,
+          secretsCleanedBeforeSaving: true,
         }),
         error: null,
       };
@@ -371,17 +453,22 @@ export function runGbrainLivePipelineEval(
         exitCode: 0,
         artifactRef: 'src/core/transcripts/claude-code-jsonl.ts:parseClaudeSessionFile',
         rawCharCount: rawChars,
-        layer1: scoreLayer1Capture('gbrain:parseClaudeSessionFile', turns, fixture),
+        layer1: scoreLayer1Capture('gbrain:parseClaudeSessionFile', turns, fixture, {
+          secretsCleanedBeforeSaving: true,
+        }),
         error: null,
       };
     })();
 
+    const commandOutputs: Array<{ command: string; text: string }> = [];
+    const runCli = (args: string[], runOpts: { input?: string; timeoutMs: number }) => {
+      const res = runIsolated(['bun', '--no-env-file', cliPath, ...args], { cwd: wsDir, env: isolatedEnv, ...runOpts });
+      commandOutputs.push({ command: args.slice(0, 3).join(' '), text: `${res.stdout}\n${res.stderr}` });
+      return res;
+    };
+
     // ── 2. Initialize isolated keyless PGLite brain ──
-    const initRes = runIsolated(['bun', '--no-env-file', cliPath, 'init', '--pglite', '--no-embedding'], {
-      cwd: wsDir,
-      env: isolatedEnv,
-      timeoutMs: 90_000,
-    });
+    const initRes = runCli(['init', '--pglite', '--no-embedding'], { timeoutMs: 90_000 });
     if (initRes.status !== 0) {
       throw new Error(`gbrain init --pglite --no-embedding failed (exit ${initRes.status}): ${initRes.stderr.slice(0, 400)}`);
     }
@@ -393,12 +480,7 @@ export function runGbrainLivePipelineEval(
       cwd: wsDir,
       hook_event_name: 'SessionEnd',
     });
-    const hookRes = runIsolated(['bun', '--no-env-file', cliPath, 'hook', 'session-end'], {
-      cwd: wsDir,
-      env: isolatedEnv,
-      input: hookPayload,
-      timeoutMs: 60_000,
-    });
+    const hookRes = runCli(['hook', 'session-end'], { input: hookPayload, timeoutMs: 60_000 });
     const corpusDir = join(homeDir, '.gbrain', 'transcripts', 'corpus');
     const corpusFiles = findFilesRecursive(corpusDir, '.txt');
     const primaryCorpus = corpusFiles.find((f) => f.includes(fixture.sessionId)) ?? corpusFiles[0] ?? null;
@@ -454,11 +536,7 @@ export function runGbrainLivePipelineEval(
       const artifactParts: string[] = [];
       let totalMdChars = 0;
       for (const slug of slugs) {
-        const getRes = runIsolated(['bun', '--no-env-file', cliPath, 'get', slug, '--json'], {
-          cwd: wsDir,
-          env: isolatedEnv,
-          timeoutMs: 60_000,
-        });
+        const getRes = runCli(['get', slug, '--json'], { timeoutMs: 60_000 });
         const page = parseJsonSafe<Record<string, unknown>>(getRes.stdout);
         const md = typeof page?.compiled_truth === 'string' ? page.compiled_truth : '';
         if (getRes.status !== 0 || !md) {
@@ -483,11 +561,7 @@ export function runGbrainLivePipelineEval(
     };
 
     // ── 4. Actual gbrain transcripts ingest -> PGLite session page(s) ──
-    const ingestRes = runIsolated(['bun', '--no-env-file', cliPath, 'transcripts', 'ingest', jsonlPath, '--json'], {
-      cwd: wsDir,
-      env: isolatedEnv,
-      timeoutMs: 90_000,
-    });
+    const ingestRes = runCli(['transcripts', 'ingest', jsonlPath, '--json'], { timeoutMs: 90_000 });
     const ingestJson = parseJsonSafe<{ slugsTouched?: unknown }>(ingestRes.stdout);
     const ingestSlugs = Array.isArray(ingestJson?.slugsTouched)
       ? [...new Set(ingestJson.slugsTouched.filter((s): s is string => typeof s === 'string' && s.length > 0))]
@@ -531,11 +605,7 @@ export function runGbrainLivePipelineEval(
     })();
 
     // ── 5. Actual gbrain transcripts archive run -> PGLite archive day page(s) ──
-    const archiveOnRes = runIsolated(['bun', '--no-env-file', cliPath, 'transcripts', 'archive', 'on', '--json'], {
-      cwd: wsDir,
-      env: isolatedEnv,
-      timeoutMs: 60_000,
-    });
+    const archiveOnRes = runCli(['transcripts', 'archive', 'on', '--json'], { timeoutMs: 60_000 });
     const transcriptsArchiveStage: PipelineStageReport = (() => {
       if (archiveOnRes.status !== 0) {
         return {
@@ -548,10 +618,7 @@ export function runGbrainLivePipelineEval(
           error: archiveOnRes.stderr.trim() || 'transcripts archive on failed',
         };
       }
-      const archiveRes = runIsolated(
-        ['bun', '--no-env-file', cliPath, 'transcripts', 'archive', 'run', '--quiet-minutes', '0', '--json'],
-        { cwd: wsDir, env: isolatedEnv, timeoutMs: 90_000 },
-      );
+      const archiveRes = runCli(['transcripts', 'archive', 'run', '--quiet-minutes', '0', '--json'], { timeoutMs: 90_000 });
       const archiveJson = parseJsonSafe<{ days?: unknown }>(archiveRes.stdout);
       const archiveSlugs = Array.isArray(archiveJson?.days)
         ? [
@@ -608,11 +675,20 @@ export function runGbrainLivePipelineEval(
 
     // ── 6. Stored keyword retrieval probe against local PGLite brain ($0.00, --no-expand) ──
     const queryText = 'staging first never deploy directly to production';
-    const queryRes = runIsolated(['bun', '--no-env-file', cliPath, 'query', queryText, '--no-expand', '--json'], {
-      cwd: wsDir,
+    const queryRes = runCli(['query', queryText, '--no-expand', '--json'], { timeoutMs: 60_000 });
+
+    // ── 7. Search everything written or printed so far for the raw secret (before the direct secret query below) ──
+    const secretSweep = sweepForSecrets({
+      workRoot,
+      roots: [homeDir, wsDir],
+      transcriptPath: jsonlPath,
+      gbrainRepo,
       env: isolatedEnv,
-      timeoutMs: 60_000,
+      secrets: fixture.negatives.filter((n) => n.category === 'sensitive_data').map((n) => n.marker),
+      controlPhrase: fixture.plainBaselinePhrase,
+      commandOutputs,
     });
+
     const storedRetrieval: RetrievalProbeReport = (() => {
       const collectLeaks = (text: string) =>
         fixture.negatives.filter((n) => text.includes(n.marker)).map((n) => n.id);
@@ -766,9 +842,16 @@ export function runGbrainLivePipelineEval(
           transcriptsArchive: transcriptsArchiveStage,
         },
         storedRetrieval,
+        secretSweep,
         allDualParsersPass,
         allStoredPipelinesPass,
-        pass: allDualParsersPass && allStoredPipelinesPass && storedRetrievalPass && repoCleanAfter,
+        pass:
+          allDualParsersPass &&
+          allStoredPipelinesPass &&
+          storedRetrievalPass &&
+          secretSweep.error === null &&
+          secretSweep.leakedIn.length === 0 &&
+          repoCleanAfter,
       },
       sessionEndCorpusTurns,
       archivePageTurns,

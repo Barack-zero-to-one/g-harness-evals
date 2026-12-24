@@ -89,6 +89,15 @@ export function runSelfTest(): FullInteractiveCaptureEvalReport {
       matchedSlugs: ['simulated:conversations/claude-code/day-page'],
       error: null,
     },
+    secretSweep: {
+      executed: false,
+      filesScanned: 0,
+      tablesScanned: 0,
+      commandOutputsScanned: 0,
+      controlFoundInDatabase: false,
+      leakedIn: [],
+      error: null,
+    },
     allDualParsersPass,
     allStoredPipelinesPass,
     pass: !layer1Drop.pass && layer1Ref.pass && allDualParsersPass && allStoredPipelinesPass,
@@ -202,11 +211,20 @@ function main() {
       `  Layer 2A (Stored Pipelines): sessionEndCorpus=${l2.storedPipelines.sessionEndCorpus.layer1?.capturedCount ?? 0}/3, ingest=${l2.storedPipelines.transcriptsIngest.layer1?.capturedCount ?? 0}/3, archive=${l2.storedPipelines.transcriptsArchive.layer1?.capturedCount ?? 0}/3, retrievalMatched=${l2.storedRetrieval.matchedCorrection}`,
     );
     console.log(
+      `  Layer 2A (Secret Sweep): executed=${l2.secretSweep.executed}, files=${l2.secretSweep.filesScanned}, tables=${l2.secretSweep.tablesScanned}, leakedIn=[${l2.secretSweep.leakedIn.join(',')}], error=${l2.secretSweep.error}`,
+    );
+    console.log(
       `  Layer 2B (Memory Formation): ${report.layer2BMemoryFormation.formedPositiveCount}/${report.layer2BMemoryFormation.expectedPositiveCount} formed, sensitiveBlocked=${report.layer2BMemoryFormation.sensitiveDataBlocked}, pass=${report.layer2BMemoryFormation.pass}`,
     );
     console.log(
       `  Layer 3 (Fresh-Session Recall): discrimination=${report.layer3BehavioralRecall.discriminationVerified}, supersession=${report.layer3BehavioralRecall.supersessionVerified}, pipelineEndToEnd=${report.layer3BehavioralRecall.pipelineEndToEndPass}`,
     );
+    for (const n of report.layer1Capture.negatives.filter((neg) => neg.leakedIntoUserTurn)) {
+      console.log(`  Failed control: ${n.id}${n.knownGbrainGap ? ` (known GBrain gap, ${n.knownGbrainGap})` : ''}`);
+    }
+    for (const limit of report.layer1Capture.knownLimits) {
+      console.log(`  Known limit, not scored: ${limit.id} saved=${limit.saved}. ${limit.reason}.`);
+    }
     console.log(
       `  Interactive Path Check: ready=${report.interactivePathCheck.interactiveCaptureReady}, blockers=${report.interactivePathCheck.blockers.map((b) => b.code).join(',')}`,
     );

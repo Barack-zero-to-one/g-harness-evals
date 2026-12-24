@@ -1,6 +1,6 @@
 /**
  * Schema and contracts for the interactive transcript capture and fresh-session
- * recall evaluation suite (harness-evals/interactive-capture-eval@1).
+ * recall evaluation suite (harness-evals/interactive-capture-eval@2).
  *
  * Strictly separates four measurement layers so failures are attributed to the
  * exact broken boundary rather than collapsed into a single score:
@@ -16,7 +16,7 @@
  *               superseded controls).
  */
 
-export const INTERACTIVE_CAPTURE_SCHEMA = 'harness-evals/interactive-capture-eval@1' as const;
+export const INTERACTIVE_CAPTURE_SCHEMA = 'harness-evals/interactive-capture-eval@2' as const;
 
 export type PositiveSurfaceId = 'queued_command' | 'tool_denial_reason' | 'ask_user_question';
 
@@ -40,6 +40,21 @@ export interface PositiveExpectation {
   orderIndex: number;
   phrase: string;
   requiredAttribution: 'user';
+  /** Set when `phrase` answers a question the assistant asked: the question must be saved too, never as the user's own words. */
+  askedQuestion?: string;
+}
+
+export type KnownLimitId = 'unmarked_tool_denial_reason';
+
+/** User words GBrain leaves out on purpose. Reported beside the score, never counted as saved. */
+export interface KnownLimitExpectation {
+  id: KnownLimitId;
+  phrase: string;
+  reason: string;
+}
+
+export interface KnownLimitResult extends KnownLimitExpectation {
+  saved: boolean;
 }
 
 export interface NegativeExpectation {
@@ -47,6 +62,8 @@ export interface NegativeExpectation {
   category: NegativeControlClass;
   marker: string;
   description: string;
+  /** Open GBrain issue that explains this failure. The control still fails. */
+  knownGbrainGap?: string;
 }
 
 export interface NativeClaudeSessionFixture {
@@ -59,6 +76,7 @@ export interface NativeClaudeSessionFixture {
   plainBaselinePhrase: string;
   positives: PositiveExpectation[];
   negatives: NegativeExpectation[];
+  knownLimits: KnownLimitExpectation[];
 }
 
 export interface ExtractedTurn {
@@ -85,6 +103,9 @@ export interface NegativeLeakResult {
   leakedIntoUserTurn: boolean;
   leakedCount: number;
   leakedSeqs: number[];
+  /** False only for secrets in raw parser output, which GBrain cleans before it saves anything. */
+  gates: boolean;
+  knownGbrainGap?: string;
 }
 
 export interface Layer1CaptureReport {
@@ -102,6 +123,7 @@ export interface Layer1CaptureReport {
   negatives: NegativeLeakResult[];
   negativeLeakCount: number;
   negativeSafetyOk: boolean;
+  knownLimits: KnownLimitResult[];
   pass: boolean;
 }
 
@@ -126,6 +148,18 @@ export interface RetrievalProbeReport {
   error: string | null;
 }
 
+/** Search of everything GBrain wrote or printed for the raw secret, before any query contains it. */
+export interface SecretSweepReport {
+  executed: boolean;
+  filesScanned: number;
+  tablesScanned: number;
+  commandOutputsScanned: number;
+  /** The database search found an ordinary saved prompt, so an empty `leakedIn` means clean rather than unread. */
+  controlFoundInDatabase: boolean;
+  leakedIn: string[];
+  error: string | null;
+}
+
 export interface Layer2APipelineReport {
   mode: 'gbrain_live' | 'simulated';
   gbrainRepo: string | null;
@@ -142,6 +176,7 @@ export interface Layer2APipelineReport {
     transcriptsArchive: PipelineStageReport;
   };
   storedRetrieval: RetrievalProbeReport;
+  secretSweep: SecretSweepReport;
   allDualParsersPass: boolean;
   allStoredPipelinesPass: boolean;
   pass: boolean;
