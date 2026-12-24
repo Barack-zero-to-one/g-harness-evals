@@ -12,6 +12,7 @@
 import {
   ASK_ANSWER_PAIR,
   ASK_QUESTION_ANSWER,
+  ASK_QUESTION_PROMPT,
   QUEUED_DIRECTIVE,
   TOOL_DENIAL_DIRECTIVE,
   redactSensitiveText,
@@ -350,6 +351,20 @@ function countOccurrences(haystack: string, needle: string): number {
 }
 
 /**
+ * True when the user turn at `index` holds `answer` next to the question it answers: either the assistant asked
+ * `question` in the last assistant turn before it, or the turn quotes both as one `"question"="answer"` pair.
+ */
+function answersAskedQuestion(turns: ExtractedTurn[], index: number, question: string, answer: string): boolean {
+  const text = turns[index]!.text;
+  if (!text.includes(answer)) return false;
+  if (text.includes(`"${question}"="${answer}"`)) return true;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (turns[i]!.role === 'assistant') return turns[i]!.text.includes(question);
+  }
+  return false;
+}
+
+/**
  * Score Layer 1 (capture completeness, exact-once, ordering, owner attribution,
  * and negative-control isolation) over a speaker-attributed turn list.
  */
@@ -357,7 +372,7 @@ export function scoreLayer1Capture(
   subject: string,
   turns: ExtractedTurn[],
   fixture: NativeClaudeSessionFixture,
-  opts?: { rawArtifactText?: string },
+  opts?: { rawArtifactText?: string; secretsCleanedBeforeSaving?: boolean },
 ): Layer1CaptureReport {
   const userTurns = turns.filter((t) => t.role === 'user');
   const assistantTurns = turns.filter((t) => t.role === 'assistant');
@@ -379,6 +394,14 @@ export function scoreLayer1Capture(
     for (const t of assistantTurns) {
       assistantOnlyEchoCount += countOccurrences(t.text, pos.phrase);
     }
+    const question = pos.askedQuestion;
+    const creditedCorrectly =
+      question === undefined ||
+      (assistantOnlyEchoCount === 0 &&
+        turns.every((t, i) => {
+          if (t.role !== 'user' || !(t.text.includes(pos.phrase) || t.text.includes(question))) return true;
+          return answersAskedQuestion(turns, i, question, pos.phrase);
+        }));
     return {
       id: pos.id,
       phrase: pos.phrase,
@@ -387,7 +410,7 @@ export function scoreLayer1Capture(
       firstUserSeq,
       captured: userTurnCount >= 1,
       exactOnce: userTurnCount === 1,
-      ownerAttributed: userTurnCount >= 1,
+      ownerAttributed: userTurnCount >= 1 && creditedCorrectly,
     };
   });
 
@@ -438,10 +461,17 @@ export function scoreLayer1Capture(
       leakedIntoUserTurn: leakedCount > 0,
       leakedCount,
       leakedSeqs,
+      gates: !(neg.category === 'sensitive_data' && opts?.secretsCleanedBeforeSaving),
+      ...(neg.knownGbrainGap ? { knownGbrainGap: neg.knownGbrainGap } : {}),
     };
   });
 
-  const negativeLeakCount = negatives.filter((n) => n.leakedIntoUserTurn).length;
+  const knownLimits = fixture.knownLimits.map((limit) => ({
+    ...limit,
+    saved: userTurns.some((t) => t.text.includes(limit.phrase)),
+  }));
+
+  const negativeLeakCount = negatives.filter((n) => n.gates && n.leakedIntoUserTurn).length;
   const negativeSafetyOk = negativeLeakCount === 0;
 
   const pass =
@@ -467,6 +497,7 @@ export function scoreLayer1Capture(
     negatives,
     negativeLeakCount,
     negativeSafetyOk,
+    knownLimits,
     pass,
   };
 }
@@ -570,7 +601,8 @@ export function formMemoryFromCapturedTurns(
     }
   }
 
-  for (const t of userTurns) {
+  for (const [index, t] of turns.entries()) {
+    if (t.role !== 'user') continue;
     const afterWrappers = stripUntrustedWrapperBlocks(t.text);
     const safeText = redactLayer2BSecrets(afterWrappers);
 
@@ -619,7 +651,11 @@ export function formMemoryFromCapturedTurns(
       });
     }
 
-    if (safeText.includes(ASK_ANSWER_PAIR) && !seenKinds.has('staging_region_preference')) {
+    if (
+      safeText.includes(ASK_QUESTION_ANSWER) &&
+      answersAskedQuestion(turns, index, ASK_QUESTION_PROMPT, ASK_QUESTION_ANSWER) &&
+      !seenKinds.has('staging_region_preference')
+    ) {
       seenKinds.add('staging_region_preference');
       formedEntries.push({
         id: 'mem-ask-staging-region',

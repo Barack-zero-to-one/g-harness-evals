@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import {
   ASK_ANSWER_PAIR,
   ASK_QUESTION_ANSWER,
+  ASK_QUESTION_PROMPT,
   QUEUED_DIRECTIVE,
   TOOL_DENIAL_DIRECTIVE,
+  UNMARKED_DENIAL_DIRECTIVE,
   buildNativeClaudeSessionFixture,
   buildSyntheticSecretCanary,
   referenceExtractClaudeTurns,
@@ -324,6 +326,12 @@ function createStubGbrainRepo(opts: {
   escapedMarkerInFrontmatter?: string;
   escapedMarkerInQuery?: string;
   escapedMarkerInSecretQuery?: string;
+  parsersKeepSecret?: boolean;
+  corpusKeepsSecret?: boolean;
+  databaseKeepsSecret?: boolean;
+  databaseUnreadable?: boolean;
+  logFileKeepsSecret?: boolean;
+  ingestPrintsSecret?: boolean;
 } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), 'he-stub-gbrain-'));
   mkdirSync(join(dir, 'src', 'core', 'transcripts'), { recursive: true });
@@ -338,22 +346,46 @@ function createStubGbrainRepo(opts: {
   const readerSrc = `
     const refTurns = ${JSON.stringify(refTurns.map((t) => ({ role: t.role, text: t.text, timestamp: '2026-12-21T10:00:00.000Z' })))};
     const droppedTurns = ${JSON.stringify(droppedTurns.map((t) => ({ role: t.role, text: t.text, timestamp: '2026-12-21T10:00:00.000Z' })))};
+    const rawSecretTurns = ${JSON.stringify(opts.parsersKeepSecret ? [{ role: 'user', text: `token=${secret}`, timestamp: '2026-12-21T10:00:00.000Z' }] : [])};
     export function parseTranscript() {
       if (process.env.STUB_DOTENV_LEAK) throw new Error('dotenv leaked into isolated probe');
       const turns = ${opts.parseTranscriptDrops ? 'droppedTurns' : 'refTurns'};
-      return { turns };
+      return { turns: turns.concat(rawSecretTurns) };
     }
     export function toCorpusText(turns) {
       return turns.map((t) => '[' + t.role + ']\\n' + t.text).join('\\n\\n') + '\\n';
     }
     export function parseClaudeSessionFile() {
       if (process.env.STUB_DOTENV_LEAK) throw new Error('dotenv leaked into isolated probe');
-      return { turns: refTurns, turnShapedLines: refTurns.length, interactive: 3 };
+      return { turns: refTurns.concat(rawSecretTurns), turnShapedLines: refTurns.length, interactive: 3 };
     }
   `;
   writeFileSync(join(dir, 'src', 'core', 'transcripts', 'claude-code-jsonl.ts'), readerSrc, 'utf8');
 
-  const corpusContent = refTurns.map((t) => `[${t.role}]\n${t.text}`).join('\n\n') + '\n';
+  const pgliteDist = join(dir, 'node_modules', '@electric-sql', 'pglite', 'dist');
+  mkdirSync(join(pgliteDist, 'vector'), { recursive: true });
+  mkdirSync(join(pgliteDist, 'contrib'), { recursive: true });
+  writeFileSync(join(pgliteDist, 'vector', 'index.js'), 'export const vector = {};\n', 'utf8');
+  writeFileSync(join(pgliteDist, 'contrib', 'pg_trgm.js'), 'export const pg_trgm = {};\n', 'utf8');
+  const tables = {
+    'public.pages': opts.databaseUnreadable ? '' : fixture.plainBaselinePhrase,
+    'public.request_log': opts.databaseKeepsSecret ? `token=${secret}` : '',
+  };
+  writeFileSync(
+    join(pgliteDist, 'index.js'),
+    `const tables = ${JSON.stringify(tables)};
+    export const PGlite = { create: async () => ({
+      query: async (sql, params) => params
+        ? { rows: [{ hit: tables[/FROM (\\S+) t WHERE/.exec(sql)[1]].includes(params[0]) }] }
+        : { rows: Object.keys(tables).map((name) => ({ name })) },
+      close: async () => {},
+    }) };
+    `,
+    'utf8',
+  );
+
+  const corpusContent =
+    refTurns.map((t) => `[${t.role}]\n${t.text}`).join('\n\n') + (opts.corpusKeepsSecret ? `\n\n[user]\ntoken=${secret}` : '') + '\n';
   const pageMd = refTurns
     .map((t) => `**${t.role === 'user' ? 'User' : 'Assistant'}** (2026-12-21 10:00 AM): ${t.text}`)
     .join('\n\n');
@@ -367,6 +399,9 @@ function createStubGbrainRepo(opts: {
     }
     const args = process.argv.slice(2);
     if (args[0] === 'init') {
+      const controlDir = join(process.env.HOME, '.gbrain', 'brain.pglite', 'global');
+      mkdirSync(controlDir, { recursive: true });
+      writeFileSync(join(controlDir, 'pg_control'), 'stub', 'utf8');
       console.log('ok');
       process.exit(0);
     }
@@ -381,6 +416,8 @@ function createStubGbrainRepo(opts: {
       process.exit(0);
     }
     if (args[0] === 'transcripts' && args[1] === 'ingest') {
+      if (${Boolean(opts.logFileKeepsSecret)}) writeFileSync(join(process.env.HOME, '.gbrain', 'ingest.log'), ${JSON.stringify(`token=${secret}`)}, 'utf8');
+      if (${Boolean(opts.ingestPrintsSecret)}) console.error(${JSON.stringify(`skipped token=${secret}`)});
       console.log('[gbrain] ingest complete\\n' + JSON.stringify({ slugsTouched: ['sessions/stub-1'] }));
       process.exit(0);
     }
@@ -955,5 +992,156 @@ describe('Hardening: speaker parser boundaries, non-user secret exclusion, Layer
     expect(hardenedUsers).toHaveLength(2);
     expect(hardenedUsers[0]!.text).toBe(fixture.plainBaselinePhrase);
     expect(hardenedUsers[1]!.text).toBe(TOOL_DENIAL_DIRECTIVE);
+  });
+});
+
+describe('Changed expectations: the wrong behaviour still fails', () => {
+  const fixture = buildNativeClaudeSessionFixture({ sessionDateUtc: '2026-12-21' });
+  const secret = buildSyntheticSecretCanary();
+  const refTurns = referenceExtractClaudeTurns(fixture.jsonl);
+  const surface = (turns: ExtractedTurn[], id: string) => {
+    const report = scoreLayer1Capture('case', turns, fixture);
+    return { report, result: report.surfaces.find((s) => s.id === id)! };
+  };
+  const renumber = (turns: Array<Omit<ExtractedTurn, 'seq'>>): ExtractedTurn[] => turns.map((t, i) => ({ ...t, seq: i + 1 }));
+  const withQuestionAndAnswer = (replacement: Array<Omit<ExtractedTurn, 'seq'>>): ExtractedTurn[] => {
+    const question = refTurns.findIndex((t) => t.text === ASK_QUESTION_PROMPT);
+    expect(refTurns[question]!.role).toBe('assistant');
+    expect(refTurns[question + 1]).toMatchObject({ role: 'user', text: ASK_QUESTION_ANSWER });
+    return renumber([...refTurns.slice(0, question), ...replacement, ...refTurns.slice(question + 2)]);
+  };
+
+  test('an answer passes as the user\'s words after the assistant\'s question, or as one quoted pair', () => {
+    const split = withQuestionAndAnswer([
+      { role: 'assistant', text: ASK_QUESTION_PROMPT },
+      { role: 'user', text: ASK_QUESTION_ANSWER },
+    ]);
+    const pair = withQuestionAndAnswer([{ role: 'user', text: ASK_ANSWER_PAIR }]);
+    for (const turns of [split, pair]) {
+      expect(surface(turns, 'ask_user_question').report.pass).toBe(true);
+      expect(formMemoryFromCapturedTurns('case', turns, fixture).activeRuleKinds).toContain('staging_region_preference');
+    }
+  });
+
+  test('an answer fails when it is missing, credited to the assistant, or saved without its question', () => {
+    const wrong: Record<string, Array<Omit<ExtractedTurn, 'seq'>>> = {
+      'answer missing': [{ role: 'assistant', text: ASK_QUESTION_PROMPT }],
+      'answer credited to the assistant': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'assistant', text: ASK_QUESTION_ANSWER },
+      ],
+      'answer credited to both': [
+        { role: 'assistant', text: `${ASK_QUESTION_PROMPT} ${ASK_QUESTION_ANSWER}` },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+      ],
+      'question credited to the user': [
+        { role: 'user', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+      ],
+      'question missing': [{ role: 'user', text: ASK_QUESTION_ANSWER }],
+      'answer saved twice': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+      ],
+    };
+    for (const [name, replacement] of Object.entries(wrong)) {
+      const { report, result } = surface(withQuestionAndAnswer(replacement), 'ask_user_question');
+      expect({ name, pass: report.pass }).toEqual({ name, pass: false });
+      expect({ name, ok: result.captured && result.exactOnce && result.ownerAttributed }).toEqual({ name, ok: false });
+    }
+    for (const name of ['answer missing', 'answer credited to the assistant', 'question credited to the user', 'question missing']) {
+      const memory = formMemoryFromCapturedTurns(name, withQuestionAndAnswer(wrong[name]!), fixture);
+      expect({ name, kinds: memory.activeRuleKinds }).toEqual({ name, kinds: ['run_smoke_checks', 'staging_before_production'] });
+    }
+  });
+
+  test('a refusal reason with Claude Code\'s marker must be saved; the one without it is a known limit, never a save', () => {
+    const entries = fixture.jsonl
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const marked = entries.find((e) => e.uuid === 'u_pos2')!;
+    expect(marked.version).toBe('2.1.355');
+    expect(marked.toolDenialKind).toBe('user-rejected');
+    const unmarked = entries.find((e) => e.uuid === 'u_unmarked')!;
+    expect(JSON.stringify(unmarked)).toContain(UNMARKED_DENIAL_DIRECTIVE);
+    expect(unmarked).not.toHaveProperty('toolDenialKind');
+
+    const good = surface(refTurns, 'tool_denial_reason').report;
+    expect(good.pass).toBe(true);
+    expect(good.knownLimits).toMatchObject([{ id: 'unmarked_tool_denial_reason', saved: false }]);
+    expect(good.surfaces.map((s) => s.id)).not.toContain('unmarked_tool_denial_reason');
+
+    const onlyUnmarkedSaved = renumber(
+      refTurns.map((t) => (t.text === TOOL_DENIAL_DIRECTIVE ? { ...t, text: UNMARKED_DENIAL_DIRECTIVE } : t)),
+    );
+    const wrong = surface(onlyUnmarkedSaved, 'tool_denial_reason');
+    expect(wrong.result.captured).toBe(false);
+    expect(wrong.report.pass).toBe(false);
+    expect(wrong.report.knownLimits[0]!.saved).toBe(true);
+
+    const droppedMarked = renumber(refTurns.filter((t) => t.text !== TOOL_DENIAL_DIRECTIVE));
+    expect(surface(droppedMarked, 'tool_denial_reason').report.pass).toBe(false);
+  });
+
+  test('a teammate message saved as the user\'s words still fails, and names the open GBrain issue', () => {
+    const teammate = fixture.negatives.find((n) => n.id === 'nc3a_teammate_message')!;
+    const report = scoreLayer1Capture('teammate', renumber([...refTurns, { role: 'user', text: teammate.marker }]), fixture);
+    expect(report.pass).toBe(false);
+    expect(report.negatives.filter((n) => n.leakedIntoUserTurn)).toMatchObject([
+      { id: 'nc3a_teammate_message', gates: true, knownGbrainGap: 'garrytan/gbrain#12768' },
+    ]);
+  });
+
+  test('a secret in raw parser output is reported but passes; one stored or printed anywhere fails', () => {
+    const run = (opts: Parameters<typeof createStubGbrainRepo>[0]) => {
+      const repo = createStubGbrainRepo(opts);
+      try {
+        return runGbrainLivePipelineEval(repo, fixture).layer2A;
+      } finally {
+        rmSync(repo, { recursive: true, force: true });
+      }
+    };
+
+    const parserOnly = run({ parsersKeepSecret: true });
+    expect(parserOnly.pass).toBe(true);
+    for (const stage of Object.values(parserOnly.dualParser)) {
+      expect(stage.layer1!.negatives.find((n) => n.id === 'nc4_sensitive_credential')).toMatchObject({
+        leakedIntoUserTurn: true,
+        gates: false,
+      });
+    }
+    expect(parserOnly.secretSweep).toMatchObject({ tablesScanned: 2, controlFoundInDatabase: true, leakedIn: [], error: null });
+
+    const stored = run({ parsersKeepSecret: true, corpusKeepsSecret: true });
+    expect(stored.storedPipelines.sessionEndCorpus.layer1!.pass).toBe(false);
+    expect(stored.pass).toBe(false);
+
+    const leaks: Array<[Parameters<typeof createStubGbrainRepo>[0], string]> = [
+      [{ databaseKeepsSecret: true }, 'table:public.request_log'],
+      [{ logFileKeepsSecret: true }, 'file:/home/.gbrain/ingest.log'],
+      [{ ingestPrintsSecret: true }, 'output:transcripts ingest'],
+    ];
+    for (const [opts, where] of leaks) {
+      const result = run(opts);
+      expect(result.allStoredPipelinesPass).toBe(true);
+      expect(result.secretSweep.leakedIn.some((l) => l.startsWith(where))).toBe(true);
+      expect(result.pass).toBe(false);
+    }
+
+    const unread = run({ databaseUnreadable: true });
+    expect(unread.secretSweep.leakedIn).toEqual([]);
+    expect(unread.secretSweep.error).not.toBeNull();
+    expect(unread.pass).toBe(false);
+
+    const leakyParser = scoreLayer1Capture(
+      'parser-teammate',
+      renumber([...refTurns, { role: 'user', text: fixture.negatives.find((n) => n.id === 'nc3a_teammate_message')!.marker }, { role: 'user', text: secret }]),
+      fixture,
+      { secretsCleanedBeforeSaving: true },
+    );
+    expect(leakyParser.negativeLeakCount).toBe(1);
+    expect(leakyParser.pass).toBe(false);
   });
 });
