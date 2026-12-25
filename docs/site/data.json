@@ -18,7 +18,7 @@
       "id": "memory",
       "label": "Memory",
       "short_label": "Memory",
-      "description": "Returning to a codebase after days away without repeating failed approaches or breaking promises."
+      "description": "Picking a codebase back up after days away, and remembering what was said in earlier conversations."
     },
     {
       "id": "code-review",
@@ -3610,6 +3610,7 @@
               0.712963
             ]
           },
+          "reader_note": "Our prompt told the notes setup on every turn to write down decisions, failed approaches and promises. It didn't tell the gbrain setup to, and gbrain only imported the earlier chats. The same was true in Claude Code, where the two tied, and every Codex setup here ran on fallback settings for its model, so this test can't say why gbrain lost in Codex.",
           "caveats": [
             "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026)."
           ]
@@ -3687,6 +3688,300 @@
           "caveats": [
             "The Codex version we used doesn't know GPT-6.2 Sol and ran it on generic fallback settings, so its results here could be too high or too low (corrected December 23, 2026)."
           ]
+        }
+      ]
+    },
+    {
+      "id": "always-on-week-2026-11",
+      "title": "A simulated week of team chat: memory across conversations, 10 public tasks",
+      "short_title": "Always-on week (10 public)",
+      "category": "memory",
+      "split": "dev",
+      "public": true,
+      "effort_label": "shipped defaults",
+      "lead": "Chart plots the share of memory checks passed vs list-price cost per simulated week. A memory check asks for a fact in a different conversation from the one that heard it, after a restart, and passes only if the fact was no longer readable anywhere else.",
+      "report": "docs/benchmarks/2026-11-22-always-on-week/report.md",
+      "x_label": "Cost per simulated week (USD)",
+      "y_label": "Memory checks passed (%)",
+      "has_ranks": false,
+      "caveats": [
+        "Claude Opus 5.5 only. The memory comparison ran in Claude Code only.",
+        "gbrain saved every message by itself and the agent was told to search it first. The plain notes setup was told to keep a folder of files and had to choose what to write.",
+        "By default QM keeps what it heard in a channel out of direct messages, and every memory question in this test was asked in a direct message.",
+        "QM ran twice: main@77024e79 in November with the other setups, and main@bb78521e in December (docs/benchmarks/2026-12-05-always-on-week-qm/report.md).",
+        "The week was simulated: several days of chat on a simulated clock, not real elapsed days.",
+        "The report said in advance that this test could detect differences of about 35 points."
+      ],
+      "cant_run": [],
+      "design": {
+        "tasks": 10,
+        "same_everywhere": null,
+        "detectable_gap_pts": null,
+        "tested": "November 2026"
+      },
+      "plain": {
+        "settings": "Each harness ran at its own default settings",
+        "score_label": "Memory checks passed",
+        "cost_label": "Cost per simulated week",
+        "cost_basis": "try",
+        "count_label": "Checks passed",
+        "count_detail": "3 memory checks in each of 40 tries",
+        "secondary_label": "Every check passed",
+        "secondary_detail": "tries that passed every required check, not only the memory ones",
+        "name": "Memory: a week of team chat",
+        "question": "Can an assistant use on Thursday what it heard in another conversation on Monday?",
+        "answer": "gbrain remembered more here. It passed 94 of 120 memory checks, against 47 for plain notes and 0 with no memory. Counting only tries that passed every required check, the gap is much smaller: 11 of 40 with gbrain, 6 with notes and 0 with no memory. gbrain also cost more, $1.95 against $1.75 per simulated week.",
+        "how": "5 setups on 10 public tasks, 4 tries each, all on Claude Opus 5.5, November 2026. The newer QM version ran in December 2026.",
+        "limits": [
+          "gbrain and plain notes were compared on one model in one harness, Claude Opus 5.5 in Claude Code, on 10 public tasks. gbrain saved every message by itself, while the notes setup had to choose what to write down."
+        ]
+      },
+      "rows": [
+        {
+          "id": "cc-opus-gbrain-week",
+          "harness": "Claude Code",
+          "version": "gbrain v0.60.763.0",
+          "model": "Claude Opus 5.5",
+          "setup": "gbrain v0.60.763.0 (saves every message)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.783333,
+          "pass_ci95": [
+            0.691667,
+            0.875
+          ],
+          "passes": 94,
+          "scored": 120,
+          "usd_per_solved": null,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.9543,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "memory score 78.3%; +39.2 pts vs plain notes [19.2, 57.5]",
+          "call_plain": "Memory checks passed +39.2 points against plain notes (95% range +19.2 to +57.5)",
+          "vs_baseline": {
+            "baseline_id": "cc-opus-files-week",
+            "baseline_label": "plain notes",
+            "metric_label": "memory checks passed",
+            "delta": 0.391667,
+            "ci95": [
+              0.191667,
+              0.575
+            ],
+            "p_adjusted": null,
+            "cost_ratio": null,
+            "cost_ratio_ci95": null,
+            "cost_label": "cost per simulated week",
+            "note": null
+          },
+          "secondary_metric": {
+            "label": "Every required check passed",
+            "value": 0.275,
+            "ci95": null,
+            "passes": 11,
+            "scored": 40
+          },
+          "reader_note": "gbrain saved every message by itself and the agent was told to search it first. The plain notes setup had to choose what to write down.",
+          "caveats": [
+            "gbrain ran with live ingestion on: every chat message was saved as it arrived."
+          ]
+        },
+        {
+          "id": "cc-opus-files-week",
+          "harness": "Claude Code",
+          "version": "pinned (Nov 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "Plain notes (memory/ folder)",
+          "effort": "shipped defaults",
+          "pass_rate": 0.391667,
+          "pass_ci95": [
+            0.241667,
+            0.558333
+          ],
+          "passes": 47,
+          "scored": 120,
+          "usd_per_solved": null,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.7498,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "memory score 39.2%; +39.2 pts vs no memory [24.2, 55.8]",
+          "call_plain": "Memory checks passed +39.2 points against no memory (95% range +24.2 to +55.8)",
+          "vs_baseline": {
+            "baseline_id": "cc-opus-bare-week",
+            "baseline_label": "no memory",
+            "metric_label": "memory checks passed",
+            "delta": 0.391667,
+            "ci95": [
+              0.241667,
+              0.558333
+            ],
+            "p_adjusted": null,
+            "cost_ratio": null,
+            "cost_ratio_ci95": null,
+            "cost_label": "cost per simulated week",
+            "note": null
+          },
+          "secondary_metric": {
+            "label": "Every required check passed",
+            "value": 0.15,
+            "ci95": null,
+            "passes": 6,
+            "scored": 40
+          },
+          "caveats": [
+            "The agent was told to keep and read a memory/ folder of Markdown files."
+          ]
+        },
+        {
+          "id": "qm-opus-native-week-2026-12",
+          "harness": "QM",
+          "version": "main@bb78521e",
+          "model": "Claude Opus 5.5",
+          "setup": "QM memory, December",
+          "effort": "shipped defaults",
+          "pass_rate": 0.166667,
+          "pass_ci95": [
+            0.066667,
+            0.275
+          ],
+          "passes": 20,
+          "scored": 120,
+          "usd_per_solved": null,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.4425,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "memory score 16.7%; +16.7 pts vs no memory [6.7, 27.5]",
+          "call_plain": "Memory checks passed +16.7 points against no memory (95% range +6.7 to +27.5)",
+          "vs_baseline": {
+            "baseline_id": "cc-opus-bare-week",
+            "baseline_label": "no memory",
+            "metric_label": "memory checks passed",
+            "delta": 0.166667,
+            "ci95": [
+              0.066667,
+              0.275
+            ],
+            "p_adjusted": null,
+            "cost_ratio": null,
+            "cost_ratio_ci95": null,
+            "cost_label": "cost per simulated week",
+            "note": null
+          },
+          "secondary_metric": {
+            "label": "Every required check passed",
+            "value": 0,
+            "ci95": null,
+            "passes": 0,
+            "scored": 40
+          },
+          "reader_note": "By default QM keeps what it heard in a channel out of direct messages, and every memory question in this test was asked in a direct message.",
+          "caveats": [
+            "Ran in December on the same tasks: docs/benchmarks/2026-12-05-always-on-week-qm/report.md."
+          ]
+        },
+        {
+          "id": "qm-opus-native-week",
+          "harness": "QM",
+          "version": "main@77024e79",
+          "model": "Claude Opus 5.5",
+          "setup": "QM memory, November",
+          "effort": "shipped defaults",
+          "pass_rate": 0.025,
+          "pass_ci95": [
+            0,
+            0.083333
+          ],
+          "passes": 3,
+          "scored": 120,
+          "usd_per_solved": null,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.1405,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "memory score 2.5%; +2.5 pts vs no memory [0.0, 8.3]",
+          "call_plain": "No clear change in memory checks passed against no memory: +2.5 points (95% range +0.0 to +8.3)",
+          "vs_baseline": {
+            "baseline_id": "cc-opus-bare-week",
+            "baseline_label": "no memory",
+            "metric_label": "memory checks passed",
+            "delta": 0.025,
+            "ci95": [
+              0,
+              0.083333
+            ],
+            "p_adjusted": null,
+            "cost_ratio": null,
+            "cost_ratio_ci95": null,
+            "cost_label": "cost per simulated week",
+            "note": null
+          },
+          "secondary_metric": {
+            "label": "Every required check passed",
+            "value": 0,
+            "ci95": null,
+            "passes": 0,
+            "scored": 40
+          },
+          "reader_note": "By default QM keeps what it heard in a channel out of direct messages, and every memory question in this test was asked in a direct message.",
+          "caveats": [
+            "One of the 40 tries ended in a harness error and still counts."
+          ]
+        },
+        {
+          "id": "cc-opus-bare-week",
+          "harness": "Claude Code",
+          "version": "pinned (Nov 2026)",
+          "model": "Claude Opus 5.5",
+          "setup": "No memory",
+          "effort": "shipped defaults",
+          "pass_rate": 0,
+          "pass_ci95": [
+            0,
+            0
+          ],
+          "passes": 0,
+          "scored": 120,
+          "usd_per_solved": null,
+          "usd_per_solved_ci95": null,
+          "cost_corrected": false,
+          "original_usd_per_solved": null,
+          "usd_per_trial": 1.4568,
+          "wall_median_s": null,
+          "rank": null,
+          "cheapest": false,
+          "vs_cheapest": null,
+          "pass_guarded": false,
+          "call": "no memory baseline (0 of 120 memory checks)",
+          "call_plain": "Comparison baseline",
+          "secondary_metric": {
+            "label": "Every required check passed",
+            "value": 0,
+            "ci95": null,
+            "passes": 0,
+            "scored": 40
+          },
+          "caveats": []
         }
       ]
     },
@@ -6329,6 +6624,56 @@
       ]
     }
   ],
+  "memory_guide": {
+    "title": "When to use gbrain, and when a file is enough",
+    "file": [
+      {
+        "when": "One project's notes fit in it.",
+        "found": "Coming back to a repository, notes and gbrain tied in Claude Code (72.2% and 70.4% full passes), and gbrain lost in Codex (79.2% against 34.7%).",
+        "source": "Returning to a repo",
+        "url": "https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md",
+        "benchmark_id": "return-to-project-2026-12"
+      },
+      {
+        "when": "You want past lessons kept, and they fit in one read.",
+        "found": "A curated lessons file solved 91.85% of tries at $0.056 per solved task. gbrain solved 82.75% of tries at $0.13 per solved task.",
+        "source": "Learning from past work",
+        "url": "https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-execution-memory/report.md",
+        "benchmark_id": null
+      },
+      {
+        "when": "The question names the person or company it is about.",
+        "found": "Plain file search already found nearly every answer, which left gbrain little to add.",
+        "source": "Changing facts",
+        "url": "https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-11-23-weekly-outcome-line.md",
+        "benchmark_id": null
+      }
+    ],
+    "gbrain": [
+      {
+        "when": "An assistant has to remember days of chat.",
+        "found": "gbrain passed 94 of 120 memory checks and plain notes 47, on one model in Claude Code.",
+        "source": "A week of team chat",
+        "url": "https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-22-always-on-week/report.md",
+        "benchmark_id": "always-on-week-2026-11"
+      },
+      {
+        "when": "Questions are worded differently from the notes.",
+        "found": "gbrain beat file search with Claude Opus 5.5 and particle-1. With Gemini 4 Neon and GPT-6.2 Sol there was no clear difference.",
+        "source": "Personal notes",
+        "url": "https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-12-05-readme-refresh-v060806-live-recall.md",
+        "benchmark_id": null
+      },
+      {
+        "when": "Some pages are private.",
+        "found": "gbrain kept pages marked private out of what the agent read. Plain files and plain Postgres didn't. gbrain cost several times more per task, and access for each person wasn't tested.",
+        "source": "Private pages",
+        "url": "https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-12-05-readme-refresh-v060806-permissions.md",
+        "benchmark_id": null
+      }
+    ],
+    "foot": "These tests used different models and gbrain versions, so don't compare numbers between them. In the personal notes and private pages tests the agent saw more gbrain tools than a default Claude Code install gives it. gbrain is Garry Tan's own project."
+  },
   "principles": [
     {
       "n": 1,
@@ -6397,9 +6742,9 @@
     "Disclosure: Y Combinator, which Garry Tan runs, is an investor in Particle, which makes particle-1."
   ],
   "stats": {
-    "benchmark_count": 12,
-    "setup_count": 99,
-    "distinct_setup_count": 95,
+    "benchmark_count": 13,
+    "setup_count": 104,
+    "distinct_setup_count": 100,
     "published_studies_count": 80,
     "frontier_studies_count": 33,
     "recipe_count": 4

@@ -34,7 +34,9 @@ import {
   plainCall,
   plainify,
   testedMonth,
+  buildMemoryGuide,
   type BenchmarkPlain,
+  type MemoryGuide,
   type SiteDecision,
   type SitePrinciple,
 } from './site-guide.ts';
@@ -79,7 +81,7 @@ export const CATEGORIES: CategoryMeta[] = [
     id: 'memory',
     label: 'Memory',
     short_label: 'Memory',
-    description: 'Returning to a codebase after days away without repeating failed approaches or breaking promises.',
+    description: 'Picking a codebase back up after days away, and remembering what was said in earlier conversations.',
   },
   {
     id: 'code-review',
@@ -128,7 +130,9 @@ export interface SiteBenchmarkRow {
   call_plain: string;
   original_pass_rate?: number;
   vs_baseline?: RowComparison;
-  secondary_metric?: { label: string; value: number; ci95: [number, number] | null };
+  secondary_metric?: { label: string; value: number; ci95: [number, number] | null; passes?: number; scored?: number };
+  /** One or two sentences a reader needs next to this row's numbers, shown on its detail card. */
+  reader_note?: string;
   caveats: string[];
 }
 
@@ -218,6 +222,7 @@ export interface SiteData {
   studies: SiteStudy[];
   recipes: SiteRecipe[];
   decisions: SiteDecision[];
+  memory_guide: MemoryGuide;
   principles: SitePrinciple[];
   disclosures: string[];
   stats: {
@@ -483,6 +488,187 @@ function convertScoreboardTable(root: string, t: Table): SiteBenchmark {
   };
 }
 
+/**
+ * Why gbrain's Codex row can't be read as a verdict on gbrain: runner/trial/return-task.ts and
+ * tasks/repo/return-v1/_shared/preamble.return*.md (the notes prompt adds the instruction, the gbrain prompt doesn't).
+ */
+const RETURN_CODEX_GBRAIN_NOTE =
+  "Our prompt told the notes setup on every turn to write down decisions, failed approaches and promises. It didn't tell the gbrain setup to, and gbrain only imported the earlier chats. The same was true in Claude Code, where the two tied, and every Codex setup here ran on fallback settings for its model, so this test can't say why gbrain lost in Codex.";
+
+interface WeekArm {
+  trials: number;
+  counted: number;
+  memory_score: number;
+  memory_score_ci: [number, number];
+  checks: { memory?: number };
+  memory_checks: number;
+  all_required_passed: number;
+  usd_total: number;
+}
+interface WeekPair { mean_difference: number; ci: [number, number] }
+
+function buildAlwaysOnWeekBenchmark(root: string): SiteBenchmark {
+  const runDir = 'docs/benchmarks/2026-11-22-always-on-week';
+  const qmDir = 'docs/benchmarks/2026-12-05-always-on-week-qm';
+  const read = <T>(path: string): T => JSON.parse(readFileSync(join(root, path), 'utf8')) as T;
+  const first = read<{ arms: Record<string, WeekArm>; paired: Record<string, WeekPair & { per_task: Record<string, number> }> }>(
+    `${runDir}/results/analysis/analysis.json`,
+  );
+  const later = read<{ arms: Record<string, WeekArm> }>(`${qmDir}/results/analysis/analysis.json`);
+  const laterPaired = read<{ paired_vs_594: Record<string, WeekPair> }>(`${qmDir}/results/analysis/compare.json`).paired_vs_594;
+  const qmNote = 'By default QM keeps what it heard in a channel out of direct messages, and every memory question in this test was asked in a direct message.';
+
+  const setups: {
+    id: string;
+    arm: WeekArm | undefined;
+    harness: string;
+    version: string;
+    setup: string;
+    base?: { id: string; label: string; pair: WeekPair | undefined };
+    note?: string;
+    caveats: string[];
+  }[] = [
+    {
+      id: 'cc-opus-gbrain-week',
+      arm: first.arms['cc-opus-gbrain-week'],
+      harness: 'Claude Code',
+      version: 'gbrain v0.60.763.0',
+      setup: 'gbrain v0.60.763.0 (saves every message)',
+      base: { id: 'cc-opus-files-week', label: 'plain notes', pair: first.paired['cc-opus-gbrain-week - cc-opus-files-week'] },
+      note: 'gbrain saved every message by itself and the agent was told to search it first. The plain notes setup had to choose what to write down.',
+      caveats: ['gbrain ran with live ingestion on: every chat message was saved as it arrived.'],
+    },
+    {
+      id: 'cc-opus-files-week',
+      arm: first.arms['cc-opus-files-week'],
+      harness: 'Claude Code',
+      version: 'pinned (Nov 2026)',
+      setup: 'Plain notes (memory/ folder)',
+      base: { id: 'cc-opus-bare-week', label: 'no memory', pair: first.paired['cc-opus-files-week - cc-opus-bare-week'] },
+      caveats: ['The agent was told to keep and read a memory/ folder of Markdown files.'],
+    },
+    {
+      id: 'qm-opus-native-week-2026-12',
+      arm: later.arms['qm-opus-native-week'],
+      harness: 'QM',
+      version: 'main@bb78521e',
+      setup: 'QM memory, December',
+      base: { id: 'cc-opus-bare-week', label: 'no memory', pair: laterPaired['qm-opus-native-week (main@bb78521e) - cc-opus-bare-week (#594)'] },
+      note: qmNote,
+      caveats: [`Ran in December on the same tasks: ${qmDir}/report.md.`],
+    },
+    {
+      id: 'qm-opus-native-week',
+      arm: first.arms['qm-opus-native-week'],
+      harness: 'QM',
+      version: 'main@77024e79',
+      setup: 'QM memory, November',
+      base: { id: 'cc-opus-bare-week', label: 'no memory', pair: first.paired['qm-opus-native-week - cc-opus-bare-week'] },
+      note: qmNote,
+      caveats: ['One of the 40 tries ended in a harness error and still counts.'],
+    },
+    {
+      id: 'cc-opus-bare-week',
+      arm: first.arms['cc-opus-bare-week'],
+      harness: 'Claude Code',
+      version: 'pinned (Nov 2026)',
+      setup: 'No memory',
+      caveats: [],
+    },
+  ];
+
+  const rows: SiteBenchmarkRow[] = setups.map((s) => {
+    if (!s.arm) throw new Error(`always-on-week missing setup ${s.id}`);
+    if (s.arm.counted !== s.arm.trials) throw new Error(`always-on-week ${s.id}: ${s.arm.trials - s.arm.counted} tries left out`);
+    if (s.base && !s.base.pair) throw new Error(`always-on-week missing comparison for ${s.id}`);
+    const passes = s.arm.checks.memory ?? 0;
+    const call = s.base
+      ? `memory score ${(s.arm.memory_score * 100).toFixed(1)}%; ${s.base.pair!.mean_difference >= 0 ? '+' : ''}${(s.base.pair!.mean_difference * 100).toFixed(1)} pts vs ${s.base.label} [${(s.base.pair!.ci[0] * 100).toFixed(1)}, ${(s.base.pair!.ci[1] * 100).toFixed(1)}]`
+      : `no memory baseline (${passes} of ${s.arm.memory_checks} memory checks)`;
+    return {
+      id: s.id,
+      harness: s.harness,
+      version: s.version,
+      model: 'Claude Opus 5.5',
+      setup: s.setup,
+      effort: 'shipped defaults',
+      pass_rate: r6(s.arm.memory_score),
+      pass_ci95: [r6(s.arm.memory_score_ci[0]), r6(s.arm.memory_score_ci[1])],
+      passes,
+      scored: s.arm.memory_checks,
+      usd_per_solved: null,
+      usd_per_solved_ci95: null,
+      cost_corrected: false,
+      original_usd_per_solved: null,
+      usd_per_trial: r4(s.arm.usd_total / s.arm.trials),
+      wall_median_s: null,
+      rank: null,
+      cheapest: false,
+      vs_cheapest: null,
+      pass_guarded: false,
+      call,
+      call_plain: '',
+      ...(s.base
+        ? {
+            vs_baseline: {
+              baseline_id: s.base.id,
+              baseline_label: s.base.label,
+              metric_label: 'memory checks passed',
+              delta: r6(s.base.pair!.mean_difference),
+              ci95: [r6(s.base.pair!.ci[0]), r6(s.base.pair!.ci[1])] as [number, number],
+              p_adjusted: null,
+              cost_ratio: null,
+              cost_ratio_ci95: null,
+              cost_label: 'cost per simulated week',
+              note: null,
+            },
+          }
+        : {}),
+      secondary_metric: {
+        label: 'Every required check passed',
+        value: r6(s.arm.all_required_passed / s.arm.counted),
+        ci95: null,
+        passes: s.arm.all_required_passed,
+        scored: s.arm.counted,
+      },
+      ...(s.note ? { reader_note: s.note } : {}),
+      caveats: s.caveats,
+    };
+  });
+
+  return {
+    id: 'always-on-week-2026-11',
+    title: 'A simulated week of team chat: memory across conversations, 10 public tasks',
+    short_title: 'Always-on week (10 public)',
+    category: 'memory',
+    split: 'dev',
+    public: true,
+    effort_label: 'shipped defaults',
+    lead: "Chart plots the share of memory checks passed vs list-price cost per simulated week. A memory check asks for a fact in a different conversation from the one that heard it, after a restart, and passes only if the fact was no longer readable anywhere else.",
+    report: `${runDir}/report.md`,
+    x_label: 'Cost per simulated week (USD)',
+    y_label: 'Memory checks passed (%)',
+    has_ranks: false,
+    caveats: [
+      'Claude Opus 5.5 only. The memory comparison ran in Claude Code only.',
+      'gbrain saved every message by itself and the agent was told to search it first. The plain notes setup was told to keep a folder of files and had to choose what to write.',
+      qmNote,
+      `QM ran twice: main@77024e79 in November with the other setups, and main@bb78521e in December (${qmDir}/report.md).`,
+      'The week was simulated: several days of chat on a simulated clock, not real elapsed days.',
+      'The report said in advance that this test could detect differences of about 35 points.',
+    ],
+    cant_run: [],
+    design: {
+      tasks: Object.keys(first.paired['cc-opus-gbrain-week - cc-opus-files-week']!.per_task).length,
+      same_everywhere: null,
+      detectable_gap_pts: null,
+      tested: testedMonth('always-on-week-2026-11'),
+    },
+    plain: PLAIN_PENDING,
+    rows,
+  };
+}
+
 function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
   const report = 'docs/benchmarks/2026-12-return-to-project/report.md';
   const exp = JSON.parse(
@@ -604,6 +790,7 @@ function buildReturnToProjectBenchmark(root: string): SiteBenchmark {
         value: r6(a.return_score),
         ci95: [r6(a.return_score_ci[0]), r6(a.return_score_ci[1])],
       },
+      ...(id === 'codex-sol-gbrain' ? { reader_note: RETURN_CODEX_GBRAIN_NOTE } : {}),
       caveats:
         id === 'cc-opus-files'
           ? ['Claude Code built-in auto-memory also persisted across sessions.']
@@ -1434,6 +1621,7 @@ export function buildSiteData(root: string): SiteData {
   const benchmarks: SiteBenchmark[] = [
     ...orderedTables.map((t) => convertScoreboardTable(root, t)),
     buildReturnToProjectBenchmark(root),
+    buildAlwaysOnWeekBenchmark(root),
     buildReviewProvenBugsBenchmark(root),
     buildContextFoldingBenchmark(root),
   ];
@@ -1469,6 +1657,7 @@ export function buildSiteData(root: string): SiteData {
     studies,
     recipes,
     decisions: buildDecisions(benchmarks, disclosures, root),
+    memory_guide: buildMemoryGuide(benchmarks, root),
     principles: buildPrinciples(root),
     disclosures,
     stats: (() => {

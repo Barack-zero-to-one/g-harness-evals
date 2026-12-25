@@ -1,0 +1,4 @@
+- Add the simulated week of team chat to the public comparison page, built from its committed results: gbrain passed 94 of 120 memory checks, plain notes 47 and no memory 0, next to the stricter count of tries that passed every required check (11, 6 and 0 of 40).
+- Add "When to use gbrain, and when a file is enough" to the memory comparisons and to `README.md`, with a link behind each line.
+- Explain gbrain's Codex loss in the returning-to-a-repo test on its own card. No published number changed.
+- Show each test's main limit next to its answer on the comparison page.

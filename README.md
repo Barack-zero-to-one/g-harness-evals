@@ -26,10 +26,23 @@ It prints $1.16 for Pi and $1.46 for Gemini CLI. **Compare setups only within on
 
 - **On the same model, Pi solved coding tasks for less than Gemini CLI did.** On Gemini 4 Neon it cost [$1.16 per solved task against $1.46](docs/benchmarks/2026-12-gemini-neon-scoreboard/report.md), with pass rates of 74.0% and 76.9%. *Limits: one model, 52 public tasks, and tries that passed after the time limit count as solved.*
 - **Plain notes helped agents return to a project.** Told to keep notes in the repository, agents scored [more than 40 percentage points higher](docs/benchmarks/2026-12-return-to-project/report.md) on memory checks than without them. *Limits: 24 tasks and a secondary comparison, and Codex ran on [fallback settings](docs/corrections/2026-12-23/README.md) for its model.*
+- **gbrain remembered more of a week of team chat than plain notes did.** It passed [94 of 120 memory checks against 47](docs/benchmarks/2026-11-22-always-on-week/report.md), and none passed without memory. Only 11 of 40 tries passed every required check with gbrain, 6 with notes. *Limits: Claude Opus 5.5 in Claude Code only, 10 public tasks, and gbrain saved every message by itself while the notes setup had to choose what to write.*
 - **A short file of lessons beat our own memory tool.** A curated `LESSONS.md` solved [91.9% of tries at $0.056 each; gbrain solved 82.8% at $0.132](docs/benchmarks/2026-12-execution-memory/report.md). *Limits: 30 groups of tasks, and the file still fit in one read at 100 past cases.*
 - **Adding gstack and gbrain together cost three to four times as much per solved ticket, with no clear gain.** That was over [12 tickets in a row](docs/benchmarks/2026-12-always-on-engineer/report.md). *Limits: the study stopped early, and two bugs in our runner cut 104 of 150 runs short.*
 
 [More results, reversals and how to read them](docs/results-overview.md) · [What to use now, by job](docs/recommendations.md) · [Corrections](docs/corrections.md)
+
+## When to use gbrain, and when a file is enough
+
+**A file is enough when one project's notes fit in it.** Returning to a repository, notes and gbrain [tied in Claude Code, and gbrain lost in Codex](docs/benchmarks/2026-12-return-to-project/report.md). The same goes for [lessons that fit in one read](docs/benchmarks/2026-12-execution-memory/report.md) and for questions that [name the person or company they are about](https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-11-23-weekly-outcome-line.md), where file search found nearly every answer.
+
+**Try gbrain when:**
+
+- An assistant has to [remember days of chat](docs/benchmarks/2026-11-22-always-on-week/report.md).
+- Questions are [worded differently from the notes](https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-12-05-readme-refresh-v060806-live-recall.md). gbrain beat file search on two of four models, and the other two showed no clear difference.
+- [Some pages are private](https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-12-05-readme-refresh-v060806-permissions.md). gbrain kept them out of what the agent read and plain files didn't, at several times the cost per task. Access for each person wasn't tested.
+
+In the last two tests the agent saw more gbrain tools than a default Claude Code install gives it.
 
 ## Harness rankings
 

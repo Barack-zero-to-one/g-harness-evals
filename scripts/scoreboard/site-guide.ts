@@ -74,6 +74,27 @@ export interface BenchmarkPlain {
   settings: string;
   score_label: string;
   cost_label: string;
+  /** 'try' plots cost per try, for a test that has no solved tasks to divide by. The default is cost per solved task. */
+  cost_basis?: 'try';
+  count_label?: string;
+  count_detail?: string;
+  secondary_label?: string;
+  secondary_detail?: string;
+}
+
+export interface MemoryGuideItem {
+  /** The situation, then what we measured in it. */
+  when: string;
+  found: string;
+  source: string;
+  url: string;
+  benchmark_id: string | null;
+}
+export interface MemoryGuide {
+  title: string;
+  file: MemoryGuideItem[];
+  gbrain: MemoryGuideItem[];
+  foot: string;
 }
 
 const REPO_ROOT = resolve(import.meta.dir, '../..');
@@ -1148,6 +1169,30 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         limits: [...(codexSol(pick) ? [CODEX_SOL_FALLBACK] : []), `Small sealed test: ${b.design.tasks} tasks, so the ranges are wide.`, ...b.caveats.filter((c) => /auto-memory/.test(c)).map(plainify)],
       };
     }
+    case 'always-on-week-2026-11': {
+      const gbrain = row(b, 'cc-opus-gbrain-week');
+      const files = row(b, 'cc-opus-files-week');
+      const none = row(b, 'cc-opus-bare-week');
+      const all = (r: SiteBenchmarkRow): number => need(r.secondary_metric?.passes, `${r.id} every-check passes`);
+      const tries = need(gbrain.secondary_metric?.scored, 'week tries');
+      return {
+        ...base,
+        score_label: 'Memory checks passed',
+        cost_label: 'Cost per simulated week',
+        cost_basis: 'try',
+        count_label: 'Checks passed',
+        count_detail: `${gbrain.scored / tries} memory checks in each of ${tries} tries`,
+        secondary_label: 'Every check passed',
+        secondary_detail: 'tries that passed every required check, not only the memory ones',
+        name: 'Memory: a week of team chat',
+        question: 'Can an assistant use on Thursday what it heard in another conversation on Monday?',
+        answer: `gbrain remembered more here. It passed ${gbrain.passes} of ${gbrain.scored} memory checks, against ${files.passes} for plain notes and ${none.passes} with no memory. Counting only tries that passed every required check, the gap is much smaller: ${all(gbrain)} of ${tries} with gbrain, ${all(files)} with notes and ${all(none)} with no memory. gbrain also cost more, ${fmtUsd(gbrain.usd_per_trial)} against ${fmtUsd(files.usd_per_trial)} per simulated week.`,
+        how: `${b.rows.length} setups on ${need(b.design.tasks, 'week tasks')} public tasks, ${tries / b.design.tasks!} tries each, all on Claude Opus 5.5, ${b.design.tested}. The newer QM version ran in December 2026.`,
+        limits: [
+          'gbrain and plain notes were compared on one model in one harness, Claude Opus 5.5 in Claude Code, on 10 public tasks. gbrain saved every message by itself, while the notes setup had to choose what to write down.',
+        ],
+      };
+    }
     case 'review-proven-bugs-2026-12': {
       const pick = maxBy(b.rows, (r) => r.pass_rate);
       const v = pick.vs_baseline ?? null;
@@ -1204,6 +1249,76 @@ export function benchmarkPlain(b: SiteBenchmark, root = REPO_ROOT): BenchmarkPla
         limits: gapLimit(),
       };
   }
+}
+
+/**
+ * When a file is enough and when gbrain is worth trying, from published results only. Numbers from this repository
+ * come from its committed results; gbrain-evals keeps its own data, so those findings are stated in words and linked.
+ */
+export function buildMemoryGuide(benchmarks: SiteBenchmark[], root: string): MemoryGuide {
+  const back = bench(benchmarks, 'return-to-project-2026-12');
+  const week = bench(benchmarks, 'always-on-week-2026-11');
+  const lessons = JSON.parse(
+    readFileSync(join(root, 'docs/benchmarks/2026-12-execution-memory/results/analysis/analysis.json'), 'utf8'),
+  ) as { pooled_by_setup: Record<string, { pass_rate: number; usd_per_solved: number }> };
+  const learned = (id: string): string => {
+    const s = need(lessons.pooled_by_setup[id], `execution-memory setup ${id}`);
+    return `${(s.pass_rate * 100).toFixed(2)}% of tries at ${fmtUsd(s.usd_per_solved)} per solved task`;
+  };
+  const full = (id: string): string => fmtPct(row(back, id).pass_rate);
+  const heard = (id: string): string => String(row(week, id).passes);
+  const here = 'https://github.com/garrytan/g-harness-evals/blob/main/';
+  const evals = 'https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/';
+  return {
+    title: 'When to use gbrain, and when a file is enough',
+    file: [
+      {
+        when: "One project's notes fit in it.",
+        found: `Coming back to a repository, notes and gbrain tied in Claude Code (${full('cc-opus-files')} and ${full('cc-opus-gbrain')} full passes), and gbrain lost in Codex (${full('codex-sol-files')} against ${full('codex-sol-gbrain')}).`,
+        source: 'Returning to a repo',
+        url: here + back.report,
+        benchmark_id: back.id,
+      },
+      {
+        when: 'You want past lessons kept, and they fit in one read.',
+        found: `A curated lessons file solved ${learned('lessons-file')}. gbrain solved ${learned('gbrain-candidate')}.`,
+        source: 'Learning from past work',
+        url: `${here}docs/benchmarks/2026-12-execution-memory/report.md`,
+        benchmark_id: null,
+      },
+      {
+        when: 'The question names the person or company it is about.',
+        found: 'Plain file search already found nearly every answer, which left gbrain little to add.',
+        source: 'Changing facts',
+        url: `${evals}2026-11-23-weekly-outcome-line.md`,
+        benchmark_id: null,
+      },
+    ],
+    gbrain: [
+      {
+        when: 'An assistant has to remember days of chat.',
+        found: `gbrain passed ${heard('cc-opus-gbrain-week')} of ${row(week, 'cc-opus-gbrain-week').scored} memory checks and plain notes ${heard('cc-opus-files-week')}, on one model in Claude Code.`,
+        source: 'A week of team chat',
+        url: here + week.report,
+        benchmark_id: week.id,
+      },
+      {
+        when: 'Questions are worded differently from the notes.',
+        found: 'gbrain beat file search with Claude Opus 5.5 and particle-1. With Gemini 4 Neon and GPT-6.2 Sol there was no clear difference.',
+        source: 'Personal notes',
+        url: `${evals}2026-12-05-readme-refresh-v060806-live-recall.md`,
+        benchmark_id: null,
+      },
+      {
+        when: 'Some pages are private.',
+        found: "gbrain kept pages marked private out of what the agent read. Plain files and plain Postgres didn't. gbrain cost several times more per task, and access for each person wasn't tested.",
+        source: 'Private pages',
+        url: `${evals}2026-12-05-readme-refresh-v060806-permissions.md`,
+        benchmark_id: null,
+      },
+    ],
+    foot: "These tests used different models and gbrain versions, so don't compare numbers between them. In the personal notes and private pages tests the agent saw more gbrain tools than a default Claude Code install gives it. gbrain is Garry Tan's own project.",
+  };
 }
 
 /** The numbered principles in docs/harness-anatomy/ideal-harness.md: heading plus the opening sentence under it. */

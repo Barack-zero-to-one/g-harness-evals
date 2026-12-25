@@ -50,7 +50,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
       .replace(/^Plain install$/, 'plain install')
       .replace(/^No memory$/, 'no memory')
       .replace(/^Plain notes \(.*\)$/, 'plain notes')
-      .replace(/^gbrain v[\d.]+ \(session import\)$/, 'gbrain memory database')
+      .replace(/^gbrain v[\d.]+ \((?:session import|saves every message)\)$/, 'gbrain memory database')
       .replace(/^gstack triggered \(.*\)$/, 'gstack save and restore')
       .replace(/^gstack installed \(no trigger\)$/, 'gstack installed, never triggered')
       .replace(/^Plain review \(no gstack\)$/, 'plain review')
@@ -184,9 +184,12 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
   function visibleRows(b) {
     return b.rows.filter(function (r) { return state.model === 'all' || r.model === state.model; });
   }
+  function costOf(r) { return bench().plain.cost_basis === 'try' ? r.usd_per_trial : r.usd_per_solved; }
   function plotted(rows) {
-    return rows.filter(function (r) { return typeof r.usd_per_solved === 'number' && isFinite(r.usd_per_solved) && r.usd_per_solved > 0; });
+    return rows.filter(function (r) { var c = costOf(r); return typeof c === 'number' && isFinite(c) && c > 0; });
   }
+  function secondaryLabel(b) { return b.plain.secondary_label || 'Return score'; }
+  function secondaryValue(m) { return fmtPct(m.value) + (typeof m.passes === 'number' ? ' (' + m.passes + ' of ' + m.scored + ')' : ''); }
   function defaultRowId(b) {
     var d = decisionsFor(b)[0];
     if (d) return d.row_id;
@@ -206,11 +209,11 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var valid = plotted(rows);
     var front = valid.filter(function (p) {
       return !valid.some(function (q) {
-        return q.id !== p.id && q.usd_per_solved <= p.usd_per_solved && q.pass_rate >= p.pass_rate &&
-          (q.usd_per_solved < p.usd_per_solved || q.pass_rate > p.pass_rate);
+        return q.id !== p.id && costOf(q) <= costOf(p) && q.pass_rate >= p.pass_rate &&
+          (costOf(q) < costOf(p) || q.pass_rate > p.pass_rate);
       });
     });
-    front.sort(function (a, c) { return a.usd_per_solved - c.usd_per_solved || c.pass_rate - a.pass_rate; });
+    front.sort(function (a, c) { return costOf(a) - costOf(c) || c.pass_rate - a.pass_rate; });
     return front;
   }
   function seriesFor(b) {
@@ -257,7 +260,9 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     el('bench-summary').innerHTML =
       '<h3>' + esc(b.plain.question) + '</h3>' +
       '<p>' + esc(b.plain.answer) + '</p>' +
-      '<p class="summary-how">' + esc(b.plain.how) + ' ' + esc(b.plain.settings) + '. <a href="' + esc(reportUrl) + '" target="_blank" rel="noopener noreferrer">Full report</a></p>';
+      '<p class="summary-how">' + esc(b.plain.how) + ' ' + esc(b.plain.settings) + '. <a href="' + esc(reportUrl) + '" target="_blank" rel="noopener noreferrer">Full report</a></p>' +
+      (b.plain.limits.length ? '<p class="summary-limit"><strong>Limit:</strong> ' + esc(b.plain.limits[0]) + '</p>' : '');
+    el('memory-guide').hidden = b.category !== 'memory';
     renderChart();
     renderDetail();
     renderTable();
@@ -321,7 +326,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
 
     var selected = pts.filter(function (r) { return r.id === state.rowId; })[0] || null;
     var ciRows = state.showCi ? pts : (selected ? [selected] : []);
-    var xs = pts.map(function (r) { return r.usd_per_solved; });
+    var xs = pts.map(costOf);
     var ys = pts.map(function (r) { return r.pass_rate; });
     ciRows.forEach(function (r) {
       if (r.usd_per_solved_ci95 && r.usd_per_solved_ci95[0] > 0) { xs.push(r.usd_per_solved_ci95[0]); xs.push(r.usd_per_solved_ci95[1]); }
@@ -389,7 +394,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
       b.plain.score_label + ' (higher is better)'));
 
     var pos = {};
-    pts.forEach(function (r) { pos[r.id] = { x: sx(r.usd_per_solved), y: sy(r.pass_rate) }; });
+    pts.forEach(function (r) { pos[r.id] = { x: sx(costOf(r)), y: sy(r.pass_rate) }; });
     var frontier = computePareto(pts);
     var obstacles = [];
     function blockSegment(ax, ay, bx, by) {
@@ -459,7 +464,7 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
       var q = pos[r.id];
       var c = svgEl('circle', {
         cx: q.x, cy: q.y, r: radius, fill: series.color(r), tabindex: 0, role: 'button', 'data-id': r.id,
-        'class': 'pt' + (dense && callouts.indexOf(r.id) < 0 ? ' is-dim' : ''), 'aria-label': fullName(r) + ': ' + fmtPct(r.pass_rate) + ', ' + fmtUsd(r.usd_per_solved)
+        'class': 'pt' + (dense && callouts.indexOf(r.id) < 0 ? ' is-dim' : ''), 'aria-label': fullName(r) + ': ' + fmtPct(r.pass_rate) + ', ' + fmtUsd(costOf(r))
       });
       c.addEventListener('click', function () { selectRow(r.id, true); });
       c.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); selectRow(r.id, true); } });
@@ -543,8 +548,8 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var b = bench();
     tip.innerHTML = '<strong>' + esc(fullName(r)) + '</strong>' +
       esc(b.plain.score_label) + ' ' + fmtPct(r.pass_rate) + (r.pass_ci95 ? ' (' + pctRange(r.pass_ci95) + ')' : '') + '<br>' +
-      esc(b.plain.cost_label) + ' ' + fmtUsd(r.usd_per_solved) + (r.usd_per_solved_ci95 ? ' (' + usdRange(r.usd_per_solved_ci95) + ')' : '') +
-      (r.secondary_metric ? '<br>Return score ' + fmtPct(r.secondary_metric.value) + (r.secondary_metric.ci95 ? ' (' + pctRange(r.secondary_metric.ci95) + ')' : '') : '');
+      esc(b.plain.cost_label) + ' ' + fmtUsd(costOf(r)) + (r.usd_per_solved_ci95 ? ' (' + usdRange(r.usd_per_solved_ci95) + ')' : '') +
+      (r.secondary_metric ? '<br>' + esc(secondaryLabel(b)) + ' ' + secondaryValue(r.secondary_metric) + (r.secondary_metric.ci95 ? ' (' + pctRange(r.secondary_metric.ci95) + ')' : '') : '');
     tip.hidden = false;
     var wrap = el('chart-wrap');
     var scale = wrap.clientWidth / (el('chart').viewBox.baseVal.width || wrap.clientWidth);
@@ -589,13 +594,13 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var baseRow = r.vs_baseline ? b.rows.filter(function (x) { return x.id === r.vs_baseline.baseline_id; })[0] : null;
     var stats = [
       { k: b.plain.score_label, v: fmtPct(r.pass_rate), d: (r.pass_ci95 ? '95% range ' + pctRange(r.pass_ci95) : (r.vs_baseline && typeof r.vs_baseline.paired_rate === 'number' && typeof r.vs_baseline.paired_baseline_rate === 'number' ? r.passes + ' of ' + r.scored + ' tries; paired per-task mean ' + fmtPct(r.vs_baseline.paired_rate) + ' vs ' + fmtPct(r.vs_baseline.paired_baseline_rate) : (baseRow ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtPct(baseRow.pass_rate) : ''))) },
-      { k: b.plain.cost_label, v: fmtUsd(r.usd_per_solved), d: (r.usd_per_solved_ci95 ? '95% range ' + usdRange(r.usd_per_solved_ci95) : (r.usd_per_solved === null ? 'nothing solved' : (baseRow && baseRow.usd_per_solved !== null ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtUsd(baseRow.usd_per_solved) : (typeof r.usd_per_trial === 'number' ? fmtUsd(r.usd_per_trial) + ' per try' : '')))) },
-      { k: b.plain.score_label === 'Proven bugs caught' ? 'Caught' : /full-pass rate$/i.test(b.plain.score_label) ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries' }
+      { k: b.plain.cost_label, v: fmtUsd(costOf(r)), d: (r.usd_per_solved_ci95 ? '95% range ' + usdRange(r.usd_per_solved_ci95) : (costOf(r) === null ? 'nothing solved' : (baseRow && costOf(baseRow) !== null ? r.vs_baseline.baseline_label.replace(/^an? /, '') + ': ' + fmtUsd(costOf(baseRow)) : b.plain.cost_basis === 'try' ? 'average of ' + r.secondary_metric.scored + ' tries' : (typeof r.usd_per_trial === 'number' ? fmtUsd(r.usd_per_trial) + ' per try' : '')))) },
+      { k: b.plain.count_label ? b.plain.count_label : b.plain.score_label === 'Proven bugs caught' ? 'Caught' : /full-pass rate$/i.test(b.plain.score_label) ? 'Full passes' : 'Solved', v: r.passes + ' of ' + r.scored, d: b.plain.count_detail || (b.plain.score_label === 'Proven bugs caught' ? 'pull requests with a proven bug' : 'tries') }
     ];
-    if (r.secondary_metric) stats.push({ k: 'Return score', v: fmtPct(r.secondary_metric.value), d: 'per-task mean' + (r.secondary_metric.ci95 ? '; 95% range ' + pctRange(r.secondary_metric.ci95) : '') });
+    if (r.secondary_metric) stats.push({ k: secondaryLabel(b), v: typeof r.secondary_metric.passes === 'number' ? r.secondary_metric.passes + ' of ' + r.secondary_metric.scored : fmtPct(r.secondary_metric.value), d: b.plain.secondary_detail || 'per-task mean' + (r.secondary_metric.ci95 ? '; 95% range ' + pctRange(r.secondary_metric.ci95) : '') });
     else if (r.wall_median_s !== null) stats.push({ k: 'Typical time per try', v: fmtTime(r.wall_median_s), d: 'median, ' + Math.round(r.wall_median_s) + ' seconds' });
     else stats.push({ k: 'Cost per try', v: fmtUsd(r.usd_per_trial), d: 'solved or not' });
-    var notes = [];
+    var notes = r.reader_note ? [r.reader_note] : [];
     if (r.vs_cheapest && r.vs_cheapest.ratio) notes.push('Costs ' + fmtTimes(r.vs_cheapest.ratio) + ' the cheapest harness on this model, on the tasks both ran' + (r.vs_cheapest.ci95 ? ' (95% range ' + fmtTimes(r.vs_cheapest.ci95[0]) + ' to ' + fmtTimes(r.vs_cheapest.ci95[1]) + ')' : '') + '.');
     else if (r.cheapest) notes.push('Cheapest harness on this model when each pair is compared on the tasks both ran.');
     if (typeof r.original_pass_rate === 'number') notes.push('Regraded after a published correction. First published as ' + fmtPct(r.original_pass_rate) + '.');
@@ -623,10 +628,10 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
     var cols = [
       { key: 'setup', label: 'Setup' },
       { key: 'pass', label: b.plain.score_label, sort: function (r) { return r.pass_rate; } },
-      { key: 'solved', label: 'Solved / tries' },
-      { key: 'cost', label: b.plain.cost_label, sort: function (r) { return r.usd_per_solved === null ? Infinity : r.usd_per_solved; } }
+      { key: 'solved', label: b.plain.count_label || 'Solved / tries' },
+      { key: 'cost', label: b.plain.cost_label, sort: function (r) { var c = costOf(r); return c === null ? Infinity : c; } }
     ];
-    if (hasSecondary) cols.push({ key: 'secondary', label: 'Return score', sort: function (r) { return r.secondary_metric ? r.secondary_metric.value : -1; } });
+    if (hasSecondary) cols.push({ key: 'secondary', label: secondaryLabel(b), sort: function (r) { return r.secondary_metric ? r.secondary_metric.value : -1; } });
     if (hasTime) cols.push({ key: 'time', label: 'Time per try', sort: function (r) { return r.wall_median_s === null ? Infinity : r.wall_median_s; } });
     cols.push({ key: 'verdict', label: 'Verdict' });
     var sortCol = cols.filter(function (c) { return c.key === state.sortKey && c.sort; })[0];
@@ -656,8 +661,8 @@ export const APP_JS = String.raw`// harness-evals: job selector, comparison char
         }
         if (c.key === 'pass') return '<td class="num" data-label="' + esc(c.label) + '"><span>' + fmtPct(r.pass_rate) + (typeof r.original_pass_rate === 'number' ? '*' : '') + (r.pass_ci95 ? '<span class="range">' + pctRange(r.pass_ci95) + '</span>' : '') + '</span></td>';
         if (c.key === 'solved') return '<td class="num" data-label="' + esc(c.label) + '">' + r.passes + ' of ' + r.scored + '</td>';
-        if (c.key === 'cost') return '<td class="num" data-label="' + esc(c.label) + '"><span>' + fmtUsd(r.usd_per_solved) + (r.cost_corrected ? '*' : '') + (r.usd_per_solved_ci95 ? '<span class="range">' + usdRange(r.usd_per_solved_ci95) + '</span>' : '') + '</span></td>';
-        if (c.key === 'secondary') return '<td class="num" data-label="' + esc(c.label) + '">' + (r.secondary_metric ? fmtPct(r.secondary_metric.value) : '') + '</td>';
+        if (c.key === 'cost') return '<td class="num" data-label="' + esc(c.label) + '"><span>' + fmtUsd(costOf(r)) + (r.cost_corrected ? '*' : '') + (r.usd_per_solved_ci95 ? '<span class="range">' + usdRange(r.usd_per_solved_ci95) + '</span>' : '') + '</span></td>';
+        if (c.key === 'secondary') return '<td class="num" data-label="' + esc(c.label) + '">' + (r.secondary_metric ? secondaryValue(r.secondary_metric) : '') + '</td>';
         if (c.key === 'time') return '<td class="num" data-label="' + esc(c.label) + '">' + (r.wall_median_s === null ? '' : fmtTime(r.wall_median_s)) + '</td>';
         return '<td class="cell-verdict" data-label="Verdict">' + esc(r.call_plain) + '</td>';
       }).join('');

@@ -149,6 +149,16 @@ a.alt-use:hover { color: var(--accent-ink); text-decoration-color: currentColor;
 .explorer-summary h3 { font-size: 17px; letter-spacing: -0.01em; }
 .explorer-summary p { margin-top: 4px; color: var(--ink-2); }
 .explorer-summary .summary-how { font-size: 13px; color: var(--muted); }
+.explorer-summary .summary-limit { font-size: 13.5px; }
+.memory-guide { margin-top: 14px; padding: 14px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.memory-guide h3 { font-size: 17px; letter-spacing: -0.01em; }
+.memory-guide h4 { margin: 0; font-size: 13px; font-weight: 700; color: var(--accent-ink); }
+.memory-guide-cols { margin-top: 10px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 28px; }
+.memory-guide ul { margin: 2px 0 0; padding: 0; list-style: none; }
+.memory-guide li { padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; color: var(--ink-2); }
+.memory-guide li:first-child { border-top: 0; }
+.memory-guide li strong { color: var(--ink); }
+.memory-guide-foot { margin-top: 8px; font-size: 13px; color: var(--muted); }
 .explorer-grid { margin-top: 12px; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; align-items: start; }
 .chart-card, .detail-card, .table-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
 .chart-card { padding: 14px 14px 10px; min-width: 0; }
@@ -320,6 +330,7 @@ summary { cursor: pointer; font-weight: 600; font-size: 13.5px; color: var(--ink
   .section-head h2 { font-size: 22px; }
   .control, #bench-select { width: 100%; min-width: 0; }
   #bench-select { font-size: 14px; padding: 0 8px; }
+  .memory-guide-cols { grid-template-columns: minmax(0, 1fr); }
   .study-grid, .recipe-grid, .principle-list, .report-list { grid-template-columns: minmax(0, 1fr); }
   .chart-card { padding: 10px 8px 8px; }
   .rows-table thead { display: none; }
