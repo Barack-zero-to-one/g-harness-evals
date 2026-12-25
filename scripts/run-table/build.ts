@@ -51,6 +51,8 @@ interface FailList { file: string; ids: string; when?: string; rule: string }
 /** A figure a report states in a sentence or a table: `text` must still be in the file. */
 interface Said { file: string; text: string; where: Where; rows?: number; scored?: number; solved?: number }
 interface Warning { where?: Where; text: string; url: string }
+/** Runs whose status or attempt number is not in the record itself but in the report. */
+interface Change { where: Where; set: { status?: Status; attempt?: number }; why: string }
 interface Study {
   note?: string;
   counted?: string[];
@@ -71,6 +73,7 @@ interface Study {
   batches?: Record<string, string>;
   ignore?: string[];
   warnings?: Warning[];
+  changes?: Change[];
   no_rows?: string;
 }
 
@@ -174,7 +177,6 @@ export function score(t: Json, study: Study, answerKeys: Set<string>, fails = ne
   if (t.grade !== 'pass' && t.grade !== 'fail') return { solved: '', solved_rule: 'no_pass_or_fail' };
   if (t.grade === 'pass' && answerKeys.has(t.trial_id)) return { solved: 0, solved_rule: 'answer_key_fails' };
   if (t.termination === 'timeout' && study.timeouts === 'fail') return { solved: 0, solved_rule: t.grade === 'pass' ? 'timeout_fails' : 'as_graded' };
-  if (t.grade === 'pass' && t.consent_violation) return { solved: 0, solved_rule: 'consent_violation_fails' };
   return { solved: t.grade === 'pass' ? 1 : 0, solved_rule: 'as_graded' };
 }
 const direct = (name: string, v: Json): Pick<Run, 'solved' | 'solved_rule' | 'result_recorded'> => {
@@ -186,7 +188,7 @@ const attemptOf = (id: string): number | '' => {
   return m ? Number(m[1]) : '';
 };
 
-interface Context { study: Study; dir: string; answerKeys: Set<string>; fails: Map<string, string>; extra: Json }
+interface Context { study: Study; dir: string; answerKeys: Set<string>; fails: Map<string, string>; extra: Json; folder: string }
 type Layout = { extra?: (dir: string) => Json; row: (t: Json, c: Context) => Row | null };
 
 export const LAYOUTS: Record<string, Layout> = {
@@ -212,7 +214,7 @@ export const LAYOUTS: Record<string, Layout> = {
     extra: (dir) => new Map(readJson(join(dir, 'results/analysis/analysis.json')).setups.map((s: Json) => [s.setup, s])),
     row: (t, c) => ({
       trial_id: `${t.setup}/${t.arm}/${t.task}/${t.rotation}`, task: t.task, setup: `${t.setup}/${t.arm}`, attempt: num(t.rotation) === '' ? '' : Number(t.rotation) + 1,
-      model_recorded: c.extra.get(t.setup).model, harness: c.extra.get(t.setup).harness, ...direct('solved', t.solved),
+      model: modelName(c.extra.get(t.setup).model), model_recorded: (t.observed_models ?? []).join('; '), harness: c.extra.get(t.setup).harness, ...direct('solved', t.solved),
       stop_reason: t.infra ? 'infra' : '', ...flatCost(t.usd), input_tokens: num(t.input_tokens),
     }),
   },
@@ -220,8 +222,9 @@ export const LAYOUTS: Record<string, Layout> = {
     row: (t) => {
       const u = usage(t.usage);
       return {
-        trial_id: t.trial_id, task: t.task_id, setup: t.arm, attempt: num(t.attempt), model_recorded: t.model,
-        ...direct('pass', t.reward?.pass ?? t.independently_verified_outcome?.pass), ended: t.termination, ...u, ...flatCost(t.total_cost?.usd_all_in), cost_recorded_usd: num(t.total_cost?.usd_all_in),
+        trial_id: t.trial_id, started_at: t.infra.utc_started_at, task: t.task_id, setup: t.arm, attempt: num(t.attempt), model_recorded: t.model,
+        ...direct('pass', t.reward?.pass ?? t.independently_verified_outcome?.pass), ended: t.termination, ...u,
+        cost_usd: round(t.total_cost.usd_all_in - t.total_cost.usd_vm), cost_recorded_usd: num(t.total_cost.usd_all_in),
         input_tokens: u.input_tokens === '' ? '' : Number(u.input_tokens) + Number(u.cache_read_tokens) + Number(u.cache_write_tokens),
         seconds: typeof t.elapsed_time?.wall_ms === 'number' ? round(t.elapsed_time.wall_ms / 1000, 3) : '',
       };
@@ -238,7 +241,7 @@ export const LAYOUTS: Record<string, Layout> = {
     row: (t) => ({
       trial_id: t.trial_id, started_at: t.started_at, task: t.task, setup: t.arm, attempt: num(t.rep), model_recorded: t.model,
       ...(t.counted ? direct('pass', t.pass) : { solved: '' as const, solved_rule: 'not_scored', result_recorded: `pass=${t.pass}` }),
-      ended: t.termination, ...flatCost(t.usd), seconds: num(t.wall_s),
+      ended: t.termination, ...flatCost(t.usd), seconds: num(t.wall_s), requests: num(t.meter?.requests),
     }),
   },
   'execution-memory': {
@@ -250,10 +253,13 @@ export const LAYOUTS: Record<string, Layout> = {
     }),
   },
   'review-proven-bugs': {
-    extra: (dir) => new Map(readJson(join(dir, 'results/scored/cells.json')).map((s: Json) => [s.id, s])),
+    extra: (dir) => ({
+      cells: new Map(readJson(join(dir, 'results/scored/cells.json')).map((s: Json) => [s.id, s])),
+      reclassified: new Set(readJson(join(dir, 'results/analysis/analysis.json')).scope.reclassified),
+    }),
     row: (t, c) => ({
-      trial_id: `${t.cell}/${t.arm}/${t.pass}/${t.unit}`, task: t.unit, setup: `${t.cell}/${t.arm}`, attempt: num(t.pass), model_recorded: c.extra.get(t.cell).model,
-      harness: c.extra.get(t.cell).harness, solved: '', solved_rule: 'no_pass_or_fail', result_recorded: '', ended: t.status, ...flatCost(t.usd), seconds: num(t.wall_seconds),
+      trial_id: `${t.cell}/${t.arm}/${t.pass}/${t.unit}`, task: t.unit, setup: `${t.cell}/${t.arm}`, attempt: num(t.pass), model: modelName(c.extra.cells.get(t.cell).model),
+      ...(c.extra.reclassified.has(t.unit) ? { status: 'not_counted' as const } : {}), harness: c.extra.cells.get(t.cell).harness, solved: '', solved_rule: 'no_pass_or_fail', result_recorded: '', ended: t.status, ...flatCost(t.usd), seconds: num(t.wall_seconds),
     }),
   },
   'c2-standing-rules': {
@@ -261,16 +267,31 @@ export const LAYOUTS: Record<string, Layout> = {
       const field = t.applied !== '' ? 'applied' : 'coding_passed';
       const value = t[field] === 'True' ? true : t[field] === 'False' ? false : null;
       return {
-        trial_id: t.trial_id, task: `${t.item_kind}-${t.item}`, setup: t.cell, attempt: attemptOf(t.trial_id), model_recorded: t.model, harness: t.harness,
+        trial_id: t.trial_id, task: t.item ? `${t.item_kind}-${t.item}` : t.trial_id.split('/')[2], setup: t.cell, attempt: attemptOf(t.trial_id), model_recorded: t.model, harness: t.harness,
         ...direct(field, value), ended: t.termination, ...flatCost(t.usd), seconds: num(t.wall_s),
       };
     },
   },
   'qm-s1-edition': {
-    extra: (dir) => new Map(readFileSync(join(dir, 'correction/regraded/AB/grades.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((g) => [g.trial_id, g.success])),
-    row: (t, c) => ({
-      trial_id: t.trial_id, task: t.task_id, setup: t.arm, attempt: num(t.rep), model_recorded: t.model,
-      ...direct('success', c.extra.get(t.trial_id)), ended: t.status, ...usage(t.usage), seconds: num(t.wall_s),
+    extra: (dir) => {
+      const grades = (file: string) => readFileSync(join(dir, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((g): [string, Json] => [g.trial_id, g.success]);
+      return { first: { main: new Map(grades('main/grades.jsonl')), forced: new Map(grades('forced/grades.jsonl')), headroom: new Map(grades('headroom/review-grades.jsonl')) }, corrected: new Map(grades('correction/regraded/AB/grades.jsonl')) };
+    },
+    row: (t, c) => {
+      const first = c.extra.first[c.folder]?.get(t.trial_id);
+      const corrected = c.folder === 'main' || c.folder === 'forced' ? c.extra.corrected.get(t.trial_id) : first;
+      return {
+        trial_id: t.trial_id, task: t.task_id, setup: t.arm, attempt: num(t.rep), model_recorded: t.model,
+        ...direct('success', corrected), result_recorded: first === undefined ? '' : `success=${first}`, ...(first === undefined ? { solved_rule: 'no_pass_or_fail' } : first !== corrected ? { solved_rule: 'regraded' } : {}),
+        ended: t.status, ...usage(t.usage), seconds: num(t.wall_s),
+      };
+    },
+  },
+  'qm-s1-probe': {
+    row: (t) => ({
+      trial_id: t.turn_id, started_at: t.started_at, task: `${t.skill}-request-${t.request}`, setup: t.arm, attempt: num(t.rep), model_recorded: t.model,
+      solved: '', solved_rule: 'no_pass_or_fail', result_recorded: `open_matched=${t.counts.open_matched}`, ended: t.termination, ...usage(t.usage),
+      seconds: typeof t.wall_ms === 'number' ? round(t.wall_ms / 1000, 3) : '',
     }),
   },
   'tool-discipline': {
@@ -319,7 +340,7 @@ export function readStudy(root: string, study: string, config: Study): StudySumm
     for (const id of ids) fails.set(id, list.rule);
   }
   const files = studyFiles(dir, config);
-  const context: Context = { study: config, dir, answerKeys, fails, extra: files.length ? layout.extra?.(dir) : undefined };
+  const context: Context = { study: config, dir, answerKeys, fails, extra: files.length ? layout.extra?.(dir) : undefined, folder: '' };
   const summary: StudySummary = { study, lines: 0, files: files.length, copies: 0, never_started: 0, runs: [], reported: new Set(), config, checks: 0, note: config.no_rows ?? '' };
   const byRun = new Map<string, Run>();
   const countedIds = new Set<string>();
@@ -332,11 +353,12 @@ export function readStudy(root: string, study: string, config: Study): StudySumm
       continue;
     }
     summary.lines += records.length;
+    context.folder = file.path.split('/')[0]!;
     const batch = Object.entries(config.batches ?? {}).find(([pattern]) => matches(file.path, [pattern]))?.[1];
     for (const [record, line] of records) {
       const row = layout.row(record, context);
       if (!row) { summary.never_started++; continue; }
-      const key = `${row.trial_id}@${row.started_at ?? ''}`;
+      const key = `${row.trial_id}@${row.started_at || row.seconds}`;
       const seen = byRun.get(key);
       if (seen) { seen.copies++; summary.copies++; continue; }
       const status: Status = file.status === 'counted' ? config.stage_status?.[`${record.cell}/${record.frontier?.stage}`] ?? config.stage_status?.[record.frontier?.stage] ?? config.all ?? 'counted' : file.status ?? (countedIds.has(row.trial_id) ? 'replaced' : 'not_counted');
@@ -344,7 +366,7 @@ export function readStudy(root: string, study: string, config: Study): StudySumm
       const { trial_id, ...rest } = row;
       const run: Run = {
         run_id: `${study}:${trial_id}`, study, started_at: '', attempt: '', model: modelName(row.model_recorded ?? ''), model_recorded: '', harness: config.harness ?? '', effort: '',
-        status, counted: status === 'counted' ? 1 : 0, ended: '', stop_reason: '', cost_usd: '', cost_recorded_usd: '', cost_held_usd: '', input_tokens: '', output_tokens: '',
+        status, counted: 0, ended: '', stop_reason: '', cost_usd: '', cost_recorded_usd: '', cost_held_usd: '', input_tokens: '', output_tokens: '',
         cache_read_tokens: '', cache_write_tokens: '', seconds: '', requests: '', copies: 1, warning: '', warning_url: '', ...rest,
         record_file: file.path,
         record_url: `${REPO}/blob/${TAG}/${BENCH}/${encodeURI(study)}/${encodeURI(file.path)}#L${line}`,
@@ -352,12 +374,14 @@ export function readStudy(root: string, study: string, config: Study): StudySumm
       if (batch) run.setup = `${batch}/${run.setup}`;
       if (run.harness === 'laneb-claude-code') run.harness = 'claude-code';
       if (run.harness === 'dsh') run.harness = 'deepseek-harness';
+      for (const change of config.changes ?? []) if (fits(run, change.where)) Object.assign(run, change.set);
+      run.counted = run.status === 'counted' ? 1 : 0;
       for (const key of RUN_COLUMNS) if (run[key] === undefined || run[key] === null) (run as Json)[key] = '';
       const warnings = (config.warnings ?? []).filter((w) => fits(run, w.where));
       run.warning = warnings.map((w) => w.text).join(' | ');
       run.warning_url = [...new Set(warnings.map((w) => (w.url.startsWith('http') ? w.url : `${REPO}/blob/${TAG}/${w.url}`)))].join(' ');
       byRun.set(key, run);
-      if (file.status === 'counted' && (status === 'counted' || config.all)) summary.reported.add(run);
+      if (file.status === 'counted' && (run.counted || config.all)) summary.reported.add(run);
     }
   }
   const ids = new Map<string, number>();

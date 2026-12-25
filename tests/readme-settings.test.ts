@@ -17,3 +17,11 @@ describe('Harness rankings settings', () => {
     }
   });
 });
+
+test('the README shows lines of the tested example, and nothing else', () => {
+  const read = (path: string) => readFileSync(join(import.meta.dir, '..', path), 'utf8');
+  const example = read('scripts/run-table/example.py').split('\n');
+  const shown = read('README.md').match(/```python\n([\s\S]+?)```/)![1]!.split('\n');
+  expect(shown.filter((line) => !example.includes(line))).toEqual([]);
+  expect(example.filter((line) => line && !shown.includes(line)).map((line) => line.split(/[ ("]/)[0])).toEqual(['', 'assert']);
+});

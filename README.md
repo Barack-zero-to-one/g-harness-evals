@@ -4,7 +4,7 @@
 
 ## Download every run
 
-**[Download all runs in one zip](https://github.com/garrytan/g-harness-evals/releases/download/all-runs-v1/g-harness-evals-all-runs-v1.zip)** (9 MB, [release page](https://github.com/garrytan/g-harness-evals/releases/tag/all-runs-v1)): about 98,500 runs from 78 studies, one row per run, as CSV and Parquet. Each row names the study, task, model, harness, setup, result, cost, tokens and time where we have them, and links to its original record. The zip also has a table of studies, our price lists and [a guide to every column](docs/all-runs.md).
+**[Download all runs in one zip](https://github.com/garrytan/g-harness-evals/releases/download/all-runs-v1/g-harness-evals-all-runs-v1.zip)** (9 MB, [release page](https://github.com/garrytan/g-harness-evals/releases/tag/all-runs-v1)): about 98,700 runs from 79 studies, one row per run, as CSV and Parquet. Each row names the study, task, model, harness, setup, result, cost, tokens and time where we have them, and links to its original record. The zip also has a table of studies, our price lists and [a guide to every column](docs/all-runs.md).
 
 What did one solved task cost in two setups of the same study?
 

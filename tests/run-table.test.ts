@@ -20,6 +20,25 @@ describe('the table of all runs', () => {
     expect(new Set(built.runs.map((r) => r.run_id)).size).toBe(built.runs.length);
   });
 
+  test('counts each try once, except where a top-up starts its numbers again', () => {
+    const tries = new Map<string, number>();
+    for (const r of built.runs) if (r.counted) {
+      const key = [r.study, r.setup, r.model, r.harness, r.task, r.attempt].join(' ');
+      tries.set(key, (tries.get(key) ?? 0) + 1);
+    }
+    const twice = [...tries].filter(([, n]) => n > 1).map(([key]) => key);
+    expect(twice.filter((key) => !key.startsWith('2026-11-17-gbrain-install gbrain-0.60.760/openclaw-sol-'))).toEqual([]);
+    expect(twice.length).toBe(7);
+  });
+
+  test('leaves out the runs the reports replaced or dropped after they ran', () => {
+    const count = (study: string, status: string) => built.runs.filter((r) => r.study === study && r.status === status).length;
+    expect(count('2026-11-17-gbrain-install', 'replaced')).toBe(7);
+    expect(count('2026-11-17-gbrain-install', 'not_counted')).toBe(2);
+    expect(count('2026-12-review-proven-bugs', 'not_counted')).toBe(300);
+    expect(built.runs.filter((r) => r.setup.startsWith('baseline-3/') && r.status === 'not_counted').length).toBe(54);
+  });
+
   test('names the study, task, model and setup of every run, and says why a study has no rows', () => {
     expect(built.runs.filter((r) => !r.study || !r.task || !r.setup || !r.model.includes(':') || !r.record_url.includes('#L'))).toEqual([]);
     expect(built.studies.filter((s) => !s.runs.length && !s.note).map((s) => s.study)).toEqual([]);
@@ -40,16 +59,13 @@ describe('the table of all runs', () => {
     expect(guide.match(/\]\((?!https:|#)[^)]+\)/g)).toBeNull();
   });
 
-  test('the example and the README snippet print the published cost per solved task', () => {
+  test('the example prints the published cost per solved task', () => {
     const dir = mkdtempSync(join(tmpdir(), 'run-table-'));
     try {
       writeFileSync(join(dir, 'runs.csv'), text('runs.csv'));
       writeFileSync(join(dir, 'example.py'), text('example.py'));
-      writeFileSync(join(dir, 'snippet.py'), readFileSync(join(root, 'README.md'), 'utf8').match(/```python\n([\s\S]+?)```/)![1]!);
-      for (const script of ['example.py', 'snippet.py']) {
-        const run = Bun.spawnSync(['python3', script], { cwd: dir });
-        expect(run.stdout.toString()).toBe('neon-pi: 76 of 104 runs solved, $1.16 per solved task\nneon-gemini-cli: 79 of 104 runs solved, $1.46 per solved task\n');
-      }
+      const run = Bun.spawnSync(['python3', 'example.py'], { cwd: dir });
+      expect(run.stdout.toString()).toBe('neon-pi: 76 of 104 runs solved, $1.16 per solved task\nneon-gemini-cli: 79 of 104 runs solved, $1.46 per solved task\n');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

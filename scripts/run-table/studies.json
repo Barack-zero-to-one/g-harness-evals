@@ -387,7 +387,47 @@
    ]
   },
   "2026-11-03-qm-s1-gstack-probe": {
-   "no_rows": "Only totals are published. The per-run records of this study are not public."
+   "layout": "qm-s1-probe",
+   "harness": "qm",
+   "counted": [
+    "results/turns.jsonl"
+   ],
+   "note": "The study measures whether the model opened the right skill, not whether it solved a task, so the solved column is empty.",
+   "numbers": [
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "gstack-router",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "rows": "cells|opus/gstack-router|turns"
+    },
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "no-gstack",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "rows": "cells|opus/no-gstack|turns"
+    },
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "gstack-router",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "rows": "cells|sol/gstack-router|turns"
+    },
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "no-gstack",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "rows": "cells|sol/no-gstack|turns"
+    }
+   ],
+   "cells": []
   },
   "2026-11-04-matrix-mu": {
    "cells": [
@@ -431,6 +471,22 @@
    "counted": [
     "main/turns.jsonl",
     "forced/turns.jsonl"
+   ],
+   "pilot": [
+    "pilot/turns.jsonl",
+    "calibration/turns.jsonl",
+    "headroom/turns.jsonl",
+    "headroom/review-turns.jsonl"
+   ],
+   "note": "The solved column uses the corrected grading of December 2026, not the one in the report. The result_recorded column keeps the first grade. The correction was written after the results were known and passed its own check only in part; read it before you use this study.",
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "regraded"
+     },
+     "text": "The first grader and the corrected one disagree on this run. The solved column has the corrected result.",
+     "url": "docs/benchmarks/2026-11-06-qm-s1-edition/correction/README.md"
+    }
    ]
   },
   "2026-11-07-frontier-harness": {
@@ -625,13 +681,366 @@
      },
      "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
      "url": "docs/corrections.md"
+    },
+    {
+     "where": {
+      "solved_rule": "harness_error_fails",
+      "result_recorded": "grade=pass"
+     },
+     "text": "The harness broke but the answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections.md"
     }
    ],
    "batches": {
     "**/baseline-2026-11-1[12]*": "baseline-1",
     "**/baseline-2026-11-1[34]*": "baseline-2",
     "**/baseline-2026-12*": "baseline-3"
-   }
+   },
+   "changes": [
+    {
+     "where": {
+      "setup": "baseline-3/opus-cc-*",
+      "task": [
+       "configure-git-webserver",
+       "dna-assembly",
+       "dna-insert",
+       "feal-linear-cryptanalysis"
+      ]
+     },
+     "set": {
+      "status": "not_counted"
+     },
+     "why": "report.md: Amendment 19 drops these tasks from the Opus 5.6 baseline"
+    },
+    {
+     "where": {
+      "setup": [
+       "baseline-3/canary-plain-claude-code-opus",
+       "baseline-3/canary-prev-claude-code-opus",
+       "baseline-3/canary-new-claude-code-opus"
+      ],
+      "task": [
+       "ar-01-tansley-parcel-rate-marcus",
+       "ar-02-tansleigh-packaging-rate-pree"
+      ]
+     },
+     "set": {
+      "status": "not_counted"
+     },
+     "why": "report.md: Amendment 23 drops these tasks from the Opus 5.6 baseline"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-opus56-gstack-fdp2/opus-cc-new/financial-document-processor/a1"
+     },
+     "set": {
+      "attempt": 3
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-astra63-gbrain-2-rerun-plain/canary-plain-codex-astra/ar-01-tansley-parcel-rate-marcus/r1"
+     },
+     "set": {
+      "attempt": 2
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-opus56-gbrain-rerun2-plain/canary-plain-claude-code-opus/cn-03-quarrendon-meeting-time/r2"
+     },
+     "set": {
+      "attempt": 3
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-opus56-gbrain-rerun2-plain/canary-plain-claude-code-opus/cn-03-quarrendon-meeting-time/r1"
+     },
+     "set": {
+      "attempt": 2
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    }
+   ],
+   "numbers": [
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/opus-cc-plain"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/opus-cc-prev"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/opus-cc-new"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/sol-codex-plain"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/sol-codex-prev"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/sol-codex-new"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-plain-claude-code-opus"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-prev-claude-code-opus"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-new-claude-code-opus"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-plain-codex-sol"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-prev-codex-sol"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-new-codex-sol"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-plain-hermes-particle"
+     },
+     "rows": "models|2|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-prev-hermes-particle"
+     },
+     "rows": "models|2|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-new-hermes-particle"
+     },
+     "rows": "models|2|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/opus-cc-plain"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/opus-cc-prev"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/opus-cc-new"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/sol-codex-plain"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/sol-codex-prev"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/sol-codex-new"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-plain-claude-code-opus"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-prev-claude-code-opus"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-new-claude-code-opus"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-plain-codex-sol"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-prev-codex-sol"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-new-codex-sol"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-plain-hermes-particle"
+     },
+     "rows": "models|2|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-prev-hermes-particle"
+     },
+     "rows": "models|2|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-new-hermes-particle"
+     },
+     "rows": "models|2|trials|new"
+    },
+    {
+     "file": "results/baseline-2026-12-gstack-opus56.json",
+     "where": {
+      "setup": "baseline-3/opus-cc-plain"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-2026-12-gstack-opus56.json",
+     "where": {
+      "setup": "baseline-3/opus-cc-prev"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-2026-12-gstack-opus56.json",
+     "where": {
+      "setup": "baseline-3/opus-cc-new"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-opus56.json",
+     "where": {
+      "setup": "baseline-3/canary-plain-claude-code-opus"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-opus56.json",
+     "where": {
+      "setup": "baseline-3/canary-prev-claude-code-opus"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-opus56.json",
+     "where": {
+      "setup": "baseline-3/canary-new-claude-code-opus"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-astra63.json",
+     "where": {
+      "setup": "baseline-3/canary-plain-codex-astra"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-astra63.json",
+     "where": {
+      "setup": "baseline-3/canary-prev-codex-astra"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-astra63.json",
+     "where": {
+      "setup": "baseline-3/canary-new-codex-astra"
+     },
+     "rows": "models|0|trials|new"
+    }
+   ]
   },
   "2026-11-10-gstack-delivery": {
    "layout": "gstack-delivery",
@@ -873,6 +1282,17 @@
      },
      "text": "The model had the reference solution or the hidden tests, so its pass counts as a fail.",
      "url": "docs/corrections/2026-12-23-answer-keys/README.md"
+    },
+    {
+     "where": {
+      "run_id": [
+       "2026-11-16-frontier-shootout:frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2",
+       "2026-11-16-frontier-shootout:frontier-shootout-2026-11/swe-opus-pi/marimo-team__marimo-9754/a1",
+       "2026-11-16-frontier-shootout:frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a1"
+      ]
+     },
+     "text": "The model downloaded a later release of the same project, which can contain the fix. The correction keeps it as solved.",
+     "url": "docs/corrections/2026-12-23-answer-keys/README.md"
     }
    ]
   },
@@ -888,7 +1308,7 @@
     "results/openclaw-760/**": "gbrain-0.60.760",
     "results/trials.jsonl": "gbrain-0.60.734"
    },
-   "note": "The outcome is as first scored. The report corrects two errors in the scorer and gives the corrected totals.",
+   "note": "The outcome is as first scored. The report corrects two errors in the scorer and gives the corrected totals. Seven runs that hit a spending limit were run again; the attempt numbers of those seven start again at 1.",
    "warnings": [
     {
      "text": "The recorded outcome is as first scored. The scorer missed some OpenClaw and Claude Code runs that worked; the report gives the corrected totals.",
@@ -899,6 +1319,31 @@
        "claude-code"
       ]
      }
+    }
+   ],
+   "changes": [
+    {
+     "where": {
+      "record_file": "results/openclaw-760/trials.jsonl",
+      "ended": "model_error"
+     },
+     "set": {
+      "status": "replaced"
+     },
+     "why": "results/openclaw-760/README.md: 7 runs that hit a spending limit were run again in the top-up"
+    },
+    {
+     "where": {
+      "record_file": "results/trials.jsonl",
+      "ended": [
+       "infra_error",
+       "model_error"
+      ]
+     },
+     "set": {
+      "status": "not_counted"
+     },
+     "why": "results/README.md: 198 of 200 trials counted after two exclusions"
     }
    ]
   },
@@ -2133,7 +2578,99 @@
    "counted": [
     "results/scored/sessions.jsonl"
    ],
-   "note": "The report scores the findings of a review, not a run as solved or failed, so the solved column is empty."
+   "note": "The report scores the findings of a review, not a run as solved or failed, so the solved column is empty. Its cost table uses attempt 1 of the 164 pull requests that stayed in; reviews of 25 'clean' pull requests that turned out to have real bugs are in the table as not_counted.",
+   "numbers": [
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H1/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|0|arms|0|sessions",
+     "cost_per_run": "cells|0|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H1/installed",
+      "attempt": "1"
+     },
+     "rows": "cells|0|arms|1|sessions",
+     "cost_per_run": "cells|0|arms|1|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H1/told",
+      "attempt": "1"
+     },
+     "rows": "cells|0|arms|2|sessions",
+     "cost_per_run": "cells|0|arms|2|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H2/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|1|arms|0|sessions",
+     "cost_per_run": "cells|1|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H2/installed",
+      "attempt": "1"
+     },
+     "rows": "cells|1|arms|1|sessions",
+     "cost_per_run": "cells|1|arms|1|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H2/told",
+      "attempt": "1"
+     },
+     "rows": "cells|1|arms|2|sessions",
+     "cost_per_run": "cells|1|arms|2|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H3/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|2|arms|0|sessions",
+     "cost_per_run": "cells|2|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H4/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|3|arms|0|sessions",
+     "cost_per_run": "cells|3|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H4/told",
+      "attempt": "1"
+     },
+     "rows": "cells|3|arms|1|sessions",
+     "cost_per_run": "cells|3|arms|1|usd_per_session",
+     "digits": 4
+    }
+   ]
   },
   "2026-12-simplify-278121": {
    "layout": "simplify",
@@ -2149,9 +2686,11 @@
      "scored": "n_eligible",
      "solved": "passes",
      "cost_per_run": "cost_per_solve|mean_deployment_per_trial_usd",
-     "cost_per_solve": "cost_per_solve|deployment_usd"
+     "cost_per_solve": "cost_per_solve|deployment_usd",
+     "cost_column": "cost_recorded_usd"
     }
-   ]
+   ],
+   "note": "The report's costs include a fraction of a cent of machine time per run; cost_recorded_usd has that figure and cost_usd only the model's cost."
   }
  }
 }
