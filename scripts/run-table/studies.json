@@ -478,7 +478,7 @@
     "headroom/turns.jsonl",
     "headroom/review-turns.jsonl"
    ],
-   "note": "The solved column uses the corrected grading of December 2026, not the one in the report. The result_recorded column keeps the first grade. The correction was written after the results were known and passed its own check only in part; read it before you use this study.",
+   "note": "The solved column uses the corrected grading of November 2026, not the one in the report. The result_recorded column keeps the first grade. The correction was written after the results were known and passed its own check only in part; read it before you use this study.",
    "warnings": [
     {
      "where": {
@@ -677,6 +677,12 @@
    "warnings": [
     {
      "where": {
+      "setup": [
+       "baseline-1/opus-cc*",
+       "baseline-1/sol-codex*",
+       "baseline-2/opus-cc*",
+       "baseline-2/sol-codex*"
+      ],
       "solved_rule": "timeout_fails"
      },
      "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
@@ -684,6 +690,12 @@
     },
     {
      "where": {
+      "setup": [
+       "baseline-1/opus-cc*",
+       "baseline-1/sol-codex*",
+       "baseline-2/opus-cc*",
+       "baseline-2/sol-codex*"
+      ],
       "solved_rule": "harness_error_fails",
       "result_recorded": "grade=pass"
      },
@@ -710,7 +722,7 @@
      "set": {
       "status": "not_counted"
      },
-     "why": "report.md: Amendment 19 drops these tasks from the Opus 5.6 baseline"
+     "why": "PREREGISTRATION.md: Amendments 19 and 23 drop these tasks from the Opus 5.6 baseline"
     },
     {
      "where": {
@@ -727,7 +739,7 @@
      "set": {
       "status": "not_counted"
      },
-     "why": "report.md: Amendment 23 drops these tasks from the Opus 5.6 baseline"
+     "why": "PREREGISTRATION.md: Amendment 19 drops these tasks from the Opus 5.6 baseline"
     },
     {
      "where": {

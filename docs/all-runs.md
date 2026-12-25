@@ -18,7 +18,7 @@ A *run* is one try of one setup on one task. A *setup* is a harness and a model 
 1. **Keep `counted = 1`.** That one filter leaves out pilots, runs that were replaced by a rerun, and runs the study excluded.
 2. **Stay within one study and the same tasks.** Studies differ in tasks, models, dates, limits and scoring. A total across studies says nothing about which harness or model is best or cheapest.
 3. **Group by `setup`, `model` and `harness` together.** Some studies use one setup name on several models.
-4. **Read the `warning` column.** 5,493 counted rows carry one, with a link to the correction.
+4. **Read the `warning` column.** 5,481 counted rows carry one, with a link to the correction.
 5. **Empty means we don't have it.** We never filled a gap with a guess, so don't read an empty cell as 0.
 
 `python3 example.py` in the unzipped folder prints the cost per solved task of Pi and Gemini CLI on Gemini 4 Neon, $1.16 and $1.46, the same figures as [the report](benchmarks/2026-12-gemini-neon-scoreboard/report.md). With DuckDB:

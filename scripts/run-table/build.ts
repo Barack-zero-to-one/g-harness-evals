@@ -274,12 +274,16 @@ export const LAYOUTS: Record<string, Layout> = {
   },
   'qm-s1-edition': {
     extra: (dir) => {
-      const grades = (file: string) => readFileSync(join(dir, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((g): [string, Json] => [g.trial_id, g.success]);
-      return { first: { main: new Map(grades('main/grades.jsonl')), forced: new Map(grades('forced/grades.jsonl')), headroom: new Map(grades('headroom/review-grades.jsonl')) }, corrected: new Map(grades('correction/regraded/AB/grades.jsonl')) };
+      const grades = (pattern: string) => new Map([...new Glob(pattern).scanSync({ cwd: dir })].flatMap((file) => readFileSync(join(dir, file), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((g): [string, Json] => [g.trial_id, g.success])));
+      const main = grades('correction/regraded/AB/grades.jsonl');
+      return {
+        first: { main: grades('main/grades.jsonl'), forced: grades('forced/grades.jsonl'), headroom: new Map([...grades('headroom/review-grades.jsonl'), ...grades('headroom/shards/*/band-grades.jsonl')]) },
+        corrected: { main, forced: main, headroom: grades('correction/regraded/A/headroom-grades.jsonl') },
+      };
     },
     row: (t, c) => {
       const first = c.extra.first[c.folder]?.get(t.trial_id);
-      const corrected = c.folder === 'main' || c.folder === 'forced' ? c.extra.corrected.get(t.trial_id) : first;
+      const corrected = c.extra.corrected[c.folder]?.get(t.trial_id) ?? first;
       return {
         trial_id: t.trial_id, task: t.task_id, setup: t.arm, attempt: num(t.rep), model_recorded: t.model,
         ...direct('success', corrected), result_recorded: first === undefined ? '' : `success=${first}`, ...(first === undefined ? { solved_rule: 'no_pass_or_fail' } : first !== corrected ? { solved_rule: 'regraded' } : {}),
