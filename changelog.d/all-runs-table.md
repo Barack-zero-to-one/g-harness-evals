@@ -1,0 +1,2 @@
+- Add `scripts/run-table/build.ts`, which puts every public run into one table (CSV and Parquet) with a studies table, the price lists, a column guide and an example, checks the rows against the studies' published figures, and builds the zip for the `all-runs-v1` release.
+- Shorten `README.md` to what this is, the download, an example and four findings with their limits. The longer results text moved unchanged to `docs/results-overview.md`.

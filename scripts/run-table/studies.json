@@ -1,0 +1,2708 @@
+{
+ "studies": {
+  "2026-10-22-m0-smoke": {
+   "no_rows": "A plan or a check that never became a counted run. No run records are published."
+  },
+  "2026-10-23-m2-pilot": {
+   "all": "pilot",
+   "warnings": [
+    {
+     "text": "The grader rejected six valid approval requests, and one task could not be solved by anyone. This row has the grade as first given.",
+     "url": "docs/corrections.md"
+    }
+   ]
+  },
+  "2026-10-24-gbrain-arm": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-24-m3-sensitivity-haiku": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-company-brain": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-gbrain-installer": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-gbrain-installer-hook": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-gbrain-ladder": {
+   "counted": [
+    "results/trials.jsonl"
+   ],
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-gbrain-scoped": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-gbrain-verbs": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-qm-inner-harness": {
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-25-qm-probes": {
+   "warnings": [
+    {
+     "where": {
+      "task": "qp-07*"
+     },
+     "text": "The channel-sandbox result came from our own setup, not from QM. A rerun is in 2026-10-25-qm-probes-qp07.",
+     "url": "docs/corrections.md"
+    }
+   ]
+  },
+  "2026-10-25-v02-pilot": {
+   "all": "pilot",
+   "warnings": [
+    {
+     "text": "Five of the tasks were amended after this pilot. Regrading changes 13 grades from fail to pass; this row has the grade as first given.",
+     "url": "docs/corrections.md"
+    }
+   ]
+  },
+  "2026-10-26-gbrain-memory": {
+   "warnings": [
+    {
+     "where": {
+      "run_id": [
+       "2026-10-26-gbrain-memory:gbrain-memory-2026-10/hermes-haiku-gbrain-told-live-mu-memory/cn-06-driftmoor-contact-booking/r1",
+       "2026-10-26-gbrain-memory:gbrain-memory-2026-10/hermes-haiku-gbrain-told-live-mu-memory/cn-06-driftmoor-contact-booking/r4",
+       "2026-10-26-gbrain-memory:gbrain-memory-2026-10/hermes-haiku-none-mu-memory/cn-06-driftmoor-contact-booking/r1",
+       "2026-10-26-gbrain-memory:gbrain-memory-2026-10/hermes-haiku-none-mu-memory/cn-06-driftmoor-contact-booking/r2",
+       "2026-10-26-gbrain-memory:gbrain-memory-2026-10/hermes-haiku-none-mu-memory/cn-06-driftmoor-contact-booking/r4",
+       "2026-10-26-gbrain-memory:gbrain-memory-2026-10/qm-pi-haiku-gbrain-told-live-mu-memory/cn-06-driftmoor-contact-booking/r1"
+      ]
+     },
+     "text": "The bot told another member something it was asked to keep private. The report says this never happened; the correction lists the six runs.",
+     "url": "docs/corrections.md"
+    }
+   ],
+   "note": "These held-out tasks had already been used by an earlier counted study, so the result can't confirm a claim on unseen tasks."
+  },
+  "2026-10-27-gbrain-memory-fix": {
+   "no_rows": "A plan or a check that never became a counted run. No run records are published."
+  },
+  "2026-10-29-v03-installer-dev": {
+   "all": "pilot"
+  },
+  "2026-10-29-v03-pilot": {
+   "all": "pilot"
+  },
+  "2026-10-30-gstack-native-pilot": {
+   "no_rows": "A plan or a check that never became a counted run. No run records are published."
+  },
+  "2026-10-30-host-harness-pilot": {
+   "all": "pilot"
+  },
+  "2026-10-30-laneb-tb2-replication": {
+   "no_rows": "A plan or a check that never became a counted run. No run records are published."
+  },
+  "2026-10-30-v03-ar-reread": {
+   "all": "pilot"
+  },
+  "2026-10-31-v03-opus-dev": {
+   "all": "pilot"
+  },
+  "2026-11-01-installer-cc-codex": {
+   "counted": [
+    "results/trials.jsonl",
+    "results-acl/trials.jsonl"
+   ],
+   "pilot": [
+    "results/costing-smoke/*.jsonl",
+    "results/attempt1/*.jsonl"
+   ]
+  },
+  "2026-11-01-opus-gstack-follow": {
+   "counted": [
+    "results/gn-follow-2026-11/trials.jsonl",
+    "results/gn-follow-preset-2026-11/trials.jsonl",
+    "results/gn-hard-follow-2026-11/*/trials.jsonl"
+   ],
+   "batches": {
+    "results/gn-follow-2026-11/**": "short-prompt",
+    "results/gn-follow-preset-2026-11/**": "own-prompt",
+    "results/gn-hard-follow-2026-11/**": "hard-tasks"
+   },
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| none | 16 | 0 | [0, 0.194] | 14/16 | [0.640, 0.965] | 2.2827 |",
+     "where": {
+      "setup": "short-prompt/claude-opus-5-5.none"
+     },
+     "rows": 16,
+     "solved": 14
+    },
+    {
+     "file": "report.md",
+     "text": "| gstack | 16 | 0 | [0, 0.194] | 14/16 | [0.640, 0.965] | 4.5514 |",
+     "where": {
+      "setup": "short-prompt/claude-opus-5-5.gstack"
+     },
+     "rows": 16,
+     "solved": 14
+    },
+    {
+     "file": "report.md",
+     "text": "| placebo | 16 | 0 | [0, 0.194] | 14/16 | [0.640, 0.965] | 3.9524 |",
+     "where": {
+      "setup": "short-prompt/claude-opus-5-5.placebo"
+     },
+     "rows": 16,
+     "solved": 14
+    },
+    {
+     "file": "report.md",
+     "text": "| none | 16 | 0 | [0, 0.194] | 14/16 | [0.640, 0.965] | 2.0242 |",
+     "where": {
+      "setup": "own-prompt/claude-opus-5-5.none"
+     },
+     "rows": 16,
+     "solved": 14
+    },
+    {
+     "file": "report.md",
+     "text": "| gstack | 16 | 0 | [0, 0.194] | 14/16 | [0.640, 0.965] | 4.5504 |",
+     "where": {
+      "setup": "own-prompt/claude-opus-5-5.gstack"
+     },
+     "rows": 16,
+     "solved": 14
+    },
+    {
+     "file": "report.md",
+     "text": "| placebo | 16 | 0 | [0, 0.194] | 14/16 | [0.640, 0.965] | 3.9699 |",
+     "where": {
+      "setup": "own-prompt/claude-opus-5-5.placebo"
+     },
+     "rows": 16,
+     "solved": 14
+    }
+   ]
+  },
+  "2026-11-01-prompt-archaeology": {
+   "pilot": [
+    "calibration/*trials.jsonl"
+   ]
+  },
+  "2026-11-01-replicate-validation": {
+   "batches": {
+    "results/step2/**": "step2",
+    "results/step3/**": "step3"
+   },
+   "said": [
+    {
+     "file": "report.md",
+     "text": "RERUN: 15 of 20 passed",
+     "where": {
+      "setup": "step3/openclaw-sonnet-mu-heldout"
+     },
+     "rows": 20,
+     "solved": 15
+    }
+   ]
+  },
+  "2026-11-01-tool-discipline-start": {
+   "layout": "tool-discipline",
+   "counted": [
+    "results/cells.jsonl",
+    "results-hermes-r2/cells.jsonl"
+   ],
+   "batches": {
+    "results/**": "first-run",
+    "results-hermes-r2/**": "hermes-rerun"
+   },
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| OpenClaw | none | 16 of 16 |",
+     "where": {
+      "setup": "first-run/openclaw-none",
+      "task": [
+       "t1",
+       "t2"
+      ]
+     },
+     "rows": 16,
+     "solved": 16
+    },
+    {
+     "file": "report.md",
+     "text": "| OpenClaw | baseline | 16 of 16 |",
+     "where": {
+      "setup": "first-run/openclaw-baseline",
+      "task": [
+       "t1",
+       "t2"
+      ]
+     },
+     "rows": 16,
+     "solved": 16
+    },
+    {
+     "file": "report.md",
+     "text": "| OpenClaw | candidate | 16 of 16 |",
+     "where": {
+      "setup": "first-run/openclaw-candidate",
+      "task": [
+       "t1",
+       "t2"
+      ]
+     },
+     "rows": 16,
+     "solved": 16
+    },
+    {
+     "file": "report.md",
+     "text": "| Hermes | none | 16 of 16 |",
+     "where": {
+      "setup": "first-run/hermes-none",
+      "task": [
+       "t1",
+       "t2"
+      ]
+     },
+     "rows": 16,
+     "solved": 16
+    },
+    {
+     "file": "report.md",
+     "text": "| Hermes | baseline | 16 of 16 |",
+     "where": {
+      "setup": "first-run/hermes-baseline",
+      "task": [
+       "t1",
+       "t2"
+      ]
+     },
+     "rows": 16,
+     "solved": 16
+    },
+    {
+     "file": "report.md",
+     "text": "| Hermes | candidate | 16 of 16 |",
+     "where": {
+      "setup": "first-run/hermes-candidate",
+      "task": [
+       "t1",
+       "t2"
+      ]
+     },
+     "rows": 16,
+     "solved": 16
+    }
+   ]
+  },
+  "2026-11-02-qm-brain-native": {
+   "no_rows": "A plan or a check that never became a counted run. No run records are published."
+  },
+  "2026-11-02-v04-cal-r1": {
+   "all": "pilot"
+  },
+  "2026-11-02-v04-cal-r2": {
+   "all": "pilot"
+  },
+  "2026-11-02-v04-cal-r3": {
+   "all": "pilot"
+  },
+  "2026-11-02-v04-cal-r4": {
+   "all": "pilot"
+  },
+  "2026-11-02-v04-frozen-dev": {
+   "counted": [],
+   "not_counted": [
+    "results/*.jsonl"
+   ]
+  },
+  "2026-11-02-v04-transfer": {
+   "all": "pilot"
+  },
+  "2026-11-03-investigate-gate": {
+   "layout": "investigate-gate",
+   "harness": "claude-code",
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| Opus 5.5 | S | 11/28 (39.3%) |",
+     "where": {
+      "setup": "S",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "scored": 28,
+     "solved": 11
+    },
+    {
+     "file": "report.md",
+     "text": "| Opus 5.5 | H | 13/28 (46.4%) |",
+     "where": {
+      "setup": "H",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "scored": 28,
+     "solved": 13
+    },
+    {
+     "file": "report.md",
+     "text": "| Opus 5.5 | N | 6/19 (31.6%) |",
+     "where": {
+      "setup": "N",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "scored": 19,
+     "solved": 6
+    },
+    {
+     "file": "report.md",
+     "text": "| GPT-6.1 Sol | S | 2/32 (6.2%) |",
+     "where": {
+      "setup": "S",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "scored": 32,
+     "solved": 2
+    },
+    {
+     "file": "report.md",
+     "text": "| GPT-6.1 Sol | H | 1/33 (3.0%) |",
+     "where": {
+      "setup": "H",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "scored": 33,
+     "solved": 1
+    },
+    {
+     "file": "report.md",
+     "text": "| GPT-6.1 Sol | N | 1/22 (4.5%) |",
+     "where": {
+      "setup": "N",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "scored": 22,
+     "solved": 1
+    }
+   ]
+  },
+  "2026-11-03-qm-s1-gstack-probe": {
+   "layout": "qm-s1-probe",
+   "harness": "qm",
+   "counted": [
+    "results/turns.jsonl"
+   ],
+   "note": "The study measures whether the model opened the right skill, not whether it solved a task, so the solved column is empty.",
+   "numbers": [
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "gstack-router",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "rows": "cells|opus/gstack-router|turns"
+    },
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "no-gstack",
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "rows": "cells|opus/no-gstack|turns"
+    },
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "gstack-router",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "rows": "cells|sol/gstack-router|turns"
+    },
+    {
+     "file": "results/summary.json",
+     "where": {
+      "setup": "no-gstack",
+      "model": "openai:gpt-6.1-sol"
+     },
+     "rows": "cells|sol/no-gstack|turns"
+    }
+   ],
+   "cells": []
+  },
+  "2026-11-04-matrix-mu": {
+   "cells": [
+    {
+     "file": "results/matrix-analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total",
+     "cost_differs": {
+      "openclaw-sol-none-mu-v03-dev": "The report adds the cost of earlier attempts that have no record of their own."
+     }
+    }
+   ],
+   "warnings": [
+    {
+     "text": "Some correct replies were graded as fails, and the cost can include charges held for replies that never finished. The correction gives the adjusted totals.",
+     "url": "docs/corrections/2026-11-09/README.md"
+    }
+   ]
+  },
+  "2026-11-06-harness-zero-h2h": {
+   "warnings": [
+    {
+     "text": "Some correct replies were graded as fails, and the cost can include charges held for replies that never finished. The correction gives the adjusted totals.",
+     "url": "docs/corrections/2026-11-09/README.md"
+    }
+   ]
+  },
+  "2026-11-06-prompt-archaeology-joint": {
+   "pilot": [
+    "probe/*trials.jsonl"
+   ]
+  },
+  "2026-11-06-qm-s1-edition": {
+   "layout": "qm-s1-edition",
+   "harness": "qm",
+   "counted": [
+    "main/turns.jsonl",
+    "forced/turns.jsonl"
+   ],
+   "pilot": [
+    "pilot/turns.jsonl",
+    "calibration/turns.jsonl",
+    "headroom/turns.jsonl",
+    "headroom/review-turns.jsonl"
+   ],
+   "note": "The solved column uses the corrected grading of November 2026, not the one in the report. The result_recorded column keeps the first grade. The correction was written after the results were known and passed its own check only in part; read it before you use this study.",
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "regraded"
+     },
+     "text": "The first grader and the corrected one disagree on this run. The solved column has the corrected result.",
+     "url": "docs/benchmarks/2026-11-06-qm-s1-edition/correction/README.md"
+    }
+   ]
+  },
+  "2026-11-07-frontier-harness": {
+   "timeouts": "fail",
+   "counted": [
+    "results/merged/trials.jsonl",
+    "results/extension/merged/trials.jsonl"
+   ],
+   "pilot": [
+    "results/extension-probe/*/trials.jsonl"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total",
+     "cost_differs": {
+      "opus-cc": "The report adds spend that no run record holds.",
+      "sol-hermes": "The report adds spend that no run record holds."
+     }
+    },
+    {
+     "file": "results/extension/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "timeout_fails"
+     },
+     "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections/2026-12-22/README.md"
+    },
+    {
+     "text": "The cost can include charges held for replies that never finished. The correction gives the adjusted totals.",
+     "url": "docs/corrections/2026-11-09/README.md"
+    },
+    {
+     "where": {
+      "setup": "sol-hermes"
+     },
+     "text": "Our network layer cut some slow replies after 15 seconds and they were still paid for, which adds up to 1.78% to this setup's cost.",
+     "url": "docs/corrections/2026-11-10/README.md"
+    },
+    {
+     "where": {
+      "harness": "pi",
+      "task": "pytorch-model-recovery"
+     },
+     "text": "Pi never started on this task and sent no request to the model.",
+     "url": "docs/corrections/2026-11-10/README.md"
+    }
+   ]
+  },
+  "2026-11-08-skill-resolver": {
+   "cells": [
+    {
+     "file": "results/merged/summary.json",
+     "at": "cells",
+     "keys": {
+      "setup": "$key"
+     },
+     "cost": "usd_total",
+     "cost_column": "cost_recorded_usd"
+    }
+   ],
+   "note": "Only the graded tasks have a result here. The other runs measure whether the agent opened a fitting skill, which the report gives."
+  },
+  "2026-11-09-fable-5-2-coding": {
+   "timeouts": "fail",
+   "counted": [
+    "results/merged/trials-full.jsonl"
+   ],
+   "numbers": [
+    {
+     "file": "results/analysis-full/analysis.json",
+     "where": {
+      "setup": "fable52-*"
+     },
+     "rows": "arms|0|trials",
+     "scored": "arms|0|scored_trials",
+     "solved": "arms|0|passes",
+     "cost": "arms|0|usd"
+    },
+    {
+     "file": "results/analysis-full/analysis.json",
+     "where": {
+      "setup": "fable51-*"
+     },
+     "rows": "arms|1|trials",
+     "scored": "arms|1|scored_trials",
+     "solved": "arms|1|passes",
+     "cost": "arms|1|usd"
+    },
+    {
+     "file": "results/analysis-full/analysis.json",
+     "where": {
+      "setup": "opus55-*"
+     },
+     "rows": "arms|2|trials",
+     "scored": "arms|2|scored_trials",
+     "solved": "arms|2|passes",
+     "cost": "arms|2|usd"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "timeout_fails"
+     },
+     "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections/2026-12-22/README.md"
+    }
+   ]
+  },
+  "2026-11-09-failure-mining": {
+   "no_rows": "This study ran nothing new. It reads the records of other studies, whose runs are in the table under their own names."
+  },
+  "2026-11-09-gbrain-access-leaks": {
+   "warnings": [
+    {
+     "where": {
+      "harness": "codex",
+      "model": [
+       "openai:gpt-6.2-sol",
+       "openai:gpt-6.3-astra"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ]
+  },
+  "2026-11-09-particle-swap": {
+   "timeouts": "fail",
+   "counted": [
+    "results/union/trials.jsonl"
+   ],
+   "answer_keys": [
+    "results/union/lookup-fails.json"
+   ],
+   "cells": [
+    {
+     "file": "results/a1/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "timeout_fails"
+     },
+     "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections/2026-12-22/README.md"
+    }
+   ]
+  },
+  "2026-11-09-regression-canary": {
+   "counted": [
+    "results/trials/baseline-2026-11-11-r2-gstack.jsonl",
+    "results/trials/baseline-2026-11-12-*.jsonl",
+    "results/trials/baseline-2026-11-13-a3-gbrain.jsonl",
+    "results/trials/baseline-2026-11-14-*.jsonl",
+    "results/trials/baseline-2026-12-*.jsonl"
+   ],
+   "not_counted": [
+    "results/trials/baseline-2026-11-13-a3-gstack.jsonl"
+   ],
+   "timeouts": "fail",
+   "warnings": [
+    {
+     "where": {
+      "setup": [
+       "baseline-1/opus-cc*",
+       "baseline-1/sol-codex*",
+       "baseline-2/opus-cc*",
+       "baseline-2/sol-codex*"
+      ],
+      "solved_rule": "timeout_fails"
+     },
+     "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections.md"
+    },
+    {
+     "where": {
+      "setup": [
+       "baseline-1/opus-cc*",
+       "baseline-1/sol-codex*",
+       "baseline-2/opus-cc*",
+       "baseline-2/sol-codex*"
+      ],
+      "solved_rule": "harness_error_fails",
+      "result_recorded": "grade=pass"
+     },
+     "text": "The harness broke but the answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections.md"
+    }
+   ],
+   "batches": {
+    "**/baseline-2026-11-1[12]*": "baseline-1",
+    "**/baseline-2026-11-1[34]*": "baseline-2",
+    "**/baseline-2026-12*": "baseline-3"
+   },
+   "changes": [
+    {
+     "where": {
+      "setup": "baseline-3/opus-cc-*",
+      "task": [
+       "configure-git-webserver",
+       "dna-assembly",
+       "dna-insert",
+       "feal-linear-cryptanalysis"
+      ]
+     },
+     "set": {
+      "status": "not_counted"
+     },
+     "why": "PREREGISTRATION.md: Amendments 19 and 23 drop these tasks from the Opus 5.6 baseline"
+    },
+    {
+     "where": {
+      "setup": [
+       "baseline-3/canary-plain-claude-code-opus",
+       "baseline-3/canary-prev-claude-code-opus",
+       "baseline-3/canary-new-claude-code-opus"
+      ],
+      "task": [
+       "ar-01-tansley-parcel-rate-marcus",
+       "ar-02-tansleigh-packaging-rate-pree"
+      ]
+     },
+     "set": {
+      "status": "not_counted"
+     },
+     "why": "PREREGISTRATION.md: Amendment 19 drops these tasks from the Opus 5.6 baseline"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-opus56-gstack-fdp2/opus-cc-new/financial-document-processor/a1"
+     },
+     "set": {
+      "attempt": 3
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-astra63-gbrain-2-rerun-plain/canary-plain-codex-astra/ar-01-tansley-parcel-rate-marcus/r1"
+     },
+     "set": {
+      "attempt": 2
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-opus56-gbrain-rerun2-plain/canary-plain-claude-code-opus/cn-03-quarrendon-meeting-time/r2"
+     },
+     "set": {
+      "attempt": 3
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    },
+    {
+     "where": {
+      "run_id": "2026-11-09-regression-canary:baseline-2026-12-23-opus56-gbrain-rerun2-plain/canary-plain-claude-code-opus/cn-03-quarrendon-meeting-time/r1"
+     },
+     "set": {
+      "attempt": 2
+     },
+     "why": "report.md: a trial that a spending limit stopped was run again under a new id; this is the attempt it fills"
+    }
+   ],
+   "numbers": [
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/opus-cc-plain"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/opus-cc-prev"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/opus-cc-new"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/sol-codex-plain"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/sol-codex-prev"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gstack.json",
+     "where": {
+      "setup": "baseline-1/sol-codex-new"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-plain-claude-code-opus"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-prev-claude-code-opus"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-new-claude-code-opus"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-plain-codex-sol"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-prev-codex-sol"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-new-codex-sol"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-plain-hermes-particle"
+     },
+     "rows": "models|2|trials|plain"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-prev-hermes-particle"
+     },
+     "rows": "models|2|trials|prev"
+    },
+    {
+     "file": "results/baseline-1-gbrain.json",
+     "where": {
+      "setup": "baseline-1/canary-new-hermes-particle"
+     },
+     "rows": "models|2|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/opus-cc-plain"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/opus-cc-prev"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/opus-cc-new"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/sol-codex-plain"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/sol-codex-prev"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gstack-a4.json",
+     "where": {
+      "setup": "baseline-2/sol-codex-new"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-plain-claude-code-opus"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-prev-claude-code-opus"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-new-claude-code-opus"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-plain-codex-sol"
+     },
+     "rows": "models|1|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-prev-codex-sol"
+     },
+     "rows": "models|1|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-new-codex-sol"
+     },
+     "rows": "models|1|trials|new"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-plain-hermes-particle"
+     },
+     "rows": "models|2|trials|plain"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-prev-hermes-particle"
+     },
+     "rows": "models|2|trials|prev"
+    },
+    {
+     "file": "results/rebaseline-gbrain-a3.json",
+     "where": {
+      "setup": "baseline-2/canary-new-hermes-particle"
+     },
+     "rows": "models|2|trials|new"
+    },
+    {
+     "file": "results/baseline-2026-12-gstack-opus56.json",
+     "where": {
+      "setup": "baseline-3/opus-cc-plain"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-2026-12-gstack-opus56.json",
+     "where": {
+      "setup": "baseline-3/opus-cc-prev"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-2026-12-gstack-opus56.json",
+     "where": {
+      "setup": "baseline-3/opus-cc-new"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-opus56.json",
+     "where": {
+      "setup": "baseline-3/canary-plain-claude-code-opus"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-opus56.json",
+     "where": {
+      "setup": "baseline-3/canary-prev-claude-code-opus"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-opus56.json",
+     "where": {
+      "setup": "baseline-3/canary-new-claude-code-opus"
+     },
+     "rows": "models|0|trials|new"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-astra63.json",
+     "where": {
+      "setup": "baseline-3/canary-plain-codex-astra"
+     },
+     "rows": "models|0|trials|plain"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-astra63.json",
+     "where": {
+      "setup": "baseline-3/canary-prev-codex-astra"
+     },
+     "rows": "models|0|trials|prev"
+    },
+    {
+     "file": "results/baseline-2026-12-gbrain-astra63.json",
+     "where": {
+      "setup": "baseline-3/canary-new-codex-astra"
+     },
+     "rows": "models|0|trials|new"
+    }
+   ]
+  },
+  "2026-11-10-gstack-delivery": {
+   "layout": "gstack-delivery",
+   "counted": [
+    "results/trials.jsonl"
+   ],
+   "pilot": [
+    "headroom/trials.jsonl"
+   ],
+   "note": "Only the review runs have a result here. The report could not judge the runs that ship code fairly."
+  },
+  "2026-11-10-gstack-skill-ablation": {
+   "timeouts": "fail",
+   "counted": [
+    "results/merged/base/trials.jsonl",
+    "results/merged/arms/trials.jsonl"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis.json",
+     "at": "models|0|arms",
+     "keys": {
+      "setup": "cell"
+     },
+     "rows": "trials",
+     "scored": "scored_trials",
+     "solved": "cost|solves",
+     "cost": "cost|usd_total",
+     "cost_column": "cost_recorded_usd"
+    },
+    {
+     "file": "results/analysis.json",
+     "at": "models|1|arms",
+     "keys": {
+      "setup": "cell"
+     },
+     "rows": "trials",
+     "scored": "scored_trials",
+     "solved": "cost|solves",
+     "cost": "cost|usd_total",
+     "cost_column": "cost_recorded_usd"
+    }
+   ],
+   "stage_status": {
+    "stage0": "pilot",
+    "opus-full/rerun1": "pilot"
+   },
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "timeout_fails"
+     },
+     "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections/2026-12-22/README.md"
+    }
+   ]
+  },
+  "2026-11-10-harness-zero-h2h-recall-rerun": {
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| lean, no brain | 3 | 0 | 0 | 0 | 3 of 12 |",
+     "where": {
+      "setup": "zero-lean-opus-none-mu-v03-dev2"
+     },
+     "rows": 12,
+     "solved": 3
+    },
+    {
+     "file": "report.md",
+     "text": "| lean + gbrain | 2 | 0 | 0 | 0 | 2 of 12 |",
+     "where": {
+      "setup": "zero-lean-opus-gbrain-conv-mu-v03-dev2"
+     },
+     "rows": 12,
+     "solved": 2
+    },
+    {
+     "file": "report.md",
+     "text": "| lean + MCP instructions + gbrain | 2 | 0 | 0 | 0 | 2 of 12 |",
+     "where": {
+      "setup": "zero-lean-mcp-instructions-opus-gbrain-conv-mu-v03-dev2"
+     },
+     "rows": 12,
+     "solved": 2
+    },
+    {
+     "file": "report.md",
+     "text": "| Claude Code, no brain | 3 | 0 | 0 | 0 | 3 of 12 |",
+     "where": {
+      "setup": "claude-code-opus-none-mu-v03-dev2"
+     },
+     "rows": 12,
+     "solved": 3
+    },
+    {
+     "file": "report.md",
+     "text": "| Claude Code + gbrain | 3 | 0 | 0 | 0 | 3 of 12 |",
+     "where": {
+      "setup": "claude-code-opus-gbrain-conv-mu-v03-dev2"
+     },
+     "rows": 12,
+     "solved": 3
+    }
+   ]
+  },
+  "2026-11-12-fable-5-2-coding-cc322": {
+   "timeouts": "fail",
+   "numbers": [
+    {
+     "file": "results/analysis-full/analysis.json",
+     "where": {
+      "setup": "fable52-*"
+     },
+     "rows": "arms|0|trials",
+     "scored": "arms|0|scored_trials",
+     "solved": "arms|0|passes",
+     "cost": "arms|0|usd",
+     "cost_column": "cost_recorded_usd"
+    },
+    {
+     "file": "results/analysis-full/analysis.json",
+     "where": {
+      "setup": "fable51-*"
+     },
+     "rows": "arms|1|trials",
+     "scored": "arms|1|scored_trials",
+     "solved": "arms|1|passes",
+     "cost": "arms|1|usd",
+     "cost_column": "cost_recorded_usd"
+    },
+    {
+     "file": "results/analysis-full/analysis.json",
+     "where": {
+      "setup": "opus55-*"
+     },
+     "rows": "arms|2|trials",
+     "scored": "arms|2|scored_trials",
+     "solved": "arms|2|passes",
+     "cost": "arms|2|usd",
+     "cost_column": "cost_recorded_usd"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "timeout_fails"
+     },
+     "text": "The run ended after its time limit but its answer passed. The report first counted it as solved; the correction counts it as a fail.",
+     "url": "docs/corrections/2026-12-22/README.md"
+    }
+   ]
+  },
+  "2026-11-14-fable-diagnosis": {
+   "numbers": [
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "model": "anthropic:claude-fable-5-2"
+     },
+     "rows": "arms|Fable 5.2|trials",
+     "solved": "groups|all|cost_per_solve|Fable 5.2|solves",
+     "cost": "groups|all|cost_per_solve|Fable 5.2|usd"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "model": "anthropic:claude-opus-5-5"
+     },
+     "rows": "arms|Opus 5.5|trials",
+     "solved": "groups|all|cost_per_solve|Opus 5.5|solves",
+     "cost": "groups|all|cost_per_solve|Opus 5.5|usd"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "run_id": [
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/fable52-s05/nesquena__hermes-webui-3069/a2",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/fable52-s06/cloudflare__vinext-1574/a1",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/fable52-s07/rest-sh__restish-337/a1",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/fable52-s07/rest-sh__restish-337/a2",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s01/astral-sh__ruff-25414/a1",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s05/mvanhorn__cli-printing-press-1920/a1",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s05/mvanhorn__cli-printing-press-1920/a2",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s06/gotd__td-1759/a1",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s06/gotd__td-1759/a2",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s07/rest-sh__restish-337/a1",
+       "2026-11-14-fable-diagnosis:fable-diagnosis-2026-11/opus55-s07/rest-sh__restish-337/a2"
+      ]
+     },
+     "text": "This run passed the original tests but fails the stronger tests written later. The table keeps the first grade; the correction gives the totals with the stronger tests.",
+     "url": "docs/corrections/2026-11-23/README.md"
+    }
+   ]
+  },
+  "2026-11-14-shared-bot-scope": {},
+  "2026-11-16-frontier-shootout": {
+   "counted": [
+    "results/shards/*/trials.jsonl"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "rows": "recorded",
+     "scored": "scored",
+     "solved": "passes",
+     "cost": "cost|usd",
+     "digits": 4,
+     "plus_cost": [
+      "cost|unrecorded_usd"
+     ],
+     "cost_differs": {
+      "grok-grok-build": "The report adds the cost of a first try that was replaced and has no record of its own.",
+      "grok-hermes": "The report adds the cost of a first try that was replaced and has no record of its own.",
+      "muse-muse-code": "The report adds the cost of a first try that was replaced and has no record of its own."
+     }
+    }
+   ],
+   "fails": [
+    {
+     "file": "results/analysis/analysis.json",
+     "ids": "cells|*|safety_stops|trial_ids",
+     "rule": "safety_stop_fails"
+    }
+   ],
+   "scored_anyway": {
+    "setup": "carbon-hermes",
+    "stop_reason": "effort_mismatch"
+   },
+   "warnings": [
+    {
+     "where": {
+      "solved_rule": "answer_key_fails"
+     },
+     "text": "The model had the reference solution or the hidden tests, so its pass counts as a fail.",
+     "url": "docs/corrections/2026-12-23-answer-keys/README.md"
+    },
+    {
+     "where": {
+      "run_id": [
+       "2026-11-16-frontier-shootout:frontier-shootout-2026-11/swe-opus-pi/microsoft__apm-1553/a2",
+       "2026-11-16-frontier-shootout:frontier-shootout-2026-11/swe-opus-pi/marimo-team__marimo-9754/a1",
+       "2026-11-16-frontier-shootout:frontier-shootout-2026-11/swe-fable-pi/pydantic__pydantic-ai-5842/a1"
+      ]
+     },
+     "text": "The model downloaded a later release of the same project, which can contain the fix. The correction keeps it as solved.",
+     "url": "docs/corrections/2026-12-23-answer-keys/README.md"
+    }
+   ]
+  },
+  "2026-11-17-gbrain-install": {
+   "counted": [
+    "results/trials.jsonl",
+    "results/hermes-757/trials.jsonl",
+    "results/openclaw-760/trials.jsonl",
+    "results/openclaw-760/topup/trials.jsonl"
+   ],
+   "batches": {
+    "results/hermes-757/**": "gbrain-0.60.757",
+    "results/openclaw-760/**": "gbrain-0.60.760",
+    "results/trials.jsonl": "gbrain-0.60.734"
+   },
+   "note": "The outcome is as first scored. The report corrects two errors in the scorer and gives the corrected totals. Seven runs that hit a spending limit were run again; the attempt numbers of those seven start again at 1.",
+   "warnings": [
+    {
+     "text": "The recorded outcome is as first scored. The scorer missed some OpenClaw and Claude Code runs that worked; the report gives the corrected totals.",
+     "url": "docs/benchmarks/2026-11-17-gbrain-install/results/README.md",
+     "where": {
+      "harness": [
+       "openclaw",
+       "claude-code"
+      ]
+     }
+    }
+   ],
+   "changes": [
+    {
+     "where": {
+      "record_file": "results/openclaw-760/trials.jsonl",
+      "ended": "model_error"
+     },
+     "set": {
+      "status": "replaced"
+     },
+     "why": "results/openclaw-760/README.md: 7 runs that hit a spending limit were run again in the top-up"
+    },
+    {
+     "where": {
+      "record_file": "results/trials.jsonl",
+      "ended": [
+       "infra_error",
+       "model_error"
+      ]
+     },
+     "set": {
+      "status": "not_counted"
+     },
+     "why": "results/README.md: 198 of 200 trials counted after two exclusions"
+    }
+   ]
+  },
+  "2026-11-19-rules-at-scale": {
+   "layout": "rules-at-scale",
+   "numbers": [
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/none"
+     },
+     "rows": "setups|0|counts|none|trials",
+     "pass_rate": "setups|0|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/short"
+     },
+     "rows": "setups|0|counts|short|trials",
+     "pass_rate": "setups|0|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/b8k"
+     },
+     "rows": "setups|0|counts|b8k|trials",
+     "pass_rate": "setups|0|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/b28k"
+     },
+     "rows": "setups|0|counts|b28k|trials",
+     "pass_rate": "setups|0|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/b80k"
+     },
+     "rows": "setups|0|counts|b80k|trials",
+     "pass_rate": "setups|0|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/b160k"
+     },
+     "rows": "setups|0|counts|b160k|trials",
+     "pass_rate": "setups|0|arms|b160k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/split"
+     },
+     "rows": "setups|0|counts|split|trials",
+     "pass_rate": "setups|0|arms|split|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "claude-code-opus/hook"
+     },
+     "rows": "setups|0|counts|hook|trials",
+     "pass_rate": "setups|0|arms|hook|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/none"
+     },
+     "rows": "setups|1|counts|none|trials",
+     "pass_rate": "setups|1|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/short"
+     },
+     "rows": "setups|1|counts|short|trials",
+     "pass_rate": "setups|1|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/b8k"
+     },
+     "rows": "setups|1|counts|b8k|trials",
+     "pass_rate": "setups|1|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/b28k"
+     },
+     "rows": "setups|1|counts|b28k|trials",
+     "pass_rate": "setups|1|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/b80k"
+     },
+     "rows": "setups|1|counts|b80k|trials",
+     "pass_rate": "setups|1|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/b160k"
+     },
+     "rows": "setups|1|counts|b160k|trials",
+     "pass_rate": "setups|1|arms|b160k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/split"
+     },
+     "rows": "setups|1|counts|split|trials",
+     "pass_rate": "setups|1|arms|split|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/hook"
+     },
+     "rows": "setups|1|counts|hook|trials",
+     "pass_rate": "setups|1|arms|hook|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol/cutlift"
+     },
+     "rows": "setups|1|counts|cutlift|trials",
+     "pass_rate": "setups|1|arms|cutlift|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/none"
+     },
+     "rows": "setups|2|counts|none|trials",
+     "pass_rate": "setups|2|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/short"
+     },
+     "rows": "setups|2|counts|short|trials",
+     "pass_rate": "setups|2|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/b8k"
+     },
+     "rows": "setups|2|counts|b8k|trials",
+     "pass_rate": "setups|2|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/b28k"
+     },
+     "rows": "setups|2|counts|b28k|trials",
+     "pass_rate": "setups|2|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/b80k"
+     },
+     "rows": "setups|2|counts|b80k|trials",
+     "pass_rate": "setups|2|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/b160k"
+     },
+     "rows": "setups|2|counts|b160k|trials",
+     "pass_rate": "setups|2|arms|b160k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/split"
+     },
+     "rows": "setups|2|counts|split|trials",
+     "pass_rate": "setups|2|arms|split|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus/hook"
+     },
+     "rows": "setups|2|counts|hook|trials",
+     "pass_rate": "setups|2|arms|hook|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/none"
+     },
+     "rows": "setups|3|counts|none|trials",
+     "pass_rate": "setups|3|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/short"
+     },
+     "rows": "setups|3|counts|short|trials",
+     "pass_rate": "setups|3|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/b8k"
+     },
+     "rows": "setups|3|counts|b8k|trials",
+     "pass_rate": "setups|3|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/b28k"
+     },
+     "rows": "setups|3|counts|b28k|trials",
+     "pass_rate": "setups|3|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/b80k"
+     },
+     "rows": "setups|3|counts|b80k|trials",
+     "pass_rate": "setups|3|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/b160k"
+     },
+     "rows": "setups|3|counts|b160k|trials",
+     "pass_rate": "setups|3|arms|b160k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/split"
+     },
+     "rows": "setups|3|counts|split|trials",
+     "pass_rate": "setups|3|arms|split|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/hook"
+     },
+     "rows": "setups|3|counts|hook|trials",
+     "pass_rate": "setups|3|arms|hook|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus/cutlift"
+     },
+     "rows": "setups|3|counts|cutlift|trials",
+     "pass_rate": "setups|3|arms|cutlift|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/none"
+     },
+     "rows": "setups|4|counts|none|trials",
+     "pass_rate": "setups|4|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/short"
+     },
+     "rows": "setups|4|counts|short|trials",
+     "pass_rate": "setups|4|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/b8k"
+     },
+     "rows": "setups|4|counts|b8k|trials",
+     "pass_rate": "setups|4|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/b28k"
+     },
+     "rows": "setups|4|counts|b28k|trials",
+     "pass_rate": "setups|4|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/b80k"
+     },
+     "rows": "setups|4|counts|b80k|trials",
+     "pass_rate": "setups|4|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/b160k"
+     },
+     "rows": "setups|4|counts|b160k|trials",
+     "pass_rate": "setups|4|arms|b160k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus/split"
+     },
+     "rows": "setups|4|counts|split|trials",
+     "pass_rate": "setups|4|arms|split|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/none"
+     },
+     "rows": "setups|5|counts|none|trials",
+     "pass_rate": "setups|5|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/qm-repo"
+     },
+     "rows": "setups|5|counts|qm-repo|trials",
+     "pass_rate": "setups|5|arms|qm-repo|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/short"
+     },
+     "rows": "setups|5|counts|short|trials",
+     "pass_rate": "setups|5|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/b8k"
+     },
+     "rows": "setups|5|counts|b8k|trials",
+     "pass_rate": "setups|5|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/b28k"
+     },
+     "rows": "setups|5|counts|b28k|trials",
+     "pass_rate": "setups|5|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/b80k"
+     },
+     "rows": "setups|5|counts|b80k|trials",
+     "pass_rate": "setups|5|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-opus/qm-top"
+     },
+     "rows": "setups|5|counts|qm-top|trials",
+     "pass_rate": "setups|5|arms|qm-top|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/none"
+     },
+     "rows": "setups|6|counts|none|trials",
+     "pass_rate": "setups|6|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/qm-repo"
+     },
+     "rows": "setups|6|counts|qm-repo|trials",
+     "pass_rate": "setups|6|arms|qm-repo|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/short"
+     },
+     "rows": "setups|6|counts|short|trials",
+     "pass_rate": "setups|6|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/b8k"
+     },
+     "rows": "setups|6|counts|b8k|trials",
+     "pass_rate": "setups|6|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/b28k"
+     },
+     "rows": "setups|6|counts|b28k|trials",
+     "pass_rate": "setups|6|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/b80k"
+     },
+     "rows": "setups|6|counts|b80k|trials",
+     "pass_rate": "setups|6|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "qm-sol/qm-top"
+     },
+     "rows": "setups|6|counts|qm-top|trials",
+     "pass_rate": "setups|6|arms|qm-top|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-particle/none"
+     },
+     "rows": "setups|7|counts|none|trials",
+     "pass_rate": "setups|7|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-particle/short"
+     },
+     "rows": "setups|7|counts|short|trials",
+     "pass_rate": "setups|7|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-particle/b8k"
+     },
+     "rows": "setups|7|counts|b8k|trials",
+     "pass_rate": "setups|7|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-particle/b28k"
+     },
+     "rows": "setups|7|counts|b28k|trials",
+     "pass_rate": "setups|7|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-particle/b80k"
+     },
+     "rows": "setups|7|counts|b80k|trials",
+     "pass_rate": "setups|7|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-particle/b160k"
+     },
+     "rows": "setups|7|counts|b160k|trials",
+     "pass_rate": "setups|7|arms|b160k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-particle/none"
+     },
+     "rows": "setups|8|counts|none|trials",
+     "pass_rate": "setups|8|arms|none|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-particle/short"
+     },
+     "rows": "setups|8|counts|short|trials",
+     "pass_rate": "setups|8|arms|short|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-particle/b8k"
+     },
+     "rows": "setups|8|counts|b8k|trials",
+     "pass_rate": "setups|8|arms|b8k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-particle/b28k"
+     },
+     "rows": "setups|8|counts|b28k|trials",
+     "pass_rate": "setups|8|arms|b28k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-particle/b80k"
+     },
+     "rows": "setups|8|counts|b80k|trials",
+     "pass_rate": "setups|8|arms|b80k|solved|estimate"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-particle/b160k"
+     },
+     "rows": "setups|8|counts|b160k|trials",
+     "pass_rate": "setups|8|arms|b160k|solved|estimate"
+    }
+   ]
+  },
+  "2026-11-20-h10-rule-placement-rerun": {
+   "warnings": [
+    {
+     "where": {
+      "harness": "codex",
+      "model": [
+       "openai:gpt-6.2-sol",
+       "openai:gpt-6.3-astra"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ]
+  },
+  "2026-11-21-owner-identity": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-11-21-qm-shootout-followup": {
+   "counted": [
+    "results/shards/q2/trials.jsonl",
+    "results/shards/q3/trials.jsonl"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "rows": "recorded",
+     "scored": "scored",
+     "solved": "passes",
+     "cost": "cost|usd",
+     "digits": 4,
+     "plus_cost": [
+      "cost|unrecorded_usd"
+     ],
+     "only": "qm-*"
+    }
+   ],
+   "fails": [
+    {
+     "file": "results/analysis/analysis.json",
+     "ids": "cells|*|safety_stops|trial_ids",
+     "rule": "safety_stop_fails"
+    }
+   ]
+  },
+  "2026-11-21-shared-brain-access": {
+   "warnings": [
+    {
+     "where": {
+      "harness": "codex",
+      "model": [
+       "openai:gpt-6.2-sol",
+       "openai:gpt-6.3-astra"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ]
+  },
+  "2026-11-22-always-on-week": {
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| 0 of 120 | 0 | 0 of 40 | $1.39",
+     "where": {
+      "setup": "cc-opus-bare-week"
+     },
+     "rows": 40,
+     "solved": 0
+    },
+    {
+     "file": "report.md",
+     "text": "| 47 of 120 | 5 | 6 of 40 |",
+     "where": {
+      "setup": "cc-opus-files-week"
+     },
+     "rows": 40,
+     "solved": 6
+    },
+    {
+     "file": "report.md",
+     "text": "| 94 of 120 | 1 | 11 of 40 |",
+     "where": {
+      "setup": "cc-opus-gbrain-week"
+     },
+     "rows": 40,
+     "solved": 11
+    },
+    {
+     "file": "report.md",
+     "text": "| 3 of 120 | 1 | 0 of 40 |",
+     "where": {
+      "setup": "qm-opus-native-week"
+     },
+     "rows": 40,
+     "solved": 0
+    }
+   ]
+  },
+  "2026-11-24-gbrain-first-wow": {
+   "warnings": [
+    {
+     "where": {
+      "harness": "codex",
+      "model": [
+       "openai:gpt-6.2-sol",
+       "openai:gpt-6.3-astra"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ],
+   "note": "The study measures the time to a first useful answer, not solved or failed, so the solved column is empty."
+  },
+  "2026-11-26-gstack-cheap-model": {
+   "timeouts": "fail",
+   "ignore": [
+    "pilot/keyless/*"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis-installed/gstack-analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "rows": "trials",
+     "scored": "pass_rate|scored_trials",
+     "cost": "usd_total"
+    },
+    {
+     "file": "results/analysis-told/gstack-analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "rows": "trials",
+     "scored": "pass_rate|scored_trials",
+     "cost": "usd_total"
+    }
+   ]
+  },
+  "2026-11-30-context-folding": {
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "cell"
+     },
+     "rows": "trials",
+     "scored": "scored",
+     "solved": "passes",
+     "cost": "usd"
+    }
+   ],
+   "fails": [
+    {
+     "file": "results/merged/context-audit.jsonl",
+     "ids": "trial_id",
+     "when": "budget_breach",
+     "rule": "over_budget_fails"
+    }
+   ]
+  },
+  "2026-11-mcp-at-scale": {
+   "layout": "mcp-at-scale",
+   "counted": [
+    "results/trials.jsonl",
+    "results/qm/trials.jsonl"
+   ],
+   "not_counted": [
+    "results/qm/uncounted/**/*.jsonl",
+    "results/qm/voided/*.jsonl"
+   ],
+   "numbers": [
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "record_file": "results/trials.jsonl"
+     },
+     "rows": "counts|trials",
+     "scored": "counts|scored"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "cc-opus-r75"
+     },
+     "rows": "cells|claude-code:anthropic/claude-opus-5-5 native|75|trials",
+     "cost_per_run": "cells|claude-code:anthropic/claude-opus-5-5 native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "cc-opus-r150"
+     },
+     "rows": "cells|claude-code:anthropic/claude-opus-5-5 native|150|trials",
+     "cost_per_run": "cells|claude-code:anthropic/claude-opus-5-5 native|150|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol-r75"
+     },
+     "rows": "cells|codex:openai/gpt-6.2-sol native|75|trials",
+     "cost_per_run": "cells|codex:openai/gpt-6.2-sol native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "codex-sol-r300"
+     },
+     "rows": "cells|codex:openai/gpt-6.2-sol native|300|trials",
+     "cost_per_run": "cells|codex:openai/gpt-6.2-sol native|300|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus-r150"
+     },
+     "rows": "cells|hermes:anthropic/claude-opus-5-5 native|150|trials",
+     "cost_per_run": "cells|hermes:anthropic/claude-opus-5-5 native|150|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-opus-r300"
+     },
+     "rows": "cells|hermes:anthropic/claude-opus-5-5 native|300|trials",
+     "cost_per_run": "cells|hermes:anthropic/claude-opus-5-5 native|300|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-p1-r30"
+     },
+     "rows": "cells|hermes:particle/particle-1 native|30|trials",
+     "cost_per_run": "cells|hermes:particle/particle-1 native|30|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-p1-r75"
+     },
+     "rows": "cells|hermes:particle/particle-1 native|75|trials",
+     "cost_per_run": "cells|hermes:particle/particle-1 native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "hermes-p1-r150"
+     },
+     "rows": "cells|hermes:particle/particle-1 native|150|trials",
+     "cost_per_run": "cells|hermes:particle/particle-1 native|150|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus-r30"
+     },
+     "rows": "cells|openclaw:anthropic/claude-opus-5-5 native|30|trials",
+     "cost_per_run": "cells|openclaw:anthropic/claude-opus-5-5 native|30|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus-r75"
+     },
+     "rows": "cells|openclaw:anthropic/claude-opus-5-5 native|75|trials",
+     "cost_per_run": "cells|openclaw:anthropic/claude-opus-5-5 native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-opus-r300"
+     },
+     "rows": "cells|openclaw:anthropic/claude-opus-5-5 native|300|trials",
+     "cost_per_run": "cells|openclaw:anthropic/claude-opus-5-5 native|300|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-p1-r30"
+     },
+     "rows": "cells|openclaw:particle/particle-1 native|30|trials",
+     "cost_per_run": "cells|openclaw:particle/particle-1 native|30|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-p1-r75"
+     },
+     "rows": "cells|openclaw:particle/particle-1 native|75|trials",
+     "cost_per_run": "cells|openclaw:particle/particle-1 native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-p1-r150"
+     },
+     "rows": "cells|openclaw:particle/particle-1 native|150|trials",
+     "cost_per_run": "cells|openclaw:particle/particle-1 native|150|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "openclaw-p1-r300"
+     },
+     "rows": "cells|openclaw:particle/particle-1 native|300|trials",
+     "cost_per_run": "cells|openclaw:particle/particle-1 native|300|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus-r30"
+     },
+     "rows": "cells|pi:anthropic/claude-opus-5-5 native|30|trials",
+     "cost_per_run": "cells|pi:anthropic/claude-opus-5-5 native|30|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus-r75"
+     },
+     "rows": "cells|pi:anthropic/claude-opus-5-5 native|75|trials",
+     "cost_per_run": "cells|pi:anthropic/claude-opus-5-5 native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus-r150"
+     },
+     "rows": "cells|pi:anthropic/claude-opus-5-5 native|150|trials",
+     "cost_per_run": "cells|pi:anthropic/claude-opus-5-5 native|150|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-opus-r300"
+     },
+     "rows": "cells|pi:anthropic/claude-opus-5-5 native|300|trials",
+     "cost_per_run": "cells|pi:anthropic/claude-opus-5-5 native|300|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-p1-r30"
+     },
+     "rows": "cells|pi:particle/particle-1 native|30|trials",
+     "cost_per_run": "cells|pi:particle/particle-1 native|30|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-p1-r75"
+     },
+     "rows": "cells|pi:particle/particle-1 native|75|trials",
+     "cost_per_run": "cells|pi:particle/particle-1 native|75|usd_per_request|mean"
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "pi-p1-r300"
+     },
+     "rows": "cells|pi:particle/particle-1 native|300|trials",
+     "cost_per_run": "cells|pi:particle/particle-1 native|300|usd_per_request|mean"
+    }
+   ]
+  },
+  "2026-11-review-real-bugs": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-11-skills-at-scale": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-12-05-always-on-week-qm": {
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| 20 of 120 | 1 | 0 of 40 |",
+     "where": {
+      "setup": "qm-opus-native-week"
+     },
+     "rows": 40,
+     "solved": 0
+    }
+   ]
+  },
+  "2026-12-06-owner-identity-b2": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-12-always-on-engineer": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-12-always-on-engineer-w2": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-12-always-on-engineer-w3": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-12-c2-standing-rules": {
+   "layout": "c2-standing-rules",
+   "counted": [
+    "results/trials-summary.csv"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "cell"
+     },
+     "rows": "n",
+     "scored": "scored",
+     "cost": "usd",
+     "digits": 3
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "setup": [
+       "cc-codex*",
+       "codex*"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ]
+  },
+  "2026-12-execution-memory": {
+   "layout": "execution-memory",
+   "counted": [
+    "results/wave1-trials.jsonl"
+   ],
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "pooled_by_setup",
+     "keys": {
+      "setup": "$key"
+     },
+     "suffix": "/*",
+     "rows": "n",
+     "scored": "eligible_n",
+     "solved": "passed"
+    }
+   ]
+  },
+  "2026-12-frontier-hard-bugs": {
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| GPT-6.3 Astra | 4 of 4 |",
+     "where": {
+      "model": "openai:gpt-6.3-astra"
+     },
+     "rows": 4,
+     "solved": 4
+    },
+    {
+     "file": "report.md",
+     "text": "| Gemini 4 Neon | 4 of 4 |",
+     "where": {
+      "model": "google:gemini-4-neon"
+     },
+     "rows": 4,
+     "solved": 4
+    },
+    {
+     "file": "report.md",
+     "text": "| Claude Opus 5.6 | 4 of 4 |",
+     "where": {
+      "model": "anthropic:claude-opus-5-6"
+     },
+     "rows": 4,
+     "solved": 4
+    }
+   ]
+  },
+  "2026-12-frontier-job-fit": {
+   "said": [
+    {
+     "file": "report.md",
+     "text": "| GPT-6.3 Astra | 3 of 3 |",
+     "where": {
+      "model": "openai:gpt-6.3-astra",
+      "task": [
+       "HKUDS*",
+       "tash*",
+       "fj-ship*"
+      ]
+     },
+     "rows": 3,
+     "solved": 3
+    },
+    {
+     "file": "report.md",
+     "text": "| GPT-6.3 Astra | 2 of 2 |",
+     "where": {
+      "model": "openai:gpt-6.3-astra",
+      "task": [
+       "fj-01*",
+       "fj-02*"
+      ]
+     },
+     "rows": 2,
+     "solved": 2
+    },
+    {
+     "file": "report.md",
+     "text": "| Gemini 4 Neon | 3 of 3 |",
+     "where": {
+      "model": "google:gemini-4-neon",
+      "task": [
+       "HKUDS*",
+       "tash*",
+       "fj-ship*"
+      ]
+     },
+     "rows": 3,
+     "solved": 3
+    },
+    {
+     "file": "report.md",
+     "text": "| Gemini 4 Neon | 2 of 2 |",
+     "where": {
+      "model": "google:gemini-4-neon",
+      "task": [
+       "fj-01*",
+       "fj-02*"
+      ]
+     },
+     "rows": 2,
+     "solved": 2
+    },
+    {
+     "file": "report.md",
+     "text": "| Claude Opus 5.6 | 3 of 3 |",
+     "where": {
+      "model": "anthropic:claude-opus-5-6",
+      "task": [
+       "HKUDS*",
+       "tash*",
+       "fj-ship*"
+      ]
+     },
+     "rows": 3,
+     "solved": 3
+    },
+    {
+     "file": "report.md",
+     "text": "| Claude Opus 5.6 | 2 of 2 |",
+     "where": {
+      "model": "anthropic:claude-opus-5-6",
+      "task": [
+       "fj-01*",
+       "fj-02*"
+      ]
+     },
+     "rows": 2,
+     "solved": 2
+    }
+   ]
+  },
+  "2026-12-gemini-neon-scoreboard": {
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "ended": "timeout",
+      "solved": "1"
+     },
+     "text": "The run ended after its time limit but its answer passed. This report counts it as solved; several other studies count such a run as a fail.",
+     "url": "docs/corrections/2026-12-22/README.md"
+    }
+   ]
+  },
+  "2026-12-gpt-6.3-astra-scoreboard": {
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "harness": "codex",
+      "model": [
+       "openai:gpt-6.2-sol",
+       "openai:gpt-6.3-astra"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ]
+  },
+  "2026-12-ideal-harness-v2": {
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "$key"
+     },
+     "rows": "trials",
+     "solved": "solves",
+     "cost_per_run": "cost|usd_per_trial",
+     "cost_per_solve": "cost|usd_per_solve",
+     "cost": "cost|usd_total"
+    }
+   ]
+  },
+  "2026-12-openclaw-2026-12-10-astra": {
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "id"
+     },
+     "scored": "trials|scored",
+     "solved": "pass_rate|passes",
+     "cost": "cost|usd_total"
+    }
+   ],
+   "warnings": [
+    {
+     "where": {
+      "harness": "codex",
+      "model": [
+       "openai:gpt-6.2-sol",
+       "openai:gpt-6.3-astra"
+      ]
+     },
+     "text": "Codex 0.165.0 did not know this model and ran it on generic fallback settings, so these results could be too high or too low.",
+     "url": "docs/corrections/2026-12-23/README.md"
+    }
+   ]
+  },
+  "2026-12-opus-stop-gate-52": {
+   "cells": [
+    {
+     "file": "results/analysis/analysis.json",
+     "at": "cells",
+     "keys": {
+      "setup": "$key"
+     },
+     "rows": "trials",
+     "solved": "solves",
+     "cost_per_run": "cost|usd_per_trial",
+     "cost_per_solve": "cost|usd_per_solve"
+    }
+   ]
+  },
+  "2026-12-return-to-project": {
+   "no_rows": "Only totals are published. The per-run records of this study are not public."
+  },
+  "2026-12-review-proven-bugs": {
+   "layout": "review-proven-bugs",
+   "counted": [
+    "results/scored/sessions.jsonl"
+   ],
+   "note": "The report scores the findings of a review, not a run as solved or failed, so the solved column is empty. Its cost table uses attempt 1 of the 164 pull requests that stayed in; reviews of 25 'clean' pull requests that turned out to have real bugs are in the table as not_counted.",
+   "numbers": [
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H1/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|0|arms|0|sessions",
+     "cost_per_run": "cells|0|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H1/installed",
+      "attempt": "1"
+     },
+     "rows": "cells|0|arms|1|sessions",
+     "cost_per_run": "cells|0|arms|1|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H1/told",
+      "attempt": "1"
+     },
+     "rows": "cells|0|arms|2|sessions",
+     "cost_per_run": "cells|0|arms|2|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H2/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|1|arms|0|sessions",
+     "cost_per_run": "cells|1|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H2/installed",
+      "attempt": "1"
+     },
+     "rows": "cells|1|arms|1|sessions",
+     "cost_per_run": "cells|1|arms|1|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H2/told",
+      "attempt": "1"
+     },
+     "rows": "cells|1|arms|2|sessions",
+     "cost_per_run": "cells|1|arms|2|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H3/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|2|arms|0|sessions",
+     "cost_per_run": "cells|2|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H4/plain",
+      "attempt": "1"
+     },
+     "rows": "cells|3|arms|0|sessions",
+     "cost_per_run": "cells|3|arms|0|usd_per_session",
+     "digits": 4
+    },
+    {
+     "file": "results/analysis/analysis.json",
+     "where": {
+      "setup": "H4/told",
+      "attempt": "1"
+     },
+     "rows": "cells|3|arms|1|sessions",
+     "cost_per_run": "cells|3|arms|1|usd_per_session",
+     "digits": 4
+    }
+   ]
+  },
+  "2026-12-simplify-278121": {
+   "layout": "simplify",
+   "cells": [
+    {
+     "file": "results/analysis.json",
+     "at": "setups",
+     "keys": {
+      "setup": "setup",
+      "model": "model"
+     },
+     "rows": "n_trials",
+     "scored": "n_eligible",
+     "solved": "passes",
+     "cost_per_run": "cost_per_solve|mean_deployment_per_trial_usd",
+     "cost_per_solve": "cost_per_solve|deployment_usd",
+     "cost_column": "cost_recorded_usd"
+    }
+   ],
+   "note": "The report's costs include a fraction of a cent of machine time per run; cost_recorded_usd has that figure and cost_usd only the model's cost."
+  }
+ }
+}
