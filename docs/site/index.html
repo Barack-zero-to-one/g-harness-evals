@@ -396,6 +396,7 @@
                 <option value="gpt-6.3-astra-scoreboard-2026-12">Coding: GPT-6.3 Astra</option>
                 <option value="openclaw-2026-12-10-astra-refresh-2026-12">Coding: GPT-6.3 Astra (OpenClaw &amp; QM refresh)</option>
                 <option value="return-to-project-2026-12">Memory: returning to a repo</option>
+                <option value="always-on-week-2026-11">Memory: a week of team chat</option>
                 <option value="review-proven-bugs-2026-12">Code review: catching proven bugs</option>
                 <option value="context-folding-2026-12">Context: long sessions under a cap</option>
               </select>
@@ -406,6 +407,28 @@
             </label>
             <label class="check"><input type="checkbox" id="toggle-ci" /> <span>Show 95% ranges on every point</span></label>
           </div>
+          <section class="memory-guide" id="memory-guide" aria-labelledby="memory-guide-title" hidden>
+            <h3 id="memory-guide-title">When to use gbrain, and when a file is enough</h3>
+            <div class="memory-guide-cols">
+              <div>
+                <h4>A file is enough when</h4>
+                <ul>
+                <li><strong>One project's notes fit in it.</strong> Coming back to a repository, notes and gbrain tied in Claude Code (72.2% and 70.4% full passes), and gbrain lost in Codex (79.2% against 34.7%). <a href="#compare=return-to-project-2026-12" data-jump="return-to-project-2026-12">Returning to a repo</a></li>
+                <li><strong>You want past lessons kept, and they fit in one read.</strong> A curated lessons file solved 91.85% of tries at $0.056 per solved task. gbrain solved 82.75% of tries at $0.13 per solved task. <a href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-execution-memory/report.md" target="_blank" rel="noopener noreferrer">Learning from past work</a></li>
+                <li><strong>The question names the person or company it is about.</strong> Plain file search already found nearly every answer, which left gbrain little to add. <a href="https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-11-23-weekly-outcome-line.md" target="_blank" rel="noopener noreferrer">Changing facts</a></li>
+                </ul>
+              </div>
+              <div>
+                <h4>Try gbrain when</h4>
+                <ul>
+                <li><strong>An assistant has to remember days of chat.</strong> gbrain passed 94 of 120 memory checks and plain notes 47, on one model in Claude Code. <a href="#compare=always-on-week-2026-11" data-jump="always-on-week-2026-11">A week of team chat</a></li>
+                <li><strong>Questions are worded differently from the notes.</strong> gbrain beat file search with Claude Opus 5.5 and particle-1. With Gemini 4 Neon and GPT-6.2 Sol there was no clear difference. <a href="https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-12-05-readme-refresh-v060806-live-recall.md" target="_blank" rel="noopener noreferrer">Personal notes</a></li>
+                <li><strong>Some pages are private.</strong> gbrain kept pages marked private out of what the agent read. Plain files and plain Postgres didn't. gbrain cost several times more per task, and access for each person wasn't tested. <a href="https://github.com/garrytan/gbrain-evals/blob/main/docs/benchmarks/2026-12-05-readme-refresh-v060806-permissions.md" target="_blank" rel="noopener noreferrer">Private pages</a></li>
+                </ul>
+              </div>
+            </div>
+            <p class="memory-guide-foot">These tests used different models and gbrain versions, so don't compare numbers between them. In the personal notes and private pages tests the agent saw more gbrain tools than a default Claude Code install gives it. gbrain is Garry Tan's own project.</p>
+          </section>
           <div class="explorer-summary" id="bench-summary" aria-live="polite"></div>
           <div class="explorer-grid">
             <figure class="chart-card">
@@ -442,7 +465,7 @@
     <section class="section section-alt" id="studies">
       <div class="container">
         <div class="section-head">
-          <h2>The 12 tests in plain English</h2>
+          <h2>The 13 tests in plain English</h2>
           <p>Each card is one test: the question, the answer with its numbers, how it ran, and its biggest limit.</p>
         </div>
         <div class="study-grid">
@@ -554,6 +577,17 @@
           <div class="card-actions">
             <a class="btn btn-small" href="#compare=return-to-project-2026-12&amp;row=codex-sol-files" data-jump="return-to-project-2026-12" data-row="codex-sol-files">See the chart and table</a>
             <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-12-return-to-project/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
+          </div>
+        </article>
+        <article class="study-card" id="study-always-on-week-2026-11">
+          <p class="study-name">Memory: a week of team chat</p>
+          <h3>Can an assistant use on Thursday what it heard in another conversation on Monday?</h3>
+          <p class="study-answer">gbrain remembered more here. It passed 94 of 120 memory checks, against 47 for plain notes and 0 with no memory. Counting only tries that passed every required check, the gap is much smaller: 11 of 40 with gbrain, 6 with notes and 0 with no memory. gbrain also cost more, $1.95 against $1.75 per simulated week.</p>
+          <p class="study-how">5 setups on 10 public tasks, 4 tries each, all on Claude Opus 5.5, November 2026. The newer QM version ran in December 2026. Each harness ran at its own default settings.</p>
+          <p class="study-limit"><strong>Limit:</strong> gbrain and plain notes were compared on one model in one harness, Claude Opus 5.5 in Claude Code, on 10 public tasks. gbrain saved every message by itself, while the notes setup had to choose what to write down.</p>
+          <div class="card-actions">
+            <a class="btn btn-small" href="#compare=always-on-week-2026-11" data-jump="always-on-week-2026-11">See the chart and table</a>
+            <a class="btn btn-small" href="https://github.com/garrytan/g-harness-evals/blob/main/docs/benchmarks/2026-11-22-always-on-week/report.md" target="_blank" rel="noopener noreferrer">Full report</a>
           </div>
         </article>
         <article class="study-card" id="study-review-proven-bugs-2026-12">
@@ -813,6 +847,7 @@ This is the person you work for. Facts they state about themselves belong on the
               <div><dt>particle-1</dt><dd>A model made by Particle.</dd></div>
               <div><dt>Terminal-Bench 2.1</dt><dd>A public benchmark of coding tasks done at a command line.</dd></div>
               <div><dt>Sealed tasks</dt><dd>Tasks kept hidden until the counted run, so nobody could tune a setup to them.</dd></div>
+              <div><dt>Memory check</dt><dd>In the week of team chat, a question about something said in an earlier, different conversation. It passes only if the answer is right and the original message was no longer readable.</dd></div>
               <div><dt>Return score</dt><dd>In the returning-to-a-repo test, the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.</dd></div>
             </dl>
           </div>

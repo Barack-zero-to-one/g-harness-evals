@@ -105,6 +105,37 @@ function renderGuide(data: SiteData): string {
     .join('\n');
 }
 
+function renderMemoryGuide(data: SiteData): string {
+  const g = data.memory_guide;
+  const list = (items: typeof g.file): string =>
+    items
+      .map(
+        (i) =>
+          `<li><strong>${esc(i.when)}</strong> ${esc(i.found)} ${
+            i.benchmark_id ? `<a href="${esc(compareHref(i.benchmark_id))}" data-jump="${esc(i.benchmark_id)}">${esc(i.source)}</a>` : `<a href="${esc(i.url)}" ${ext}>${esc(i.source)}</a>`
+          }</li>`,
+      )
+      .join('\n                ');
+  return `<section class="memory-guide" id="memory-guide" aria-labelledby="memory-guide-title" hidden>
+            <h3 id="memory-guide-title">${esc(g.title)}</h3>
+            <div class="memory-guide-cols">
+              <div>
+                <h4>A file is enough when</h4>
+                <ul>
+                ${list(g.file)}
+                </ul>
+              </div>
+              <div>
+                <h4>Try gbrain when</h4>
+                <ul>
+                ${list(g.gbrain)}
+                </ul>
+              </div>
+            </div>
+            <p class="memory-guide-foot">${esc(g.foot)}</p>
+          </section>`;
+}
+
 function renderStudyCards(data: SiteData): string {
   return data.benchmarks
     .map((b) => {
@@ -235,6 +266,7 @@ ${renderGuide(data)}
             </label>
             <label class="check"><input type="checkbox" id="toggle-ci" /> <span>Show 95% ranges on every point</span></label>
           </div>
+          ${renderMemoryGuide(data)}
           <div class="explorer-summary" id="bench-summary" aria-live="polite"></div>
           <div class="explorer-grid">
             <figure class="chart-card">
@@ -333,6 +365,7 @@ ${data.recipes.map((r) => renderRecipe(data, r)).join('\n')}
               <div><dt>particle-1</dt><dd>A model made by Particle.</dd></div>
               <div><dt>Terminal-Bench 2.1</dt><dd>A public benchmark of coding tasks done at a command line.</dd></div>
               <div><dt>Sealed tasks</dt><dd>Tasks kept hidden until the counted run, so nobody could tune a setup to them.</dd></div>
+              <div><dt>Memory check</dt><dd>In the week of team chat, a question about something said in an earlier, different conversation. It passes only if the answer is right and the original message was no longer readable.</dd></div>
               <div><dt>Return score</dt><dd>In the returning-to-a-repo test, the share of three memory checks passed (failed approach avoided, decision followed, promise kept), counted only when the bug is also fixed.</dd></div>
             </dl>
           </div>

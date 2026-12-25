@@ -254,4 +254,21 @@ describe('site browser script', () => {
     expect(p.el('detail').innerHTML).toContain('Lowest cost per solve (shared)');
     expect(p.el('detail').innerHTML).not.toMatch(/Rank 1/i);
   });
+
+  test('the simulated week plots cost per try, and the memory guide shows only on memory tests', async () => {
+    const app = page({ hash: '#compare=always-on-week-2026-11' });
+    await app.settle();
+    const week = data.benchmarks.find((b) => b.id === 'always-on-week-2026-11')!;
+    expect(selectedRow(app.el('rows-body').innerHTML)).toBe('cc-opus-gbrain-week');
+    expect(costs(app.el('rows-body').innerHTML)).toEqual(week.rows.map((r) => Number(r.usd_per_trial.toFixed(2))).sort((a, b) => a - b));
+    expect(app.el('rows-body').innerHTML).toContain('27.5% (11 of 40)');
+    expect(app.el('rows-head').innerHTML).not.toContain('Return score');
+    expect(app.el('bench-summary').innerHTML).toContain('<strong>Limit:</strong>');
+    expect(app.el('memory-guide').hidden).toBe(false);
+    app.setHash('#compare=return-to-project-2026-12&row=codex-sol-gbrain');
+    expect(app.el('memory-guide').hidden).toBe(false);
+    expect(app.el('detail').innerHTML).toContain('gbrain only imported the earlier chats');
+    app.setHash('#compare=context-folding-2026-12');
+    expect(app.el('memory-guide').hidden).toBe(true);
+  });
 });

@@ -169,8 +169,8 @@ describe('scoreboard site generator', () => {
     }
 
     // Distinct run count accounts for the 4 reused shootout Opus comparators in frontier-shootout-2026-11-qm
-    expect(data.stats.setup_count).toBe(99);
-    expect(data.stats.distinct_setup_count).toBe(95);
+    expect(data.stats.setup_count).toBe(104);
+    expect(data.stats.distinct_setup_count).toBe(100);
 
     // Regression guard: gemini-neon-scoreboard-2026-12 ranks Pi #1 at $1.1584/solve with Gemini CLI on the Pareto frontier
     const neon = data.benchmarks.find((b) => b.id === 'gemini-neon-scoreboard-2026-12')!;
@@ -323,6 +323,49 @@ describe('scoreboard site generator', () => {
     const ruleRec = data.recipes.find((r) => r.slug === 'rule-placement-and-hooks')!;
     expect(ruleRec.snippet).toContain('UserPromptSubmit');
     expect(ruleRec.caveat).toContain('22% to 48%');
+  });
+
+  test('the simulated week matches its committed analysis files and shows the stricter count', () => {
+    type Arm = { trials: number; memory_score: number; memory_score_ci: number[]; checks: { memory?: number }; memory_checks: number; all_required_passed: number; usd_total: number };
+    const read = (p: string) => JSON.parse(readFileSync(join(ROOT, 'docs/benchmarks', p), 'utf8'));
+    const nov = read('2026-11-22-always-on-week/results/analysis/analysis.json') as { arms: Record<string, Arm>; paired: Record<string, { mean_difference: number; ci: number[] }> };
+    const dec = read('2026-12-05-always-on-week-qm/results/analysis/analysis.json') as { arms: Record<string, Arm> };
+    const week = data.benchmarks.find((b) => b.id === 'always-on-week-2026-11')!;
+    const sources: Record<string, Arm> = { ...nov.arms, 'qm-opus-native-week-2026-12': dec.arms['qm-opus-native-week']! };
+    expect(week.rows.map((r) => r.id).sort()).toEqual(Object.keys(sources).sort());
+    for (const row of week.rows) {
+      const src = sources[row.id]!;
+      expect(row.passes).toBe(src.checks.memory ?? 0);
+      expect(row.scored).toBe(src.memory_checks);
+      expect(row.pass_rate).toBeCloseTo(src.memory_score, 5);
+      expect(row.pass_rate).toBeCloseTo(row.passes / row.scored, 5);
+      expect(row.pass_ci95![0]).toBeCloseTo(src.memory_score_ci[0]!, 5);
+      expect(row.pass_ci95![1]).toBeCloseTo(src.memory_score_ci[1]!, 5);
+      expect(row.usd_per_trial).toBeCloseTo(src.usd_total / src.trials, 3);
+      expect(row.usd_per_solved).toBeNull();
+      expect(row.secondary_metric).toMatchObject({ passes: src.all_required_passed, scored: src.trials });
+    }
+    const gbrain = week.rows.find((r) => r.id === 'cc-opus-gbrain-week')!;
+    const pair = nov.paired['cc-opus-gbrain-week - cc-opus-files-week']!;
+    expect(gbrain.vs_baseline!.delta).toBeCloseTo(pair.mean_difference, 5);
+    expect(gbrain.vs_baseline!.ci95![0]).toBeCloseTo(pair.ci[0]!, 5);
+    expect(week.plain.answer).toContain('94 of 120 memory checks, against 47 for plain notes and 0 with no memory');
+    expect(week.plain.answer).toContain('11 of 40 with gbrain, 6 with notes and 0 with no memory');
+    expect(week.plain.limits[0]).toContain('gbrain saved every message by itself');
+  });
+
+  test('the memory guide says where gbrain loses as well as where it wins, and links every line', () => {
+    const g = data.memory_guide;
+    const back = data.benchmarks.find((b) => b.id === 'return-to-project-2026-12')!;
+    const codex = back.rows.find((r) => r.id === 'codex-sol-gbrain')!;
+    expect(g.file[0]!.found).toContain(`gbrain lost in Codex (79.2% against ${(codex.pass_rate * 100).toFixed(1)}%)`);
+    expect(codex.reader_note).toContain("this test can't say why gbrain lost in Codex");
+    for (const i of [...g.file, ...g.gbrain]) {
+      expect(i.url).toMatch(/^https:\/\/github\.com\/garrytan\/(?:g-harness-evals|gbrain-evals)\/blob\/main\/docs\/benchmarks\/.+\.md$/);
+      const local = i.url.split('/g-harness-evals/blob/main/')[1];
+      if (local) expect(existsSync(join(ROOT, local))).toBe(true);
+    }
+    expect([...g.file, ...g.gbrain].filter((i) => /\b(?:arms?|cells?|Holm|MDD)\b/.test(`${i.when} ${i.found}`))).toEqual([]);
   });
 
   test('every benchmark report, study report, reproduce link, and recipe path resolves on disk', () => {
