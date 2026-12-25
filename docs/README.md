@@ -7,6 +7,8 @@ harness-evals v0.0.12. The index of this directory: one line per page, saying wh
 New to this repository? Read these first:
 
 - [../README.md](../README.md): what we tested and what we found, with links to the harness rankings.
+- [all-runs.md](all-runs.md): every public run in one table to download, and what each column means.
+- [results-overview.md](results-overview.md): the main results so far, what reversed or stayed undecided, and how to read them.
 - [research-journal/README.md](research-journal/README.md): plain-English dated research notes, browse views by date, exact model, harness version, and research question, plus a reconciled inventory of all benchmark folders and findings.
 - [rankings.md](rankings.md): the harness rankings, one generated table per task set and model.
 - [scoreboard.md](scoreboard.md): the full results tables behind the harness rankings, with every caveat.
