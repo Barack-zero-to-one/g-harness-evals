@@ -1,0 +1,1 @@
+- The interactive transcript capture test now passes a Claude Code answer that the assistant repeats after the user gave it, such as "Using us-west-staging for staging." (`runner/interactive-capture/score.ts`). It still fails when an assistant turn names the answer before the user gives it, when no user turn gives it, or when an assistant turn copies it.

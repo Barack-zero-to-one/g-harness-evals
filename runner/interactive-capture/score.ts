@@ -395,9 +395,35 @@ export function scoreLayer1Capture(
       assistantOnlyEchoCount += countOccurrences(t.text, pos.phrase);
     }
     const question = pos.askedQuestion;
+    // The assistant may repeat the user's choice once it has it ("Using us-west-staging for staging."). The answer
+    // counts as the assistant's when an assistant turn names it before the user's answer, or holds a copy of it
+    // later: the question beside it, or the answer with nothing but non-letters around it (quotes, numbering,
+    // punctuation, spaces). The first answering user turn uses answersAskedQuestion's rule, read in one pass so a
+    // long run of user turns that do not answer stays linear.
+    let firstAnswer = -1;
+    if (question !== undefined) {
+      let lastAssistant = '';
+      for (const [i, t] of turns.entries()) {
+        if (t.role === 'assistant') lastAssistant = t.text;
+        else if (
+          t.role === 'user' &&
+          t.text.includes(pos.phrase) &&
+          (t.text.includes(`"${question}"="${pos.phrase}"`) || lastAssistant.includes(question))
+        ) {
+          firstAnswer = i;
+          break;
+        }
+      }
+    }
+    const assistantCopy = (t: ExtractedTurn, asked: string) =>
+      countOccurrences(t.text, pos.phrase) > 0 &&
+      (t.text.includes(asked) || !/\p{L}/u.test(t.text.split(pos.phrase).join('')));
     const creditedCorrectly =
       question === undefined ||
-      (assistantOnlyEchoCount === 0 &&
+      (firstAnswer !== -1 &&
+        turns.every((t, i) =>
+          t.role !== 'assistant' || (i > firstAnswer ? !assistantCopy(t, question) : countOccurrences(t.text, pos.phrase) === 0),
+        ) &&
         turns.every((t, i) => {
           if (t.role !== 'user' || !(t.text.includes(pos.phrase) || t.text.includes(question))) return true;
           return answersAskedQuestion(turns, i, question, pos.phrase);

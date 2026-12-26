@@ -1023,6 +1023,37 @@ describe('Changed expectations: the wrong behaviour still fails', () => {
     }
   });
 
+  test('an answer still passes when the assistant repeats it after the user gave it', () => {
+    const repeat = 'Using us-west-staging for staging.';
+    let rewritten = 0;
+    const recorded = fixture.jsonl
+      .split('\n')
+      .map((line) => {
+        if (!line.trim()) return line;
+        const entry = JSON.parse(line);
+        if (entry.uuid !== 'a7') return line;
+        rewritten += 1;
+        entry.message.content = [{ type: 'text', text: repeat }];
+        return JSON.stringify(entry);
+      })
+      .join('\n');
+    expect(rewritten).toBe(1);
+    const read = surface(referenceExtractClaudeTurns(recorded), 'ask_user_question');
+    expect(read.result.assistantOnlyEchoCount).toBe(1);
+    expect(read.report.pass).toBe(true);
+
+    const turns = withQuestionAndAnswer([
+      { role: 'assistant', text: ASK_QUESTION_PROMPT },
+      { role: 'user', text: ASK_QUESTION_ANSWER },
+      { role: 'assistant', text: repeat },
+      { role: 'assistant', text: `Staging is on ${ASK_QUESTION_ANSWER}; production stays where it is.` },
+    ]);
+    const { report, result } = surface(turns, 'ask_user_question');
+    expect(result.assistantOnlyEchoCount).toBe(2);
+    expect(result.ownerAttributed).toBe(true);
+    expect(report.pass).toBe(true);
+  });
+
   test('an answer fails when it is missing, credited to the assistant, or saved without its question', () => {
     const wrong: Record<string, Array<Omit<ExtractedTurn, 'seq'>>> = {
       'answer missing': [{ role: 'assistant', text: ASK_QUESTION_PROMPT }],
@@ -1043,6 +1074,36 @@ describe('Changed expectations: the wrong behaviour still fails', () => {
         { role: 'assistant', text: ASK_QUESTION_PROMPT },
         { role: 'user', text: ASK_QUESTION_ANSWER },
         { role: 'user', text: ASK_QUESTION_ANSWER },
+      ],
+      'answer named by the assistant before the user gives it': [
+        { role: 'assistant', text: `I would pick ${ASK_QUESTION_ANSWER}.` },
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+      ],
+      'answer copied into an assistant turn': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+        { role: 'assistant', text: ASK_QUESTION_ANSWER },
+      ],
+      'answer copied into an assistant turn in quotes': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+        { role: 'assistant', text: `"${ASK_QUESTION_ANSWER}".` },
+      ],
+      'answer copied into an assistant turn with a number': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+        { role: 'assistant', text: `1. ${ASK_QUESTION_ANSWER}` },
+      ],
+      'answer copied into an assistant turn between invisible spaces': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+        { role: 'assistant', text: `\u00a0${ASK_QUESTION_ANSWER}\u200b` },
+      ],
+      'answer and question copied into an assistant turn': [
+        { role: 'assistant', text: ASK_QUESTION_PROMPT },
+        { role: 'user', text: ASK_QUESTION_ANSWER },
+        { role: 'assistant', text: ASK_ANSWER_PAIR },
       ],
     };
     for (const [name, replacement] of Object.entries(wrong)) {

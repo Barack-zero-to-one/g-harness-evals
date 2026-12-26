@@ -90,6 +90,10 @@ export interface SurfaceCheckResult {
   id: PositiveSurfaceId;
   phrase: string;
   userTurnCount: number;
+  /**
+   * Every mention of the phrase in an assistant turn, repeats after the user's answer included. Only a mention before
+   * that answer, or a copy of it, fails attribution.
+   */
   assistantOnlyEchoCount: number;
   firstUserSeq: number | null;
   captured: boolean;
