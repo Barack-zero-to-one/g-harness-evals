@@ -33,7 +33,13 @@ export function scanText(text: string, values: readonly KeyValue[] = setKeyValue
   const out: Array<{ rule: string; line: number }> = [];
   text.split('\n').forEach((l, i) => { for (const r of KEY_RULES) if (r.re.test(l)) out.push({ rule: r.rule, line: i + 1 }); });
   for (const [name, value] of values) {
-    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) out.push({ rule: 'value-of-' + name, line: text.slice(0, at).split('\n').length });
+    // The line number moves forward with the next newline, never counted again from the start, so a value repeated on
+    // every line of a large log, or many times on one long line, stays linear in the length of the file.
+    let line = 1, nl = text.indexOf('\n');
+    for (let at = text.indexOf(value); at !== -1; at = text.indexOf(value, at + value.length)) {
+      while (nl !== -1 && nl < at) { line++; nl = text.indexOf('\n', nl + 1); }
+      out.push({ rule: 'value-of-' + name, line });
+    }
   }
   return out;
 }

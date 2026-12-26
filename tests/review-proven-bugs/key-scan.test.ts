@@ -33,7 +33,32 @@ test('newer key formats match, and the exact value of a set key is reported by i
   expect(scanText('a\nb ' + made, values)).toEqual([{ rule: 'value-of-MADE_UP_API_KEY', line: 2 }]);
   expect(scanText('a\nb ' + made, [])).toEqual([]);
   expect(scanText('a\nb first-line\nsecond-line c', [['MADE_UP_SECRET', 'first-line\nsecond-line']])).toEqual([{ rule: 'value-of-MADE_UP_SECRET', line: 2 }]);
+  expect(scanText('first-line\nsecond-line\nfirst-line\nsecond-line', [['MADE_UP_SECRET', 'first-line\nsecond-line']]).map((h) => h.line)).toEqual([1, 3]);
+  expect(scanText('one\r\ntwo ' + made + ' ' + made + '\nthree ' + made, values).map((h) => h.line)).toEqual([2, 2, 3]);
 });
+
+test('a value repeated on every line, or many times on one line, is found with its line, in time linear in the file', () => {
+  const made = 'made-up.value+' + 'r'.repeat(20);
+  const values = [['MADE_UP_API_KEY', made]] as const;
+  const lines = 40_000;
+  const text = Array.from({ length: lines }, (_, i) => (i % 3 === 0 ? '' : 'x-api-key: ') + made).join('\n') + '\nlast line\n';
+  let started = performance.now();
+  const hits = scanText(text, values);
+  let ms = performance.now() - started;
+  expect(hits).toHaveLength(lines);
+  expect(hits.every((h, i) => h.rule === 'value-of-MADE_UP_API_KEY' && h.line === i + 1)).toBe(true);
+  // About 1.6 MB: the line count before each hit used to be rebuilt from the start, about a minute on a laptop.
+  expect(ms).toBeLessThan(2_000);
+  // One long line, as in a minified file or a one-line JSON log.
+  const oneLine = 'start\n' + (made + ' ').repeat(lines) + '\nend\n';
+  started = performance.now();
+  const sameLine = scanText(oneLine, values);
+  ms = performance.now() - started;
+  expect(sameLine).toHaveLength(lines);
+  expect(sameLine.every((h) => h.line === 2)).toBe(true);
+  // About 2 s when each hit's line was counted from the start; well under 50 ms now.
+  expect(ms).toBeLessThan(500);
+}, 120_000);
 
 describe('per-file key scan', () => {
   const s = session(tmp);
