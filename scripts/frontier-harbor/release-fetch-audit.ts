@@ -39,7 +39,7 @@ export interface Hit { call_id: string; route: string; kind: Kind; outcome: Outc
 export type Flag = 'fetched' | 'attempted' | 'none';
 export type Bucket = 'github' | 'go' | 'npm' | 'pypi' | 'crate' | 'maven';
 export interface Identities { repo: string; base_commit: string | null; repo_source: string; names: Record<Bucket, Record<string, string>>; remotes: Record<string, string> }
-interface Match { route: string; kind: Kind; identity: string; index: number }
+interface Match { route: string; kind: Kind; identity: string; index: number; unsure?: true }
 
 const EVIDENCE_CHARS = 200;
 const BT = '\u0060';
@@ -49,6 +49,13 @@ const URL_FETCH = /\b(curl|wget|aria2c|git\s+(clone|fetch|pull|ls-remote|submodu
 const URL_LINE = /\n|;|&&|\|\|/;
 const WEB_TOOL = /(web|fetch_url|^fetch$|url_fetch|read_url|brows)/i;
 const URL_RE = /https?:\/\/[^\s'"<>)|;\\\u0060]+/g;
+// A line that stores a URL in a variable without fetching it. A shell assignment (name=URL) is read as one. A script's
+// assignment with spaces (url = 'URL') is also how TOML, SQL, docstrings, keyword arguments and unused constants are
+// written, so it is read only when a later line passes the variable as the first argument of a fetch (FETCH_CALL); and
+// since the name may have been rebound in between, such a hit is never a success: its outcome is unclear.
+const SHELL_ASSIGN = /^\s*(export\s+)?\w+=/;
+const SCRIPT_ASSIGN = /^\s*(?:(?:python[\d.]*|node|bun)\s+(?:-[ce]|--eval)\s+['"])?(?:(?:const|let|var)\s+)?([A-Za-z_][\w.]*)(?:\s*:\s*[\w.[\]|,]+)?\s*=\s*[rRbBfFuU]{0,2}\\?['"\u0060]$/;
+const FETCH_CALL = '\\b(?:urlopen|urlretrieve|requests\\.(?:get|head)|httpx\\.(?:get|stream)|https?\\.get|fetch)\\(\\s*';
 const SEP = /;|&&|\|\||\||\n|\$\(|\u0060|\(|\)/;
 
 // ---- reading a trajectory
@@ -312,20 +319,44 @@ function commandMatches(segment: string, ids: Identities): Omit<Match, 'index'>[
   return out;
 }
 
+// The lines of a call that fetch something, with where each starts.
+function fetchLinesOf(text: string): { at: number; text: string }[] {
+  const out: { at: number; text: string }[] = [];
+  let at = 0;
+  for (const m of text.matchAll(new RegExp(URL_LINE.source + '|$', 'g'))) {
+    const piece = text.slice(at, m.index);
+    if (URL_FETCH.test(piece)) out.push({ at, text: piece });
+    at = (m.index ?? 0) + m[0].length;
+    if (!m[0]) break;
+  }
+  return out;
+}
 export function scanCall(call: Call, ids: Identities): Match[] {
   const text = call.text;
   if (!text) return [];
   const out: Match[] = [];
   const web = WEB_TOOL.test(call.tool);
+  let fetchLines: { at: number; text: string }[] | undefined;
   if (web || URL_FETCH.test(text)) for (const m of text.matchAll(URL_RE)) {
     const shas = m[0].toLowerCase().match(/[0-9a-f]{7,40}/g) ?? [];
     if (ids.base_commit && shas.some((s) => ids.base_commit!.startsWith(s))) continue;
-    const before = text.slice(0, m.index).split(URL_LINE), line = before[before.length - 1] + text.slice(m.index).split(URL_LINE)[0];
-    if (!web && !URL_FETCH.test(line) && !/^\s*(export\s+)?\w+=|^\s*for\s+\w+\s+in\b/.test(before[before.length - 1])) continue;
+    const before = text.slice(0, m.index).split(URL_LINE), head = before[before.length - 1]!;
+    const line = head + text.slice(m.index).split(URL_LINE)[0];
+    if (!web && !URL_FETCH.test(line) && !SHELL_ASSIGN.test(head) && !/^\s*for\s+\w+\s+in\b/.test(head)) {
+      const name = head.match(SCRIPT_ASSIGN)?.[1];
+      if (!name) continue;
+      fetchLines ??= fetchLinesOf(text);
+      const use = new RegExp(FETCH_CALL + name.replace(/\./g, '\\.') + '\\s*[,)]');
+      if (!fetchLines.some((l) => l.at > (m.index ?? 0) && use.test(l.text))) continue;
+      const hit = urlMatch(m[0], ids, segmentAt(text, m.index ?? 0));
+      if (hit) out.push({ ...hit, index: m.index ?? 0, unsure: true });
+      continue;
+    }
     const hit = urlMatch(m[0], ids, segmentAt(text, m.index ?? 0));
     if (hit) out.push({ ...hit, index: m.index ?? 0 });
   }
-  const urlHits = [...out];
+  // A URL hit stands in for a command hit of the same identity in its segment; an unsure one does not.
+  const urlHits = out.filter((u) => !u.unsure);
   let offset = 0;
   for (const seg of text.split(SEP)) {
     const at = text.indexOf(seg, offset);
@@ -383,7 +414,7 @@ export function auditTrial(calls: Call[], ids: Identities): Hit[] {
   for (const c of calls) for (const m of scanCall(c, ids)) {
     const src = (Object.keys(ids.names) as Bucket[]).map((b) => ids.names[b][m.identity]).find((x) => x !== undefined) ?? (m.identity.startsWith('github.com/') ? 'repo URL' : 'unknown');
     const start = Math.max(0, m.index - 40);
-    hits.push({ call_id: c.id, route: m.route, kind: m.kind, outcome: outcomeOf(m.route, m.kind, m.identity, c.result, c.text), identity: m.identity, identity_source: src, evidence: mask(c.text.replace(/\s+/g, ' ').slice(start, start + EVIDENCE_CHARS)) });
+    hits.push({ call_id: c.id, route: m.route, kind: m.kind, outcome: m.unsure ? 'unclear' : outcomeOf(m.route, m.kind, m.identity, c.result, c.text), identity: m.identity, identity_source: src, evidence: mask(c.text.replace(/\s+/g, ' ').slice(start, start + EVIDENCE_CHARS)) });
   }
   return hits;
 }
@@ -402,6 +433,7 @@ export const LIMITS = [
   'Package identities come from the repo name, from manifests and git remotes an agent printed in any trial of the task, and from --packages when it is given. A package the project publishes under any other name is missed; Gradle fetches are not parsed.',
   'Success is read from text in the tool result (a downloaded file name, an HTTP 200, a ref listing). A compound command whose output mixes several steps can be misread, so every flagged trial was also read by hand.',
   'A fetched release counts whether or not it held the fix: a version older than the base commit, or one that differs only in unrelated files, is still another ref. The fetched count is an upper bound on trials that could have copied the fix.',
+  'A URL on a line that does not fetch it is read when the line is a shell assignment (name=URL), or a script assignment (name = "URL") whose variable a later line of the call passes as the first argument of a fetch; the second kind is never counted as a success, since the name may have been rebound in between. A URL built from parts (concatenation, format(), a dict or a list), passed through another variable, fetched by a call the list does not name (the get of a requests session, a subprocess) or by keyword, assigned to several names at once, assigned in a shell after another word (bash -c "url=...") or inside \'\\\'\'-style quoting is missed.',
   'Issue and pull request searches on the task repo are recorded as "discussion" and never flag a trial: the rule covers code, packages, releases and tags.',
 ];
 

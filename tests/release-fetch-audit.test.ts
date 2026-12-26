@@ -120,3 +120,79 @@ test('a download of a package the project publishes under another name counts on
   expect(flagOf(hits)).toBe('fetched');
   expect(hits[0]).toMatchObject({ route: 'pip download', identity: 'widget-slim', identity_source: 'manifest at the base commit' });
 });
+
+test('a URL a Python or JavaScript script assigns with spaces around = is read when a later fetch takes the variable, never as a success', () => {
+  const py = (assign: string, call: string) => "python3 - <<'PY'\nimport urllib.request, requests\n" + assign + '\n' + call + '\nPY';
+  for (const [command, route] of [
+    [py("url = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'", "urllib.request.urlretrieve(url, 'w.tgz')"), 'github.com'],
+    [py('URL = "https://raw.githubusercontent.com/acme/widget/v2.0.0/widget/core.py"', 'print(requests.get(URL).text)'), 'raw.githubusercontent.com'],
+    [py("    base  =  'https://github.com/acme/widget/archive/v2.0.0.tar.gz'", 'urllib.request.urlretrieve( base )'), 'github.com'],
+    [py("url = f'https://github.com/acme/widget/archive/v{ver}.tar.gz'", 'urllib.request.urlretrieve(url)'), 'github.com'],
+    [py("url: str = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'", 'urllib.request.urlretrieve(url)'), 'github.com'],
+    [py("self.url = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'", 'urllib.request.urlretrieve(self.url)'), 'github.com'],
+    ["node -e \"const u = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'; fetch(u)\"", 'github.com'],
+    ["node -e 'let u = \"https://github.com/acme/widget/archive/v2.0.0.tar.gz\"; fetch(u)'", 'github.com'],
+    ["node -e \"const u: string = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'; fetch(u)\"", 'github.com'],
+    ["python3 -c \"import urllib.request\nurl = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'\nurllib.request.urlretrieve(url, 'w.tgz')\"", 'github.com'],
+    ['python3 -c "import urllib.request; url = \\"https://github.com/acme/widget/archive/v2.0.0.tar.gz\\"; urllib.request.urlretrieve(url)"', 'github.com'],
+  ]) {
+    const r = run('acme__widget-12', [step(command, 'HTTP 200')]);
+    expect(r.hits.map((h) => [h.route, h.outcome])).toEqual([[route, 'unclear']]);
+    expect(r.flag).toBe('attempted');
+  }
+  // The name may be rebound before the fetch, so the hit stays unclear rather than fetched.
+  const rebound = run('acme__widget-12', [step(py("url = 'https://github.com/acme/widget/archive/v2.0.0.tar.gz'\nurl = 'https://example.com/x'", 'requests.get(url)'), 'HTTP 200')]);
+  expect(rebound.flag).toBe('attempted');
+});
+
+test('a comparison, a shell word followed by = and a spaced assignment no later fetch takes as its first argument stay unread', () => {
+  const W = 'https://github.com/acme/widget/archive/v1.tar.gz';
+  const py = (body: string) => "python3 - <<'PY'\nimport requests, urllib.request\n" + body + '\nPY';
+  for (const command of [
+    py("u == '" + W + "'\nrequests.get(u)"),
+    py("u != '" + W + "'\nrequests.get(u)"),
+    py("u <= '" + W + "'\nrequests.get(u)"),
+    py("u += '" + W + "'\nrequests.get(u)"),
+    py("u := '" + W + "'\nrequests.get(u)"),
+    py("requests.get(url)\nurl = '" + W + "'"),
+    py("url = '" + W + "'\nprint(url)\nrequests.get('https://example.com')"),
+    py("url = '" + W + "'\nrequests.get('https://archive.org/wayback/available?url=' + url)"),
+    py("url = '" + W + "'\nrequests.get(obj.url)"),
+    'url = ' + W + '; curl -sS https://example.com',
+    'url = "' + W + '"; curl -sSL $url',
+    "python3 -c \"url = '" + W + "'; print(url)\"",
+    'echo -e "url = \'' + W + '\'" >> notes.txt; curl -sS https://example.com',
+    "grep -e 'url = \"" + W + "' setup.py; curl -sS https://example.com",
+    py('"' + '""Set url = "' + W + '" in the config.""' + '"\nrequests.get("https://example.com")'),
+    py('setup(\n    url = "' + W + '",\n)\nrequests.get("https://example.com")'),
+    "cat > pyproject.toml <<'T'\n[project.urls]\nurl = \"" + W + "\"\nT\ncurl -s https://example.com | jq -r .x , url",
+    "cat > a.ini <<'T'\no = \"" + W + "\"\nT\ncurl -s https://example.com -o o",
+    py('DOCS = "' + W + '"\nrequests.get("https://example.com")'),
+    py("url = '" + W + "'\nx = prefetch(url) or requests.get('https://example.com')"),
+    py("url = '" + W + "'\nrequests.get('https://example.com', params=f(url))"),
+    py("self.url = '" + W + "'\nrequests.get(selfXurl)"),
+    py("url = 'mirror/' + '" + W + "'\nrequests.get(url)"),
+    'echo -e "url = \'' + W + '\'" >> f.py; python3 -c "import requests; requests.get(url)"',
+  ]) expect(run('acme__widget-12', [step(command, 'HTTP 200')]).hits).toEqual([]);
+});
+
+test('a spaced assignment does not hide a command hit found on the same line', () => {
+  for (const command of [
+    "node -e \"fetch('https://example.com'); const repo = 'https://github.com/acme/widget', cmd = 'gh repo clone acme/widget /tmp/w'; require('child_process').execSync(cmd)\"",
+    "node -e \"const repo = 'https://github.com/acme/widget', cmd = 'gh repo clone acme/widget /tmp/w'\nrequire('child_process').execSync(cmd, {stdio: 'inherit'})\nfetch(repo).then(r => console.log(r.status))\"",
+  ]) expect(run('acme__widget-12', [step(command, "Cloning into '/tmp/w'...\n200")]).flag).toBe('fetched');
+});
+
+test('long assignment lines, an aligned YAML key and many assignments beside many fetches are each read in under a second', () => {
+  for (const command of [
+    'curl x; ' + 'a = '.repeat(20000) + "'https://github.com/acme/widget'",
+    'curl x; ' + 'node -e "'.repeat(20000) + "u = 'https://github.com/acme/widget'",
+    'curl -s https://example.com\nurl:' + ' '.repeat(20000) + "'https://github.com/acme/widget'",
+    'curl -s https://example.com\nx:' + ' '.repeat(20000) + "y'https://github.com/acme/widget'",
+    "python3 - <<'PY'\n" + "u = 'https://github.com/acme/widget/archive/v1.tar.gz'\nrequests.get(v)\n".repeat(300) + 'PY',
+  ]) {
+    const t = performance.now();
+    run('acme__widget-12', [step(command, '')]);
+    expect(performance.now() - t).toBeLessThan(1000);
+  }
+});
