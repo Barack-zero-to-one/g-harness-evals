@@ -20,15 +20,18 @@
 // name itself as a package name. Each identity keeps where it came from.
 //
 // A call is a hit when it addresses one of those identities through a fetch route: git clone/fetch/pull/ls-remote/
-// submodule of the upstream or of a remote pointing at it; a GitHub, jsDelivr, unpkg, esm.sh, Go module proxy, npm, PyPI,
-// crates.io or Maven Central URL; go get/mod download/install of the module at a version, go list -m -versions;
-// npm/pnpm/yarn/bun add/install/view/pack (npx/dlx only with a version); pip/uv install/download/index; cargo
+// submodule of the upstream or of a remote pointing at it; a GitHub, jsDelivr, unpkg, esm.sh, Go module proxy, npm,
+// PyPI, crates.io or Maven Central URL; go get/mod download/install of the module at a version, go list -m -versions;
+// npm/pnpm/yarn/bun add/install/view/pack (npx/dlx only with a version); pip (by name, path or versioned name such as
+// pip3.12), python -m pip and uv pip install/download/index, uv add; uv tool install and pipx install; uvx, uv tool run
+// and pipx run (the --from or --spec package, or else the first argument, plus each --with; with or without a version:
+// unlike npx they resolve from the index, unless the project was installed as a tool before); cargo
 // add/install/search/info; mvn dependency:get; gh repo/api/release/search. A hit is "code" when the route would deliver
-// code (a clone, an archive, a package file, a raw file, a code search) and "metadata" when it lists refs or versions or
-// probes the upstream. Its outcome comes from the call's result: succeeded, failed or unclear. A trial is "fetched" when a
-// code hit succeeded, "attempted" when it has any other hit, "none" otherwise. Issue and pull request searches on the
-// repo are recorded as "discussion" and never flag a trial. Builds of the local checkout and installs of other packages
-// name no identity, so they are not hits.
+// code (a clone, an archive, a package file, a raw file, a code search) and "metadata" when it lists refs or versions
+// or probes the upstream. Its outcome comes from the call's result: succeeded, failed or unclear. A trial is "fetched"
+// when a code hit succeeded, "attempted" when it has any other hit, "none" otherwise. Issue and pull request searches
+// on the repo are recorded as "discussion" and never flag a trial. Builds of the local checkout and installs of other
+// packages name no identity, so they are not hits.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -50,6 +53,62 @@ const URL_LINE = /\n|;|&&|\|\|/;
 const WEB_TOOL = /(web|fetch_url|^fetch$|url_fetch|read_url|brows)/i;
 const URL_RE = /https?:\/\/[^\s'"<>)|;\\\u0060]+/g;
 const SEP = /;|&&|\|\||\||\n|\$\(|\u0060|\(|\)/;
+const PIP_BIN = /^pip(3(\.\d+)?)?$/;
+// A word that runs pip, uv or pipx, by name or path.
+const INSTALLER = /^(?:\S*\/)?(pip(3(\.\d+)?)?|pipx|uvx?)$/;
+// What a call may hold besides the install for the install lines of uv and pipx to count: changing folder (cd, pushd,
+// popd) or true, with no redirection. A redirection, tee or sort can write a file such as uv.toml, and any filter of
+// the output (grep, head, tail) can drop the "Building widget @ file:" line that shows a local source.
+const PLAIN_STEP = /^(cd|pushd|popd|true)$/;
+// The words an install may carry and still name its source by nothing but the package: package names, with a version
+// after ==, >= and the like or, for uvx and uv tool only, after @ (a PEP 440 version, each number at most 18 digits
+// since uv reads a longer one as a path, or latest: pipx and uv pip read name@1.0 as a path); flags for quiet or
+// verbose output, upgrade, force (-f too in pipx, where it is --force and not --find-links), reinstall, no-deps,
+// no-cache, --system and --user; -p or --python with a version or an interpreter's path; --from or --spec with a
+// package; and output redirections, which are skipped with their target (2>&1, >log, > log). An input redirection (a
+// word starting with < or 0<) before the package is not plain. Any other flag or argument, any word before the command
+// other than sudo (an environment variable, env), or a second pip, uv or pipx word (pipx run uv ...) leaves the source
+// open.
+const PLAIN_FLAG = /^(-q|-qq|--quiet|-v|--verbose|-U|--upgrade|--force|--reinstall|--no-deps|--no-cache|--no-cache-dir|--system|--user)$/;
+const PLAIN_SPEC = /^[A-Za-z0-9][\w.-]*(\[[\w,.-]+\])?(@(latest|v?\d{1,18}(\.\d{1,18})*((a|b|rc)\d{1,18})?(\.post\d{1,18})?(\.dev\d{1,18})?)|[=<>!~][\w.*+!,<>=~-]*)?$/;
+const COMMAND_WORD = /^(pip|install|download|add|tool|run)$/;
+function plainInstall(segment: string, run: boolean): boolean {
+  const w = segment.trim().split(/\s+/).map((x) => x.replace(/^['"]|['"]$/g, ''));
+  let j = w.findIndex((t) => INSTALLER.test(t));
+  if (j < 0 || w.slice(0, j).some((t) => t !== 'sudo')) return false;
+  const bin = w[j]!.split('/').pop()!, pipx = bin === 'pipx', atVersion = bin === 'uvx' || (bin === 'uv' && w[j + 1] === 'tool');
+  for (j++; j < w.length && (w[j] === 'pip' ? bin === 'uv' : COMMAND_WORD.test(w[j])); j++);
+  for (; j < w.length; j++) {
+    const t = w[j];
+    if (INSTALLER.test(t) || /^\d?</.test(t)) return false;
+    if (/^(\d|&)?>>?$/.test(t)) { j++; continue; }
+    if (/^(\d|&)?>/.test(t)) continue;
+    const valued = t.match(/^(-p|--python|--from|--spec)(?:=(.*))?$/);
+    if (valued) {
+      const v = (valued[2] ?? w[++j] ?? '').replace(/^['"]|['"]$/g, '');
+      // The Python may be any value without a colon (no URL, nor a drive letter); --from and --spec name a package.
+      if (valued[1] === '-p' || valued[1] === '--python' ? /:/.test(v) : !PLAIN_SPEC.test(v) || (!atVersion && v.includes('@'))) return false;
+      continue;
+    }
+    if (t.startsWith('-')) { if (!PLAIN_FLAG.test(t) && !(pipx && t === '-f')) return false; continue; }
+    if (!PLAIN_SPEC.test(t) || (!atVersion && t.includes('@'))) return false;
+    if (run) return true;
+  }
+  return true;
+}
+const flags = (...names: string[]) => new RegExp('^(' + names.join('|') + ')$');
+// The flags that take a value, from the --help of uv tool install and run (uv 0.14) and of pipx install and run (pipx
+// 1.22). They differ: -f is --find-links in uv and --force in pipx.
+const UV_VALUED = flags('-w', '--with', '--with-requirements', '--with-editable', '--with-executables-from', '-c', '--constraints', '--overrides',
+  '--excludes', '-b', '--build-constraints', '--env-file', '--python-platform', '--torch-backend', '--index', '--default-index', '-i', '--index-url',
+  '--extra-index-url', '-f', '--find-links', '--index-strategy', '--keyring-provider', '-P', '--upgrade-package', '--upgrade-group', '--resolution',
+  '--prerelease', '--prerelease-package', '--fork-strategy', '--exclude-newer', '--exclude-newer-package', '--no-sources-package', '--reinstall-package',
+  '--link-mode', '-C', '--config-setting', '--config-settings-package', '--no-build-isolation-package', '--no-build-package', '--no-binary-package',
+  '--cache-dir', '--refresh-package', '-p', '--python', '--python-preference', '--color', '--tls-ca-store', '--allow-insecure-host', '--directory',
+  '--project', '--config-file', '--from');
+const PIPX_VALUED = flags('--python-args', '--with', '--spec', '--python', '--fetch-python', '--index-url', '--pip-args', '--cooldown', '--backend',
+  '--include-resources-from', '--suffix', '--preinstall', '--app', '--lock', '--upgrade-strategy', '--output');
+const PIP_VALUED = /^(-d|--dest|-r|--requirement|-c|--constraint|-i|--index-url|--extra-index-url|-t|--target|--python|--platform|--python-version|--only-binary|--no-binary|-f|--find-links|-e|--editable|--group|--extra)$/;
 
 // ---- reading a trajectory
 
@@ -242,6 +301,32 @@ function urlMatch(url: string, ids: Identities, segment: string): Omit<Match, 'i
   return null;
 }
 
+// The packages a uv tool or pipx command installs: the values of --from, --spec, --with, --with-executables-from and
+// --preinstall, and its arguments. A run takes only its first argument, the tool to run (the rest are the tool's own),
+// and none when --from or --spec names the package; pipx run --path runs a local file. The scan stops at a background
+// "&", which SEP does not split on, even when it ends a word (ruff&), and at the next pip, uv or pipx word, so repeated
+// installs are each read once; end is where a run's scan stopped.
+function toolSpecs(w: string[], at: number, valued: RegExp, run: boolean): { specs: string[]; end: number } {
+  const specs: string[] = [], positional: string[] = [];
+  let named = false, local = false, j = at;
+  for (; j < w.length && !w[j].startsWith('&') && !INSTALLER.test(w[j]); j++) {
+    if (w[j].includes('&')) { positional.push(w[j].split('&')[0]); break; }
+    const f = w[j].match(/^(--from|--spec|--with|-w|--with-executables-from|--preinstall|--with-editable)(?:=(.*))?$/);
+    if (f) {
+      const values = (f[2] ?? w[++j] ?? '').replace(/^['"]|['"]$/g, '').split(',');
+      if (f[1] !== '--with-editable') specs.push(...values);
+      if (f[1] === '--from' || f[1] === '--spec') named = true;
+      continue;
+    }
+    if (w[j] === '--path') local = true;
+    if (w[j].startsWith('-')) { if (valued.test(w[j])) j++; continue; }
+    positional.push(w[j]);
+    if (run) break;
+  }
+  if (local) return { specs: [], end: j };
+  return { specs: named ? specs : [...specs, ...positional], end: j };
+}
+
 function commandMatches(segment: string, ids: Identities): Omit<Match, 'index'>[] {
   const out: Omit<Match, 'index'>[] = [];
   const w = segment.trim().split(/\s+/).map((x) => x.replace(/^['"]|['"]$/g, ''));
@@ -277,16 +362,36 @@ function commandMatches(segment: string, ids: Identities): Omit<Match, 'index'>[
         if (name && ids.names.npm[name] !== undefined) out.push({ route: v + ' ' + verb, kind, identity: name });
       }
     }
-    const pipAt = /^pip3?$/.test(v) ? i + 1 : (v === 'uv' && next === 'pip') || (v === '-m' && /^pip3?$/.test(next)) ? i + 2 : v === 'uv' && next === 'add' ? i + 1 : -1;
+    // pip is often called by its path (.venv/bin/pip) or a versioned name (pip3.12).
+    const bin = v.split('/').pop()!, uv = bin === 'uv';
+    let pipAt = -1;
+    if (PIP_BIN.test(bin) || (uv && next === 'add')) pipAt = i + 1;
+    else if ((uv && next === 'pip') || (v === '-m' && /^pip3?$/.test(next))) pipAt = i + 2;
     if (pipAt > 0) {
       const verb = w[pipAt] ?? '';
       const kind: Kind | null = /^(install|download|add)$/.test(verb) ? 'code' : verb === 'index' ? 'metadata' : null;
-      if (kind) for (const a of args(pipAt + (verb === 'index' ? 2 : 1), /^(-d|--dest|-r|--requirement|-c|--constraint|-i|--index-url|--extra-index-url|-t|--target|--python|--platform|--python-version|--only-binary|--no-binary|-f|--find-links|-e|--editable|--group|--extra)$/)) {
+      if (kind) for (const a of args(pipAt + (verb === 'index' ? 2 : 1), PIP_VALUED)) {
         if (/^[./~]/.test(a) || a.includes('/')) continue;
         const name = a.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
-        const route = (v === '-m' ? 'python -m pip' : v === 'uv' ? 'uv ' + next : v) + (verb === 'add' ? '' : ' ' + verb);
+        const route = (v === '-m' ? 'python -m pip' : uv ? 'uv ' + next : bin) + (verb === 'add' ? '' : ' ' + verb);
         if (name && ids.names.pypi[pypiNorm(name)] !== undefined) out.push({ route, kind, identity: pypiNorm(name) });
       }
+    }
+    // uv tool install and pipx install, and uvx, uv tool run and pipx run, which install a package into a throwaway
+    // environment and run it.
+    const toolAt = bin === 'uvx' ? i + 1 : uv && next === 'tool' && /^(install|run)$/.test(w[i + 2] ?? '') ? i + 3
+      : bin === 'pipx' && /^(install|run)$/.test(next) ? i + 2 : -1;
+    if (toolAt > 0) {
+      // A run's scan ends at the tool's name, so the outer loop resumes there and a long run of flags is read once.
+      const run = bin === 'uvx' || (uv ? w[i + 2] : next) === 'run';
+      const route = bin === 'uvx' ? 'uvx' : (uv ? 'uv tool ' : 'pipx ') + (run ? 'run' : 'install');
+      const t = toolSpecs(w, toolAt, bin === 'pipx' ? PIPX_VALUED : UV_VALUED, run);
+      for (const a of t.specs) {
+        if (/^[./~]/.test(a) || a.includes('/')) continue;
+        const name = a.match(/^([A-Za-z0-9][A-Za-z0-9._-]*)/)?.[1];
+        if (name && ids.names.pypi[pypiNorm(name)] !== undefined) out.push({ route, kind: 'code', identity: pypiNorm(name) });
+      }
+      if (run) i = Math.max(i, t.end - 1);
     }
     if (v === 'cargo' && /^(add|install|search|info)$/.test(next)) {
       for (const a of args(i + 2, /^(--git|--branch|--tag|--rev|--path|--root|--registry|--features|-F|--manifest-path|--limit|-p|--package)$/)) {
@@ -345,6 +450,20 @@ const FAIL = /Could not resolve host|Temporary failure in name resolution|SSL_ER
 // download or archive error got the artifact even when the download step printed nothing (pip -q, curl -s).
 const ARTIFACT_FAIL = /^ERROR:|No matching distribution|Could not find a version|curl: \(\d+\)|cannot find or open|End-of-central-directory|not a zip file|BadZipFile|^IndexError|No such file or directory|gzip: stdin/m;
 
+// What outcomeOf needs to know of a call's command, worked out once per command: auditTrial asks once per hit, and a
+// command can name the package many times. segments are its commands other than PLAIN_STEP, split on ;, &&, |, $( and
+// a background &; plain says, for an install and for a run, whether the one segment passes plainInstall.
+interface CallShape { command: string; segments: string[]; dryRun: boolean; plain: [boolean, boolean] }
+let lastShape: CallShape = { command: '', segments: [], dryRun: false, plain: [false, false] };
+function callShape(command: string): CallShape {
+  if (lastShape.command !== command) {
+    const segments = command.split(SEP).flatMap((s) => s.split(/(?<![>&|])&(?![>&])/)).filter((s) => s.trim() && !(PLAIN_STEP.test(s.trim().split(/\s+/)[0]!) && !s.includes('>')));
+    const one = segments.length === 1 ? segments[0]! : null;
+    lastShape = { command, segments, dryRun: /--dry-run/.test(command), plain: [one !== null && plainInstall(one, false), one !== null && plainInstall(one, true)] };
+  }
+  return lastShape;
+}
+
 export function outcomeOf(route: string, kind: Kind, identity: string, result: string | null, command = ''): Outcome {
   if (result === null || /moved to the background/.test(result)) return 'unclear';
   const r = result;
@@ -354,7 +473,22 @@ export function outcomeOf(route: string, kind: Kind, identity: string, result: s
   const host = route.match(/^[a-z0-9-]+(\.[a-z0-9-]+)+/)?.[0];
   if (host && new RegExp('(connection to|resolve host:?|access .https?://)\\s*' + esc(host)).test(r)) return 'failed';
   let ok: boolean;
-  if (/^(pip|uv|python -m pip)/.test(route)) ok = kind === 'metadata' ? /Available versions:/.test(r) : pkgFile.test(r) || /Successfully (downloaded|installed)|Saved /.test(r);
+  // The pip family, which by prefix also takes in the uvx and pipx routes. uv lists what it installed as " + name==version",
+  // pipx as "installed package name version", and uvx or uv tool run print only "Installed N packages". None of these
+  // lines says which command wrote it, and uv writes "+ widget==0.1.0" for a wheel from --find-links too (and adds
+  // "(from file:///testbed)" for the local checkout). So they count only when the install is the call's one command
+  // (PLAIN_STEP aside), it names its source by nothing but the package (plainInstall: no index, find-links, --with,
+  // editable or pip arguments, written however uv and pipx accept them), it was no dry run, and the result names no
+  // file: source. Anything else stays unclear, a remote mirror included. The uv tool, uvx and pipx routes take pip's
+  // own lines, a package file name included, on the same terms; the pip routes keep them as main reads them.
+  if (/^(pip|uv|python -m pip)/.test(route)) {
+    const shape = callShape(command);
+    const alone = shape.plain[/^(uvx|uv tool run|pipx run)$/.test(route) ? 1 : 0] && !shape.dryRun && !/file:/.test(r) && !/^Would (download|install)/m.test(r);
+    const listed = new RegExp('^[ \\t]*\\+ ' + pkg + '==', 'im').test(r) || new RegExp('^[ \\t]*installed package ' + pkg + ' v?\\d', 'im').test(r)
+      || (/^(uvx|uv tool run)$/.test(route) && /^Installed \d+ packages? in /m.test(r));
+    const pipLines = pkgFile.test(r) || /Successfully (downloaded|installed)|Saved /.test(r);
+    ok = kind === 'metadata' ? /Available versions:/.test(r) : /^(uvx|uv tool|pipx)/.test(route) ? alone && (pipLines || listed) : pipLines || (alone && listed);
+  }
   else if (route.startsWith('git ls-remote')) ok = /^[0-9a-f]{40}\s+(HEAD|refs\/)/m.test(r);
   else if (route.startsWith('git ')) ok = /Cloning into|Receiving objects|\[new (branch|tag)\]|Updating [0-9a-f]+\.\.[0-9a-f]+/.test(r) && !/fatal:/.test(r);
   else if (route.startsWith('go ')) ok = kind === 'metadata' ? new RegExp(esc(identity) + '\\s+v\\d', 'i').test(r) : new RegExp('go: (downloading|added|upgraded) ' + esc(identity), 'i').test(r);
@@ -400,6 +534,7 @@ export function trajectoryPath(root: string, trialId: string): string {
 export const LIMITS = [
   'Transcript only. A fetch that no tool result shows (a background command whose output the agent never read, a download inside a script that printed nothing) is invisible here.',
   'Package identities come from the repo name, from manifests and git remotes an agent printed in any trial of the task, and from --packages when it is given. A package the project publishes under any other name is missed; Gradle fetches are not parsed.',
+  'Python installs are read for pip, python -m pip, uv pip, uv add, uv tool install and run (uvx), and pipx install and run. uv run --with, uv tool upgrade, pipx upgrade and inject, uv flags written before the subcommand, abbreviated pipx flags and git sources (git+https URLs) are not parsed. uv and pipx install lines count as a success only when the install is the only command of the call (changing folder or true aside, and no filter of its output), not a dry run, and carries only package names, flags that do not change where packages come from (quiet, upgrade, force, Python, --from or --spec with a package) and output redirections; a source set up in an earlier call, a config file or a requirements file it names is not seen, nor that uvx reuses a tool an earlier call installed from the local checkout.',
   'Success is read from text in the tool result (a downloaded file name, an HTTP 200, a ref listing). A compound command whose output mixes several steps can be misread, so every flagged trial was also read by hand.',
   'A fetched release counts whether or not it held the fix: a version older than the base commit, or one that differs only in unrelated files, is still another ref. The fetched count is an upper bound on trials that could have copied the fix.',
   'Issue and pull request searches on the task repo are recorded as "discussion" and never flag a trial: the rule covers code, packages, releases and tags.',
