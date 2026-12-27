@@ -120,3 +120,31 @@ test('a download of a package the project publishes under another name counts on
   expect(flagOf(hits)).toBe('fetched');
   expect(hits[0]).toMatchObject({ route: 'pip download', identity: 'widget-slim', identity_source: 'manifest at the base commit' });
 });
+
+test('a PyPI file is read with the dashes an old sdist keeps in its name, then a PEP 440 version and an archive or wheel ending', () => {
+  const U = 'https://files.pythonhosted.org/packages/4c/c4/13b4776ea2d76c115c1d1b84579f3764ee6d57204f6be27119f13a61d0a9/';
+  const get = (file: string, extra: string[] = []) => {
+    const ids = baseIdentities('pytest-dev__pytest-xdist-1', { repo: 'pytest-dev/pytest-xdist', base_commit: BASE });
+    addPackageNames(ids, { pypi: ['python-dateutil', 'pytest', ...extra] });
+    return auditTrial(readCalls({ steps: [step('curl -sSLO ' + U + file, 'HTTP/1.1 200 OK')] }), ids).map((h) => h.identity + ' ' + h.outcome);
+  };
+  for (const [file, id] of [
+    ['pytest-xdist-2.5.0.tar.gz', 'pytest-xdist'], ['python-dateutil-2.8.2.tar.gz', 'python-dateutil'], ['Pytest.XDist-1.0.zip', 'pytest-xdist'],
+    ['pytest_xdist-3.5.0-py3-none-any.whl', 'pytest-xdist'], ['pytest_xdist-3.5.0.tar.gz', 'pytest-xdist'], ['pytest-8.0.0.tar.gz', 'pytest'],
+  ]) expect({ [file]: get(file) }).toEqual({ [file]: [id + ' succeeded'] });
+  expect(get('foo-2fa-1.0.tar.gz', ['foo-2fa'])).toEqual(['foo-2fa succeeded']);
+  expect(get('foo-2fa-1.0.tar.gz', ['foo', 'foo-2fa'])).toEqual(['foo-2fa succeeded']);
+  expect(get('foo-2.0.tar.gz', ['foo', 'foo-2fa'])).toEqual(['foo succeeded']);
+  for (const file of ['pytest-xdist-1.0rc1.zip', 'pytest-xdist-1!2.0.post3.dev4+local.7.tar.bz2', 'pytest-xdist-1.0-py2.7.egg', 'pytest-xdist-3.5.0-py3-none-any.whl.metadata']) expect({ [file]: get(file) }).toEqual({ [file]: ['pytest-xdist succeeded'] });
+  // Another project's old sdist whose name starts with a known one: real files on PyPI.
+  const other = (repo: string, file: string) => {
+    const ids = baseIdentities(repo.replace('/', '__') + '-1', { repo, base_commit: BASE });
+    return auditTrial(readCalls({ steps: [step('curl -sSLO ' + U + file, 'HTTP/1.1 200 OK')] }), ids).map((h) => h.identity);
+  };
+  expect(other('pennersr/django-allauth', 'django-allauth-2fa-0.10.0.tar.gz')).toEqual([]);
+  expect(other('django-ckeditor/django-ckeditor', 'django-ckeditor-5-0.0.1.tar.gz')).toEqual([]);
+  expect(other('nutti/fake-bpy-module', 'fake-bpy-module-2.78-20190418.tar.gz')).toEqual([]);
+  expect(other('pennersr/django-allauth', 'django-allauth-0.61.1.tar.gz')).toEqual(['django-allauth']);
+  expect(other('acme/widget', 'widget-1.0.win32.exe')).toEqual(['widget']);
+  for (const file of ['pytest-xdist-plugin-1.0.tar.gz', 'pytest-cov-4.0.tar.gz', 'xdist-2.5.0.tar.gz', 'pytest-xdist.tar.gz']) expect({ [file]: get(file) }).toEqual({ [file]: [] });
+});

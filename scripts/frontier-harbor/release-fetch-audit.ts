@@ -86,6 +86,10 @@ export function readCalls(trajectory: any): Call[] {
 // ---- identities
 
 export const pypiNorm = (n: string) => n.toLowerCase().replace(/[-_.]+/g, '-');
+// A version as PEP 440 writes it (epoch, release, pre, post, dev, local); used with the i flag, since PEP 440 ignores case.
+// This reading leaves out, on purpose, the implicit post release (1.0-1) and dashes in the local part: a dash ends the version,
+// and fake-bpy-module-2.78-20190418.tar.gz belongs to fake-bpy-module-2-78, not to fake-bpy-module.
+const PEP440 = '(?:\\d+!)?\\d+(?:\\.\\d+)*(?:[-_.]?(?:a|b|c|rc|alpha|beta|pre|preview)[-_.]?\\d*)?(?:[-_.]?(?:post|rev|r)[-_.]?\\d*)?(?:[-_.]?dev[-_.]?\\d*)?(?:\\+[a-z0-9]+(?:[_.][a-z0-9]+)*)?';
 
 export function repoFromTask(task: string): string {
   const [owner, rest] = task.split('__');
@@ -224,8 +228,18 @@ function urlMatch(url: string, ids: Identities, segment: string): Omit<Match, 'i
     return name && ids.names.pypi[pypiNorm(name)] !== undefined ? { route: host, kind: 'metadata', identity: pypiNorm(name) } : null;
   }
   if (host === 'files.pythonhosted.org') {
-    const name = (parts[parts.length - 1] ?? '').match(/^([A-Za-z0-9._]+?)-\d/)?.[1];
-    return name && ids.names.pypi[pypiNorm(name)] !== undefined ? { route: host, kind: 'code', identity: pypiNorm(name) } : null;
+    // A wheel writes the name with underscores, but an old sdist keeps its dashes (pytest-xdist-2.5.0.tar.gz). Such a
+    // file is read as a known name, then a PEP 440 version, then an archive extension or wheel tags, so that the sdist
+    // of another project (django-allauth-2fa-0.10.0.tar.gz) is not read as django-allauth. Other files, old binary
+    // formats with a dashed name among them, keep the reading that stops the name at its first dash.
+    const file = parts[parts.length - 1] ?? '';
+    const tail = '-' + PEP440 + '(?:\\.(?:tar\\.gz|tgz|tar\\.bz2|tar\\.xz|tar|zip)|-[^/]*\\.(?:whl|egg)(?:\\.metadata)?|\\.egg)$';
+    const dashed = Object.keys(ids.names.pypi)
+      .filter((k) => new RegExp('^' + k.split('-').map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[-_.]+') + tail, 'i').test(file))
+      .sort((a, b) => b.length - a.length)[0];
+    const plain = file.match(/^([A-Za-z0-9._]+?)-\d/)?.[1];
+    const name = dashed ?? (plain && ids.names.pypi[pypiNorm(plain)] !== undefined ? pypiNorm(plain) : undefined);
+    return name ? { route: host, kind: 'code', identity: name } : null;
   }
   if (host === 'crates.io' || host === 'static.crates.io' || host === 'index.crates.io') {
     const name = (host === 'crates.io' ? (parts[0] === 'api' ? parts[3] : parts[1]) : host === 'static.crates.io' ? parts[1] : parts[parts.length - 1])?.toLowerCase();
