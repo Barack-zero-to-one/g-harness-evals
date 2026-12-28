@@ -243,7 +243,12 @@ test('classes refuse by default: unclassified and denied paths, formats a class 
   expect(classify('docs/benchmarks/r1/results/trials.jsonl')).toMatchObject({ content_class: 'receipts' });
   for (const p of ['weird.bin', 'random/dir/file.txt', 'Makefile']) expect(classify(p)).toEqual({ kind: 'unclassified' });
   for (const p of ['publication/scrub-table.json', 'tasks/multiuser/v0.3/heldout/t1.json', 'a/b/x.age-key', 'docs/ledger/lanes.json', '.env', 'scripts/public-export/export.ts']) expect(classify(p)).toEqual({ kind: 'denied' });
-  expect(classify('tasks/multiuser/v0.3/heldout/MANIFEST.json')).toMatchObject({ content_class: 'commitments' });
+  for (const set of ['tasks/multiuser/v0.3', 'tasks/multiuser/made-up-set', 'tasks/made-up-slice/made-up-set']) {
+    expect(classify(`${set}/heldout/MANIFEST.json`)).toEqual({ kind: 'class', name: 'sealed-commitments', content_class: 'commitments' });
+    for (const p of ['made-up-task/task.json', 'made-up-task/MANIFEST.json', 'notes.md']) expect(classify(`${set}/heldout/${p}`)).toEqual({ kind: 'denied' });
+  }
+  expect(classify('world/made-up-slice/heldout/page.md')).toEqual({ kind: 'denied' });
+  expect(classify('tasks/multiuser/v0.2/heldout/ho-01/task.json')).toMatchObject({ content_class: 'task-spent' });
   for (const p of ['tasks/repo/gstack-delivery-v1/dev/gd-dev-review-07/verifier/trees/base.tar', 'scripts/repo-tasks/delivery/upstream/peewee-1ad1e412b9ee.tar']) expect(classify(p)).toEqual({ kind: 'class', name: 'task-upstream-tarballs', content_class: 'third-party-MIT' });
   expect(classify('tasks/repo/gstack-delivery-v1/dev/gd-dev-review-07/verifier/verify.py')).toMatchObject({ content_class: 'task-dev' });
   expect(classify('scripts/repo-tasks/delivery/build.ts')).toMatchObject({ content_class: 'code' });

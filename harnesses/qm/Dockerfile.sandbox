@@ -1,7 +1,7 @@
 # QM local sandbox image, built from the pinned QM source the way
 # scripts/local-sandbox-build.sh in the QM repository does (fly/Dockerfile as
 # the base, local/Dockerfile on top). Core spawns one of these per scope
-# through the Docker socket; the agent's shell and file tools run inside it.
+# through the Docker gate; the agent's shell and file tools run inside it.
 # Left off from fly/Dockerfile: the browser engine stage
 # (INSTALL_BROWSER_ENGINE=0, QM's default), the AWS CLI, and the arm64 gh
 # branch (this image is amd64 only).

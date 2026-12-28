@@ -350,7 +350,7 @@ describe('Item 4: QM main resolution with commit date and review-proven-bugs int
     expect(sandboxNetworkRefusal(['qm-net-a'], () => null)).toContain('unreadable');
   });
 
-  test('DOCKER_INTERNAL_WRAPPER forces --internal on docker network create and forwards all other commands untouched', () => {
+  test('DOCKER_INTERNAL_WRAPPER forces --internal on docker network create, runs an exec of core in place and forwards all other commands untouched', () => {
     const dir = mkdtempSync(join(tmpdir(), 'rpb-qm-wrap-'));
     const wrapper = join(dir, 'docker-internal.sh');
     const stub = join(dir, 'docker');
@@ -362,6 +362,9 @@ describe('Item 4: QM main resolution with commit date and review-proven-bugs int
     expect(run('network', 'create', '--internal', 'qm-net-abc').stdout.trim()).toBe('network create --internal qm-net-abc');
     expect(run('run', '-d', '--network', 'qm-net-abc', 'img').stdout.trim()).toBe('run -d --network qm-net-abc img');
     expect(run('network', 'inspect', 'qm-net-abc').stdout.trim()).toBe('network inspect qm-net-abc');
+    const inCore = (...c: string[]) => spawnSync(wrapper, c, { encoding: 'utf8', env: { ...env, QM_CORE_CONTAINER: 'core-1' } }).stdout.trim();
+    expect(inCore('exec', 'core-1', 'printf', '%s|%s', 'a b', 'c')).toBe('a b|c');
+    expect(inCore('exec', 'other', 'printf', 'x')).toBe('exec other printf x');
   });
 
   test('INTERNAL_COMPOSE_OVERRIDE drops network_mode: host, replaces extra_hosts with !override, and wires ip_forward=0, QM_CORE_CONTAINER and wrapper', () => {

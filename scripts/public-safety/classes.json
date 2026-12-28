@@ -17,7 +17,7 @@
   "deny": [
     {"globs":["publication/**","scripts/public-export/**","tests/public-export*.test.ts"],"reason":"The retired export's rules and tool: its scrub table holds the values it replaced, and its tool carries the private rule shapes"},
     {"globs":["**/*.age","**/*.age-key","**/access-log.jsonl","**/custody/**","**/sealed-world/**","**/bundle.tar*","docs/sealed-records/**"],"reason":"Sealed custody material and its records stay private"},
-    {"globs":["tasks/multiuser/v0.3/heldout/**","tasks/multiuser/v0.3-gen6/**"],"except":["tasks/multiuser/v0.3/heldout/MANIFEST.json","tasks/multiuser/v0.3-gen6/heldout/MANIFEST.json"],"reason":"Sealed held-out sets: only their hash manifests are public"},
+    {"globs":["tasks/**/heldout/**","world/**/heldout/**","tasks/multiuser/v0.3-gen6/**"],"except":["tasks/*/*/heldout/MANIFEST.json","tasks/multiuser/heldout/**","tasks/multiuser/v0.2/heldout/**"],"reason":"Held-out sets, every one by its folder (tasks/<slice>/<set>/heldout): only the hash manifest is public, except for the two published spent sets v0.1 and v0.2"},
     {"globs":["scripts/v04/**","tasks/multiuser/v0.4/**","tasks/multiuser/v0.4*/**","tests/v04-*.test.ts","tasks/multiuser/company-v2/**","tasks/multiuser/personal-v2/**","tasks/multiuser/company-v2-l5/**","tasks/multiuser/personal-v2x/**"],"reason":"The v0.4 generator and its tasks stay private until their held-out set is spent, including company-v2 and personal-v2, which it generates"},
     {"globs":["docs/benchmarks/2026-10-30-laneb-tb2-replication/results/**","**/laneb/tasks/**","jobs/**","**/jobs/**/solution/**","**/solution/solve.sh","scripts/gstack-laneb/**","tests/gstack-laneb.test.ts"],"reason":"Benchmark task copies with oracle solutions, and byte copies from a repository that is not public"},
     {"globs":["docs/harness-anatomy/receipts/anatomy-capture-claude-code-*/blobs/**","docs/harness-anatomy/receipts/anatomy-capture-qm-claude-*/blobs/**","**/preset-system-prompt*.txt","**/stub-system-prompt.txt"],"reason":"Raw captures of a proprietary system prompt; their hashes stay in capture.json"},
@@ -35,7 +35,7 @@
     {"name":"rules-fix-upstream-tarballs","globs":["tasks/repo/rules-fix-v1/dev/*/verifier/tests.tar","scripts/repo-tasks/rules-fix/upstream/*.tar.gz"],"content_class":"third-party-MIT"},
     {"name":"return-upstream-tarballs","globs":["tasks/repo/return-v1/dev/*/verifier/tests.tar","scripts/repo-tasks/return/upstream/*.tar.gz"],"content_class":"third-party-MIT"},
     {"name":"heldout-spent","globs":["tasks/multiuser/heldout/**","tasks/multiuser/v0.2/heldout/**"],"content_class":"task-spent"},
-    {"name":"sealed-commitments","globs":["tasks/multiuser/v0.3/heldout/MANIFEST.json","tasks/multiuser/v0.3-gen6/heldout/MANIFEST.json","tasks/repo/*/heldout/MANIFEST.json","sealed/recipient.txt","sealed/backups.json","sealed/main-repo.txt"],"content_class":"commitments"},
+    {"name":"sealed-commitments","globs":["tasks/*/*/heldout/MANIFEST.json","sealed/recipient.txt","sealed/backups.json","sealed/main-repo.txt"],"content_class":"commitments"},
     {"name":"tasks","globs":["tasks/**"],"content_class":"task-dev"},
     {"name":"world-seed","globs":["world/seed/**"],"content_class":"world-data"},
     {"name":"run-reports","globs":["docs/benchmarks/*/*.md","docs/benchmarks/*/*/*.md"],"content_class":"docs"},

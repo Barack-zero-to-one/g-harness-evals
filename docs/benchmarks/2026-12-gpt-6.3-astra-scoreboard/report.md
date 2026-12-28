@@ -2,7 +2,7 @@
 
 > **Correction, 2026-12-23: Codex ran without its settings for this model, so we've withdrawn the advice to use Codex for GPT-6.3 Astra.** We don't know yet which harness is best for it.
 >
-> - **What happened:** this run used Codex `0.165.0`, which doesn't know GPT-6.3 Astra. The log of each of its 156 tries has the warning "Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
+> - **What happened:** this run used Codex `0.165.0`, which doesn't know GPT-6.3 Astra. The log of 155 of its 156 tries (one stopped during setup and never started Codex) has the warning "Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."
 > - **What it changed:** every request we recorded from Codex carried its generic instructions, and `apply_patch`, its tool for editing files, wasn't in the list of tools offered to the model. The model could still run `apply_patch` through the shell, and it did in 143 of the 156 tries.
 > - **What we don't know:** whether this helped or hurt Codex. The comparisons with Codex below could move either way.
 > - **Which version knows the model:** Codex `0.177.3` and later. We haven't tested one on these tasks.

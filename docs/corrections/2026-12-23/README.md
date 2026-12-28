@@ -8,7 +8,7 @@ No measured number changed, no trial record or plan was edited, and no model was
 
 ## What happened
 
-- **The warning:** the Codex log of every try says "Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues." That is 156 of 156 tries in the [December 12 scoreboard](../../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md). The [December 13 refresh](../../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) used the same Codex version, and all of its Codex logs have the same warning.
+- **The warning:** the Codex log of every try that started Codex says "Model metadata for `gpt-6.3-astra` not found. Defaulting to fallback metadata; this can degrade performance and cause issues." That is 155 of 156 tries in the [December 12 scoreboard](../../benchmarks/2026-12-gpt-6.3-astra-scoreboard/report.md); one try stopped during setup and never started Codex. The [December 13 refresh](../../benchmarks/2026-12-openclaw-2026-12-10-astra/report.md) used the same Codex version, and all of its Codex logs have the same warning.
 - **What the model received:** every request we recorded from Codex carried Codex's generic instructions. `apply_patch`, its tool for editing files, was missing from the list of tools offered to the model.
 - **What still worked:** Codex could edit files. The model ran `apply_patch` through the shell and changed files that way in 143 of the 156 December 12 tries. Reasoning effort was `high`, as planned.
 
