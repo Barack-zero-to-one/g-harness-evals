@@ -1,0 +1,4 @@
+- QM trials now make their sandboxes through a small Docker gate that carries out only what a trial needs. Tasks, grading, prices and the QM pin are unchanged, and the same scripted turn gave the same files and grade before and after. QM's `apps` tool can't publish an app in this stack and now says so at once ([What core can do with Docker](../harnesses/qm/README.md#what-core-can-do-with-docker)).
+- The public-safety check recognises a held-out set by its folder, `tasks/<slice>/<set>/heldout/`, so a new set needs no entry of its own.
+- The return-to-project report corrects one sentence about gbrain's start-up hook in Codex and adds a note on the likely cause of the Codex loss. The December 23 correction now says that 155 of 156 Codex tries on December 12 logged the warning, because one stopped during setup. No measured number has changed.
+- Includes a security fix. Please update.

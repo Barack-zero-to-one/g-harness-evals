@@ -5,7 +5,7 @@
 - **Pin:** `main@85740a70` (2026-12-11 UTC), carrying native `gpt-6.3-astra` model registration in `src/model/model-registry.ts` and current QM `main` (`yc-software/qm#4625`). Before that `main@bb78521e` (2026-12-05 UTC), carrying DM cross-conversation memory recall from member rooms (`yc-software/qm#4209`) and the Slack live search room visibility floor (`yc-software/qm#4354`). Before that `main@d700336b` (2026-11-30 UTC), `main@03346a71` (2026-11-29 UTC), `main@77024e79` (2026-11-21 UTC; [below](#re-pin-to-main-77024e79-2026-11-21-one-qm-pin)). Before that `main@198faa2b` (2026-11-08 UTC), 17 commits after `90e4ced7`, the commit that added `PRIVATE_NETWORK_ALLOWED_ORIGINS` ([below](#re-pin-to-main-198faa2b-2026-11-21-timer-turns)), and before that `main@90e4ced7` (2026-11-07 UTC), set by the S1 edition rerun's pilot amendment ([below](#re-pin-to-main-90e4ced7-2026-11-06-gst-1514-pilot-amendment)). QM has no release tag past `v0.1.15`. Most sections below were written at `b6786d67` or `90e4ced7` and say so. A counted run keeps the pin its preregistration commit holds.
 - **The `serve` entry works again at this pin:** QM refuses MCP servers on private network addresses unless an operator lists the exact origin in core's `PRIVATE_NETWORK_ALLOWED_ORIGINS`, and the runner now sets it to the world's origin for every QM trial, so the world MCP server registers. At `90e4ced7` there was no such setting and serve exited 2 before `ready`; multi-user cells then ran from a worktree pinned at `b6786d675f83d9a818c5d5335cc017ffea9ec7a7`, and those results keep that pin.
 - **Older cells:** cells before 2026-10-30 ran tag `v0.1.15` (commit `7417aa2a`); their results keep that pin.
-- **Topology:** QM is a service, so this is the sidecar topology of the [adapter protocol](../../docs/adapters.md). `compose.yaml` runs Postgres (`pgvector/pgvector:0.8.1-pg16`), QM core, and a task container whose entrypoint is `adapter.sh` (`HE_ENTRY` selects `run` or `serve`). Both entry points are implemented.
+- **Topology:** QM is a service, so this is the sidecar topology of the [adapter protocol](../../docs/adapters.md). `compose.yaml` runs Postgres (`pgvector/pgvector:0.8.1-pg16`), QM core, the Docker gate core makes its sandboxes through ([below](#what-core-can-do-with-docker)), and a task container whose entrypoint is `adapter.sh` (`HE_ENTRY` selects `run` or `serve`). Both entry points are implemented.
 - **Signing:** `qm-api.mjs` signs every request to core the way QM's own plugins do (`x-timestamp`, `x-signature = v0=HMAC-SHA256(secret, "v0:<ts>:<METHOD>\n<path>\n<body>")`).
 
 `run` posts one DM turn to core's `POST /v1/turns` as actor `U1` with `instruction.md` as the text and `origin: {kind: "human", messageTs}`, waits for the synchronous turn result and exits per the protocol. TypeScript drivers that post a turn themselves (the `harnesses/qm/gstack/` probes, `scripts/skill-resolver/step0/qm/`, and `scripts/review-proven-bugs/rig/qm-session.ts`) route through `harnesses/qm/client.ts` (`postQmTurn`, `postQmTurnWithApprovals`), which requires an explicit `origin` and leaves a `direct` origin off the wire, so QM records it as `direct`. `provider-preflight.ts` and `sandbox-secret-check.ts` instead write `qm-api.mjs turn` job files carrying the human origin; `qm-api.mjs` exits 2 on a job whose origin is neither `human` with a non-empty `messageTs` nor `direct`, and still accepts a job with no origin (the `serve` timer turns).
@@ -120,7 +120,7 @@ Both images fetch QM by commit (`QM_COMMIT`), not by tag: `git fetch --depth 1 o
 
 ## How a turn reaches the workspace
 
-QM's agent never touches core's filesystem. Its `files` and `execute` tools act inside a per-scope sandbox container that core spawns through the Docker socket, and the scope's working directory is `/root/workspace` inside that sandbox. So `compose.yaml` gives core the host's Docker socket and `capture.sh` runs after the turn: it copies `/root/workspace` out of every sandbox labelled `qm.sandbox=1` for org `harness-eval` into the trial's `/workspace`, then removes the sandbox container, its home volume and its network. Sandbox names derive from the scope, not the trial, so without that removal the next trial would start on the previous trial's files (methodology item 2 asks for a fresh sandbox per trial). `prepare.sh` mints the per-trial `CORE_SIGNING_SECRET` and `CONNECTOR_SECRET_KEY` and pre-creates the bind-mount targets so Docker does not create them as root.
+QM's agent never touches core's filesystem. Its `files` and `execute` tools act inside a per-scope sandbox container that core spawns through the Docker gate ([below](#what-core-can-do-with-docker)), and the scope's working directory is `/root/workspace` inside that sandbox. So `capture.sh` runs after the turn: it copies `/root/workspace` out of every sandbox labelled `qm.sandbox=1` for org `harness-eval` into the trial's `/workspace`, then removes the sandbox container, its home volume and its network. Sandbox names derive from the scope, not the trial, so without that removal the next trial would start on the previous trial's files (methodology item 2 asks for a fresh sandbox per trial). `prepare.sh` mints the per-trial `CORE_SIGNING_SECRET` and `CONNECTOR_SECRET_KEY` and pre-creates the bind-mount targets so Docker does not create them as root.
 
 Core runs with `NODE_ENV=development`.
 
@@ -128,16 +128,32 @@ Core runs with `NODE_ENV=development`.
 - **Development** (with `REQUIRE_SIGNED_PORTAL_IDENTITY` unset) accepts the signature alone on every route, so the adapter's admin calls pass.
 - **Known deviation:** counted runs use development mode. Production mode would need the adapter to mint a portal identity token for its admin calls; `qm-api.mjs` sends no `x-portal-identity` header today.
 
+## What core can do with Docker
+
+QM's local backend makes one sandbox container per scope with the `docker` command line. In `compose.yaml` that command line talks to the `docker-gate` service (`docker-gate.mjs`), at the usual `/var/run/docker.sock` path, and the gate carries out what the backend does at the pin:
+
+- **Make a sandbox:** the trial's sandbox image, named `qm-sbx-<scope>` or `qm-scratch-<scope>`, with that scope's own home volume and network, one port on the host's loopback address, and CPU and memory amounts.
+- **Look after it:** start, stop, wait for, inspect and remove sandboxes, their volumes (`qm-home-<scope>`) and their networks (`qm-net-<scope>`).
+- **For `gstack/qm-stack.ts` with an internal network:** connect core's own container to a sandbox's network, and find that container. Every network in that stack must be internal.
+
+Every other request gets an error that names the gate, and `docker compose logs docker-gate` lists it. The gate builds each request to Docker itself, so a sandbox made through it has the same settings as one made without it; the agent's shell, files and workspace inside the sandbox are unchanged.
+
+**Publishing an app does not work here.** QM's `apps` tool with action `publish` runs the app as a second kind of container, which the gate does not make, so the agent gets an error at once. An app with files could not start in this stack before either, because core's files are not on the host's disk. No committed record holds a call to that tool.
+
+**Moving the QM pin:** run a turn that uses a sandbox and read the gate's log. If the new commit makes its sandboxes with another option, the gate names the option; add it to `docker-gate.mjs` and `tests/qm-docker-gate.test.ts`.
+
+**What stays with QM core:** it runs on the host's network (next section), so it reaches services on the host's loopback address, and it can start and remove any sandbox with QM's names and labels on that machine. Run one QM trial at a time per machine.
+
 ## Where it stopped and why, and what was changed
 
-1. **No sandbox backend, no file.** With `SANDBOX_BACKEND=local` but no Docker socket in the stack, Pi answered (trial qm-hello-2) that it could not create the file: `The only sandbox provider here is local, which needs a running Docker daemon, and Docker isn't running.` Both the shell and the file tool refuse without a sandbox. Fixed by mounting the socket and building the sandbox image.
+1. **No sandbox backend, no file.** With `SANDBOX_BACKEND=local` but no Docker socket in the stack, Pi answered (trial qm-hello-2) that it could not create the file: `The only sandbox provider here is local, which needs a running Docker daemon, and Docker isn't running.` Both the shell and the file tool refuse without a sandbox. Fixed by giving core a Docker endpoint (since 2026-12-28 the [Docker gate](#what-core-can-do-with-docker)) and building the sandbox image.
 2. **A containerised core cannot reach its sandboxes.**
    - **Why:** the local backend publishes each sandbox's daemon on `127.0.0.1:<random>` and dials that address. `localSandboxEnv` in `src/config.ts` never reads `QM_CORE_CONTAINER`, so the by-name path through a shared network is unreachable from config.
    - **Still true at `b6786d67`:** `LocalSandboxEnv` declares `coreContainer` (`src/config.ts:301`), but `localSandboxEnv` never sets it (`:305-313`). The `QM_CORE_CONTAINER` line at `:288` is in the AWS backend's env.
    - **What it looked like:** a core in its own network namespace gets `connection refused` on its own loopback (trial qm-hello-3, two sandbox attempts; Pi reported `its exec daemon never became reachable (connection refused on 127.0.0.1)`).
    - **Fix, without patching QM:** core runs with `network_mode: host`, Postgres on a loopback port (`QM_PG_PORT`, default 55432) and core on `QM_CORE_PORT` (default 58080).
    - **Cost:** one QM trial at a time per host, unless the ports are varied per trial.
-3. **Permissions.** The image's `node` user (uid 1000) could not write the trial's log mount; the services now run as the calling user (`HE_UID`, `HE_GID`) with the Docker socket's group added, and core's `DATA_DIR` is a bind mount under the trial's state directory.
+3. **Permissions.** The image's `node` user (uid 1000) could not write the trial's log mount; the services now run as the calling user (`HE_UID`, `HE_GID`), and core's `DATA_DIR` is a bind mount under the trial's state directory.
 4. **Required secrets.** Core refuses to start with a durable store unless `CONNECTOR_SECRET_KEY` is set (trial qm-hello-1). Minted per trial by `prepare.sh`.
 
 Not done: the `admin` and `web-ui` services, Slack, the egress proxy, and the model gateway (`MODEL_GATEWAY_URL` wants LiteLLM-style `/v1/models` and `/model_group/info` discovery, which the metering proxy does not serve; the direct `ANTHROPIC_BASE_URL` override works instead). QM's MCP connector registration is done in `serve` (above). The per-trial `CREATE DATABASE trial_x TEMPLATE qm_seed` reset from the plan is replaced by a fresh Postgres container per trial, which is slower (about 10 s to healthy plus migrations) but equivalent for isolation.
@@ -355,6 +371,10 @@ Findings:
 - The MCP registration route needs an `org_admin` grant; with Postgres and no `ADMIN_GRANTS`, core boots with no admin at all and the route answers 403, so `config/core.env` names `harness-admin`.
 
 ## Changelog
+
+### 2026-12-28: core makes its sandboxes through a Docker gate
+
+Added the `docker-gate` service and `docker-gate.mjs` ([What core can do with Docker](#what-core-can-do-with-docker)). Tasks, grading, prices, images and the pin are unchanged; the same scripted turn gave the same files, grade and sandbox settings before and after. `pin.json` stays byte-identical, so its `services` list does not name the gate.
 
 ### 2026-12-01: typed QM turn client with mandatory origin and `run`-mode human origin
 

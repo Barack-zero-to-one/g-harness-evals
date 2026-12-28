@@ -64,7 +64,9 @@ export interface StackOptions {
   internalNetwork?: { name: string; gateway: string };
 }
 
-/** Wrapper mounted as LOCAL_SANDBOX_DOCKER_BIN when internalNetwork is set: forces --internal on docker network create. */
+/** Wrapper mounted as LOCAL_SANDBOX_DOCKER_BIN when internalNetwork is set: forces --internal on docker network create, and
+ *  runs QM's docker exec of core (its net.ipv4.ip_forward check) in place, since the wrapper already runs in core and the
+ *  docker gate has no exec. */
 export const DOCKER_INTERNAL_WRAPPER = [
   '#!/bin/sh',
   'if [ "$1" = "network" ] && [ "$2" = "create" ]; then',
@@ -73,6 +75,10 @@ export const DOCKER_INTERNAL_WRAPPER = [
   '    if [ "$a" = "--internal" ]; then exec docker network create "$@"; fi',
   '  done',
   '  exec docker network create --internal "$@"',
+  'fi',
+  'if [ "$1" = "exec" ] && [ -n "$QM_CORE_CONTAINER" ] && [ "$2" = "$QM_CORE_CONTAINER" ]; then',
+  '  shift 2',
+  '  exec "$@"',
   'fi',
   'exec docker "$@"',
   '',

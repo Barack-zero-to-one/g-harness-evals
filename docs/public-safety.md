@@ -436,6 +436,7 @@ Not allowlistable.
 
 ## Changelog
 
+- 2026-12-28: held-out sets are recognised by their folder, `tasks/<slice>/<set>/heldout/`: only the hash manifest there is public. The published spent sets v0.1 and v0.2 are named as exceptions, and releasing another set adds one in a reviewed change. Pushes use this only after the private pack pins the new gate tree.
 - 2026-12-22: A file name that overlaps private text is refused, as a branch or archive member name already was, and none of these names is printed when the private pack is loaded. When an archive member name is refused, every finding in that archive names the archive only, and its line number counts inside the member. A file over its size budget is still refused and is now scanned too.
 - 2026-12-12: The watcher gives a newly pushed head time for a verdict even when the commit itself is old.
 - 2026-11-11: `lib/reference.ts` holds the reference shingle code the private pack builder used to keep to itself: the 8-word tokenizer, the 20-shingle threshold, the reference file paths and the common-phrase drop. The export's new `reference-overlap` gate uses the same code, so both count alike. It holds no reference text.

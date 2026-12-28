@@ -26,7 +26,7 @@ services:
   core:
     image: ${QM_IMAGE:-harness-eval/qm:dev}
     # The local sandbox backend spawns one sandbox container per scope through
-    # the Docker socket, publishes its daemon on 127.0.0.1:<random> and dials
+    # Docker (the docker-gate service below), publishes its daemon on 127.0.0.1:<random> and dials
     # that address. The local backend never reads QM_CORE_CONTAINER (v0.1.15
     # and b6786d67: localSandboxEnv in src/config.ts; the QM_CORE_CONTAINER
     # line at :288 is the AWS backend's), so a containerised core cannot reach
@@ -42,11 +42,11 @@ services:
     depends_on:
       pg:
         condition: service_healthy
+      docker-gate:
+        condition: service_healthy
     env_file:
       - ./config/core.env
     user: "${HE_UID:-1000}:${HE_GID:-1000}"
-    group_add:
-      - "${QM_DOCKER_GID:-999}"
     environment:
       DATABASE_URL: postgres://postgres:${QM_PG_PASSWORD:-qm-trial}@127.0.0.1:${QM_PG_PORT:-55432}/qm
       PORT: ${QM_CORE_PORT:-58080}
@@ -78,7 +78,39 @@ services:
       # docker does not create the mount point as root). The agent's files live
       # in the sandbox, not here; capture.sh copies them to the workspace.
       - ${HE_STATE:?set HE_STATE to the trial state dir}/qm:/data
+      # The gate's socket, at the path DOCKER_HOST names.
+      - type: volume
+        source: docker-gate
+        target: /var/run
+        read_only: true
+        volume:
+          nocopy: true
+
+  # Core's only way to Docker: docker-gate.mjs holds the host's socket and carries out the sandbox operations of QM's local
+  # backend, nothing else (README.md, "What core can do with Docker"). It runs on the Node image QM's Dockerfile starts from,
+  # not on the QM image, so no harness code runs where the socket is. No memory or CPU limit here: the runner records the
+  # first limit it finds among the stack's containers as the trial's.
+  docker-gate:
+    image: node:24.23.0-alpine3.24@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c
+    command: ["node", "/docker-gate.mjs"]
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add:
+      - "${QM_DOCKER_GID:-999}"
+    environment:
+      LOCAL_SANDBOX_IMAGE: ${QM_SANDBOX_IMAGE:-harness-eval/qm-sandbox:dev}
+      QM_CORE_CONTAINER: ${QM_CORE_CONTAINER:-}
+    volumes:
+      - ./docker-gate.mjs:/docker-gate.mjs:ro
       - /var/run/docker.sock:/var/run/docker.sock
+      - docker-gate:/gate
+    healthcheck:
+      test: ["CMD", "test", "-S", "/gate/docker.sock"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
 
   task:
     image: ${QM_IMAGE:-harness-eval/qm:dev}
@@ -118,3 +150,6 @@ services:
       - ${HE_STATE}:/harness-state
       - ${HE_LOGS:?set HE_LOGS to the trial log dir}:/he-logs
       - ${HE_TURNS:?set HE_TURNS to the trial turns dir}:/he-turns
+
+volumes:
+  docker-gate:
