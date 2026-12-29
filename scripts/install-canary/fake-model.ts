@@ -11,7 +11,7 @@ export type LineStatus = 'pass' | 'fail' | 'refused' | 'timeout' | 'unknown';
 export interface LineResult { index: number; command: string; status: LineStatus; exit_code: number | null; guard: string | null; output: string }
 export interface McpCall { verb: 'remember' | 'recall'; tool: string | null; via: 'direct' | 'codex-exec' | 'tool_call' | 'none'; output: string | null; is_error: boolean | null }
 export interface FakeState {
-  lines: RouteLine[]; next: number; stopped: string | null; pending: { kind: 'line'; index: number } | { kind: 'mcp'; verb: 'remember' | 'recall' } | { kind: 'search' } | null;
+  lines: RouteLine[]; next: number; stopped: string | null; pending: ({ kind: 'line'; index: number } | { kind: 'mcp'; verb: 'remember' | 'recall' } | { kind: 'search' }) & { waits?: number } | null;
   results: LineResult[]; remember: McpCall | null; recall: McpCall | null; searched: Record<string, boolean>; nonce: string | null;
   requests: number; toolNames: Record<string, string[]>; toolCallSchema: unknown; found: Record<string, string>;
 }
@@ -22,7 +22,7 @@ const OUTPUT_CAP = 4000;
  *  scan"), an approval card nobody can answer, and the generic "blocked"/"denied" wording other harnesses use. */
 export const REFUSAL = /BLOCKED|Security scan|flagged as dangerous|Asking the user for approval|requires approval|not approved|denied by|was denied|command blocked|blocked by/i;
 const EXIT = [/"exit_code"\s*:\s*(-?\d+)/, /"exitCode"\s*:\s*(-?\d+)/, /Exit code[:\s]+(-?\d+)/i, /exited with code[:\s]+(-?\d+)/i, /exit status[:\s]+(-?\d+)/i];
-const TIMEOUT = /timed out|timeout exceeded|Process running with session ID|Command still running \(session/i;
+const TIMEOUT = /timed out|timeout exceeded|Process running with session ID|"chunk_id":"[^"]*","wall_time_seconds":[\d.]+,"session_id":\d|Script running with cell ID|Command still running \(session/i;
 
 /** How far into a tool result a guard's message can sit. Guards print first; a command's own output (gbrain doctor's JSON says
  *  "blocked by" deep inside) never counts as a refusal. */
@@ -67,19 +67,28 @@ export function lastToolResult(body: Record<string, any>): { text: string; is_er
   return null;
 }
 
-/** Codex's code-mode shell for one line: the line is the exec_command's cmd, unchanged; a call still running at yield_time_ms
- *  is polled with write_stdin until it exits, at most 8 more times (18 minutes in all). */
+/** Codex's code-mode shell for one line: the line is the exec_command's cmd, unchanged; a call still running when
+ *  Codex returns it (after 30 seconds at the latest, as JSON with a session_id and no exit_code; older versions say "session ID
+ *  N") is polled with write_stdin until it exits, at most 8 more times. */
 export const codexLineSource = (command: string) => [
   'let r = await tools.exec_command({ cmd: ' + JSON.stringify(command) + ', yield_time_ms: 120000 });',
   'let out = typeof r === "string" ? r : JSON.stringify(r);',
   'for (let i = 0; i < 8; i++) {',
-  '  const m = out.match(/session ID (\\d+)/i);',
-  '  if (!m || /exited with code/i.test(out)) break;',
+  '  const m = out.match(/session[_ ]ID"?:? ?(\\d+)/i);',
+  '  if (!m || /exited with code|"exit_code":/i.test(out)) break;',
   '  r = await tools.write_stdin({ session_id: Number(m[1]), chars: "", yield_time_ms: 120000 });',
   '  out += "\\n" + (typeof r === "string" ? r : JSON.stringify(r));',
   '}',
   'text(out);',
 ].join('\n') + '\n';
+
+/** Codex hands back a code-mode script that runs longer than about 30 seconds as "Script running with cell ID N", and the script
+ *  runs on. The next step must wait for it, so the call is Codex's own wait tool, at most 40 times (20 minutes). */
+export function codexWait(output: string, body: Record<string, any>, waits: number): Call | null {
+  const cell = output.slice(0, 200).match(/Script running with cell ID (\S+)/)?.[1];
+  const tool = cell && waits < 40 ? decls(body).find((d) => d.name === 'wait' && d.schema?.properties?.cell_id) : undefined;
+  return tool ? { tool: { name: tool.name, custom: false, ...(tool.namespace ? { namespace: tool.namespace } : {}) }, command: '', args: { cell_id: cell, yield_time_ms: 30000 } } : null;
+}
 
 /** The command sent for route line i: the line itself, after the route's earlier export lines, the way one shell session that
  *  ran them would have them. Each tool call is a fresh shell in Codex, Hermes and OpenClaw, so without this a doc that says
@@ -197,6 +206,8 @@ export function respond(path: string, body: Record<string, any>, state: FakeStat
   const last = lastToolResult(body);
   const pending = state.pending;
   state.pending = null;
+  const wait = pending && last ? codexWait(last.text, body, pending.waits ?? 0) : null;
+  if (wait) { state.pending = { ...pending!, waits: (pending!.waits ?? 0) + 1 }; return answer(path, body, n, wait, ''); }
   if (pending?.kind === 'line' && !last) state.results.push({ index: pending.index, command: state.lines[pending.index]!.command, status: 'unknown', exit_code: null, guard: null, output: '(no tool result came back for this line before the conversation moved on)' });
   if (pending && last) {
     const output = last.text.slice(0, OUTPUT_CAP);
