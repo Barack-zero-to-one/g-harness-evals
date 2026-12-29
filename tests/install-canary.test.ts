@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync,
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { dropLock, type IndexLine, latestOf, notifications, type Plan, publish, readIndex, type Release, resultReason, selectJobs, sendStatuses, STATUS_MAX, statusDescription, statusLines, statusPosts, statusState, takeLock, versionKey, waitForLock } from '../scripts/install-canary/canary.ts';
-import { classifyLine, foundId, lineCommand, MCP_ERROR, mcpArgs, mcpCall, PROVENANCE } from '../scripts/install-canary/fake-model.ts';
+import { classifyLine, codexLineSource, foundId, lineCommand, MCP_ERROR, mcpArgs, mcpCall, PROVENANCE, respond } from '../scripts/install-canary/fake-model.ts';
 import { blockAfter, EXPECTED, HARNESSES, hasReleaseBinary, inlineBacktick, inlineBacktickAfter, markerBlockAfter, resolveRoute, stepOf, substitute } from '../scripts/install-canary/routes.ts';
 import { newFakeState } from '../scripts/install-canary/fake-model.ts';
 import { evaluateCase, gbrainCode, overall, SCHEMA, stableRelease, type TagResult, verdictFields } from '../scripts/install-canary/run-tag.ts';
@@ -699,6 +699,43 @@ describe('scripted model', () => {
   });
   test("refusal words deep in a command's own output don't count", () => {
     expect(classifyLine('{"status":"healthy",' + 'x'.repeat(3000) + '"note":"blocked by nothing"}', false).status).toBe('unknown');
+  });
+  const runCodexLine = async (results: string[]) => {
+    const polled: unknown[] = [];
+    let text = '';
+    const tools = { exec_command: async () => results[0]!, write_stdin: async (a: unknown) => { polled.push(a); return results[polled.length]!; } };
+    await new Function('tools', 'text', 'return (async () => {' + codexLineSource('gbrain setup codex --json') + '})()')(tools, (t: string) => { text += t; });
+    return { polled, text };
+  };
+  const RUNNING = '{"chunk_id":"861227","wall_time_seconds":30.001184853,"session_id":17499,"original_token_count":211,"output":"Creating the brain\\n"}';
+  const EXITED = '{"chunk_id":"861228","wall_time_seconds":4.2,"exit_code":0,"original_token_count":9,"output":"done; session ID 99\\n"}';
+  test('a Codex command that outlasts 30 seconds is polled until it exits, whichever way Codex names the session', async () => {
+    for (const first of [RUNNING, 'Process running with session ID 17499']) {
+      const r = await runCodexLine([first, RUNNING, EXITED]);
+      expect(r.polled).toEqual([1, 2].map(() => ({ session_id: 17499, chars: '', yield_time_ms: 120000 })));
+      expect(classifyLine(r.text, false)).toMatchObject({ status: 'pass', exit_code: 0 });
+    }
+    expect((await runCodexLine([EXITED])).polled).toEqual([]);
+    expect(classifyLine((await runCodexLine([RUNNING, EXITED.replace('"exit_code":0', '"exit_code":1')])).text, false).status).toBe('fail');
+    expect(classifyLine(RUNNING, false).status).toBe('timeout');
+  });
+  test('a Codex script handed back as still running is waited for before the next install line', async () => {
+    const tools = [{ type: 'custom', name: 'exec' }, { type: 'function', name: 'wait', parameters: { type: 'object', properties: { cell_id: { type: 'string' }, yield_time_ms: { type: 'number' } }, required: ['cell_id'] } }];
+    const state = newFakeState([L('gbrain setup codex --json', 'setup'), L('gbrain doctor', 'setup')]);
+    let n = 0;
+    const ask = async (output?: string) => {
+      const input = [{ role: 'user', content: 'Please install gbrain.' }, ...(output === undefined ? [] : [{ type: 'custom_tool_call_output', call_id: 'c', output }])];
+      return respond('/v1/responses', { model: 'm', stream: true, tools, input }, state, ++n).text();
+    };
+    expect(await ask()).toContain('gbrain setup codex --json');
+    for (const out of ['Script running with cell ID 5\nWall time 31.0 seconds\nOutput:\n', 'Script running with cell ID 5\nWall time 30.0 seconds\nOutput:\n']) {
+      const sent = await ask(out);
+      expect(sent).toContain('"name":"wait"');
+      expect(sent).toContain('cell_id');
+      expect(state.results).toEqual([]);
+    }
+    expect(await ask('Script completed\nWall time 4.2 seconds\nOutput:\n' + RUNNING + '\n' + EXITED)).toContain('gbrain doctor');
+    expect(state.results).toMatchObject([{ index: 0, status: 'pass', exit_code: 0 }]);
   });
   test('earlier export lines are carried into later commands, the doc line itself is unchanged', () => {
     const lines = [L('curl -fsSL https://bun.sh/install | bash'), L('export PATH="$HOME/.bun/bin:$PATH"'), L('bun install -g github:garrytan/gbrain#v1', 'binary')];
