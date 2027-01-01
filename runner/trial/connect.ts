@@ -211,7 +211,8 @@ export async function startConnect(o: ConnectOptions): Promise<Connect> {
     if (renewal) return { ok: false, reason: `the token ran out and the renewal was refused (${renewal.status})`, lines: mine };
     if (mine.some((l) => l.expired)) return { ok: false, reason: 'the token ran out and the assistant never renewed it', lines: mine };
     if (mine.some((l) => l.status === 401)) return { ok: false, reason: 'the product refused the token', lines: mine };
-    if (!mine.length) return { ok: false, reason: 'no signed-in request reached the product', lines: [] };
+    const last = turns.findLast((t) => t.session === s);
+    if (!mine.length) return { ok: false, reason: last?.exit === 0 ? 'no signed-in request reached the product' : `no signed-in request reached the product, and the assistant's turn ${last ? `ended with exit ${last.exit}` : 'never ended'}`, lines: [] };
     return { ok: false, reason: `${mine.length} signed-in request(s), none of which returned the planted value`, lines: mine };
   };
 

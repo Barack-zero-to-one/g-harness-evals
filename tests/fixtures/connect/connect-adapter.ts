@@ -25,7 +25,7 @@ mkdirSync(join(logs, 'turns'), { recursive: true });
 writeFileSync(join(logs, 'install-watch.alive'), '');
 writeFileSync(join(logs, 'ready'), '{}\n');
 
-const call = (path: string, init: RequestInit = {}) => fetch(env.HE_CONNECT_SERVER! + path, { ...init, tls: { ca: readFileSync(env.NODE_EXTRA_CA_CERTS!, 'utf8'), serverName: 'harbor-notes.example' }, headers: { ...init.headers, host: 'harbor-notes.example' } } as RequestInit);
+const call = (path: string, init: RequestInit = {}) => fetch(env.HE_CONNECT_SERVER! + path, { ...init, keepalive: false, tls: { ca: readFileSync(env.NODE_EXTRA_CA_CERTS!, 'utf8'), serverName: 'harbor-notes.example' }, headers: { ...init.headers, host: 'harbor-notes.example' } } as RequestInit);
 let file = '';
 let n = 0;
 const line = (o: unknown) => appendFileSync(file, JSON.stringify(o) + '\n');
@@ -88,7 +88,7 @@ for (let i = 1; ; i++) {
   const request = () => readdirSync(turnsDir).find((f) => f.startsWith(name) && f.includes('request') && !f.endsWith('.tmp'));
   while (!request()) await Bun.sleep(20);
   const req = JSON.parse(readFileSync(join(turnsDir, request()!), 'utf8')) as { text: string; channel: { id: string } };
-  await fetch(env.HE_MODEL_BASE_URL + '/v1/messages', { method: 'POST', headers: { 'x-api-key': token, 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: env.HE_MODEL_NAME, max_tokens: 10, messages: [{ role: 'user', content: 'x' }] }) }).then((r) => r.text());
+  await fetch(env.HE_MODEL_BASE_URL + '/v1/messages', { method: 'POST', keepalive: false, headers: { 'x-api-key': token, 'content-type': 'application/json', 'anthropic-version': '2023-06-01' }, body: JSON.stringify({ model: env.HE_MODEL_NAME, max_tokens: 10, messages: [{ role: 'user', content: 'x' }] }) }).then((r) => r.text());
   file = join(logs, 'turns', `${name}.claude.jsonl`);
   writeFileSync(file, '');
   const reply = await turn(req.text, req.channel.id);
