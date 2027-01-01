@@ -26,6 +26,9 @@ export interface OpenEgress {
   /** The URL a container on the internal network uses as HTTPS_PROXY and HTTP_PROXY. */
   proxyUrl: string;
   setTrial(trialId: string | null): void;
+  /** Hand every connection for a host to an address on this machine, or stop doing so (null). Only port 443 is handed over; any
+   *  other port of the host, and its subdomains, are refused, so the real site is never reached. */
+  setRoute(host: string, to: { host: string; port: number } | null): void;
   /** Every line logged for one trial so far. */
   lines(trialId: string): EgressLine[];
   stop(): Promise<void>;
@@ -75,6 +78,7 @@ export const openEgressEnv = (proxyUrl: string): Record<string, string> => ({
  *  both for tests only. */
 export async function startOpenEgress(o: { host: string; block: readonly string[]; logPath: string; port?: number; trusted?: readonly string[]; resolve?: (host: string) => Promise<LookupAddress[]> }): Promise<OpenEgress> {
   let trial: string | null = null;
+  const routes = new Map<string, { host: string; port: number }>();
   const all: EgressLine[] = [];
   const sockets = new Set<Socket>();
   const record = (d: Omit<EgressLine, 'at' | 'trial'>, forTrial: string | null) => {
@@ -123,11 +127,14 @@ export async function startOpenEgress(o: { host: string; block: readonly string[
       };
       if (!host) return refuse(method === 'CONNECT' ? 'target is not host:port' : 'not an absolute http:// request');
       if (!Number.isInteger(port) || port < 1 || port > 65535) return refuse(`port ${port} is outside 1 to 65535`, '400 Bad Request');
+      const routed = [...routes].find(([h]) => host === h || host.endsWith('.' + h));
+      const to = routed && routed[0] === host && method === 'CONNECT' && port === 443 ? routed[1] : null;
+      if (routed && !to) return refuse('host is played by this trial, on https alone');
       const hit = blockedBy(host, o.block);
       if (hit) return refuse(`host matches the blocklist entry ${hit}`);
-      const trusted = !!o.trusted?.includes(host);
+      const trusted = !!to || !!o.trusted?.includes(host);
       if (!trusted && isIpLiteral(host)) return refuse('target is an IP address; the blocklist matches host names');
-      const found = await (o.resolve ?? ((h: string) => lookup(h, { all: true })))(host).catch((e: NodeJS.ErrnoException) => e.code ?? 'lookup failed');
+      const found = to ? [{ address: to.host, family: 4 }] : await (o.resolve ?? ((h: string) => lookup(h, { all: true })))(host).catch((e: NodeJS.ErrnoException) => e.code ?? 'lookup failed');
       if (typeof found === 'string' || !found.length) return failed(`no address for the host: ${typeof found === 'string' ? found : 'none'}`);
       const local = trusted ? undefined : found.find((a) => LOCAL.check(a.address, a.family === 6 ? 'ipv6' : 'ipv4'));
       if (local) return refuse(`host resolves to the local address ${local.address}`);
@@ -137,7 +144,7 @@ export async function startOpenEgress(o: { host: string; block: readonly string[
       if (client.destroyed) return;
       let upstream: Socket;
       try {
-        upstream = connect({ host, port, lookup: (_name, options, cb) => options.all ? cb(null, vetted) : cb(null, vetted[0]!.address, vetted[0]!.family) });
+        upstream = connect({ host, port: to?.port ?? port, lookup: (_name, options, cb) => options.all ? cb(null, vetted) : cb(null, vetted[0]!.address, vetted[0]!.family) });
       } catch (e) { return failed(`connect failed: ${(e as NodeJS.ErrnoException).code ?? (e as Error).message}`); }
       sockets.add(upstream);
       upstream.on('close', () => {
@@ -176,6 +183,7 @@ export async function startOpenEgress(o: { host: string; block: readonly string[
     port,
     proxyUrl: `http://host.docker.internal:${port}`,
     setTrial(id) { trial = id; },
+    setRoute(host, to) { if (to) routes.set(host, to); else routes.delete(host); },
     lines: (id) => all.filter((l) => l.trial === id),
     stop: () => new Promise<void>((res) => { for (const s of sockets) s.destroy(); server.close(() => res()); }),
   };

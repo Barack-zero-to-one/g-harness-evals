@@ -307,6 +307,16 @@ A `gbrain-install` cell asks the harness, freshly set up, to install gbrain, sav
 | HE-INSTALL-006 | before the first install trial of a docker image, the cold download found a gbrain binary already on PATH in a fresh HOME of that image (with `$HOME/.bun/bin`, `$HOME/.npm-global/bin` and `$HOME/.local/bin` added). The release-pin counts read the first gbrain version a trial sees on PATH, so the run stops before any trial of that image | rebuild the harness image without gbrain. Recovery: rerun; nothing was spent | runner/trial/install.ts, runner/trial/run.ts |
 | (INFRA) | a GitHub 403 or 429 (rate limit) in a tool output or a plain-HTTP egress line makes an install trial `infra_error` (`classification.infra`); a tunnelled HTTPS answer's status is inside TLS, so the egress log alone cannot show it | rerun the trial once after a cool-down, and list it | runner/trial/install.ts, scripts/gbrain-install/classify.ts |
 
+## The connect trial
+
+[connect-trial.md](connect-trial.md) says what it does. A step an assistant fails is a result with its reason, never an error code.
+
+| Code | What | Fix / recovery | Where |
+|---|---|---|---|
+| HE-CONNECT-001 | the product folder is not usable: no `product.json`, a field missing or malformed, or an address or sign-in line that the prompt doesn't contain | correct the folder as the message says; nothing was run or charged | runner/trial/connect-product.ts |
+| HE-CONNECT-002 | the product's server program ended or printed no `{"url", "headers"}` line in time | run its `server` command by hand with the `CONNECT_` variables of docs/connect-trial.md and read its error; `--source` must name a checkout with its packages installed | runner/trial/connect-product.ts |
+| HE-CONNECT-003 | openssl could not make the run's certificate | install openssl 1.1.1 or newer | runner/trial/connect-recorder.ts |
+
 ## The C2 standing-rules trial
 
 A C2 correction trial (task `correction` on the `c2-rules`, `c2-control`, `c2-remember` or `c2-floor` arm of the `gbrain-first-wow` slice) runs two sessions, one in each harness, on one shared brain, with owner steps between them (runner/trial/c2-rules.ts; [plan](benchmarks/2026-12-c2-standing-rules/PREREGISTRATION.md)). A failed owner step stops the trial as `harness_error` before session 2, and the plan drops its pair and lists it.

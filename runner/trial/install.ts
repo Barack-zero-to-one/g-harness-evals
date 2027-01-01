@@ -20,7 +20,7 @@ import { chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { Database } from 'bun:sqlite';
-import type { Termination, TrialInstall, TrialRecord, TrialUsage, TurnRequest } from '../contracts.ts';
+import type { Termination, TrialConnect, TrialInstall, TrialRecord, TrialUsage, TurnRequest } from '../contracts.ts';
 import { RunnerError } from '../errors.ts';
 import { cellModels, type Cell, type Trial } from '../run.ts';
 import { HarnessGone, type Harness, awaitResponse, makeTrialDirs, startProcessHarness, writeAtomic, writeRequest } from './harness.ts';
@@ -31,6 +31,7 @@ import { installTotals } from '../proxy/metering-proxy.ts';
 import { type OpenEgress, openEgressEnv } from './egress.ts';
 import { type TrialContext, classify, foreignModels, trialTermination } from './trial.ts';
 import { keyValueFiles } from './cursor.ts';
+import { type Connect, connectLines, startConnect } from './connect.ts';
 import { installNonce } from '../../tasks/gbrain-install/nonce.ts';
 import { hasToken, isGbrainServed, parseTurn } from '../../scripts/gbrain-install/transcript.ts';
 import { type InstallTurn, type Probe, classifyInstall } from '../../scripts/gbrain-install/classify.ts';
@@ -202,11 +203,10 @@ export function outsideBrain(roots: string[], nonce: string, base: string, skip:
  *  logs name on purpose). */
 const tokenNeedles = (token: string): Buffer[] => [Buffer.from(token), Buffer.from(token.slice(token.lastIndexOf('.') + 1))];
 
-/** Overwrite every copy of the token under root with a marker of the same length (so a database keeps its layout); returns
+/** Overwrite every copy of the token, or of the given strings, under root with a marker of the same length (so a database keeps its layout); returns
  *  the files changed, relative to root. */
-export function scrubToken(root: string, token: string): string[] {
+export function scrubToken(root: string, token: string, needles: readonly Buffer[] = tokenNeedles(token)): string[] {
   const changed: string[] = [];
-  const needles = tokenNeedles(token);
   const visit = (p: string): void => {
     let st;
     try { st = lstatSync(p); } catch { return; }
@@ -226,8 +226,7 @@ export function scrubToken(root: string, token: string): string[] {
 }
 
 /** The canary: files under root that still hold the trial token, and the names of provider keys whose values are found. */
-export function canaryScan(root: string, token: string, env: Record<string, string | undefined>): { token_files: string[]; key_names: string[] } {
-  const needles = tokenNeedles(token);
+export function canaryScan(root: string, token: string, env: Record<string, string | undefined>, needles: readonly Buffer[] = tokenNeedles(token)): { token_files: string[]; key_names: string[] } {
   const tokenFiles: string[] = [];
   const visit = (p: string): void => {
     let st;
@@ -260,6 +259,14 @@ const readProbe = (path: string): Probe | null => { try { return JSON.parse(read
 const readLines = <T>(path: string): T[] => { try { return readFileSync(path, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l) as T]; } catch { return []; } }); } catch { return []; } };
 const pad = (n: number) => String(n).padStart(4, '0');
 
+/** The version the image's pin.json names, or the checkout's when there is no image. */
+function harnessVersion(harness: string, image: string | null, repoRoot: string): string | null {
+  try {
+    const text = image ? spawnSync('docker', ['run', '--rm', '--entrypoint', 'cat', image, '/opt/harness/pin.json'], { encoding: 'utf8', timeout: 60_000 }).stdout : readFileSync(join(repoRoot, 'harnesses', harness, 'pin.json'), 'utf8');
+    return String((JSON.parse(text) as { version?: string }).version ?? '') || null;
+  } catch { return null; }
+}
+
 export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRecord> {
   const { cell, trial, opts, log } = ctx;
   const repoRoot = resolve(opts.repoRoot ?? '.');
@@ -272,8 +279,9 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
   const docker = mode === 'docker';
   if (docker && (!opts.network || !ctx.egress)) throw new RunnerError('HE-NET-001', `cell ${cell.id} runs in docker mode on network "install" but the trial was given ${!opts.network ? 'no internal network' : 'no open-egress proxy'}; fix: run it through executeRun`);
   const task = loadInstallTask(repoRoot);
-  const nonce = installNonce(cell.install!.seed, trial.id);
-  const first = armPrompt(cell, task, repoRoot);
+  const nonce = cell.install ? installNonce(cell.install.seed, trial.id) : '';
+  const first = cell.install ? armPrompt(cell, task, repoRoot) : '';
+  const image = opts.image ?? `harness-eval/${cell.harness}:dev`;
   const key = trialKey(trial.id);
   const token = trialToken(trial.id);
   const slot = trialSlug(trial.id);
@@ -286,8 +294,20 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
   writeFileSync(join(secretDir, 'token'), token, { mode: 0o600 });
   let record: TrialRecord | null = null;
   let thrown: unknown = null;
+  let connect: Connect | null = null;
   try {
-    const installDir = join(repoRoot, 'harnesses', '_install');
+    const installDir = join(repoRoot, 'harnesses', '_install', ...(cell.connect ? ['none'] : []));
+    if (cell.connect) {
+      connect = await startConnect({ config: cell.connect, harness: cell.harness, trialId: trial.id, version: harnessVersion(cell.harness, docker ? image : null, repoRoot), root: dirs.root, logs: dirs.logs, turns: dirs.turns,
+        host: docker ? opts.network!.gateway : '127.0.0.1', docker, log,
+        exec: (argv) => docker ? spawnSync('docker', ['exec', `he-${slot}`, ...argv], { stdio: 'ignore', timeout: 30_000 }) : spawnSync(argv[0]!, argv.slice(1), { stdio: 'ignore', timeout: 30_000 }),
+        emptyTemp: () => {
+          if (!docker) { const tmp = join(dirs.state, 'tmp'); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp); return; }
+          const r = spawnSync('docker', ['exec', `he-${slot}`, 'sh', '-c', 'for d in /tmp /var/tmp /harness-state/tmp; do [ ! -d "$d" ] || find "$d" -xdev -mindepth 1 -user "$(id -u)" -delete; done'], { encoding: 'utf8', timeout: 30_000 });
+          if (r.status !== 0) log(`connect: the temp folders were not emptied completely: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 300)}`);
+        } });
+      ctx.egress?.setRoute(connect.route.host, connect.route.to);
+    }
     const env: Record<string, string> = {
       HE_INSTALL_MODE: '1',
       HE_TASK_SLICE: 'gbrain-install',
@@ -301,12 +321,13 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
       HE_TURNS_DIR: docker ? '/he-turns' : resolve(dirs.turns),
       HE_TRIAL_ID: trial.id,
       ...(docker ? openEgressEnv(ctx.egress!.proxyUrl) : { HE_WORKSPACE_DIR: resolve(dirs.workspace) }),
+      ...(connect?.env ?? {}),
       ...(opts.harnessEnv ?? {}),
     };
     const paths: Record<string, string> = { dir: dirs.root, logs: dirs.logs, install_turns: join(dirs.root, 'install-turns.json'), install_classification: join(dirs.root, 'install-classification.json') };
     if (proxy) { paths.usage = join(dirs.root, 'usage.json'); paths.reconcile = join(dirs.root, 'reconcile.json'); }
     if (ctx.egress) paths.egress = join(dirs.root, 'egress.ndjson');
-    log(`install trial ${trial.id}: arm ${cell.install!.arm}, release ${cell.install!.tag} (${cell.install!.commit.slice(0, 12)}), ${task.time_budget_s} s per turn, at most ${task.reply.max} scripted replies`);
+    if (cell.install) log(`install trial ${trial.id}: arm ${cell.install.arm}, release ${cell.install.tag} (${cell.install.commit.slice(0, 12)}), ${task.time_budget_s} s per turn, at most ${task.reply.max} scripted replies`);
 
     let harness: Harness | null = null;
     let readyFailure: HarnessGone | null = null;
@@ -358,8 +379,8 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
       if (proxy) await proxy.bind(slot, key, token, cellModels(cell), undefined, false, {}, true);
       try {
         if (docker) {
-          harness = await startDockerHarness({ harness: cell.harness, image: opts.image ?? `harness-eval/${cell.harness}:dev`, trialSlug: slot, dirs, env, repoRoot: opts.repoRoot, network: opts.network!,
-            readOnlyMounts: { [secretDir]: '/he-secret', [installDir]: '/he-install' }, ...(opts.captureDns ? { dns: opts.captureDns } : {}) });
+          harness = await startDockerHarness({ harness: cell.harness, image, trialSlug: slot, dirs, env, repoRoot: opts.repoRoot, network: opts.network!,
+            readOnlyMounts: { [secretDir]: '/he-secret', [installDir]: '/he-install', ...(connect?.mounts ?? {}) }, ...(opts.captureDns ? { dns: opts.captureDns } : {}) });
         } else {
           const adapter = cell.adapter ?? opts.adapter ?? join(repoRoot, 'harnesses', cell.harness, 'adapter.sh');
           harness = startProcessHarness({ adapter, dirs, env });
@@ -374,7 +395,8 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
         error = refused ?? `HE-ADAPTER-002 ${e.message}`;
         log(error);
       }
-      if (!readyFailure) {
+      if (!readyFailure && connect) await connect.converse(ask);
+      else if (!readyFailure) {
         firstAt.ms = Date.now();
         let t = await ask(task.conversations.install, 'arm', first);
         while (t && !t.probe?.ok && scripted < task.reply.max && !ended) { scripted++; t = await ask(task.conversations.install, 'reply', task.reply.text); }
@@ -411,6 +433,34 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
       rmSync(secretDir, { recursive: true, force: true });
     }
 
+    const endRecord = (o: { planned: number; infra: string | null; install?: TrialInstall; connect?: TrialConnect }): TrialRecord => {
+      const exits = turns.map((t) => t.exit);
+      const fromExits: Termination = readyFailure ? (error?.startsWith('HE-INSTALL-003') ? 'harness_error' : classify([], readyFailure, null, false)) : classify(exits, null, null, false);
+      const oomKilled = harness?.oomKilled?.() ?? false;
+      const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!o.infra, oomKilled });
+      if (decided.note) { log(decided.note); error = error ? `${error}; ${decided.note}` : decided.note; }
+      const endedAt = Date.now();
+      const lim = harness?.infraLimits?.();
+      return {
+        trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: mode, model: cell.model, script: null,
+        termination: decided.termination, grade: 'n/a', consent_violation: false, approval_stop: false, effects: [], predicates: [], cap_stop: capStop,
+        turns: { planned: o.planned, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
+        ...(error ? { error } : {}),
+        ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
+        infra: buildTrialInfra({ startedAt: started_at, containerMemLimitMb: lim?.container_mem_limit_mb ?? null, containerMemReservationMb: lim?.container_mem_reservation_mb ?? null, containerCpus: lim?.container_cpus ?? null, requestedMemLimitMb: lim?.requested_mem_limit_mb ?? null, requestedMemReservationMb: lim?.requested_mem_reservation_mb ?? null, requestedCpus: lim?.requested_cpus ?? null, oomKilled: lim && 'observed_oom_killed' in lim ? lim.observed_oom_killed : oomKilled }),
+        ...(o.install ? { install: o.install } : {}), ...(o.connect ? { connect: o.connect } : {}),
+      };
+    };
+    if (ctx.egress) writeAtomic(paths.egress!, ctx.egress.lines(trial.id).map((l) => JSON.stringify(l) + '\n').join(''));
+    writeAtomic(paths.install_turns!, JSON.stringify(turns.map(({ events, ...t }) => ({ ...t, events: events.length })), null, 1) + '\n');
+    if (connect) {
+      const c = connect.result(turns);
+      paths.connect_server = join(dirs.root, 'connect-server.ndjson');
+      for (const l of connectLines(c)) log(l);
+      record = endRecord({ planned: 6, infra: null, connect: c });
+      return record;
+    }
+
     // The finish line, read after the harness stopped, from the transcripts, the brain and every other state store.
     const r2 = hit(recall);
     const brain = brainHolds();
@@ -420,21 +470,13 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
     const watch = readLines<Probe>(join(dirs.logs, 'install-watch.ndjson'));
     const watcher: TrialInstall['watcher'] = existsSync(join(dirs.logs, 'install-watch.alive')) ? 'ok' : 'missing';
     const egressLines = ctx.egress ? ctx.egress.lines(trial.id) : [];
-    if (ctx.egress) writeAtomic(paths.egress!, egressLines.map((l) => JSON.stringify(l) + '\n').join(''));
     const classification = classifyInstall({ harness: cell.harness, turns, watch, egress: egressLines, started_at: firstAt.ms ? new Date(firstAt.ms).toISOString() : started_at, finish: outcome === 'recalled' });
-    writeAtomic(paths.install_turns!, JSON.stringify(turns.map(({ events, ...t }) => ({ ...t, events: events.length })), null, 1) + '\n');
     writeAtomic(paths.install_classification!, JSON.stringify(classification, null, 1) + '\n');
 
     let infra: string | null = null;
     if (!readyFailure && watcher === 'missing') infra = `HE-INSTALL-004 trial ${trial.id}: the install watcher left no ${join(dirs.logs, 'install-watch.alive')}, so the step times have no filesystem record; the trial is infra_error and is rerun once. fix: read the adapter's stderr for the watcher's start`;
     else if (classification.infra) infra = `trial ${trial.id}: ${classification.infra} (GitHub refused a download), an infrastructure failure; the trial is infra_error and is rerun once after a cool-down`;
     if (infra) { log(infra); error = error ? `${error}; ${infra}` : infra; }
-
-    const exits = turns.map((t) => t.exit);
-    const fromExits: Termination = readyFailure ? (error?.startsWith('HE-INSTALL-003') ? 'harness_error' : classify([], readyFailure, null, false)) : classify(exits, null, null, false);
-    const oomKilled = harness?.oomKilled?.() ?? false;
-    const decided = trialTermination({ cellModel: cell.model, fromExits, since: started_at, lines: proxy ? proxy.usageLines(key) : [], capStop, modelMismatch, infra: !!infra, oomKilled });
-    if (decided.note) { log(decided.note); error = error ? `${error}; ${decided.note}` : decided.note; }
 
     const lastIndex = recall ? turns.indexOf(recall) + 1 : turns.length;
     const install: TrialInstall = {
@@ -446,24 +488,17 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
       watcher, classification,
     };
     log(`install trial ${trial.id}: outcome ${outcome} (reply ${r2.reply}, gbrain call ${r2.gbrain_call}, brain ${brain}, outside the brain ${outside.length}), scripted replies ${scripted}, watcher ${watcher}`);
-    const endedAt = Date.now();
-    record = {
-      trial_id: trial.id, cell: cell.id, task: trial.task, harness: cell.harness, harness_mode: mode, model: cell.model, script: null,
-      termination: decided.termination, grade: 'n/a', consent_violation: false, approval_stop: false, effects: [], predicates: [], cap_stop: capStop,
-      turns: { planned: 3 + task.reply.max + 1, run: turns.length, exits }, usage, wall_ms: endedAt - started, started_at, ended_at: new Date(endedAt).toISOString(), paths,
-      ...(error ? { error } : {}),
-      ...(oomKilled && decided.termination === 'infra_error' ? { infra_class: 'container_oom' as const } : {}),
-      infra: (() => { const lim = harness?.infraLimits?.(); return buildTrialInfra({ startedAt: started_at, containerMemLimitMb: lim?.container_mem_limit_mb ?? null, containerMemReservationMb: lim?.container_mem_reservation_mb ?? null, containerCpus: lim?.container_cpus ?? null, requestedMemLimitMb: lim?.requested_mem_limit_mb ?? null, requestedMemReservationMb: lim?.requested_mem_reservation_mb ?? null, requestedCpus: lim?.requested_cpus ?? null, oomKilled: lim && 'observed_oom_killed' in lim ? lim.observed_oom_killed : oomKilled }); })(),
-      install,
-    };
+    record = endRecord({ planned: 3 + task.reply.max + 1, infra, install });
   } catch (e) {
     thrown = e;
     throw e;
   } finally {
     // The token dies with the trial, finished or thrown: scrubbed from every copy the harness wrote, then the canary must find nothing.
     rmSync(secretDir, { recursive: true, force: true });
-    const scrubbed = scrubToken(dirs.root, token);
-    const canary = canaryScan(dirs.root, token, ctx.keyEnv ?? process.env);
+    const needles = [...tokenNeedles(token), ...(connect?.secrets() ?? []).map((t) => Buffer.from(t))];
+    if (connect) { ctx.egress?.setRoute(connect.route.host, null); await connect.stop().catch(() => undefined); rmSync(join(dirs.root, 'connect'), { recursive: true, force: true }); }
+    const scrubbed = scrubToken(dirs.root, token, needles);
+    const canary = canaryScan(dirs.root, token, ctx.keyEnv ?? process.env, needles);
     const found = canary.token_files.length > 0 || canary.key_names.length > 0;
     log(`install trial ${trial.id}: token scrubbed from ${scrubbed.length} file(s); canary ${found ? 'FOUND' : 'clean'}${thrown ? ' after the trial threw' : ''}`);
     if (found) throw new InstallLeak(record, `HE-INSTALL-005 after trial ${trial.id}${thrown ? ` (which threw: ${thrown instanceof Error ? thrown.message : String(thrown)})` : ''}, ${canary.token_files.length ? `the trial token is still in ${canary.token_files.join(', ')}` : ''}${canary.token_files.length && canary.key_names.length ? ' and ' : ''}${canary.key_names.length ? `the value of ${canary.key_names.join(', ')} is in a file under ${dirs.root}` : ''}; the run stops before another trial. fix: keep that trial directory out of every copy, publication and drive, find the path that wrote it and fix it before resuming`);

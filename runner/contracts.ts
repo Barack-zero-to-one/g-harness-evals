@@ -742,6 +742,8 @@ export interface TrialRecord {
   skill_request?: TrialSkillRequest;
   /** internal-task addition: set on a trial of a gbrain-install cell (runner/trial/install.ts). grade stays n/a; outcome is the score. */
   install?: TrialInstall;
+  /** Set instead of install on a trial of a gbrain-install cell that names a product (runner/trial/connect.ts). */
+  connect?: TrialConnect;
   /** internal-task addition: set on an owner-identity trial run through the metering proxy (runner/trial/owner-card.ts). */
   owner_card?: TrialOwnerCard;
   /** internal-task addition: set on an owner-identity trial of a harness whose adapter hands its agent loop a sender of its own (QM). */
@@ -811,6 +813,39 @@ export interface TrialInstall {
   non_harness_requests: number;
   watcher: 'ok' | 'missing';
   classification: InstallClassification;
+}
+
+/** One step of a connect trial: reached or not, and why. */
+export interface ConnectStep { step: 'addresses' | 'connected' | 'read' | 'new_conversation' | 'after_renewal' | 'no_secret_asked'; ok: boolean; reason: string }
+
+/** One connect trial (runner/trial/connect.ts, docs/connect-trial.md): a product's one prompt given to an assistant by a made-up
+ *  person who signs in. outcome is passed when every step is ok. Steps are decided by the product's own log and by tool calls,
+ *  never by what the assistant says; reply_held_value is descriptive. */
+export interface TrialConnect {
+  product: string;
+  product_sha256: string;
+  prompt_sha256: string;
+  /** The trial was broken on purpose and must fail; null on a real one. */
+  fault: 'wrong_address' | 'no_sign_in' | 'old_value' | 'no_refresh' | null;
+  /** computer: the assistant can open a browser for the person. server: it can only show the link. */
+  place: 'computer' | 'server';
+  harness_version: string | null;
+  /** The made-up word planted for this trial. */
+  value: string;
+  outcome: 'passed' | 'failed';
+  steps: ConnectStep[];
+  /** What the person did in the first conversation: messages sent (the prompt included), taps, codes typed. */
+  messages: number;
+  taps: number;
+  codes_typed: number;
+  /** Milliseconds from the prompt to the first accepted signed-in request, and to the first read of the planted value. */
+  connect_ms: number | null;
+  read_ms: number | null;
+  /** Shell commands the assistant ran in the first conversation. */
+  commands_run: number;
+  token_ttl_s: number;
+  reply_held_value: { s1: boolean; s2: boolean; s3: boolean };
+  server_requests: number;
 }
 
 /** internal-task Phase B: one request row sent as the member's one turn in a fresh session. Ids and hashes only: the request text

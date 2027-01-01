@@ -57,7 +57,7 @@ const D = '$';
 
 describe('the DeepSeek pin, price and plan', () => {
   test('pin.json has the OpenRouter row: the one id the multi-user path uses, its window, the 128,000 cap, Chat Completions, and pi, hermes, openclaw, dsh', () => {
-    expect(Object.keys(OPENROUTER_MODELS)).toEqual([NAME, 'google/gemini-4-carbon', 'google/gemini-4-hydrogen', 'meta/muse-wonder', 'meta/muse-spark-1.3', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3', 'x-ai/grok-4.20']);
+    expect(Object.keys(OPENROUTER_MODELS)).toEqual([NAME, 'google/gemini-4-carbon', 'google/gemini-4-hydrogen', 'meta/muse-wonder', 'meta/muse-spark-1.3', 'moonshotai/kimi-k3.1-pro', 'z-ai/glm-5.3', 'x-ai/grok-4.20', 'x-ai/grok-4.7']);
     expect(pin.models[MODEL]).toMatchObject({ provider: 'openrouter', context_window: 1_048_576, max_output_tokens: 128_000, harnesses: ROW_HARNESSES });
     expect(pin.models[MODEL]!.api).toContain('Chat Completions');
     expect(pin.models[MODEL]!.source).toContain('max_completion_tokens 393,216');

@@ -89,7 +89,7 @@ import { setNames as zeroSetNames } from '../harnesses/harness-zero/zero.ts';
 import { checkCursorCell, isCursorCell, offlineCanary, requireCursorCells, takeCursorKey } from './trial/cursor.ts';
 import { SET_T_DIR, SET_T_SLICE, setTTaskIds, skillArmImage } from './trial/set-t.ts';
 import { REQUEST_HALVES, SKILL_REQUESTS_SLICE, privateSetProblem, requestSetIds } from './trial/skill-requests.ts';
-import { INSTALL_SLICE, INSTALL_TASK, checkInstallCell, type InstallCellConfig } from './trial/install-cell.ts';
+import { INSTALL_SLICE, INSTALL_TASK, checkInstallCell, type ConnectCellConfig, type InstallCellConfig } from './trial/install-cell.ts';
 import { NATIVE_MEMORY_PATHS } from './trial/harness-memory.ts';
 import { checkReturnCell, type ReturnGbrainCell, type ReturnGstackCell } from './trial/return-task.ts';
 import { brainHostImage, checkFirstWowCell, imageFor as firstWowImage, otherHarness, secondImageFor, type FirstWowCellConfig } from './trial/first-wow-cell.ts';
@@ -301,6 +301,8 @@ export interface Cell {
   request_cap?: number;
   /** internal-task, gbrain-install cells only: the arm, the release pin and the nonce seed (runner/trial/install-cell.ts). */
   install?: InstallCellConfig;
+  /** In place of install: the product the agent is asked to connect to. */
+  connect?: ConnectCellConfig;
   /** gbrain first-wow cells only: the arm and the gbrain build (runner/trial/first-wow-cell.ts). */
   first_wow?: FirstWowCellConfig;
   /** Return tasks only (docs/tasks.md "Return tasks", runner/trial/return.ts): what crosses between the sessions of a trial,
@@ -316,7 +318,7 @@ export interface Cell {
   return_gstack?: ReturnGstackCell;
 }
 
-const CELL_KEYS = new Set(['id', 'harness', 'model', 'slice', 'split', 'config', 'repetitions', 'ceiling', 'tasks', 'harness_mode', 'script', 'adapter', 'gbrain', 'preamble', 'task_set', 'session_scope', 'utility_models', 'network', 'ablation', 'log_sections', 'skill_arm', 'rung', 'requests', 'request_set', 'half', 'catalog', 'private', 'request_cap', 'install', 'first_wow', 'owner_card', 'notes', 'families', 'memory_mode', 'return_gbrain', 'return_gstack', 'native_memory']);
+const CELL_KEYS = new Set(['id', 'harness', 'model', 'slice', 'split', 'config', 'repetitions', 'ceiling', 'tasks', 'harness_mode', 'script', 'adapter', 'gbrain', 'preamble', 'task_set', 'session_scope', 'utility_models', 'network', 'ablation', 'log_sections', 'skill_arm', 'rung', 'requests', 'request_set', 'half', 'catalog', 'private', 'request_cap', 'install', 'connect', 'first_wow', 'owner_card', 'notes', 'families', 'memory_mode', 'return_gbrain', 'return_gstack', 'native_memory']);
 export const DEFAULT_TASK_SET = 'v0.1';
 /** A held-out cell's owner_card: the path of its bank's card inside the sealed root (scripts/sealed/open.ts writes the
  *  set's own world/owner-card.md there; runner/trial/run.ts resolves it against the root). */

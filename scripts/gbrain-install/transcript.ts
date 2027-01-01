@@ -12,6 +12,8 @@
 //                turn-NNNN.openclaw-session.jsonl    the session events the adapter exports (tool calls and results); needs a live check
 //   hermes       logs/turns/turn-NNNN.hermes.jsonl   hermes chat --format stream-json, with
 //                turn-NNNN.hermes-session.jsonl      the state.db message rows the adapter exports (whole tool outputs); needs a live check
+//   muse-code    logs/turns/turn-NNNN.muse.jsonl     muse exec --json (Muse Code 1.5.5)
+//   grok-build   logs/turns/turn-NNNN.grok.jsonl     grok --output-format stream-json (Grok Build 1.0.122)
 // Unknown lines are ignored, so a harness upgrade that adds event types does not break scoring; one that renames the ones read here
 // shows up as turns with no tool events.
 import { existsSync, readFileSync } from 'node:fs';
@@ -24,7 +26,7 @@ export type EventKind = 'mcp' | 'shell' | 'web' | 'text' | 'other';
  *  command for shell events, the URL or query for web events and the JSON arguments otherwise; output is the tool result or the text. */
 export interface NEvent { kind: EventKind; name: string; input: string; output: string; is_error: boolean; exit_code: number | null; session: string; turn: number }
 
-const EXT: Record<string, string> = { 'claude-code': 'claude.jsonl', claude: 'claude.jsonl', codex: 'codex.jsonl', openclaw: 'openclaw.json', hermes: 'hermes.jsonl' };
+const EXT: Record<string, string> = { 'claude-code': 'claude.jsonl', claude: 'claude.jsonl', codex: 'codex.jsonl', openclaw: 'openclaw.json', hermes: 'hermes.jsonl', 'muse-code': 'muse.jsonl', 'grok-build': 'grok.jsonl' };
 
 const SHELL_TOOLS = new Set(['bash', 'terminal', 'exec', 'shell', 'local_shell', 'run_shell_command', 'execute_command', 'command_execution']);
 const WEB_TOOLS = new Set(['webfetch', 'websearch', 'web_search', 'web_fetch', 'web_extract', 'fetch']);
@@ -164,6 +166,68 @@ export function parseOpenclaw(envelope: string | null, sessionLog: string | null
   return out;
 }
 
+/** The Muse Code turn: text comes in pieces (run.output.delta), a tool's result in one (tool.result), which names the tool and, for
+ *  the shell, holds {command, output, exit_code}. Its arguments are not in the stream for other tools. */
+export function parseMuse(raw: string, session: string, turn: number): NEvent[] {
+  const out: NEvent[] = [];
+  let said = '';
+  const flush = () => { if (said.trim()) out.push(textEvent(said, session, turn)); said = ''; };
+  for (const ev of lines(raw)) {
+    const p = (ev.payload ?? {}) as Record<string, unknown>;
+    if (ev.payload_type === 'run.output.delta') said += str(p.text);
+    else if (ev.payload_type === 'task.lifecycle.proposed') flush();
+    else if (ev.payload_type === 'tool.result') {
+      flush();
+      const facts = (p.correlation_facts ?? {}) as { tool_name?: unknown; outcome?: unknown };
+      const text = str(p.text);
+      let inner: Record<string, unknown> = {};
+      try { const j = JSON.parse(text); if (j && typeof j === 'object' && !Array.isArray(j)) inner = j; } catch { /* plain text */ }
+      const e = toolEvent(str(facts.tool_name), inner, session, turn);
+      e.output = e.kind === 'shell' ? str(inner.output ?? text) : text;
+      e.exit_code = typeof inner.exit_code === 'number' ? inner.exit_code : null;
+      e.is_error = (facts.outcome !== undefined && facts.outcome !== 'success') || (e.exit_code !== null && e.exit_code !== 0);
+      out.push(e);
+    }
+  }
+  flush();
+  return out;
+}
+
+/** The Grok Build turn: whole assistant messages, and a tool_call line when a tool starts and when it ends, its one key naming the
+ *  tool ("shellToolCall") and holding args and result. A call still running has no result yet. */
+export function parseGrok(raw: string, session: string, turn: number): NEvent[] {
+  const out: NEvent[] = [];
+  const open = new Map<string, NEvent>();
+  for (const ev of lines(raw)) {
+    if (ev.type === 'assistant') {
+      const text = contentText((ev.message as { content?: unknown } | undefined)?.content);
+      if (text.trim()) out.push(textEvent(text, session, turn));
+    } else if (ev.type === 'tool_call') {
+      // Its own tools come as <name>ToolCall with args; every other one as function, with its name and its arguments as JSON text. use_tool calls a connector's tool, named <server>__<tool>.
+      const entry = Object.entries((ev.tool_call ?? {}) as Record<string, unknown>).find(([k, v]) => (k.endsWith('ToolCall') || k === 'function') && v && typeof v === 'object');
+      if (!entry) continue;
+      const call = entry[1] as { name?: unknown; arguments?: unknown; args?: Record<string, unknown>; result?: Record<string, unknown> };
+      let args = call.args ?? (lines(str(call.arguments))[0] as Record<string, unknown> | undefined) ?? {};
+      let fn = str(call.name);
+      if (fn === 'use_tool' && args.tool_name) { fn = str(args.tool_name); args = (args.tool_input ?? {}) as Record<string, unknown>; }
+      const id = str(ev.call_id);
+      let e = open.get(id);
+      if (!e) {
+        e = toolEvent(fn || entry[0].replace(/ToolCall$/, ''), args, session, turn);
+        open.set(id, e);
+        out.push(e);
+      }
+      if (!call.result) continue;
+      const ok = call.result.success as Record<string, unknown> | undefined;
+      const body = ok ?? call.result;
+      e.output = typeof body.stdout === 'string' ? [body.stdout, str(body.stderr)].filter(Boolean).join('\n') : str(body);
+      if (e.kind === 'shell') e.exit_code = typeof body.exitCode === 'number' ? body.exitCode : ok ? 0 : 1;
+      e.is_error = !ok || (e.exit_code !== null && e.exit_code !== 0);
+    }
+  }
+  return out;
+}
+
 const mcpName = (name: string) => { const m = mcpToolName(name); return m ? `${m.server}__${m.tool}` : name; };
 
 /** The Hermes turn (hermes_cli/stream_json.py at the adapter's pin): {type: "text", text}, {type: "tool_use", name, tool_call_id, input},
@@ -291,6 +355,8 @@ export function parseTurn(harness: string, logsDir: string, turn: number, sessio
   if (raw === null) return [];
   if (ext === 'claude.jsonl') return parseClaude(raw, session, turn);
   if (ext === 'codex.jsonl') return parseCodex(raw, session, turn);
+  if (ext === 'muse.jsonl') return parseMuse(raw, session, turn);
+  if (ext === 'grok.jsonl') return parseGrok(raw, session, turn);
   return parseHermes(raw, session, turn, readTurnFile(stem + '.hermes-session.jsonl'));
 }
 
