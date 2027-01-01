@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,6 +22,7 @@ import {
 } from '../scripts/quick-eval/pack.ts';
 import type { PreflightReport } from '../scripts/quick-eval/preflight.ts';
 import { validateCanonicalModel } from '../scripts/quick-eval/proxy-harness.ts';
+import { pickSolutionRunner } from '../scripts/quick-eval/solution-check.ts';
 import { sanitizeAdapterLabel, wilsonCi95, type QuickEvalScorecard } from '../scripts/quick-eval/scorecard.ts';
 
 const REPO_ROOT = resolve(import.meta.dir, '..');
@@ -54,6 +55,9 @@ function runCli(args: string[], extraEnv: Record<string, string> = {}) {
     timeout: 60_000,
   });
 }
+
+// The first run on a machine downloads the grading image, which can take longer than a test may.
+beforeAll(() => { pickSolutionRunner(makeTempDir('quick-eval-image-')); }, 600_000);
 
 afterAll(() => {
   for (const dir of tempDirs) {
