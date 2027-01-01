@@ -237,7 +237,10 @@ function walk(root: string, dir: string): string[] {
   return out;
 }
 
-const namedTrials = (f: string) => f.endsWith('/trials.jsonl');
+/** Forward-slash form of a path, so comparisons hold on Windows, where git lists with '/' but join() inserts '\'. A
+ *  no-op on POSIX (sep is '/' there), so a literal backslash in a name is left untouched. */
+const toPosix = (p: string) => p.split(sep).join('/');
+const namedTrials = (f: string) => toPosix(f).endsWith('/trials.jsonl');
 export const NOT_TRIAL_RECORDS_REASON = 'no record carries a cell or a grade, so the file holds no trial records (runner/contracts.ts TrialRecord) and is not a run record';
 
 /** False for a file with at least one record and none carrying a cell or a grade (another tool's output named trials.jsonl). */
@@ -259,10 +262,11 @@ const isTrials = (f: string) => namedTrials(f) && holdsTrialRecords(f);
  *  order, else the shallowest, first in
  *  path order. Empty when results/ holds none. */
 export function runRecord(results: string, files: string[]): string[] {
-  const under = files.filter((f) => isTrials(f) && f.startsWith(results + '/')).sort();
-  const preferred = [join(results, 'trials.jsonl'), join(results, 'merged', 'trials.jsonl')].find((f) => under.includes(f));
+  const r = toPosix(results);
+  const under = files.map(toPosix).filter((f) => isTrials(f) && f.startsWith(r + '/')).sort();
+  const preferred = [r + '/trials.jsonl', r + '/merged/trials.jsonl'].find((f) => under.includes(f));
   if (preferred) return [preferred];
-  const parts = under.filter((f) => [join(results, 'merged'), join(results, 'shards')].includes(dirname(dirname(f))));
+  const parts = under.filter((f) => [r + '/merged', r + '/shards'].includes(f.split('/').slice(0, -2).join('/')));
   if (parts.length) return parts;
   const depth = (f: string) => f.split('/').length;
   return under.length ? [under.reduce((best, f) => (depth(f) < depth(best) ? f : best))] : [];
@@ -271,7 +275,8 @@ export function runRecord(results: string, files: string[]): string[] {
 export function buildRun(root: string, directory: string, inRun: string[] = walk(root, join(root, directory))): RunRow {
   const dir = join(root, directory);
   const results = join(dir, 'results');
-  const [trialsPath = join(results, 'trials.jsonl'), ...parts] = runRecord(results, inRun);
+  const rp = toPosix(results);
+  const [trialsPath = rp + '/trials.jsonl', ...parts] = runRecord(results, inRun);
   const trialsBytes = readFileSync(trialsPath);
   const cells: Record<string, number> = {};
   let trials = 0;
@@ -296,11 +301,11 @@ export function buildRun(root: string, directory: string, inRun: string[] = walk
   }
   runId ??= firstTrialId ? firstTrialId.split('/')[0]! : null;
 
-  const files = inRun.filter((f) => f.startsWith(results + '/'));
+  const files = inRun.filter((f) => toPosix(f).startsWith(rp + '/'));
   const rel = (p: string) => relative(root, p).split('\\').join('/');
-  const others = inRun.filter((f) => isTrials(f) && f !== trialsPath && !parts.includes(f)).map((f) => ({ path: rel(f), sha256: sha256(readFileSync(f)) }));
+  const others = inRun.filter((f) => isTrials(f) && toPosix(f) !== trialsPath && !parts.includes(toPosix(f))).map((f) => ({ path: rel(f), sha256: sha256(readFileSync(f)) }));
   const ledgers = files.filter((f) => /\.sqlite(\.gz)?$/.test(f)).map((f) => { const bytes = readFileSync(f); return { path: rel(f), sha256: sha256(bytes), ...readLedger(f, bytes) }; });
-  const proxyLogs = files.filter((f) => /(^|[./-])proxy-usage([.-][^/]*)?\.ndjson(\.gz)?$/.test(f.slice(f.lastIndexOf('/') + 1))).map((f) => ({ path: rel(f), sha256: sha256(readFileSync(f)) }));
+  const proxyLogs = files.filter((f) => /(^|[./-])proxy-usage([.-][^/]*)?\.ndjson(\.gz)?$/.test(toPosix(f).slice(toPosix(f).lastIndexOf('/') + 1))).map((f) => ({ path: rel(f), sha256: sha256(readFileSync(f)) }));
 
   const attested = privateArtifacts(results);
   const prereg = join(dir, 'PREREGISTRATION.md');
@@ -316,7 +321,7 @@ export function buildRun(root: string, directory: string, inRun: string[] = walk
     trials,
     cells: sortedCells,
     trials_jsonl_sha256: sha256(trialsBytes),
-    ...(trialsPath !== join(results, 'trials.jsonl') ? { trials_jsonl: rel(trialsPath) } : {}),
+    ...(trialsPath !== rp + '/trials.jsonl' ? { trials_jsonl: rel(trialsPath) } : {}),
     ...(parts.length ? { trials_jsonl_parts: parts.map((f) => ({ path: rel(f), sha256: sha256(readFileSync(f)) })) } : {}),
     ...(others.length ? { other_trials_jsonl: others } : {}),
     ledgers,
