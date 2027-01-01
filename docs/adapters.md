@@ -187,6 +187,8 @@ What each harness does with the landed files was read keylessly from the install
 
 Install mode asks whether an agent can install gbrain by itself and use it in a later session. The runner sets `HE_INSTALL_MODE=1`; nothing here runs without it, and every other cell behaves as before.
 
+The same mode runs the [connect trial](connect-trial.md), which asks whether a product's one prompt connects it to an assistant. There `harnesses/_install/none/probe.sh` stands in for the gbrain probe, and Muse Code and Grok Build have a small adapter of their own, `harnesses/_install/cli/adapter.mjs`, for that trial only.
+
 - **What the runner sets.** `HE_MODEL_API_KEY_FILE` names a 0600 file with the per-trial proxy token (`HE_MODEL_API_KEY` is not set), and `HE_INSTALL_DIR` holds `probe.sh`. Sessions share `HE_SESSION_STATE_DIR`, so whatever the agent and gbrain write in one session is there at the start of the next.
 - **Refusals.** Exit 2 before `ready` with a log line starting `HE-INSTALL-003` for: the `run` entry, a route config in `HE_HARNESS_CONFIG`, `HE_GBRAIN_INSTALL` or `HE_GBRAIN_MCP_URL` set, a token file that is missing, empty or unreadable, and no readable `probe.sh`.
 - **No world, no seeded gbrain.** The adapter wires no world or gbrain MCP server and keeps any config the agent already changed (Claude Code only merges `apiKeyHelper` and `skipWebFetchPreflight: true` into `settings.json`; the second turns off WebFetch's domain check, which asks api.anthropic.com, a host the install network's egress blocklist refuses), so the only gbrain wiring is what the agent made. Claude Code runs without `--mcp-config` and `--strict-mcp-config` and without the web tool block; Codex drops `web_search`, `external_web_access` and `plugins = false` from its config.

@@ -1,0 +1,23 @@
+# A connect trial is due (docs/connect-trial.md, "When it runs"). It does nothing but exist: its name says for which assistants, and
+# whoever runs the trials listens for it. connect-due starts it when an assistant has a newer version; start it by hand after a
+# product's prompt or installer changed.
+name: connect-trial-due
+run-name: 'Connect trial due: ${{ inputs.assistants }}'
+
+on:
+  workflow_dispatch:
+    inputs:
+      assistants:
+        description: The assistants, with their versions, such as "claude-code 2.1.358, codex 0.180.0"
+        required: true
+
+permissions: {}
+
+jobs:
+  due:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          ASSISTANTS: ${{ inputs.assistants }}
+        run: printf 'Due for %s\n' "$ASSISTANTS"

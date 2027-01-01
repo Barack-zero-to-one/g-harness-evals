@@ -226,6 +226,8 @@ export const OPENROUTER_MODELS: Record<string, OpenRouterPin> = {
   'z-ai/glm-5.3': { only: 'baidu/fp8', served: 'Baidu', service_tier: 'default' },
   // openrouter.ai/api/v1/models/x-ai/grok-4.20/endpoints, read 2026-12-10: xAI ZDR endpoint (tag xai/zdr, provider xAI; $1.25/$2.50, cache_read $0.20).
   'x-ai/grok-4.20': { only: 'xai/zdr', served: 'xAI' },
+  // openrouter.ai/api/v1/models/x-ai/grok-4.7/endpoints, read 2027-01-01: the same endpoint ($2/$6, cache_read $0.50).
+  'x-ai/grok-4.7': { only: 'xai/zdr', served: 'xAI' },
 };
 /**
  * Gemini CLI's housekeeping models (frontier_settings.py GEMINI_CLI_HOUSEKEEPING), each pinned to one endpoint like the
@@ -252,6 +254,8 @@ const OPENROUTER_PINS: Record<string, OpenRouterPin> = { ...OPENROUTER_MODELS, .
 /** The catalog Muse Code reads at startup (GET <origin>/muse-code/models, Meta's shape {data: [{id}]}): the OpenRouter
  *  Muse models it runs on here, by OpenRouter's id, which is the id it then sends. */
 export const MUSE_CODE_CATALOG = { data: [{ id: 'meta/muse-wonder' }, { id: 'meta/muse-spark-1.3' }] };
+/** The models forwarded on OpenRouter's Responses route: Muse Code's, and Grok Build's for a connect trial. */
+const OPENROUTER_RESPONSES_MODELS = new Set([...MUSE_CODE_CATALOG.data.map((d) => d.id), 'x-ai/grok-4.7']);
 /**
  * The output cap of a Gemini model on OpenRouter, below the run's cap: Google's standard output limit of 65,536 tokens
  * (ai.google.dev/gemini-api/docs/models), which Google AI Studio's endpoint lists too. Vertex's global endpoint lists more for Gemini 4, its long-decode mode;
@@ -1263,7 +1267,7 @@ export class MeteringProxy {
     const pinned = upProv === 'openrouter' ? openrouterRefusal(body, upModel, via ? OPENROUTER_PINS : route === '/v1/messages' ? OPENROUTER_MESSAGES_MODELS : OPENROUTER_MODELS) : null;
     if (pinned) return refuse(400, 'invalid_request', `HE-PROXY-008 ${pinned}; the metering proxy forwards an OpenRouter request only for an allowlisted model on its pinned endpoint (docs/errors.md). fix: name the bare model id and drop OpenRouter routing fields`, model);
     if (prov === 'xai' && body?.previous_response_id !== undefined && body.previous_response_id !== null) return refuse(400, 'invalid_request', 'HE-PROXY-013 the request sets previous_response_id, which continues a conversation stored on xAI\'s servers that this proxy can neither see nor price; it sends every Responses request with store false (docs/errors.md). fix: send the whole conversation in input', model);
-    if (prov === 'openrouter' && route === '/v1/responses' && !MUSE_CODE_CATALOG.data.some((d) => d.id === upModel)) return refuse(403, 'invalid_request', 'route POST /openrouter/v1/responses is allowlisted only for the Muse Code catalog (' + MUSE_CODE_CATALOG.data.map((d) => d.id).join(', ') + '); every other OpenRouter model goes through /v1/chat/completions', model);
+    if (prov === 'openrouter' && route === '/v1/responses' && !OPENROUTER_RESPONSES_MODELS.has(upModel ?? '')) return refuse(403, 'invalid_request', 'route POST /openrouter/v1/responses is allowlisted only for the Muse Code catalog (' + MUSE_CODE_CATALOG.data.map((d) => d.id).join(', ') + ') and Grok Build (x-ai/grok-4.7); every other OpenRouter model goes through /v1/chat/completions', model);
     if (prov === 'openrouter' && route === '/v1/responses' && body?.previous_response_id !== undefined && body.previous_response_id !== null) return refuse(400, 'invalid_request', 'HE-PROXY-013 the request sets previous_response_id, which continues a conversation stored on a provider\'s servers that this proxy can neither see nor price (docs/errors.md). fix: send the whole conversation in input', model);
     const listedRow = upProv === 'openrouter' ? canonicalLookup(`openrouter:${upModel}`) : undefined;
     const pinnedRow = listedRow && priceOnDate(listedRow, new Date(at));

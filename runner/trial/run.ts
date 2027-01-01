@@ -304,7 +304,7 @@ async function dispatchRun(manifest: Manifest, manifestPath: string, opts: RunOp
       const trial: Trial = opts.sealedRoot && isSealedCell(cell, opts.sealedSet) ? { ...planned, task_dir: sealedPath(cell, planned.task_dir), script: sealedPath(cell, planned.script) } : planned;
       const trialDir = trialDirFor(runDir, trial);
       if (stoppedCells.has(cell.id)) { log(`trial ${trial.id} not run: its cell stopped (${stoppedCells.get(cell.id)!.slice(0, 15)})`); continue; }
-      if (cell.slice === INSTALL_SLICE) {
+      if (cell.slice === INSTALL_SLICE && cell.install) {
         const problem = tagProblem(cell, opts.installLsRemote);
         if (problem) {
           stoppedCells.set(cell.id, problem);
@@ -321,7 +321,7 @@ async function dispatchRun(manifest: Manifest, manifestPath: string, opts: RunOp
       const serveOpts = (): TrialContext['opts'] => ({
           harnessMode: opts.harnessMode, adapter: opts.adapter, image: opts.image, gbrainImage: opts.gbrainImage ?? (cell.gbrain ? gbrainSetWorld([cell], join(opts.repoRoot ?? '.', 'tasks'))?.image : undefined), preamble: preambleFor(cell), worldPath: setWorldPath(cell, join(opts.repoRoot ?? '.', 'tasks')) ?? opts.worldPath, readyTimeoutS: opts.readyTimeoutS ?? 180,
           turnGraceS: opts.turnGraceS ?? 60, stopGraceS: opts.stopGraceS ?? 60, harnessEnv: opts.harnessEnv, captureDns: opts.capture?.dns ?? undefined, repoRoot: opts.repoRoot, ...(network ? { network } : {}), ...(cursorTrial ? { cursor: cursorTrial } : {}) });
-      if (cell.slice === INSTALL_SLICE && openEgress && network && docker) {
+      if (cell.slice === INSTALL_SLICE && cell.install && openEgress && network && docker) {
         const image = opts.image ?? `harness-eval/${cell.harness}:dev`;
         if (!downloaded.has(`${image} ${cell.install!.tag}`)) {
           downloaded.add(`${image} ${cell.install!.tag}`);

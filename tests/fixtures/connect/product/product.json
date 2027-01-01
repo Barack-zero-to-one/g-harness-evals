@@ -1,0 +1,10 @@
+{
+  "name": "Harbor Notes",
+  "prompt": "prompt.md",
+  "origin": "https://harbor-notes.example",
+  "addresses": ["/mcp", "/install"],
+  "server": ["bun", "server.ts"],
+  "sign_in": { "fields": { "allow": "yes" }, "code": { "field": "word", "pattern": "\\b[A-Z]{4}\\b" } },
+  "question": "What is my boat called in Harbor Notes?",
+  "sign_in_lines": ["Give me the sign-in link and wait."]
+}
