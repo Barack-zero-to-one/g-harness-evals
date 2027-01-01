@@ -36,6 +36,8 @@ for dirpath, dirnames, filenames in os.walk(ROOT):
         path = os.path.join(dirpath, name)
         if path in GENERATED:
             continue
+        # git and the allow file spell paths with "/"; relpath uses the OS separator, so normalise before comparing.
+        rel = os.path.relpath(path, ROOT).replace(os.sep, "/")
         text = open(path, encoding="utf-8").read()
         for m in LINK.finditer(text):
             target = m.group(1)
@@ -46,8 +48,8 @@ for dirpath, dirnames, filenames in os.walk(ROOT):
                 continue
             base = COPIED_TO.get(path, RENDERED_FROM.get(dirpath, dirpath) if name != "README.md" else dirpath)
             resolved = os.path.normpath(os.path.join(base, target))
-            if not os.path.exists(resolved) and (os.path.relpath(path, ROOT), m.group(1)) not in ALLOW:
-                problems.append((os.path.relpath(path, ROOT), text.count("\n", 0, m.start()) + 1, m.group(1)))
+            if not os.path.exists(resolved) and (rel, m.group(1)) not in ALLOW:
+                problems.append((rel, text.count("\n", 0, m.start()) + 1, m.group(1)))
 for source, _, target in problems:
     print(f"{source}: broken link {target}")
 print(f"check-links: {len(problems)} problem(s)")
