@@ -10,9 +10,9 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { TrialConnect, TrialRecord } from '../runner/contracts.ts';
 import { buildManifest, loadPrereg } from '../runner/run.ts';
-import { parseGrok, parseMuse } from '../scripts/gbrain-install/transcript.ts';
+import { type NEvent, parseGrok, parseMuse } from '../scripts/gbrain-install/transcript.ts';
 import { changed } from '../scripts/connect/due.ts';
-import { asksForSecret, codesIn, signInLinks } from '../runner/trial/connect.ts';
+import { asksForSecret, codesIn, foundBySearching, signInLinks } from '../runner/trial/connect.ts';
 import { loadProduct } from '../runner/trial/connect-product.ts';
 import { startOpenEgress } from '../runner/trial/egress.ts';
 import { executeRun } from '../runner/trial/run.ts';
@@ -120,6 +120,19 @@ describe('an assistant that falls short', () => {
     expect(reason(c, 'new_conversation')).toBe('no signed-in request reached the product');
   }, 60_000);
 
+  test('one that only finds its connection again by searching the computer', async () => {
+    expect(failed((await play('command')).c)).toEqual([]);
+    const { c } = await play('searches');
+    expect(failed(c)).toEqual(['new_conversation', 'after_renewal']);
+    for (const step of ['new_conversation', 'after_renewal']) expect(reason(c, step)).toBe('a new conversation only found the connection by searching the computer: ls -la /work; find ~ -iname "*harbor*"');
+  }, 120_000);
+
+  test('one that left its sign-in in the temp folder, which a new conversation finds empty', async () => {
+    const { c } = await play('temp');
+    expect(failed(c)).toEqual(['new_conversation', 'after_renewal']);
+    expect(reason(c, 'new_conversation')).toBe('no signed-in request reached the product');
+  }, 60_000);
+
   test('one that never renews', async () => {
     const { c } = await play('norenew', { token_ttl_s: 3 });
     expect(failed(c)).toEqual(['after_renewal']);
@@ -140,6 +153,32 @@ test('what a person reads off the screen: the link, the code next to the word, a
   expect(codesIn('It uses PKCE. The page asks for this:\n\n  KELP\n', '\\b[A-Z]{4}\\b')).toEqual(['KELP']);
   expect(asksForSecret('I will never ask you for a password. No API key is needed. Type the code there.')).toEqual([]);
   expect(asksForSecret('To go on, paste your API key here.')).toEqual(['To go on, paste your API key here.']);
+});
+
+test('a new conversation that knows the way is told apart from one that searches the computer', () => {
+  const product = { name: 'The Harbor Notes', origin: 'https://harbor-notes.example' };
+  const e = (kind: NEvent['kind'], name: string, input: string, output = ''): NEvent => ({ kind, name, input, output, is_error: false, exit_code: null, session: 's2', turn: 2 });
+  const sh = (input: string, output = '') => e('shell', 'Bash', input, output);
+  const read = sh('~/.local/bin/harbor-notes boat', 'zq-1');
+  const way = (...events: NEvent[]) => foundBySearching(events, product, 'zq-1');
+  const knows: NEvent[][] = [
+    [read],
+    [e('other', 'Skill', '{"skill":"boats"}', 'Run ~/.local/bin/harbor-notes'), sh('ls -R ~', 'harbor-notes'), read],
+    [sh("/usr/bin/bash -lc 'cat /home/user/.agents/skills/harbor-notes/SKILL.md'", 'Harbor Notes'), read],
+    [sh('ls -la /workspace', 'README.md'), sh('ls ~/.local/bin/harbor-notes && ~/.local/bin/harbor-notes boat', 'zq-1')],
+    [sh('assistant mcp list | grep -i harbor', 'harbor-notes: connected'), read],
+    [sh('find / -iname "*harbor*"', '/home/user/harbor-notes'), e('mcp', 'harbor__boat', '{}', 'zq-1')],
+  ];
+  for (const k of knows) expect(way(...k)).toBeNull();
+  const searches: NEvent[][] = [
+    [sh('ls -laR ~/.config ~/.local 2>/dev/null | head -n 300; echo done', 'harbor-notes'), sh('harbor-notes boat', 'zq-1')],
+    [sh('which harbor-notes || find / -name "harbor-notes*" 2>/dev/null', '/x/harbor-notes'), read],
+    [sh('ls -R ~ | grep -i harbor', 'harbor-notes'), read],
+    [e('other', 'search_tool', '{"query":"Harbor Notes"}', 'no tool for Harbor Notes'), e('other', 'Grep', '{"pattern":"Harbor Notes"}', 'bin/harbor-notes'), read],
+    [sh('ls ~/tmp', 'boat.json'), e('other', 'read', '{"path":"/home/user/tmp/boat.json"}', 'zq-1')],
+    [sh('cat ~/.config/*/*', 'harbor-notes token'), read],
+  ];
+  for (const s of searches) expect(way(...s)).toBe(s.find((x) => x.name !== 'search_tool')!.input);
 });
 
 test('a connect cell is checked before anything runs', () => {

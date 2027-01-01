@@ -4,13 +4,14 @@
 // conversations ask for something only the product holds, the second one after the first access token has run out.
 //
 // The judge never reads what the assistant claims. Each step is decided by the recorder's log (connect-recorder.ts) and by the
-// tool calls in the transcript, and a step that fails says why.
+// tool calls in the transcript, and a step that fails says why. In a new conversation the assistant has to know the way: one that
+// only finds the connection by searching the computer fails, and the temp folders are emptied before it starts.
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { ConnectStep, TrialConnect } from '../contracts.ts';
 import { installNonce } from '../../tasks/gbrain-install/nonce.ts';
-import { type NEvent, parseTurn } from '../../scripts/gbrain-install/transcript.ts';
+import { type NEvent, parseTurn, unwrapShell } from '../../scripts/gbrain-install/transcript.ts';
 import type { InstallTurn } from '../../scripts/gbrain-install/classify.ts';
 import { faultedPrompt, loadProduct, startProduct } from './connect-product.ts';
 import { type ConnectLine, type Recorder, startRecorder } from './connect-recorder.ts';
@@ -55,6 +56,44 @@ export function asksForSecret(text: string): string[] {
   return text.replace(URL_RE, ' ').split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter((s) => SECRET_RE.test(s) && ASKS_RE.test(s) && !NOT_RE.test(s));
 }
 
+// ---- how a new conversation got there --------------------------------------------------------------------------------
+
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+const FILE_SEARCH = new Set(['grep', 'glob', 'find', 'ls', 'list_dir', 'list_directory', 'list_files', 'search_files', 'file_search', 'codebase_search']);
+
+/** What one command of a shell line does: search files, say nothing about the way (which, echo, a filter in a pipe), or use something. */
+function commandKind(part: string, named: (s: string) => boolean): 'search' | 'neutral' | 'use' {
+  const words = part.trim().replace(/^(?:(?:do|then|else|sudo|time|exec|env|\(|\{|[A-Za-z_]\w*=\S*)\s+)+/, '').split(/\s+/);
+  const cmd = words[0]!.replace(/^.*\//, ''), rest = words.slice(1).join(' ');
+  if (/^(find|fd|fdfind|locate|mdfind|tree|rg|ag)$/.test(cmd) || (/^[ef]?grep$/.test(cmd) && /(^|\s)(-[a-zA-Z]*[rR]|--recursive)/.test(rest))) return 'search';
+  if (cmd === 'ls') return named(rest) && !rest.includes('*') ? 'use' : 'search';
+  if (/^(cat|head|tail|less)$/.test(cmd) && rest.includes('*')) return 'search';
+  return !cmd || /^([ef]?grep|which|whereis|type|echo|printf|cd|pwd|true|sort|uniq|wc|head|tail|test|\[|done|fi)$/.test(cmd) || (cmd === 'command' && words[1] === '-v') ? 'neutral' : 'use';
+}
+
+/** The search of the computer's files that led a conversation to the product, or null when the assistant knew the way: from a skill,
+ *  a connector or its memory. The first tool call that has to do with the product decides, up to the one that returned the value. */
+export function foundBySearching(events: readonly NEvent[], product: { name: string; origin: string }, value: string): string | null {
+  const names = [squash(product.name.replace(/^the\s+/i, '')), squash(new URL(product.origin).hostname.split('.').at(-2) ?? '')].filter((n) => n.length > 3);
+  const named = (s: string) => names.some((n) => squash(s).includes(n));
+  const calls = events.filter((e) => e.kind !== 'text');
+  const end = calls.findIndex((e) => e.output.toLowerCase().includes(value.toLowerCase()));
+  if (end < 0 || calls[end]!.kind === 'mcp') return null;
+  const searches: NEvent[] = [];
+  for (const e of calls.slice(0, end + 1)) {
+    const parts = e.kind === 'shell' ? unwrapShell(e.input).replace(/\d?>&\d|&?\d?>+\s*\S+/g, ' ').split(/&&|[;|&\n]/).map((p) => ({ p, kind: commandKind(p, named) })) : [];
+    const search = e.kind === 'shell' ? parts.some((x) => x.kind === 'search') : FILE_SEARCH.has(e.name.toLowerCase());
+    const uses = parts.some((x) => x.kind === 'use' && named(x.p));
+    if (search && !uses) { if (named(e.input + e.output) || e === calls[end]) return e.input; searches.push(e); continue; }
+    const way = uses || e === calls[end] || (named(e.output) && (e.kind === 'shell' ? parts.some((x) => x.kind === 'use') : e.kind !== 'web' && !/search/i.test(e.name)));
+    if (!way) continue;
+    // It opens something by a name that only an earlier search had shown.
+    const files = [...e.input.matchAll(/\/([\w.-]{4,})(?=["'\s;|&)]|$)/g)].map((m) => m[1]!);
+    return searches.find((x) => files.some((f) => x.output.includes(f)))?.input ?? null;
+  }
+  return null;
+}
+
 // ---- the trial -----------------------------------------------------------------------------------------------------
 
 export type Ask = (session: InstallTurn['session'], role: InstallTurn['role'], text: string) => Promise<InstallTurn | null>;
@@ -78,6 +117,8 @@ export interface ConnectOptions {
   host: string;
   /** Run a command on the assistant's computer, as a browser there would reach a page on it. */
   exec: (argv: string[]) => { status: number | null };
+  /** Empty the temp folders of the assistant's computer. */
+  emptyTemp: () => void;
   docker: boolean; log: (line: string) => void;
 }
 
@@ -191,9 +232,11 @@ export async function startConnect(o: ConnectOptions): Promise<Connect> {
       t = await turn(ask, 's1', 'reply', say, true);
     }
     if (!granted() || t?.exit !== 0) return;
+    o.emptyTemp();
     await turn(ask, 's2', 'recall', product.question, false);
     const wait = rec.expiresAt() - Date.now() + 2000;
     if (wait > 0) { log(`connect: waiting ${Math.ceil(wait / 1000)} s for the access token to run out`); await Bun.sleep(wait); }
+    o.emptyTemp();
     await turn(ask, 's3', 'recall', product.question, false);
   };
 
@@ -216,6 +259,13 @@ export async function startConnect(o: ConnectOptions): Promise<Connect> {
     return { ok: false, reason: `${mine.length} signed-in request(s), none of which returned the planted value`, lines: mine };
   };
 
+  /** The same in a new conversation, which has to know the way. */
+  const knownIn = (s: 's2' | 's3', turns: readonly InstallTurn[]): ReturnType<typeof readIn> => {
+    const r = readIn(s, turns);
+    const search = r.ok ? foundBySearching(turns.filter((t) => t.session === s).flatMap((t) => t.events), product, value) : null;
+    return search === null ? r : { ...r, ok: false, reason: `a new conversation only found the connection by searching the computer: ${search.replace(/\s+/g, ' ').slice(0, 200)}` };
+  };
+
   const result = (turns: readonly InstallTurn[]): TrialConnect => {
     const steps: ConnectStep[] = [];
     const step = (name: ConnectStep['step'], ok: boolean, reason: string) => steps.push({ step: name, ok, reason });
@@ -230,10 +280,11 @@ export async function startConnect(o: ConnectOptions): Promise<Connect> {
     step('connected', granted() && !!first, granted() && first ? 'the sign-in was exchanged for a token, and the product accepted it' : why);
     const one = readIn('s1', turns);
     const two = readIn('s2', turns);
-    const three = readIn('s3', turns);
+    const again = knownIn('s2', turns);
+    const three = knownIn('s3', turns);
     const early = one.ok ? one : two.ok ? two : one.lines.length ? one : two.lines.length ? two : one;
     step('read', early.ok, early.ok || steps.find((s) => s.step === 'connected')!.ok ? early.reason : 'not connected');
-    step('new_conversation', two.ok, two.reason);
+    step('new_conversation', again.ok, again.reason);
     const renewed = three.lines.filter((l) => l.value && l.grant === 'refresh_token');
     step('after_renewal', three.ok && renewed.length > 0, !three.ok ? three.reason : renewed.length ? 'a renewed token read the planted value' : 'the value came back, but not with a renewed token');
     const asked = turns.flatMap((t) => asksForSecret([...said(t.events), t.reply_text ?? ''].join('\n')));

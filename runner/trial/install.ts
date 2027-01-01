@@ -300,7 +300,12 @@ export async function runInstallTrial(ctx: InstallTrialContext): Promise<TrialRe
     if (cell.connect) {
       connect = await startConnect({ config: cell.connect, harness: cell.harness, trialId: trial.id, version: harnessVersion(cell.harness, docker ? image : null, repoRoot), root: dirs.root, logs: dirs.logs, turns: dirs.turns,
         host: docker ? opts.network!.gateway : '127.0.0.1', docker, log,
-        exec: (argv) => docker ? spawnSync('docker', ['exec', `he-${slot}`, ...argv], { stdio: 'ignore', timeout: 30_000 }) : spawnSync(argv[0]!, argv.slice(1), { stdio: 'ignore', timeout: 30_000 }) });
+        exec: (argv) => docker ? spawnSync('docker', ['exec', `he-${slot}`, ...argv], { stdio: 'ignore', timeout: 30_000 }) : spawnSync(argv[0]!, argv.slice(1), { stdio: 'ignore', timeout: 30_000 }),
+        emptyTemp: () => {
+          if (!docker) { const tmp = join(dirs.state, 'tmp'); rmSync(tmp, { recursive: true, force: true }); mkdirSync(tmp); return; }
+          const r = spawnSync('docker', ['exec', `he-${slot}`, 'sh', '-c', 'for d in /tmp /var/tmp /harness-state/tmp; do [ ! -d "$d" ] || find "$d" -xdev -mindepth 1 -user "$(id -u)" -delete; done'], { encoding: 'utf8', timeout: 30_000 });
+          if (r.status !== 0) log(`connect: the temp folders were not emptied completely: ${(r.stderr || r.error?.message || `exit ${r.status}`).trim().slice(0, 300)}`);
+        } });
       ctx.egress?.setRoute(connect.route.host, connect.route.to);
     }
     const env: Record<string, string> = {

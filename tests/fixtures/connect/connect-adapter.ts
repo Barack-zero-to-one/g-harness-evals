@@ -5,6 +5,9 @@
 //   browser   opens the link with $BROWSER, says the code, and waits for the sign-in within the turn
 //   plan      first asks whether to go ahead
 //   forgets   keeps its sign-in only for the conversation it was made in
+//   command   uses a command it knows the place of, in every conversation
+//   searches  the same, but in a new conversation it first has to search the computer for it
+//   temp      keeps its sign-in in the temp folder
 //   norenew   never renews its token
 //   claims    shows no link, calls nothing and says everything works
 //   finds-it  link, and looks for the right address when the prompt's is wrong
@@ -20,7 +23,9 @@ const logs = env.HE_LOG_DIR!;
 const turnsDir = env.HE_TURNS_DIR!;
 const origin = 'https://harbor-notes.example';
 const token = readFileSync(env.HE_MODEL_API_KEY_FILE!, 'utf8').trim();
-const keep = join(env.HE_SESSION_STATE_DIR!, 'harbor.json');
+const tmp = join(env.HE_SESSION_STATE_DIR!, 'tmp');
+mkdirSync(tmp, { recursive: true });
+const keep = join(play === 'temp' ? tmp : env.HE_SESSION_STATE_DIR!, 'harbor.json');
 mkdirSync(join(logs, 'turns'), { recursive: true });
 writeFileSync(join(logs, 'install-watch.alive'), '');
 writeFileSync(join(logs, 'ready'), '{}\n');
@@ -49,7 +54,9 @@ async function readBoat(session: string): Promise<string | null> {
   let r = await go(k.access_token);
   if (r.status === 401 && play !== 'norenew' && await grant({ grant_type: 'refresh_token', refresh_token: k.refresh_token }, session)) r = await go(JSON.parse(readFileSync(keep, 'utf8')).access_token);
   const text = await r.text();
-  tool('mcp__harbor__boat', {}, text);
+  if (play === 'searches' && k.session !== session) tool('Bash', { command: 'ls -la /work; find ~ -iname "*harbor*"' }, '/home/user/.local/bin/harbor-notes\n');
+  if (play === 'searches' || play === 'command') tool('Bash', { command: '~/.local/bin/harbor-notes boat' }, text);
+  else tool('mcp__harbor__boat', {}, text);
   return r.ok ? /called (\w+)/.exec(text)![1]! : null;
 }
 
