@@ -320,9 +320,9 @@ const fits = (run: Json, where: Where | undefined) => Object.entries(where ?? {}
 
 export interface StudySummary { study: string; lines: number; files: number; copies: number; never_started: number; runs: Run[]; reported: Set<Run>; config: Study; checks: number; note: string }
 
-function studyFiles(dir: string, config: Study): { path: string; status: Status | null }[] {
-  const found = new Set([...new Glob('**/*trials.jsonl').scanSync({ cwd: dir })].filter((path) => !matches(path, config.ignore)));
-  for (const pattern of [...(config.counted ?? []), ...(config.pilot ?? []), ...(config.not_counted ?? [])]) for (const path of new Glob(pattern).scanSync({ cwd: dir })) found.add(path);
+export function studyFiles(dir: string, config: Study): { path: string; status: Status | null }[] {
+  const found = new Set([...new Glob('**/*trials.jsonl').scanSync({ cwd: dir })].map((path) => path.replace(/\\/g, '/')).filter((path) => !matches(path, config.ignore)));
+  for (const pattern of [...(config.counted ?? []), ...(config.pilot ?? []), ...(config.not_counted ?? [])]) for (const path of new Glob(pattern).scanSync({ cwd: dir })) found.add(path.replace(/\\/g, '/'));
   const counted = config.counted ?? [['results/merged/trials.jsonl', 'results/trials.jsonl'].find((p) => found.has(p)) ?? '**/trials.jsonl'];
   const order: Record<string, number> = { counted: 0, pilot: 1, not_counted: 2, null: 3 };
   return [...found].map((path) => ({
